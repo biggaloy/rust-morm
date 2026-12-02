@@ -17,7 +17,7 @@ switch 10 [pooled]: ANY=2048; I10 sets=2048   | no fault:
 switch 11 [straight]: ANY=422; I10 newer=422; I3=336; new I1=113   | no fault: 
 switch 12 [straight]: ANY=524; I10 newer=524; I3=64; new I1=17   | no fault: 
 switch 13 [straight]: ANY=663; I10 newer=663; I3=541; new I1=174   | no fault: 
-switch 14 [straight]: ANY=2048; I10 down=2048; I3 several=2046; new I1 several=2047   | no fault: 
+switch 14 [straight]: ANY=2048; I10 down=2048; I3 several=2046; new I1 several=2048   | no fault: 
 switch 14 [pooled]: ANY=2048; I10 down=2048   | no fault: 
 switch 15 [straight]: ANY=2011; I10 newer=20; I10 snapshot=2011; I3=3; new I1=15   | no fault: 
 switch 16 [straight]: ANY=2048; I10 newer=1819; I10 snapshot=2048; I11 read=2048; I3=1583; new I1=688   | no fault: 
@@ -56,4 +56,6 @@ switch 39 [pooled]: ANY=2044; I13 a confirming run that ends in another error do
 switch 40 [straight]: ANY=177; I9 a renamed label guessed=177   | no fault: 
 switch 40 [pooled]: ANY=750; I9 a renamed label guessed=750   | no fault: 
 switch 132 [straight]: ANY=2048; new I8 held, before then=2048; new I8 held, from then on=1850   | no fault: 
-switch 47 [straight]: ANY=2037; I8 in a savepoint=998; I8 in a transaction=1612; I8 outside a transaction=1852; R-1271 from t0+W on=2034; new I8 held, from then on=1225   | no fault: 
+switch 47 [straight]: ANY=1983; I8 in a transaction=1291; I8 outside a transaction=1656; R-1271 from t0+W on=1978; new I8 held, from then on=553   | no fault: 
+switch 48 [straight]: ANY=2048; I4 (c) by <n> alone, max + 1 per change of a server's <n>=2048   | no fault: 
+switch 49 [straight]: ANY=2048; I8 (c) an error as it is with no read past its transaction's end=2048   | no fault: 

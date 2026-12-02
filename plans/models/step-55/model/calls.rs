@@ -171,6 +171,57 @@ pub fn release(p: usize, conn: Conn) {
     }
     s.wake(p);
 }
+// the owner's option (c): when a transaction ends, outside it, a connection whose stale-session error was returned as
+// it is with no read of <n> on it reads <n> on itself, one catalog query with no ticket, applied to nothing, and is
+// closed if that <n> differs from the one it opened under or the read fails; switch 49 never reads
+pub async fn end_read(p: usize, conn: &mut Conn) {
+    if !conn.endchk || conn.id == 0 {
+        return;
+    }
+    conn.endchk = false;
+    let (lat, fail) = {
+        let s = w();
+        s.inc("(c) reads of <n> at a transaction's end");
+        let hi = s.c.read_hi;
+        let rf = s.c.readfail;
+        (s.rng.r(MS, hi), s.rng.p(rf))
+    };
+    sleep(lat).await;
+    let s = w();
+    let k = s.sess[conn.sess].srv;
+    let v = s.n_now_at(k);
+    if std::env::var_os("DBGC").is_some() {
+        println!("end_read t={} conn={} srv={} v={} nopen={} fail={}", s.now, conn.id, k, v, conn.nopen, fail);
+    }
+    if fail || v != conn.nopen {
+        conn.closepend = true;
+        let now = s.now;
+        if fail {
+            s.pools[p].endc_fail += 1;
+            s.inc("(c) closes at a transaction's end: the read failed");
+        } else {
+            s.pools[p].endc_t.push(now);
+            s.inc("(c) closes at a transaction's end: <n> changed since it opened");
+        }
+        s.nr_txn.remove(&conn.id);
+    } else {
+        s.inc("(c) kept at a transaction's end: <n> unchanged");
+        if s.nr_txn.remove(&conn.id).is_some() {
+            // the server's <n> was back at the value the connection opened under when its transaction ended: a
+            // migration and a lowering that bring it back, which count as a change made by hand
+            s.inc("(c) kept at a transaction's end after an error with no read: <n> back where it opened");
+        }
+    }
+}
+// a connection end_read found changed is closed, its slot left to the pool, which opens one on demand
+pub fn release_end(p: usize, mut conn: Conn) {
+    if conn.closepend && conn.id != 0 {
+        let s = w();
+        s.pools[p].open -= 1;
+        conn.id = 0;
+    }
+    release(p, conn);
+}
 fn release_held(p: usize, conn: Conn) {
     let s = w();
     if conn.id != 0 {
@@ -204,14 +255,55 @@ pub fn fj2_apart(s: &mut Sim, cx: &Cx, o: &Out, notold: bool) -> (bool, bool) {
     let wd = s.c.w;
     let within = s.now < o.rep_at.saturating_add(wd);
     let hand = !o.mig && within;
-    let resid = o.mig && notold && cx.ep_n <= cx.nopen && within;
+    if s.fj2_mode() != b'c' {
+        let resid = o.mig && notold && cx.ep_n <= cx.nopen && within;
+        if hand {
+            s.inc("FJ2 a change made by hand, within W of its replay on the connection's server");
+        }
+        if resid {
+            s.inc("FJ2 not old in an epoch under an <n> not yet learned, within W of the replay");
+        }
+        return (hand, resid);
+    }
+    // option (c), the cases I8 states apart: a change made by hand, from its replay on the connection's server; a
+    // migration that brought its server's <n> back to the value the connection opened under, after a lowering, which
+    // counts as one made by hand ("back"); and, with no read of <n> on the connection (inside a savepoint, on a held
+    // connection inside the app's transaction, after a failed read), a connection not old by its open time whose
+    // server's <n> changed since it opened ("nr"), until its transaction ends, within W of that server's replay
+    // the <n> the failure's own read found, or with none the server's now: a migration and a lowering, in either order,
+    // that bring it back to the value the connection opened under can't be told from no change
+    let same = notold && cx.own_n.unwrap_or_else(|| s.n_now_at(o.srv)) == cx.nopen;
+    let back = o.mig && notold && same && within;
+    let nr = o.mig && notold && !same && cx.own_n.is_none() && !cx.susp && within;
+    // a stale session's error with no read, by option (c), never outlasts the transaction it was first returned in on
+    // that connection: that transaction's end reads <n> there and closes it (a held connection: its release)
+    let nr_any = o.mig && notold && !same && cx.own_n.is_none() && !cx.susp;
+    if nr_any && !cx.held {
+        let (c, x) = (cx.conn, cx.txn);
+        match s.nr_txn.get(&c).copied() {
+            Some(t0) if t0 != x => s.fail("I8 (c) an error as it is with no read past its transaction's end", format!("t={} conn={} txn {} then {} srv={} n={} nopen={} {:?}", s.now, c, t0, x, o.srv, s.n_now_at(o.srv), cx.nopen, o.cause)),
+            Some(_) => {}
+            None => {
+                if std::env::var_os("DBGC").is_some() {
+                    println!("nr t={} conn={} txn={} srv={} n={} nopen={} {:?} held={} out={} sp={} tested={:?} own={:?} nr={}", s.now, c, x, o.srv, s.n_now_at(o.srv), cx.nopen, o.cause, cx.held, cx.out, cx.sp, cx.tested, cx.own_n, cx.nr);
+                }
+                s.nr_txn.insert(c, x);
+            }
+        }
+    }
     if hand {
         s.inc("FJ2 a change made by hand, within W of its replay on the connection's server");
     }
-    if resid {
-        s.inc("FJ2 not old in an epoch under an <n> not yet learned, within W of the replay");
+    if back {
+        s.inc("(c) a migration that brought <n> back to the value the connection opened under, within W of its replay");
     }
-    (hand, resid)
+    if nr {
+        s.inc("(c) not old with no read, within W of the replay, until its transaction ends");
+    }
+    if o.mig && notold && cx.own_n.is_some_and(|v| v != cx.nopen) {
+        s.inc("(c) not old though its own read found <n> changed: the epoch suspended");
+    }
+    (hand || back, nr)
 }
 fn bound_lit(s: &Sim) -> u64 {
     s.db.last_change.max(s.db.last_refusal_end) + s.c.w
@@ -450,7 +542,8 @@ pub fn check_pg(p: usize, cx: &Cx, sp: &Spec, o: &Out, at: At) {
                 }
             }
             if now >= t0 + wd && now >= s.db.last_refusal_end + wd && now >= s.db.refused_until && !cx.ptest && !hand_lag && !resid {
-                s.fail("R-1271 from t0+W on", d.clone());
+                let x = format!("{} own={:?} nopen={} srvn={} susp={} ep_n={} ept={:?} rep_at={} mig={} srv={}", d, cx.own_n, cx.nopen, s.n_now_at(o.srv), cx.susp, cx.ep_n, cx.epoch_t, o.rep_at, o.mig, o.srv);
+                s.fail("R-1271 from t0+W on", x);
             }
             if !notold && now >= s.db.last_refusal_end + wd {
                 if cx.ptest {
@@ -643,6 +736,7 @@ pub async fn call_out(p: usize, sp: Spec) {
     if g > 0 {
         sleep(g).await;
     }
+    cx.txn = { let s = w(); s.txn_seq += 1; s.txn_seq };
     let r = run_call(p, &mut conn, &mut cx, &sp).await;
     if cx.runs > 3 {
         w().fail("R-1271 more than three runs of a call", String::new());
@@ -657,7 +751,8 @@ pub async fn call_out(p: usize, sp: Spec) {
         }
     }
     deliver(p, &cx, &sp, &r, At::Out, conn.id);
-    release(p, conn);
+    end_read(p, &mut conn).await;
+    release_end(p, conn);
 }
 fn deliver(p: usize, cx: &Cx, sp: &Spec, r: &Res, at: At, conn: u64) {
     match r {
@@ -737,7 +832,20 @@ pub async fn call_tx(p: usize, sps: Vec<(Spec, bool)>, retry: u32, rr: bool) {
     for attempt in 0..=retry {
         let pooled = w().c.pooled;
         let mut cx = Cx { out: false, rr, retried, tx_t, ..Cx::default() };
+        cx.txn = { let s = w(); s.txn_seq += 1; s.txn_seq };
         cx.due_mark = due_mark.take();
+        if conn.closepend && conn.id != 0 {
+            // option (c): the last attempt's end closed it; this attempt opens one in its slot through the pool's open
+            w().pools[p].open -= 1;
+            match open_try(p).await {
+                Ok(o) => conn = mk_conn(p, o),
+                Err(_) => {
+                    conn.id = 0;
+                    conn.closepend = false;
+                    break;
+                }
+            }
+        }
         if pooled {
             let j = crate::calls::acq(conn.last_srv).await;
             conn.last_srv = j;
@@ -791,6 +899,10 @@ pub async fn call_tx(p: usize, sps: Vec<(Spec, bool)>, retry: u32, rr: bool) {
         }
         if let Some(j) = cx.srv {
             crate::calls::rel(j);
+        }
+        // option (c): the attempt's transaction has ended, committed or rolled back; a connection it discards closes anyway
+        if cx.discard.is_none() || !matches!(end, Some((Res::Sc(_), _, _))) {
+            end_read(p, &mut conn).await;
         }
         match end {
             None => break,
@@ -887,7 +999,7 @@ pub async fn call_tx(p: usize, sps: Vec<(Spec, bool)>, retry: u32, rr: bool) {
         }
     }
     let _ = (need, sess_attempts);
-    release(p, conn);
+    release_end(p, conn);
 }
 pub async fn acq(prefer: usize) -> usize {
     acquire(prefer).await

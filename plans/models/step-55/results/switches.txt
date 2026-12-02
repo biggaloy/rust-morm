@@ -53,7 +53,9 @@
  38 straight  256  2048
  39 pooled    256  2044
  39 straight  184  1642
- 47 straight  251  2037
+ 47 straight  248  1983
+ 48 straight  256  2048
+ 49 straight  256  2048
 132 straight  256  2048
 lowest by 256: [(0, 0, (38, 'pooled')), (69, 524, (12, 'straight')), (74, 422, (11, 'straight')), (77, 564, (29, 'straight'))]
 lowest by 2048: [(0, 0, (38, 'pooled')), (74, 422, (11, 'straight')), (69, 524, (12, 'straight')), (77, 564, (29, 'straight'))]

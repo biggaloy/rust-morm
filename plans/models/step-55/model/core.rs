@@ -139,6 +139,9 @@ pub struct Cfg {
     pub fi1: bool,
     // the thirty-second review's FJ2: its trace, scripted (world::fj2_driver)
     pub fj2: bool,
+    // option (c)'s scripts (world::fj2c_driver): 1 the review's trace with savepoints first, 2 a lowering and a
+    // migration that bring <n> back to the value a connection opened under
+    pub fj2c: u8,
     pub read_hi: u64,
     pub retired_real: bool,
     pub both_stmt: bool,
@@ -203,6 +206,7 @@ impl Cfg {
             co_gap: 0,
             fi1: false,
             fj2: false,
+            fj2c: 0,
             read_hi: 200 * MS,
             retired_real: false,
             both_stmt: true,
@@ -438,6 +442,11 @@ pub struct Conn {
     // servers straight to Postgres; and whether row A4's mark came from that <n> alone
     pub nopen: i64,
     pub mark_n: bool,
+    // the read at open's leftovers, option (c): a stale-session error returned as it is with no read of <n> on this
+    // connection, so its transaction's end reads <n> on it (endchk); and that read found it changed or failed, so it's
+    // closed before it's used again or goes back to the pool (closepend)
+    pub endchk: bool,
+    pub closepend: bool,
 }
 pub struct ActRec {
     pub t: u64,
@@ -490,6 +499,10 @@ pub struct Pool {
     // FJ2(b): replacements and opens of connections old only by the <n> they opened under, per epoch
     pub byn_repl: HashMap<u64, u32>,
     pub byn_t: Vec<u64>,
+    // option (c): connections closed at their transaction's end, when that read found their server's <n> changed
+    // since they opened (endc_t), or when it failed (endc_fail)
+    pub endc_t: Vec<u64>,
+    pub endc_fail: u64,
     // the twenty-ninth review's FG2: each connection whose own confirming run requested *replace* (rows A2 and B3),
     // by id, until a checkout replaces it
     pub req_conn: HashMap<u64, u64>,
@@ -553,6 +566,10 @@ pub struct Sim {
     pub fi1_arm: bool,
     // FJ2: servers the next opens land on, in order, straight to Postgres; random when empty
     pub land_q: VecDeque<usize>,
+    // option (c): the transaction each connection first returned a stale-session error as it is in with no read of
+    // <n> on it, by connection id, and a counter of transactions (an attempt, a call outside one)
+    pub nr_txn: HashMap<u64, u64>,
+    pub txn_seq: u64,
 }
 
 impl Sim {
@@ -600,6 +617,8 @@ impl Sim {
             connfail: HashMap::new(),
             fi1_arm: false,
             land_q: VecDeque::new(),
+            nr_txn: HashMap::new(),
+            txn_seq: 0,
         });
         s.db.replay = (0..c.servers).map(|_| vec![(0, 1)]).collect();
         s.db.tlag = (0..c.servers).map(|_| vec![0]).collect();

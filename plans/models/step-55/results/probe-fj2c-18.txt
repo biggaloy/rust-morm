@@ -1,0 +1,31 @@
+== 18: postgres (PostgreSQL) 18.6
+the comment's row on the primary at the start: n=5 xmin 752
+(1) primary after the cutover: n=6 xmin 753, f(1) = a
+  (1) k read at open: n=5 xmin 752, pid 1816207
+  (1) k before replay, f(1) = a
+  (1) k own read while the primary holds n=6: n=5 xmin 752
+  BEGIN
+  SAVEPOINT
+  ERROR:  22P02: invalid input value for enum _morm_retired_st1: "a"
+  CONTEXT:  PL/pgSQL function f(integer) line 1 at SQL statement
+  LOCATION:  enum_in, enum.c:129
+  ROLLBACK
+  (2) k savepoint cleared, in its transaction
+  SAVEPOINT
+  ERROR:  22P02: invalid input value for enum _morm_retired_st1: "a"
+  CONTEXT:  PL/pgSQL function f(integer) line 1 at SQL statement
+  LOCATION:  enum_in, enum.c:129
+  ROLLBACK
+  (2) k savepoint cleared again
+  COMMIT
+  (2) k read at its transaction's end, outside it: n=6 xmin 753, pid 1816207
+(3) primary after the lowering by hand: n=5 xmin 754
+(3) primary after the cutover back to n=6: n=6 xmin 755
+(3) primary after the same text set again by hand: n=6 xmin 756
+  (3) m read at open: n=6 xmin 753, pid 1816254
+  (3) m f(1) = a
+  (3) m own read after the replay: n=6 xmin 756
+  ERROR:  22P02: invalid input value for enum _morm_retired_st2: "a"
+  CONTEXT:  PL/pgSQL function f(integer) line 1 at SQL statement
+  LOCATION:  enum_in, enum.c:129
+(3) a session opened after it: n=6 xmin 756, f(1) = a

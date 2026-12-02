@@ -87,6 +87,14 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         v.push(Cfg { name: "two servers, the function, migrations", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() });
         v.push(Cfg { name: "three servers, savepoints, migrations", servers: 3, several: true, only: Some(F), sp: 0.9, tx: 0.6, two: 0.9, world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() });
         v.push(Cfg { name: "two servers, stored text, lowerings", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], ..b() });
+        // the owner's option (c) on the read at open's leftovers: its two scripts (world::fj2c_driver), the review's
+        // trace with the failures after the replay inside savepoints first, and a lowering and a migration that bring a
+        // standby's <n> back to the value a connection opened under; and two random settings with several servers,
+        // most calls inside savepoints, and held connections inside the app's transaction, where there's no read
+        v.push(Cfg { name: "(c) savepoints first", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2c: 1, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(c) lowering and back", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2c: 2, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(c) two servers, savepoints, stored text and migrations", servers: 2, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], ..b() });
+        v.push(Cfg { name: "(c) two servers, held, migrations", servers: 2, several: true, only: Some(F), held: 0.4, held_app: 1.0, held_two: 1.0, held_gap: 300 * MS, world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() });
     }
     v
 }
@@ -122,6 +130,11 @@ fn fault_setting(f: u32, pooled: bool) -> Cfg {
         132 => Cfg { name: "f132", long: 1.0, gap: 120_000.0, ..b() },
         // the thirty-second review's FJ2(b): the read at open ignored, a connection judged by its open time alone
         47 => Cfg { name: "f47", servers: 2, several: true, only: Some(F), world: 0.03, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() },
+        // option (c): switch 48 is FJ2(b) as written, by the epoch's <n> everywhere with no read at a transaction's
+        // end, the open question's option (a), caught by I4's bound per change of a server's <n>; switch 49 leaves out
+        // the read at a transaction's end, caught by I8's clause on errors with no read
+        48 => Cfg { name: "f48", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], ..b() },
+        49 => Cfg { name: "f49", servers: 2, several: true, only: Some(F), tx: 0.9, sp: 1.0, two: 1.0, world: 0.03, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() },
         _ => Cfg { name: "defaults", ..b() },
     }
 }
@@ -184,7 +197,7 @@ fn main() {
     }
     if which == "faults" {
         let pl = [1, 6, 7, 8, 9, 10, 14, 20, 22, 23, 25, 26, 27, 28, 29, 33, 35, 36, 37, 38, 39, 40];
-        for f in (0..41u32).chain([132, 47]) {
+        for f in (0..41u32).chain([132, 47, 48, 49]) {
             for pooled in [false, true] {
                 if (pooled && !pl.contains(&f)) || (!pooled && [22, 23, 26, 27, 35].contains(&f)) || f == 0 {
                     continue;

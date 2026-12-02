@@ -46,11 +46,17 @@ pub struct Cx {
     pub own_n: Option<i64>,
     pub ep_n: i64,
     pub nopen: i64,
+    // option (c): this call's test found the connection not old with no read of <n> on it, so its transaction's end
+    // reads <n> there; and the transaction this call runs in, an attempt or a call outside one
+    pub nr: bool,
+    pub txn: u64,
+    pub susp: bool,
 }
 impl Cx {
     pub fn fresh_call(&mut self) {
         self.tested = None;
         self.own_n = None;
+        self.nr = false;
         self.reqs = 0;
         self.made_entry = false;
         self.replaced = false;
@@ -390,12 +396,23 @@ impl Sim {
         // connection is old by it when that <n> is above the one it opened under; elsewhere by the epoch's <n>
         // the connection is old by it when that <n> differs from the one it opened under, so a migration or a
         // lowering reached its server since it opened; elsewhere by the epoch's <n>
-        let byn = match (std::env::var_os("FJ2_OPT").is_some(), cx.own_n) {
-            (true, Some(v)) => conn.nopen != v,
+        // the owner's option (c), now the procedure: where this call's own read on the connection found an <n>, read
+        // or not applied, the connection is old by it when that <n> differs from the one it opened under; where there's
+        // none (inside a savepoint, on a held connection whose read got 25P02, after a failed read), by its open time
+        // alone, and its transaction's end reads <n> on it (session(), calls::end_read). FJ2_OPT=a, or switch 48, is the
+        // procedure at 74ff319, FJ2(b) as written, the open question's option (a): by the epoch's <n> everywhere and no
+        // read at a transaction's end; FJ2_OPT=b is the open question's option (b), the last round's sketch
+        let mode = self.fj2_mode();
+        let byn = match (mode, cx.own_n) {
+            (b'c', Some(v)) => conn.nopen != v,
+            (b'c', None) => false,
+            (b'b', Some(v)) => conn.nopen != v,
             _ => conn.nopen < e.n,
         };
         let byn = self.c.several && !self.c.pooled && byn && self.c.fault != 47;
         let r = (conn.opened < e.t || byn) && !e.susp;
+        cx.susp = e.susp;
+        cx.nr = mode == b'c' && self.c.several && !self.c.pooled && !r && !e.susp && cx.own_n.is_none() && !cx.held;
         cx.byn = r && conn.opened >= e.t;
         cx.ep_n = e.n;
         cx.nopen = conn.nopen;
@@ -411,6 +428,18 @@ impl Sim {
             return false;
         }
         r
+    }
+    // which procedure for a pool that reaches several servers: b'c' the owner's option (c), the default; b'a' FJ2(b) as
+    // written at 74ff319 (FJ2_OPT=a or switch 48); b'b' the open question's option (b) (FJ2_OPT=b)
+    pub fn fj2_mode(&self) -> u8 {
+        if self.c.fault == 48 {
+            return b'a';
+        }
+        match std::env::var("FJ2_OPT").as_deref() {
+            Ok("a") => b'a',
+            Ok("b") => b'b',
+            _ => b'c',
+        }
     }
     fn entry(&mut self, p: usize, sp: &Spec, err: Err, marked: bool) {
         let (mut mx, mut e, now) = (self.c.pend_max, self.c.e, self.now);
@@ -1189,7 +1218,7 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
                 // gives its own back, then checks out as any call does, taking another if one is idle
                 let own = conn.id;
                 let queue = !w().pools[p].waiters.is_empty();
-                let gone = Conn { id: 0, opened: 0, sgen: 0, cgen: 0, cc: (0, 0), sess: 0, cache: HashMap::new(), last_srv: 0, mark: None, nopen: 0, mark_n: false };
+                let gone = Conn { id: 0, opened: 0, sgen: 0, cgen: 0, cc: (0, 0), sess: 0, cache: HashMap::new(), last_srv: 0, mark: None, nopen: 0, mark_n: false, endchk: false, closepend: false };
                 crate::calls::release(p, std::mem::replace(conn, gone));
                 if queue {
                     w().inc("C2 waits behind the queue");
@@ -1306,10 +1335,27 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
         if !cx.out && cx.sp && cx.rolled {
             w().fail("I11", "B4 rolled the whole transaction back".into());
         }
+        // option (c): no read on the connection, so its transaction's end reads <n> on it; switch 49 leaves that out
+        if cx.nr && w().c.fault != 49 {
+            conn.endchk = true;
+            w().inc("(c) not old with no read: read at the transaction's end");
+        }
         cx.discard = None;
         return Res::Pg(o);
     }
     let ep = cx.discard.unwrap();
+    if cx.byn && !(cx.held && conn.mark.is_some()) {
+        // option (c)'s bound counts a replacement by <n> at the step that decides it, while the connection is open,
+        // not when its replacement's run ends, after the old one closed; a held connection once, at its first mark,
+        // as it's replaced once, at its release
+        let s = w();
+        let now = s.now;
+        s.pools[p].byn_t.push(now);
+    }
+    if std::env::var_os("DBGC").is_some() && cx.byn {
+        let s = w();
+        println!("old by n t={} conn={} opened={} nopen={} own={:?} out={} held={} sp={} open={} slots={}", s.now, conn.id, conn.opened, conn.nopen, cx.own_n, cx.out, cx.held, cx.sp, s.pools[p].open, s.pools[p].slots);
+    }
     let sure = matches!(err, Err::D42804 | Err::XX);
     if sure {
         if w().c.fault == 3 {
@@ -1403,7 +1449,7 @@ pub fn mk_conn(p: usize, o: (usize, u64, u64, u64)) -> Conn {
     // the thirty-second review's FJ2(b): in a pool that reaches several servers, straight to Postgres, a connection
     // reads <n> as it opens, on its own server, in its startup statement, before any call runs on it
     let nopen = if !s.c.pooled && s.c.several { let k = s.sess[o.0].srv; s.inc("FJ2 reads of <n> at open"); s.n_now_at(k) } else { 0 };
-    Conn { id, opened: o.1, sgen: o.2, cgen: o.3, cc: (o.2, o.3), sess: o.0, cache: HashMap::new(), last_srv: srv, mark: None, nopen, mark_n: false }
+    Conn { id, opened: o.1, sgen: o.2, cgen: o.3, cc: (o.2, o.3), sess: o.0, cache: HashMap::new(), last_srv: srv, mark: None, nopen, mark_n: false, endchk: false, closepend: false }
 }
 fn count_open(p: usize, ep: u64, byn: bool) {
     let s = w();
@@ -1486,7 +1532,9 @@ fn fg2_record(p: usize, conn: &Conn) {
 pub fn byn_record(s: &mut Sim, p: usize, ep: u64) {
     let now = s.now;
     *s.pools[p].byn_repl.entry(ep).or_insert(0) += 1;
-    s.pools[p].byn_t.push(now);
+    if std::env::var_os("DBGC").is_some() {
+        println!("byn t={} epoch={} n={:?}", now, ep, s.db.nhist.iter().rev().take(3).collect::<Vec<_>>());
+    }
     s.inc("FJ2 replacements of connections old by their <n> alone");
 }
 async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> Option<Out> {

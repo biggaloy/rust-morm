@@ -82,16 +82,16 @@
    FAIL  246/256 I12 a call that never ends
    FAIL  256/256 I12 a call waits for a connection while it holds one
 -- break 120 [straight] set
-   256 I7 held, a stale copy failing twice e.g. seed 8: t=3562713 stmt=9 P22 { named: Kept(9), ret: false, lab: Newest, stored: true } Stmt(3385759) HeldApp tested=None ptest=false
-   256 I7 in a transaction, as it is e.g. seed 8: t=1579331 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(724180) Tx { retry: 0 } tested=None ptest=false
-   256 I7 outside a transaction e.g. seed 8: t=2416985 stmt=9 P22 { named: Kept(4), ret: false, lab: Newest, stored: true } Stmt(2118593) Held tested=None ptest=false
-   256 new I9 loud half e.g. seed 8: t=1579331 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(724180) Tx { retry: 0 } tested=None ptest=false
+   256 I7 held, a stale copy failing twice e.g. seed 3: t=247881 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(166050) HeldApp tested=None ptest=false
+   256 I7 in a transaction, as it is e.g. seed 3: t=179947 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(166050) Tx { retry: 1 } tested=None ptest=false
+   256 I7 outside a transaction e.g. seed 3: t=230486 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(166050) Held tested=None ptest=false
+   256 new I9 loud half e.g. seed 3: t=179947 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(166050) Tx { retry: 1 } tested=None ptest=false
 -- break 120 [pooled] set
-   256 I7 in a transaction, as it is e.g. seed 4: t=5677659 stmt=9 P22 { named: Kept(16), ret: false, lab: Newest, stored: true } Stmt(5505310) Tx { retry: 0 } tested=None ptest=false
-   256 I7 outside a transaction e.g. seed 4: t=5726771 stmt=9 P22 { named: Kept(16), ret: false, lab: Newest, stored: true } Stmt(5505310) Out tested=None ptest=false
-   256 new I9 loud half e.g. seed 4: t=5677659 stmt=9 P22 { named: Kept(16), ret: false, lab: Newest, stored: true } Stmt(5505310) Tx { retry: 0 } tested=None ptest=false
+   256 I7 in a transaction, as it is e.g. seed 3: t=430074 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(416167) Sp { retry: 0 } tested=None ptest=false
+   256 I7 outside a transaction e.g. seed 3: t=659312 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(416167) Out tested=None ptest=false
+   256 new I9 loud half e.g. seed 3: t=430074 stmt=9 P22 { named: Kept(0), ret: false, lab: Newest, stored: true } Stmt(416167) Sp { retry: 0 } tested=None ptest=false
 -- break 123 [straight] set
-   256 I7 in a transaction, as it is e.g. seed 7: t=92573 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(79268) Tx { retry: 1 } tested=None ptest=false
+   256 I7 in a transaction, as it is e.g. seed 3: t=3597468 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(3591566) Tx { retry: 2 } tested=None ptest=false
 -- break 123 [pooled] set
    256 I7 in a transaction, as it is e.g. seed 5: t=1462174 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(397641) Tx { retry: 2 } tested=None ptest=false
 -- break 120 [straight] defaults

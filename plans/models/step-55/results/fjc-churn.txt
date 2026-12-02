@@ -1,0 +1,188 @@
+-- option c
+== two servers, the function, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 44
+        (c) closes at a transaction's end: <n> changed since it opened = 4704
+        (c) closes at a transaction's end: the read failed = 44
+        (c) most replacements and closes by <n> alone in a span (max) = 9
+        (c) reads of <n> at a transaction's end = 4748
+        FJ2 most replacements by <n> in an epoch (max) = 7
+        FJ2 replacements of connections old by their <n> alone = 4406
+-- option c
+== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 304
+        (c) closes at a transaction's end: <n> changed since it opened = 28591
+        (c) closes at a transaction's end: the read failed = 304
+        (c) most replacements and closes by <n> alone in a span (max) = 12
+        (c) reads of <n> at a transaction's end = 28895
+        FJ2 most replacements by <n> in an epoch (max) = 4
+        FJ2 replacements of connections old by their <n> alone = 1665
+-- option c
+== two servers, stored text, lowerings [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 197
+        (c) closes at a transaction's end: <n> changed since it opened = 6251
+        (c) closes at a transaction's end: the read failed = 197
+        (c) most replacements and closes by <n> alone in a span (max) = 16
+        (c) reads of <n> at a transaction's end = 21047
+        FJ2 most replacements by <n> in an epoch (max) = 14
+        FJ2 replacements of connections old by their <n> alone = 30255
+-- option c
+== several, one server [straight] fault 0 seeds 0..256 (0.1s)
+        (c) closes at a transaction's end whose read failed, total = 51
+        (c) closes at a transaction's end: <n> changed since it opened = 1056
+        (c) closes at a transaction's end: the read failed = 51
+        (c) most replacements and closes by <n> alone in a span (max) = 12
+        (c) reads of <n> at a transaction's end = 5682
+        FJ2 most replacements by <n> in an epoch (max) = 10
+        FJ2 replacements of connections old by their <n> alone = 3491
+-- option c
+== two servers [straight] fault 0 seeds 0..256 (0.1s)
+        (c) closes at a transaction's end whose read failed, total = 63
+        (c) closes at a transaction's end: <n> changed since it opened = 1083
+        (c) closes at a transaction's end: the read failed = 63
+        (c) most replacements and closes by <n> alone in a span (max) = 10
+        (c) reads of <n> at a transaction's end = 5777
+        FJ2 most replacements by <n> in an epoch (max) = 8
+        FJ2 replacements of connections old by their <n> alone = 3824
+-- option c
+== three servers [straight] fault 0 seeds 0..256 (0.1s)
+        (c) closes at a transaction's end whose read failed, total = 60
+        (c) closes at a transaction's end: <n> changed since it opened = 1103
+        (c) closes at a transaction's end: the read failed = 60
+        (c) most replacements and closes by <n> alone in a span (max) = 10
+        (c) reads of <n> at a transaction's end = 5796
+        FJ2 most replacements by <n> in an epoch (max) = 8
+        FJ2 replacements of connections old by their <n> alone = 4029
+-- option c
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 404
+        (c) closes at a transaction's end: <n> changed since it opened = 18538
+        (c) closes at a transaction's end: the read failed = 404
+        (c) most replacements and closes by <n> alone in a span (max) = 14
+        (c) reads of <n> at a transaction's end = 38685
+        FJ2 most replacements by <n> in an epoch (max) = 7
+        FJ2 replacements of connections old by their <n> alone = 4497
+-- option c
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
+        (c) closes at a transaction's end whose read failed, total = 3
+        (c) closes at a transaction's end: <n> changed since it opened = 710
+        (c) closes at a transaction's end: the read failed = 3
+        (c) most replacements and closes by <n> alone in a span (max) = 3
+        (c) reads of <n> at a transaction's end = 713
+        FJ2 most replacements by <n> in an epoch (max) = 2
+        FJ2 replacements of connections old by their <n> alone = 65
+-- option a
+== two servers, the function, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 8
+        FJ2 most replacements by <n> in an epoch (max) = 7
+        FJ2 replacements of connections old by their <n> alone = 6046
+-- option a
+== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 10
+        FJ2 most replacements by <n> in an epoch (max) = 7
+        FJ2 replacements of connections old by their <n> alone = 10743
+-- option a
+== two servers, stored text, lowerings [straight] fault 0 seeds 0..256 (0.2s)
+   FAIL  256/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 0: 24 in 6660559..7531077, 2 changes of a server's <n>
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 52
+        FJ2 most replacements by <n> in an epoch (max) = 45
+        FJ2 replacements of connections old by their <n> alone = 161570
+-- option a
+== several, one server [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL  254/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 5: 6 in 6911538..7187259, 0 changes of a server's <n>
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 38
+        FJ2 most replacements by <n> in an epoch (max) = 38
+        FJ2 replacements of connections old by their <n> alone = 27142
+-- option a
+== two servers [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL  249/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 3: 6 in 29768063..29947592, 0 changes of a server's <n>
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 44
+        FJ2 most replacements by <n> in an epoch (max) = 43
+        FJ2 replacements of connections old by their <n> alone = 26339
+-- option a
+== three servers [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL  243/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1: 6 in 8021053..8759759, 0 changes of a server's <n>
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 37
+        FJ2 most replacements by <n> in an epoch (max) = 35
+        FJ2 replacements of connections old by their <n> alone = 27188
+-- option a
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 0..256 (0.2s)
+   FAIL  197/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 6: 11 in 37660973..38017033, 1 changes of a server's <n>
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 48
+        FJ2 most replacements by <n> in an epoch (max) = 48
+        FJ2 replacements of connections old by their <n> alone = 43297
+-- option a
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 6
+        FJ2 most replacements by <n> in an epoch (max) = 6
+        FJ2 replacements of connections old by their <n> alone = 1209
+-- option b
+== two servers, the function, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 8
+        FJ2 most replacements by <n> in an epoch (max) = 7
+        FJ2 replacements of connections old by their <n> alone = 6570
+-- option b
+== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 10
+        FJ2 most replacements by <n> in an epoch (max) = 7
+        FJ2 replacements of connections old by their <n> alone = 10953
+-- option b
+== two servers, stored text, lowerings [straight] fault 0 seeds 0..256 (0.2s)
+   FAIL  214/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 6 in 803772..1432371, 0 changes of a server's <n>
+   FAIL   11/256 I8 in a transaction   e.g. seed 7: t=6970710 stmt=4 P22 { named: Ret(19), ret: true, lab: Shared, stored: false } Sess(5911992) Tx { retry: 2 } tested=Some(false) ptest=false
+   FAIL   25/256 I8 outside a transaction   e.g. seed 2: t=26435928 stmt=4 P22 { named: Ret(72), ret: true, lab: Shared, stored: false } Sess(25228095) Out tested=Some(false) ptest=false
+   FAIL  133/256 R-1271 from t0+W on   e.g. seed 6: t=32551353 stmt=4 P22 { named: Ret(100), ret: true, lab: Shared, stored: false } Sess(31535630) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=5 ept=Some(31786759) rep_at=32001731 mig=true srv=0
+   FAIL    3/256 new I8 held, from then on   e.g. seed 53: t=22510917 stmt=4 P22 { named: Ret(50), ret: true, lab: Shared, stored: false } Sess(21371392) Held tested=Some(false) ptest=false
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 36
+        FJ2 most replacements by <n> in an epoch (max) = 30
+        FJ2 replacements of connections old by their <n> alone = 75179
+-- option b
+== several, one server [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL  164/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 5: 6 in 9597740..9669995, 0 changes of a server's <n>
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 17
+        FJ2 most replacements by <n> in an epoch (max) = 16
+        FJ2 replacements of connections old by their <n> alone = 10026
+-- option b
+== two servers [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL  138/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1: 6 in 34062604..34283640, 0 changes of a server's <n>
+   FAIL    3/256 I8 outside a transaction   e.g. seed 61: t=4926179 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(3757120) Out tested=Some(false) ptest=false
+   FAIL    7/256 R-1271 from t0+W on   e.g. seed 61: t=4926179 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(3757120) Out tested=Some(false) ptest=false own=Some(1) nopen=1 srvn=1 susp=false ep_n=2 ept=Some(4253861) rep_at=4382636 mig=true srv=1
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 17
+        FJ2 most replacements by <n> in an epoch (max) = 16
+        FJ2 replacements of connections old by their <n> alone = 10185
+-- option b
+== three servers [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL  136/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 5: 6 in 20578033..21274341, 0 changes of a server's <n>
+   FAIL    2/256 I8 in a transaction   e.g. seed 17: t=7503753 stmt=7 P22 { named: Ret(11), ret: true, lab: Shared, stored: false } Sess(6476018) Tx { retry: 2 } tested=Some(false) ptest=false
+   FAIL    1/256 I8 outside a transaction   e.g. seed 115: t=23364673 stmt=3 P22 { named: Ret(38), ret: true, lab: Shared, stored: false } Sess(22146965) Out tested=Some(false) ptest=false
+   FAIL   10/256 R-1271 from t0+W on   e.g. seed 17: t=7503753 stmt=7 P22 { named: Ret(11), ret: true, lab: Shared, stored: false } Sess(6476018) Tx { retry: 2 } tested=Some(false) ptest=false own=Some(3) nopen=3 srvn=3 susp=false ep_n=4 ept=Some(6750428) rep_at=6926567 mig=true srv=0
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 16
+        FJ2 most replacements by <n> in an epoch (max) = 13
+        FJ2 replacements of connections old by their <n> alone = 11014
+-- option b
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 0..256 (0.2s)
+   FAIL  176/256 I4 (c) by <n> alone, max + 1 per change of a server's <n>   e.g. seed 2: 6 in 9385703..9491271, 0 changes of a server's <n>
+   FAIL   12/256 R-1271 from t0+W on   e.g. seed 14: t=37523449 stmt=7 P22 { named: Ret(146), ret: true, lab: Shared, stored: false } Sess(36483637) Out tested=Some(false) ptest=false own=Some(44) nopen=44 srvn=44 susp=false ep_n=45 ept=Some(36588313) rep_at=37161655 mig=true srv=1
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 49
+        FJ2 most replacements by <n> in an epoch (max) = 48
+        FJ2 replacements of connections old by their <n> alone = 39883
+-- option b
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
+        (c) closes at a transaction's end whose read failed, total = 0
+        (c) most replacements and closes by <n> alone in a span (max) = 6
+        FJ2 most replacements by <n> in an epoch (max) = 6
+        FJ2 replacements of connections old by their <n> alone = 1209

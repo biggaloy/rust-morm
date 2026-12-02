@@ -282,7 +282,8 @@ pub async fn fi1_driver() {
 // the function against the old type and answers, and its read at open finds 1. From 0.617 s, after B's replay, calls
 // on it fail: the procedure before FJ2(b) finds it not old until the epoch ends at 1.433 s, so the calls at 1.15 s to
 // 1.4 s return the stale error as it is past the commit plus W, 1.1 s, failing I8; FJ2(b) finds it old, opened under
-// 1, below the epoch's 2, and replaces it at 0.617 s. The calls at 0.9 s and 1.25 s run inside a savepoint
+// 1, below the epoch's 2, and replaces it at 0.617 s, and option (c) by its own read there, which finds 2. The call
+// at 1.25 s runs inside a savepoint, and until option (c) the one at 0.9 s did too
 pub async fn fj2_driver() {
     let sp = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
     let mut t = 0u64;
@@ -319,14 +320,132 @@ pub async fn fj2_driver() {
         s.land_q.clear();
         s.land_q.push_back(0);
         let now = s.now;
-        if k == 900 || k == 1250 {
+        // option (c): the savepoint call at 1.25 s alone; at 0.9 s, before the commit plus W, a call outside a
+        // transaction, as a savepoint call there would end its transaction with option (c)'s read, closing the connection
+        // with the read at open's switch too, and the trace would no longer show that switch
+        if k == 1250 {
             s.spawn(Box::pin(call_tx(0, vec![(sp, true)], 0, false)), now);
         } else {
             s.spawn(Box::pin(call_out(0, sp)), now);
         }
     }
 }
+// the owner's option (c), two scripts at W = 1 s, max 1, a pool that reaches two servers, A (0) and B (1).
+// 1, "(c) savepoints first": the review's trace up to B's replay at 0.6 s, the connection on B opened at 0.517 s under
+// 1; at 0.617 s a transaction runs the function twice inside savepoints: no read there, so each error returns as it is,
+// and the transaction's end reads <n> on the connection, finds 2, and closes it; the transactions at 0.7 s and 1.15 s
+// open a new connection on B, under 2, and answer. Switch 49, no read at the end, keeps it, so the transaction at
+// 0.7 s gets the error as it is again, failing I8's clause on errors with no read.
+// 2, "(c) lowering and back": a migration at 0.01 s (<n> 1 to 2); at 0.05 s a lowering by hand (to 1) and at 0.06 s a
+// migration (back to 2), each replayed on A at once and on B at 0.85 s and 0.86 s. At 0.1 s stored text holding
+// _morm_retired_x fails a call on a connection on B; its read finds 2, so the pool learns it and an epoch starts under
+// 2, row A2 replaces the connection, on B, under 2. At 0.15 s the function compiles there against B's type, before the
+// migration's replay. From 0.9 s it fails; its read finds 2, the <n> it opened under, so it isn't old by its <n>, and
+// opened after the epoch's start, it isn't old by its open time: its error returns as it is until the epoch ends,
+// near 1.1 s, past the migration's commit plus W, 1.06 s, within W of B's replay, as a change made by hand; at 1.2 s a
+// new epoch finds it old
+pub async fn fj2c_driver() {
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    let f = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let st = Spec { stmt: ST, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let land = |srv: usize| {
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(srv);
+        s.land_q.push_back(srv);
+    };
+    let out = |sp: Spec| {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    };
+    let tx = |v: Vec<(Spec, bool)>| {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_tx(0, v, 0, false)), now);
+    };
+    if w().c.fj2c == 1 {
+        land(1);
+        sleep(at(&mut t, 50 * MS)).await;
+        out(f);
+        sleep(at(&mut t, 100 * MS)).await;
+        {
+            let s = w();
+            s.db.force_d = Some(vec![500 * MS, MS]);
+            swap(s, TS::Retired);
+            s.db.resets += 1;
+            let n = s.db.n + 1;
+            bump(s, n);
+            s.db.force_d = None;
+            s.inc("(c) script: the migration");
+        }
+        for (k, srv) in [(433u64, 1usize), (517, 0)] {
+            sleep(at(&mut t, k * MS)).await;
+            land(srv);
+            out(f);
+        }
+        for k in [617u64, 700, 900, 1150, 1250] {
+            sleep(at(&mut t, k * MS)).await;
+            land(0);
+            match k {
+                617 => tx(vec![(f, true), (f, true)]),
+                700 | 1150 => tx(vec![(f, true)]),
+                _ => out(f),
+            }
+        }
+        return;
+    }
+    // 2: a lowering and a migration that bring B's <n> back to the value a connection opened under
+    let quick = |s: &mut Sim, d: Vec<u64>| s.db.force_d = Some(d);
+    sleep(at(&mut t, 10 * MS)).await;
+    {
+        let s = w();
+        quick(s, vec![MS, MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+    }
+    sleep(at(&mut t, 50 * MS)).await;
+    {
+        let s = w();
+        quick(s, vec![MS, 800 * MS]);
+        let n = s.db.n - 1;
+        bump(s, n);
+        s.db.force_d = None;
+        s.inc("(c) script: the lowering");
+    }
+    sleep(at(&mut t, 60 * MS)).await;
+    {
+        let s = w();
+        quick(s, vec![MS, 800 * MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+        s.inc("(c) script: the migration back");
+    }
+    sleep(at(&mut t, 100 * MS)).await;
+    w().db.stored_bad = true;
+    land(1);
+    out(st);
+    sleep(at(&mut t, 150 * MS)).await;
+    w().db.stored_bad = false;
+    land(1);
+    out(f);
+    for k in [900u64, 1000, 1080, 1200, 1300] {
+        sleep(at(&mut t, k * MS)).await;
+        land(1);
+        out(f);
+    }
+}
 pub async fn driver() {
+    if w().c.fj2c > 0 {
+        return fj2c_driver().await;
+    }
     if w().c.fi1 {
         return fi1_driver().await;
     }
@@ -529,6 +648,47 @@ pub fn end_checks(s: &mut Sim) {
             let e = s.cnt.entry("FJ2 most replacements by <n> in an epoch (max)").or_insert(0);
             *e = (*e).max(n as u64);
         }
+        // the owner's option (c): a connection is old by its <n> alone only when its server's <n> changed since it
+        // opened, and closed at a transaction's end only then or when that read fails, so each such replacement or close
+        // is of a connection open on a server when that server's <n> changed, each once: in any span of W at most
+        // max + 1, the connections open at its start, plus max + 1 per change of a server's <n> within the span (a
+        // migration's or a lowering's replay on each server), besides the closes whose end read failed, counted apart
+        let mut bt: Vec<u64> = s.pools[p].byn_t.iter().copied().chain(s.pools[p].endc_t.iter().copied()).collect();
+        bt.sort();
+        let mut sc: Vec<u64> = vec![];
+        if !s.lagmode() {
+            // one server: its <n>'s changes are the database's
+            sc = s.db.nhist.windows(2).filter(|x| x[0].1 != x[1].1).map(|x| x[1].0).collect();
+        } else {
+            for k in 0..s.c.servers {
+                let r = &s.db.replay[k];
+                for i in 1..r.len() {
+                    if r[i].1 != r[i - 1].1 {
+                        sc.push(r[i].0);
+                    }
+                }
+            }
+        }
+        let (mut lo, mut most, mut over) = (0usize, 0u64, String::new());
+        for hi in 0..bt.len() {
+            while bt[hi] - bt[lo] >= wd {
+                lo += 1;
+            }
+            let n = (hi - lo + 1) as u64;
+            let c = sc.iter().filter(|t| **t >= bt[lo] && **t <= bt[hi]).count() as u64;
+            let mx1 = max as u64 + 1;
+            if n > mx1 + mx1 * c && over.is_empty() {
+                over = format!("{} in {}..{}, {} changes of a server's <n>", n, bt[lo], bt[hi], c);
+            }
+            most = most.max(n);
+        }
+        if !over.is_empty() {
+            s.fail("I4 (c) by <n> alone, max + 1 per change of a server's <n>", over);
+        }
+        let e = s.cnt.entry("(c) most replacements and closes by <n> alone in a span (max)").or_insert(0);
+        *e = (*e).max(most);
+        let ef = s.pools[p].endc_fail;
+        s.inc_by("(c) closes at a transaction's end whose read failed, total", ef);
         let eo: Vec<u32> = s.pools[p].ep_open.values().copied().collect();
         for n in eo {
             if n > max + 2 {

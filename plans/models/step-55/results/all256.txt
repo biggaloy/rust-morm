@@ -93,60 +93,59 @@
    FAIL   21/256 lit I8 search_path once per E
    FAIL   83/256 lit I9 loud half
 == several, one server [straight] fault 0 seeds 0..256 (0.1s)
-   FAIL    7/256 ez I8 held, before then, every error
-   FAIL    2/256 ez I8 held, before then, visible errors
-   FAIL   55/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
-   FAIL  114/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
-   FAIL  149/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
-   FAIL  239/256 lit FG2 R-1249 the action replaces every other connection
-   FAIL   67/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
-   FAIL   15/256 lit I1 several (rose between them)
+   FAIL   12/256 ez I8 held, before then, every error
+   FAIL    1/256 ez I8 held, before then, visible errors
+   FAIL   54/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
+   FAIL  122/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL  101/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
+   FAIL  237/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL   47/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
+   FAIL   13/256 lit I1 several (rose between them)
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  124/256 lit I8 held, before then
-   FAIL   10/256 lit I8 search_path once per E
-   FAIL  217/256 lit I9 loud half
-   FAIL    7/256 lit I9 loud: a request, entry or replacement
-   FAIL    7/256 lit R-1271 before t0+W, not judged not old (parameter test)
+   FAIL  131/256 lit I8 held, before then
+   FAIL    7/256 lit I8 search_path once per E
+   FAIL  236/256 lit I9 loud half
+   FAIL    4/256 lit I9 loud: a request, entry or replacement
+   FAIL    1/256 lit R-1271 before t0+W, not judged not old (parameter test)
 == two servers [straight] fault 0 seeds 0..256 (0.1s)
-   FAIL   15/256 ez I8 held, before then, every error
-   FAIL    2/256 ez I8 held, from then on
-   FAIL   56/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
-   FAIL   98/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
-   FAIL  138/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
-   FAIL  250/256 lit FG2 R-1249 the action replaces every other connection
-   FAIL   66/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
+   FAIL   23/256 ez I8 held, before then, every error
+   FAIL    3/256 ez I8 held, from then on
+   FAIL   52/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
+   FAIL  127/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL  101/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
+   FAIL  251/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL   59/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
    FAIL   20/256 lit FJ2b I8 from the commit, a change made by hand replayed late
    FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
-   FAIL   10/256 lit FJ2b I8 from the commit, once per connection
-   FAIL   19/256 lit I1 several (rose between them)
+   FAIL    7/256 lit FJ2b I8 from the commit, once per connection
+   FAIL   15/256 lit I1 several (rose between them)
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  113/256 lit I8 held, before then
-   FAIL    2/256 lit I8 held, from then on
-   FAIL    5/256 lit I8 search_path once per E
-   FAIL    1/256 lit I8 visible from then on (parameter test)
-   FAIL  213/256 lit I9 loud half
-   FAIL    3/256 lit I9 loud: a request, entry or replacement
-   FAIL   10/256 lit R-1271 before t0+W, not judged not old (parameter test)
-== three servers [straight] fault 0 seeds 0..256 (0.1s)
-   FAIL   23/256 ez I8 held, before then, every error
-   FAIL    3/256 ez I8 held, before then, visible errors
-   FAIL    3/256 ez I8 held, from then on
-   FAIL   64/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
-   FAIL  111/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
-   FAIL  135/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
-   FAIL  252/256 lit FG2 R-1249 the action replaces every other connection
-   FAIL   80/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
-   FAIL   18/256 lit FJ2b I8 from the commit, a change made by hand replayed late
-   FAIL    5/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
-   FAIL   10/256 lit FJ2b I8 from the commit, once per connection
-   FAIL   10/256 lit I1 several (rose between them)
-   FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  115/256 lit I8 held, before then
-   FAIL    3/256 lit I8 held, from then on
+   FAIL  129/256 lit I8 held, before then
+   FAIL    4/256 lit I8 held, from then on
    FAIL    4/256 lit I8 search_path once per E
-   FAIL  212/256 lit I9 loud half
+   FAIL  229/256 lit I9 loud half
    FAIL    6/256 lit I9 loud: a request, entry or replacement
-   FAIL   15/256 lit R-1271 before t0+W, not judged not old (parameter test)
+   FAIL   12/256 lit R-1271 before t0+W, not judged not old (parameter test)
+== three servers [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL   16/256 ez I8 held, before then, every error
+   FAIL    3/256 ez I8 held, before then, visible errors
+   FAIL    6/256 ez I8 held, from then on
+   FAIL   51/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
+   FAIL  132/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL   96/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
+   FAIL  252/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL   64/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
+   FAIL   37/256 lit FJ2b I8 from the commit, a change made by hand replayed late
+   FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
+   FAIL   12/256 lit FJ2b I8 from the commit, once per connection
+   FAIL    9/256 lit I1 several (rose between them)
+   FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
+   FAIL  131/256 lit I8 held, before then
+   FAIL    7/256 lit I8 held, from then on
+   FAIL    8/256 lit I8 search_path once per E
+   FAIL  239/256 lit I9 loud half
+   FAIL    9/256 lit I9 loud: a request, entry or replacement
+   FAIL   13/256 lit R-1271 before t0+W, not judged not old (parameter test)
 == heavy [straight] fault 0 seeds 0..256 (0.1s)
    FAIL   22/256 ez I8 held, before then, every error
    FAIL    1/256 ez I8 held, before then, visible errors
@@ -178,20 +177,21 @@
    FAIL    4/256 lit I9 loud: a request, entry or replacement
    FAIL    8/256 lit R-1271 before t0+W, not judged not old (parameter test)
 == two servers, landing always, heavy [straight] fault 0 seeds 0..256 (0.1s)
-   FAIL   37/256 ez I8 held, before then, every error
+   FAIL   31/256 ez I8 held, before then, every error
    FAIL    3/256 ez I8 held, before then, visible errors
-   FAIL   52/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
-   FAIL  100/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
-   FAIL  233/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
+   FAIL   35/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
+   FAIL  101/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL  212/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
    FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
-   FAIL  143/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
-   FAIL   28/256 lit I1 several (rose between them)
+   FAIL  115/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
+   FAIL    1/256 lit FJ2b I8 from the commit, once per connection
+   FAIL   47/256 lit I1 several (rose between them)
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  160/256 lit I8 held, before then
-   FAIL    4/256 lit I8 search_path once per E
-   FAIL  238/256 lit I9 loud half
-   FAIL   13/256 lit I9 loud: a request, entry or replacement
-   FAIL   10/256 lit R-1271 before t0+W, not judged not old (parameter test)
+   FAIL  165/256 lit I8 held, before then
+   FAIL    2/256 lit I8 search_path once per E
+   FAIL  246/256 lit I9 loud half
+   FAIL   20/256 lit I9 loud: a request, entry or replacement
+   FAIL    9/256 lit R-1271 before t0+W, not judged not old (parameter test)
 == savepoints [straight] fault 0 seeds 0..256 (0.2s)
    FAIL   22/256 ez I8 held, before then, every error
    FAIL   88/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -312,7 +312,7 @@
    FAIL  250/256 lit I9 loud half
    FAIL    7/256 lit I9 loud: a request, entry or replacement
    FAIL   13/256 lit R-1271 before t0+W, not judged not old (parameter test)
-== search_path only, no retry [straight] fault 0 seeds 0..256 (0.1s)
+== search_path only, no retry [straight] fault 0 seeds 0..256 (0.0s)
    FAIL  194/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
 == search_path only, no retry, entries off [straight] fault 0 seeds 0..256 (0.1s)
@@ -323,13 +323,13 @@
 == search_path only, no retry, up to 100 ms to the run [straight] fault 0 seeds 0..256 (0.1s)
    FAIL  248/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== stored text only, no schema change [straight] fault 0 seeds 0..256 (0.1s)
+== stored text only, no schema change [straight] fault 0 seeds 0..256 (0.2s)
    FAIL  207/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL  254/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
    FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
    FAIL  213/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== record shapes only, no schema change [straight] fault 0 seeds 0..256 (0.1s)
+== record shapes only, no schema change [straight] fault 0 seeds 0..256 (0.2s)
    FAIL  255/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
 == max 1 [straight] fault 0 seeds 0..256 (0.2s)
@@ -468,7 +468,7 @@
    FAIL    3/256 lit I8 search_path once per E
    FAIL  160/256 lit I9 loud half
    FAIL    1/256 lit R-1271 before t0+W, not judged not old (parameter test)
-== long holds [straight] fault 0 seeds 0..256 (0.2s)
+== long holds [straight] fault 0 seeds 0..256 (0.1s)
    FAIL   51/256 ez I8 held, before then, every error
    FAIL    7/256 ez I8 held, before then, visible errors
    FAIL    2/256 ez I8 held, from then on
@@ -615,36 +615,63 @@
    FAIL  224/256 lit FI1 I4 span opens, 2 × max per move
 == FJ2 the review's trace [straight] fault 0 seeds 0..256 (0.0s)
    FAIL  248/256 lit FG2 R-1249 the action replaces every other connection
-   FAIL   10/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
+   FAIL    2/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
 == two servers, the function, migrations [straight] fault 0 seeds 0..256 (0.1s)
-   FAIL  217/256 ez I8 held, before then, every error
-   FAIL    6/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL  221/256 ez I8 held, before then, every error
+   FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL   20/256 lit I1 several (rose between them)
+   FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
+   FAIL  221/256 lit I8 held, before then
+== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
+   FAIL  213/256 ez I8 held, before then, every error
+   FAIL   10/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
    FAIL   17/256 lit I1 several (rose between them)
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  217/256 lit I8 held, before then
-== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
-   FAIL  237/256 ez I8 held, before then, every error
-   FAIL   39/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
-   FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
-   FAIL    1/256 lit FH2 I4 span opens, per change committed in the span
-   FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
-   FAIL   15/256 lit I1 several (rose between them)
-   FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  237/256 lit I8 held, before then
+   FAIL  213/256 lit I8 held, before then
 == two servers, stored text, lowerings [straight] fault 0 seeds 0..256 (0.1s)
-   FAIL  144/256 ez I8 held, before then, every error
-   FAIL   62/256 ez I8 held, before then, visible errors
-   FAIL    2/256 ez I8 held, from then on
-   FAIL  240/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL  188/256 ez I8 held, before then, every error
+   FAIL   82/256 ez I8 held, before then, visible errors
+   FAIL   11/256 ez I8 held, from then on
+   FAIL  255/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL  256/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
    FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
    FAIL  256/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
-   FAIL    6/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
+   FAIL   38/256 lit FJ2b I8 from the commit, a change made by hand replayed late
+   FAIL    2/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-   FAIL  144/256 lit I8 held, before then
-   FAIL    4/256 lit I8 held, from then on
-   FAIL  179/256 lit R-1271 before t0+W, not judged not old (parameter test)
+   FAIL  188/256 lit I8 held, before then
+   FAIL   40/256 lit I8 held, from then on
+   FAIL    3/256 lit I8 visible from then on (parameter test)
+   FAIL  217/256 lit R-1271 before t0+W, not judged not old (parameter test)
+== (c) savepoints first [straight] fault 0 seeds 0..256 (0.0s)
+   FAIL  248/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL   10/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
+== (c) lowering and back [straight] fault 0 seeds 0..256 (0.0s)
+   FAIL  243/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL  245/256 lit FJ2b I8 from the commit, a change made by hand replayed late
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 0..256 (0.1s)
+   FAIL   58/256 ez I8 held, before then, every error
+   FAIL    5/256 ez I8 held, before then, visible errors
+   FAIL   61/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
+   FAIL  100/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
+   FAIL  245/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
+   FAIL  256/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL  157/256 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
+   FAIL    8/256 lit FJ2b I8 from the commit, a change made by hand replayed late
+   FAIL    4/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
+   FAIL   26/256 lit I1 several (rose between them)
+   FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
+   FAIL   58/256 lit I8 held, before then
+   FAIL   25/256 lit I8 search_path once per E
+   FAIL   42/256 lit R-1271 before t0+W, not judged not old (parameter test)
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
+   FAIL  256/256 ez I8 held, before then, every error
+   FAIL   11/256 ez I8 held, from then on
+   FAIL  255/256 lit FG2 R-1249 the action replaces every other connection
+   FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
+   FAIL  256/256 lit I8 held, before then
+   FAIL   11/256 lit I8 held, from then on
 == defaults [pooled] fault 0 seeds 0..256 (0.1s)
    FAIL   66/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit FE1 R-1249 and R-1258, a stale session's SchemaChanged once per stale_cooldown
@@ -666,7 +693,7 @@
    FAIL  254/256 lit I9 loud half
    FAIL   64/256 lit I9 loud: a request, entry or replacement
    FAIL  138/256 mid I8 stale statement once per E, running calls and actions apart
-== caps of 1 [pooled] fault 0 seeds 0..256 (0.1s)
+== caps of 1 [pooled] fault 0 seeds 0..256 (0.2s)
    FAIL   87/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit FE1 R-1249 and R-1258, a stale session's SchemaChanged once per stale_cooldown
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
@@ -689,7 +716,7 @@
    FAIL  255/256 lit I9 loud half
    FAIL   70/256 lit I9 loud: a request, entry or replacement
    FAIL   12/256 mid I8 stale statement once per E, running calls and actions apart
-== budget 8 [pooled] fault 0 seeds 0..256 (0.2s)
+== budget 8 [pooled] fault 0 seeds 0..256 (0.1s)
    FAIL   66/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit FE1 R-1249 and R-1258, a stale session's SchemaChanged once per stale_cooldown
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
