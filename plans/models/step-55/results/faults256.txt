@@ -61,3 +61,4 @@ switch 48 [straight]: ANY=256; I4 (h) by <n> or xmin, max + 1 per committed writ
 switch 49 [straight]: ANY=256; I8 (c) an error as it is with no read past its transaction's end=256   | no fault: 
 switch 50 [straight]: ANY=256; I8 (h) a connection whose server's comment was written since it opened judged unchanged=256; R-1271 from t0+W on=114   | no fault: 
 switch 51 [straight]: ANY=250; I8 (h) a connection whose server's comment was written since it opened judged unchanged=250; I8 in a transaction=1; I8 outside a transaction=1; R-1271 from t0+W on=33   | no fault: 
+switch 52 [straight]: ANY=256; I8 (h) a connection whose server's comment was written since it opened judged unchanged=256; I8 in a transaction=1; I8 outside a transaction=3; R-1271 from t0+W on=98; new I8 held, from then on=1   | no fault: 

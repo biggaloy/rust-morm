@@ -1,0 +1,64 @@
+-- FK1_OPT=h
+== (k) removal [straight] fault 0 seeds 0..256 (0.0s)
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 252
+        (k) reads at open that found no row = 1035
+        (k) removals of the comment by hand = 256
+        (k) script: the migration = 256
+        (k) script: the removal = 256
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) removal [straight] fault 0 seeds 1000..3048 (0.0s)
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 2028
+        (k) reads at open that found no row = 8371
+        (k) removals of the comment by hand = 2048
+        (k) script: the migration = 2048
+        (k) script: the removal = 2048
+        (k) spare (iii) replacements and closes, no row at the open = 0
+-- FK1_OPT=n0
+== (k) removal [straight] fault 0 seeds 0..256 (0.0s)
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 252
+        (k) reads at open that found no row = 1035
+        (k) removals of the comment by hand = 256
+        (k) script: the migration = 256
+        (k) script: the removal = 256
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) removal [straight] fault 0 seeds 1000..3048 (0.0s)
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 2028
+        (k) reads at open that found no row = 8371
+        (k) removals of the comment by hand = 2048
+        (k) script: the migration = 2048
+        (k) script: the removal = 2048
+        (k) spare (iii) replacements and closes, no row at the open = 0
+-- FK1_OPT=h
+== (k) removal, writers before the open [straight] fault 0 seeds 0..256 (0.0s)
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 252
+        (k) reads at open that found no row = 1035
+        (k) removals of the comment by hand = 256
+        (k) script: the migration, its xid taken before the open = 256
+        (k) script: the removal, its xid taken before the open = 256
+        (k) spare (iii) replacements and closes, no row at the open = 0
+        (k) spare (iii): no row at the open, next xid past its H0 = 252
+== (k) removal, writers before the open [straight] fault 0 seeds 1000..3048 (0.0s)
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 2028
+        (k) reads at open that found no row = 8371
+        (k) removals of the comment by hand = 2048
+        (k) script: the migration, its xid taken before the open = 2048
+        (k) script: the removal, its xid taken before the open = 2048
+        (k) spare (iii) replacements and closes, no row at the open = 0
+        (k) spare (iii): no row at the open, next xid past its H0 = 2026
+-- FK1_OPT=n0
+== (k) removal, writers before the open [straight] fault 0 seeds 0..256 (0.0s)
+   FAIL  252/256 ANY   e.g. 
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 1004, N0 1004) read vid 2 (full xid 1002)
+        (k) reads at open that found no row = 1029
+        (k) removals of the comment by hand = 256
+        (k) script: the migration, its xid taken before the open = 256
+        (k) script: the removal, its xid taken before the open = 256
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) removal, writers before the open [straight] fault 0 seeds 1000..3048 (0.0s)
+   FAIL 2028/2048 ANY   e.g. 
+   FAIL 2028/2048 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1001: t=903758 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 1004, N0 1004) read vid 2 (full xid 1002)
+        (k) reads at open that found no row = 8356
+        (k) removals of the comment by hand = 2048
+        (k) script: the migration, its xid taken before the open = 2048
+        (k) script: the removal, its xid taken before the open = 2048
+        (k) spare (iii) replacements and closes, no row at the open = 0

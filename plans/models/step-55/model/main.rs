@@ -106,6 +106,15 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         v.push(Cfg { name: "(h) two servers, stored text, long transactions", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], xltx: 0.02, xlag: 300 * MS, xslow: 0.3, xsame: 0.02, ..b() });
         v.push(Cfg { name: "(h) several, one server, wraparound and long transactions", several: true, xq: 64, xburn: 4, xwrap: 0.01, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, ..b() });
         v.push(Cfg { name: "(h) three servers, savepoints, everything", servers: 3, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], xq: 64, xburn: 3, xwrap: 0.005, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, xlag: 300 * MS, ..b() });
+        // the thirty-third review's FK1, the owner's option (a): a database that starts with no `_morm` comment, and
+        // the comment removed by hand (no row): its two scripts (world::fk1_removal), the review's probe 1 and probe
+        // 5, and random settings
+        v.push(Cfg { name: "(k) removal", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2c: 5, nocom: true, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(k) removal, writers before the open", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2c: 6, nocom: true, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(k) two servers, the function, no comment, removals", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], nocom: true, xrm: 0.03, xburn: 2, xslow: 0.3, ..b() });
+        v.push(Cfg { name: "(k) two servers, stored text, no comment, removals", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], nocom: true, xrm: 0.02, xburn: 1, ..b() });
+        v.push(Cfg { name: "(k) several, one server, no comment, removals", several: true, nocom: true, xrm: 0.03, xburn: 2, xslow: 0.3, ..b() });
+        v.push(Cfg { name: "(k) three servers, savepoints, no comment, everything", servers: 3, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], nocom: true, xrm: 0.03, xq: 64, xburn: 3, xwrap: 0.005, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, xlag: 300 * MS, ..b() });
     }
     v
 }
@@ -151,6 +160,10 @@ fn fault_setting(f: u32, pooled: bool) -> Cfg {
         // caught by I8 where after the counter goes round a migration back has the xmin a connection opened under
         50 => Cfg { name: "f50", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], xback: 0.05, ..b() },
         51 => Cfg { name: "f51", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], xq: 8, xburn: 2, xback: 0.05, ..b() },
+        // the thirty-third review's FK1: switch 52 is the gap before option (a), C as for an xmin of 0 when the open
+        // finds no row, caught by I8's clause on a written comment judged unchanged where the comment is written and
+        // removed again while a connection that opened with no row lives
+        52 => Cfg { name: "f52", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], nocom: true, xrm: 0.05, ..b() },
         _ => Cfg { name: "defaults", ..b() },
     }
 }
@@ -213,7 +226,7 @@ fn main() {
     }
     if which == "faults" {
         let pl = [1, 6, 7, 8, 9, 10, 14, 20, 22, 23, 25, 26, 27, 28, 29, 33, 35, 36, 37, 38, 39, 40];
-        for f in (0..41u32).chain([132, 47, 48, 49, 50, 51]) {
+        for f in (0..41u32).chain([132, 47, 48, 49, 50, 51, 52]) {
             for pooled in [false, true] {
                 if (pooled && !pl.contains(&f)) || (!pooled && [22, 23, 26, 27, 35].contains(&f)) || f == 0 {
                     continue;

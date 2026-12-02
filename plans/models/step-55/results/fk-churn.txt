@@ -1,0 +1,146 @@
+-- fault 0
+== (k) two servers, the function, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 46
+        (c) closes at a transaction's end: <n> changed since it opened = 5481
+        (c) closes at a transaction's end: the read failed = 46
+        (c) most replacements and closes by <n> alone in a span (max) = 15
+        (h) most replacements and closes by a write in a span (max) = 15
+        (h) spare (i) crossings of C, per server = 0
+        (h) spare (i) most per server and crossing (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 1355
+        (k) spare (iii) replacements and closes, no row at the open = 0
+        FJ2 replacements of connections old by their <n> alone = 34545
+-- fault 0
+== (k) two servers, stored text, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 206
+        (c) closes at a transaction's end: <n> changed since it opened = 8889
+        (c) closes at a transaction's end: the read failed = 206
+        (c) most replacements and closes by <n> alone in a span (max) = 20
+        (h) most replacements and closes by a write in a span (max) = 20
+        (h) spare (i) crossings of C, per server = 0
+        (h) spare (i) most per server and crossing (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) closes at a transaction's end: spare (iii) = 830
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 364
+        (k) spare (iii) replacements and closes, no row at the open = 5455
+        (k) spare (iii): no row at the open, next xid past its H0 = 6569
+        FJ2 replacements of connections old by their <n> alone = 48072
+-- fault 0
+== (k) several, one server, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 55
+        (c) closes at a transaction's end: <n> changed since it opened = 1129
+        (c) closes at a transaction's end: the read failed = 55
+        (c) most replacements and closes by <n> alone in a span (max) = 14
+        (h) most replacements and closes by a write in a span (max) = 14
+        (h) spare (i) crossings of C, per server = 0
+        (h) spare (i) most per server and crossing (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) closes at a transaction's end: spare (iii) = 2581
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 817
+        (k) spare (iii) replacements and closes, no row at the open = 18195
+        (k) spare (iii): no row at the open, next xid past its H0 = 26733
+        FJ2 replacements of connections old by their <n> alone = 20758
+-- fault 0
+== (k) three servers, savepoints, no comment, everything [straight] fault 0 seeds 0..256 (0.2s)
+        (c) closes at a transaction's end whose read failed, total = 401
+        (c) closes at a transaction's end: <n> changed since it opened = 26736
+        (c) closes at a transaction's end: the read failed = 401
+        (c) most replacements and closes by <n> alone in a span (max) = 17
+        (h) a later version with the same xmin, caught by the horizon = 16
+        (h) closes at a transaction's end: spare (i) = 162
+        (h) closes at a transaction's end: spare (ii) = 3884
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) crossings of C, per server = 168
+        (h) spare (i) most per server and crossing (max) = 3
+        (h) spare (i) replacements and closes, total = 199
+        (h) spare (i): next xid past C = 226
+        (h) spare (ii) replacements and closes after it ended = 533
+        (h) spare (ii) replacements and closes while an older transaction ran = 5766
+        (h) spare (ii): C below the open's next xid = 6950
+        (k) closes at a transaction's end: spare (iii) = 1997
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 565
+        (k) spare (iii) replacements and closes, no row at the open = 2980
+        (k) spare (iii): no row at the open, next xid past its H0 = 3275
+        FJ2 replacements of connections old by their <n> alone = 12016
+-- fault 52
+== (k) two servers, the function, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
+   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=14338355 n=0 xmin=18446744073709551615 next=1789 opened under vid 99 (full xid 1754, C 4294967296, N0 1757) read vid 103 (full xid 1784)
+   FAIL    1/256 I8 in a savepoint   e.g. seed 231: t=40304171 stmt=3 P22 { named: Ret(208), ret: true, lab: Newest, stored: false } Sess(39176846) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL    2/256 I8 in a transaction   e.g. seed 166: t=40460003 stmt=3 P22 { named: Ret(194), ret: true, lab: Shared, stored: false } Sess(39364108) Tx { retry: 2 } tested=Some(false) ptest=false
+   FAIL    2/256 I8 outside a transaction   e.g. seed 102: t=40179446 stmt=3 P22 { named: Ret(216), ret: true, lab: Shared, stored: false } Sess(39079794) Out tested=Some(false) ptest=false
+   FAIL   76/256 R-1271 from t0+W on   e.g. seed 5: t=40214524 stmt=3 P22 { named: Ret(217), ret: true, lab: Shared, stored: false } Sess(39119487) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=16 ept=Some(39504500) rep_at=39890711 mig=true srv=1
+        (c) closes at a transaction's end whose read failed, total = 45
+        (c) closes at a transaction's end: <n> changed since it opened = 5387
+        (c) closes at a transaction's end: the read failed = 45
+        (c) most replacements and closes by <n> alone in a span (max) = 16
+        (h) most replacements and closes by a write in a span (max) = 16
+        (h) spare (i) crossings of C, per server = 0
+        (h) spare (i) most per server and crossing (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+        FJ2 replacements of connections old by their <n> alone = 34111
+-- fault 52
+== (k) two servers, stored text, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
+   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=29237570 n=0 xmin=18446744073709551615 next=1914 opened under vid 194 (full xid 1905, C 4294967296, N0 1910) read vid 196 (full xid 1912)
+   FAIL    1/256 I8 outside a transaction   e.g. seed 184: t=9699069 stmt=4 P22 { named: Ret(21), ret: true, lab: Shared, stored: false } Sess(8550852) Out tested=Some(false) ptest=false
+   FAIL   10/256 R-1271 from t0+W on   e.g. seed 19: t=18498588 stmt=4 P22 { named: Ret(43), ret: true, lab: Shared, stored: false } Sess(17363129) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=3 ept=Some(17664417) rep_at=18073055 mig=true srv=1
+        (c) closes at a transaction's end whose read failed, total = 238
+        (c) closes at a transaction's end: <n> changed since it opened = 8978
+        (c) closes at a transaction's end: the read failed = 238
+        (c) most replacements and closes by <n> alone in a span (max) = 20
+        (h) most replacements and closes by a write in a span (max) = 20
+        (h) spare (i) crossings of C, per server = 0
+        (h) spare (i) most per server and crossing (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+        FJ2 replacements of connections old by their <n> alone = 43354
+-- fault 52
+== (k) several, one server, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
+   FAIL  227/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=34288787 n=0 xmin=18446744073709551615 next=2808 opened under vid 42 (full xid 2633, C 4294967296, N0 2673) read vid 45 (full xid 2772)
+        (c) closes at a transaction's end whose read failed, total = 50
+        (c) closes at a transaction's end: <n> changed since it opened = 1150
+        (c) closes at a transaction's end: the read failed = 50
+        (c) most replacements and closes by <n> alone in a span (max) = 12
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) crossings of C, per server = 0
+        (h) spare (i) most per server and crossing (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+        FJ2 replacements of connections old by their <n> alone = 4640
+-- fault 52
+== (k) three servers, savepoints, no comment, everything [straight] fault 52 seeds 0..256 (0.2s)
+   FAIL  113/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=11305944 n=0 xmin=18446744073709551615 next=950 opened under vid 75 (full xid 886, C 960, N0 915) read vid 78 (full xid 946)
+   FAIL    4/256 R-1271 from t0+W on   e.g. seed 24: t=1165321 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(161574) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(194657) rep_at=910911 mig=true srv=1
+        (c) closes at a transaction's end whose read failed, total = 416
+        (c) closes at a transaction's end: <n> changed since it opened = 26713
+        (c) closes at a transaction's end: the read failed = 416
+        (c) most replacements and closes by <n> alone in a span (max) = 17
+        (h) a later version with the same xmin, caught by the horizon = 21
+        (h) closes at a transaction's end: spare (i) = 138
+        (h) closes at a transaction's end: spare (ii) = 4063
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) crossings of C, per server = 152
+        (h) spare (i) most per server and crossing (max) = 3
+        (h) spare (i) replacements and closes, total = 179
+        (h) spare (i): next xid past C = 209
+        (h) spare (ii) replacements and closes after it ended = 568
+        (h) spare (ii) replacements and closes while an older transaction ran = 5970
+        (h) spare (ii): C below the open's next xid = 7201
+        (k) closes at a transaction's end: spare (iii) = 1104
+        (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 376
+        (k) spare (iii) replacements and closes, no row at the open = 1657
+        (k) spare (iii): no row at the open, next xid past its H0 = 1846
+        FJ2 replacements of connections old by their <n> alone = 11696

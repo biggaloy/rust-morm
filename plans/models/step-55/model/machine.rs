@@ -52,7 +52,7 @@ pub struct Cx {
     pub txn: u64,
     pub susp: bool,
     // option (b) on xid wraparound: what this call's own read found beside <n> (xmin, the snapshot's bounds), the
-    // connection's read at open, and the test's verdict (xid.rs: 1 by a write, 2 spare (i), 3 spare (ii))
+    // connection's read at open, and the test's verdict (xid.rs: 1 by a write, 2 spare (i), 3 spare (ii), 4 spare (iii))
     pub own_x: Option<crate::xid::Rd>,
     pub xo: crate::xid::OpenRd,
     pub why: u8,
@@ -1406,6 +1406,8 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
                 let o = s.xolder_now(k);
                 s.xs.sp2.push((now, o));
             }
+            // FK1(a): spare (iii), a connection that opened with no row, past its H0
+            4 => s.xs.sp3.push(now),
             _ => s.pools[p].byn_t.push(now),
         }
     }

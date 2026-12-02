@@ -13,7 +13,14 @@
 // changed when <n> or xmin differs from the open's, or its next xid is above C, the first full xid at or after the
 // open's H0 whose low 32 bits are the open's xmin; b'x' (switch 51) the xmin compare without the horizon; b'c'
 // (switch 50, or FJ2_OPT=c) the <n>-only compare of option (c), as at d4e23d9.
+//
+// The thirty-third review's FK1, the owner's option (a): a version can be no row (the comment removed by hand, or a
+// database that starts with none, Cfg::nocom), read as <n> 0 with no xmin (NOROW, which differs from every xmin);
+// with no row at the open, C is the open's lowest running xid H0. Switch 52 is the gap before it, C as for an xmin
+// of 0; FK1_OPT=n0 takes C from the open's next xid instead, the option the review rejected (its probe 5).
 use crate::core::*;
+
+pub const NOROW: u64 = u64::MAX;
 
 pub struct Xr {
     pub x0: u64,
@@ -34,6 +41,8 @@ pub struct OpenRd {
     // the model's own record, not the procedure's: a transaction older than this version's write ran on the
     // connection's server at the open
     pub older: bool,
+    // FK1: the open found no row
+    pub norow: bool,
 }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Rd {
@@ -49,8 +58,12 @@ pub struct XState {
     pub recs: Vec<Xr>,
     // the indices of records that may still run somewhere, pruned as time passes
     pub live: Vec<usize>,
-    // per server: (visible from, <n>, writer's full xid, version id)
-    pub cv: Vec<Vec<(u64, i64, u64, u64)>>,
+    // per server: (visible from, <n>, writer's full xid, version id, no row)
+    pub cv: Vec<Vec<(u64, i64, u64, u64, bool)>>,
+    // FK1: the next committed write is a removal, leaving no row
+    pub norow_next: bool,
+    // spare (iii), FK1: times of replacements and closes of connections that opened with no row
+    pub sp3: Vec<u64>,
     pub wal_last: Vec<u64>,
     pub vseq: u64,
     pub force: Option<Vec<u64>>,
@@ -63,14 +76,16 @@ pub struct XState {
     pub sp2: Vec<(u64, bool)>,
 }
 impl XState {
-    pub fn new(servers: usize, q: u64, base: u64) -> XState {
+    pub fn new(servers: usize, q: u64, base: u64, nocom: bool) -> XState {
         let k = servers.max(1);
         let _ = q;
         XState {
             next: base + 1,
             recs: vec![Xr { x0: base, len: 1, seen: vec![0; k], done: vec![0; k], older: false }],
             live: vec![],
-            cv: (0..k).map(|_| vec![(0, 1, base, 0)]).collect(),
+            cv: (0..k).map(|_| vec![(0, if nocom { 0 } else { 1 }, base, 0, nocom)]).collect(),
+            norow_next: false,
+            sp3: vec![],
             wal_last: vec![0; k],
             vseq: 0,
             force: None,
@@ -152,9 +167,10 @@ impl Sim {
         }
         self.xs.vseq += 1;
         let vid = self.xs.vseq;
+        let norow = std::mem::take(&mut self.xs.norow_next);
         for i in 0..k {
             let t = if self.c.servers <= 1 { now } else { ts[i] };
-            self.xs.cv[i].push((t, n, x, vid));
+            self.xs.cv[i].push((t, n, x, vid, norow));
         }
         self.inc("(h) committed writes of the comment row");
     }
@@ -189,23 +205,39 @@ impl Sim {
         }
         // the versions written after a long transaction began are counted in recs, not live; a write's own record is
         // done at its visibility, so a version not yet visible is above next or running in live through its parent
-        Rd { n: e.1, xmin: e.2 % q, h0, next, vid: e.3, xfull: e.2 }
+        Rd { n: e.1, xmin: if e.4 { NOROW } else { e.2 % q }, h0, next, vid: e.3, xfull: e.2 }
     }
     // the read at open, kept per connection: <n>, xmin and C (and the model's own record of the version)
     pub fn xopen(&mut self, k: usize) -> OpenRd {
         let now = self.now;
         let r = self.xread(k, now, false);
         let q = self.c.xq;
-        let c = horizon(r.xmin, r.h0, q);
+        let norow = r.xmin == NOROW;
+        // FK1(a): with no row, C is the open's lowest running xid; switch 52, the gap before it, takes C as for an
+        // xmin of 0; FK1_OPT=n0 from the open's next xid
+        let c = if !norow {
+            horizon(r.xmin, r.h0, q)
+        } else if self.c.fault == 52 {
+            horizon(0, r.h0, q)
+        } else if std::env::var("FK1_OPT").as_deref() == Ok("n0") {
+            r.next
+        } else {
+            r.h0
+        };
         // the model's own record: a transaction still running there that took its xid at or before the last xid below
         // the open's next xid with the version's 32 bits, the version's write itself unless the counter went round
-        let last = r.next - 1 - ((r.next - 1 + q - r.xmin) % q);
-        let older = self.xs.live.iter().any(|i| {
-            let x = &self.xs.recs[*i];
-            x.older && x.x0 <= last && x.done[k] > now
-        });
+        let older = !norow && {
+            let last = r.next - 1 - ((r.next - 1 + q - r.xmin) % q);
+            self.xs.live.iter().any(|i| {
+                let x = &self.xs.recs[*i];
+                x.older && x.x0 <= last && x.done[k] > now
+            })
+        };
         self.inc("(h) reads at open");
-        OpenRd { n: r.n, xmin: r.xmin, c, n0: r.next, vid: r.vid, xfull: r.xfull, older }
+        if norow {
+            self.inc("(k) reads at open that found no row");
+        }
+        OpenRd { n: r.n, xmin: r.xmin, c, n0: r.next, vid: r.vid, xfull: r.xfull, older, norow }
     }
     // a later read's verdict against the open's: 0 unchanged; 1 changed by a write (<n> or xmin, or with mode b'c'
     // <n> alone); 2 spare (i), the next xid past C with C at or above the open's next xid; 3 spare (ii), C below it,
@@ -217,7 +249,7 @@ impl Sim {
         } else if mode != b'c' && r.xmin != o.xmin {
             1
         } else if mode == b'h' && r.next > o.c {
-            if o.c >= o.n0 { 2 } else { 3 }
+            if o.norow { 4 } else if o.c >= o.n0 { 2 } else { 3 }
         } else {
             0
         }
@@ -228,7 +260,12 @@ impl Sim {
         // the same 32 bits after the counter went round), not a spare
         if v >= 2 && r.vid != o.vid {
             v = 1;
-            self.inc("(h) a later version with the same xmin, caught by the horizon");
+            if o.norow {
+                // FK1(a): no row at the open and no row again, the comment written and removed between
+                self.inc("(k) no row at the open and again, the comment written and removed between, caught by C = H0");
+            } else {
+                self.inc("(h) a later version with the same xmin, caught by the horizon");
+            }
         }
         let lit = mode == b'c' && self.c.fault != 50;
         if v == 0 && r.vid != o.vid && !lit {
@@ -237,6 +274,9 @@ impl Sim {
         }
         if v == 2 {
             self.inc("(h) spare (i): next xid past C");
+        }
+        if v == 4 {
+            self.inc("(k) spare (iii): no row at the open, next xid past its H0");
         }
         if v == 3 {
             self.inc("(h) spare (ii): C below the open's next xid");
@@ -301,6 +341,19 @@ pub async fn xid_driver() {
             crate::world::bump(s, n);
             s.inc("(h) the same text set again by hand");
         }
+        // FK1: the comment removed by hand, while there is one; a share of removals take their xid before they
+        // commit, as slow cutovers do
+        if s.c.xrm > 0.0 && s.xrng.p(s.c.xrm) && s.db.n > 0 && !s.xs.cv[0].last().unwrap().4 {
+            if s.c.xslow > 0.0 && s.xrng.p(s.c.xslow) {
+                let i = s.xtake(1, true, true);
+                let d = s.xrng.r(MS, 100 * MS);
+                let now = s.now;
+                s.inc("(k) removals that took their xid before they commit");
+                s.spawn(Box::pin(slow_rm(i, d)), now);
+            } else {
+                crate::world::remove_comment(s);
+            }
+        }
         if s.xrng.p(s.c.xback) {
             let n = s.db.n;
             if n > 0 {
@@ -318,6 +371,17 @@ async fn ltx_end(i: usize, d: u64) {
     let s = w();
     let extra = s.c.xlag;
     s.xend(i, extra);
+}
+async fn slow_rm(i: usize, d: u64) {
+    sleep(d).await;
+    let s = w();
+    if s.xs.cv[0].last().unwrap().4 {
+        // the comment is gone already: this removal deletes nothing and ends
+        s.xend(i, 0);
+        return;
+    }
+    s.xs.parent = Some((i, false));
+    crate::world::remove_comment(s);
 }
 async fn mig_back(d: u64) {
     sleep(d).await;

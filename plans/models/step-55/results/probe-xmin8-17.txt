@@ -1,0 +1,133 @@
+version 17.11
+== A. no comment row at the open, the comment written and removed again (FK1)
+  -- primary, removed by DROP SCHEMA _morm
+  pri open:  <no row> | xmin <none> | H0 740 N0 740 | C 740 (old gap: 4294967296, from N0: 740) pid 1913071
+  pri f(1) after the open: a
+  pri later: <no row> | xmin <none> | N 742 pid 1913071
+    as written (no row: C = H0): changed: N 742 > 740
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: changed: N 742 > 740
+ERROR:  22P02
+  ^ (an ERROR line above is the stale session's error)
+  a new session's f(1): a
+  -- primary, removed by COMMENT ON SCHEMA _morm IS NULL
+  pri open:  <no row> | xmin <none> | H0 745 N0 745 | C 745 (old gap: 4294967296, from N0: 745) pid 1913102
+  pri f(1) after the open: a
+NOTICE:  schema "_morm" already exists, skipping
+  pri later: <no row> | xmin <none> | N 747 pid 1913102
+    as written (no row: C = H0): changed: N 747 > 745
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: changed: N 747 > 745
+ERROR:  22P02
+  ^ (an ERROR line above is the stale session's error)
+  a new session's f(1): a
+  -- standby, removed by DROP SCHEMA _morm
+  stb open:  <no row> | xmin <none> | H0 749 N0 749 | C 749 (old gap: 4294967296, from N0: 749) pid 1913131
+  stb f(1) after the open: a
+  stb later: <no row> | xmin <none> | N 751 pid 1913131
+    as written (no row: C = H0): changed: N 751 > 749
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: changed: N 751 > 749
+ERROR:  22P02
+  ^ (an ERROR line above is the stale session's error)
+  a new session's f(1): a
+  -- standby, removed by COMMENT ON SCHEMA _morm IS NULL
+  stb open:  <no row> | xmin <none> | H0 754 N0 754 | C 754 (old gap: 4294967296, from N0: 754) pid 1913162
+  stb f(1) after the open: a
+NOTICE:  schema "_morm" already exists, skipping
+  stb later: <no row> | xmin <none> | N 756 pid 1913162
+    as written (no row: C = H0): changed: N 756 > 754
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: changed: N 756 > 754
+ERROR:  22P02
+  ^ (an ERROR line above is the stale session's error)
+  a new session's f(1): a
+  -- no write between, primary and standby
+  pri open:  <no row> | xmin <none> | H0 758 N0 758 | C 758 (old gap: 4294967296, from N0: 758) pid 1913186
+  pri later: <no row> | xmin <none> | N 758 pid 1913186
+    as written (no row: C = H0): UNCHANGED
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: UNCHANGED
+  stb open:  <no row> | xmin <none> | H0 758 N0 758 | C 758 (old gap: 4294967296, from N0: 758) pid 1913189
+  stb later: <no row> | xmin <none> | N 758 pid 1913189
+    as written (no row: C = H0): UNCHANGED
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: UNCHANGED
+  -- an unrelated transaction with an xid between (the spare while there's no comment)
+  pri open:  <no row> | xmin <none> | H0 758 N0 758 | C 758 (old gap: 4294967296, from N0: 758) pid 1913192
+  pri later: <no row> | xmin <none> | N 759 pid 1913192
+    as written (no row: C = H0): changed: N 759 > 758
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: changed: N 759 > 758
+  stb open:  <no row> | xmin <none> | H0 759 N0 759 | C 759 (old gap: 4294967296, from N0: 759) pid 1913196
+  stb later: <no row> | xmin <none> | N 760 pid 1913196
+    as written (no row: C = H0): changed: N 760 > 759
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: changed: N 760 > 759
+== B. the review's probe 5: the row written and removed by transactions that took their xids before the open
+  the standby's snapshot before the open: 763:766:
+  -- primary
+  pri open:  <no row> | xmin <none> | H0 763 N0 766 | C 763 (old gap: 4294967296, from N0: 766) pid 1913240
+  another session after T1: morm statement generation 1|763|764|766
+  pri later: <no row> | xmin <none> | N 766 pid 1913240
+    as written (no row: C = H0): changed: N 766 > 763
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: UNCHANGED
+  T1 xid 763, T2 xid 764, T3 xid 765
+  the standby's snapshot before the open: 769:772:
+  -- standby
+  stb open:  <no row> | xmin <none> | H0 769 N0 772 | C 769 (old gap: 4294967296, from N0: 772) pid 1913293
+  another session after T1: morm statement generation 1|769|770|772
+  stb later: <no row> | xmin <none> | N 772 pid 1913293
+    as written (no row: C = H0): changed: N 772 > 769
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: UNCHANGED
+  T1 xid 769, T2 xid 770, T3 xid 771
+== C. a prepared transaction across the comment's write (FK2)
+prepared transaction xid 774
+  the comment's xmin: 775
+  pri open:  morm statement generation 2 | xmin 775 | H0 774 N0 776 | C 775 (old gap: 775, from N0: 776) pid 1913326
+  pri later: morm statement generation 2 | xmin 775 | N 776 pid 1913326
+    as written (no row: C = H0): changed: N 776 > 775
+    the old gap (no row: C as for xmin 0): changed: N 776 > 775
+    C from the open's next xid: UNCHANGED
+  stb open:  morm statement generation 2 | xmin 775 | H0 774 N0 776 | C 775 (old gap: 775, from N0: 776) pid 1913329
+  stb later: morm statement generation 2 | xmin 775 | N 776 pid 1913329
+    as written (no row: C = H0): changed: N 776 > 775
+    the old gap (no row: C as for xmin 0): changed: N 776 > 775
+    C from the open's next xid: UNCHANGED
+  -- idle_in_transaction_session_timeout = 1s, 2 s later, no session from that transaction
+  sessions: 0, pg_prepared_xacts: 1 (held xid 774)
+  pri open:  morm statement generation 2 | xmin 775 | H0 774 N0 776 | C 775 (old gap: 775, from N0: 776) pid 1913344
+  pri later: morm statement generation 2 | xmin 775 | N 776 pid 1913344
+    as written (no row: C = H0): changed: N 776 > 775
+    the old gap (no row: C as for xmin 0): changed: N 776 > 775
+    C from the open's next xid: UNCHANGED
+  stb open:  morm statement generation 2 | xmin 775 | H0 774 N0 776 | C 775 (old gap: 775, from N0: 776) pid 1913347
+  stb later: morm statement generation 2 | xmin 775 | N 776 pid 1913347
+    as written (no row: C = H0): changed: N 776 > 775
+    the old gap (no row: C as for xmin 0): changed: N 776 > 775
+    C from the open's next xid: UNCHANGED
+  -- after a restart of the primary and the standby
+  pg_prepared_xacts after the restart: 1
+  pri open:  morm statement generation 2 | xmin 775 | H0 774 N0 776 | C 775 (old gap: 775, from N0: 776) pid 1913378
+  pri later: morm statement generation 2 | xmin 775 | N 776 pid 1913378
+    as written (no row: C = H0): changed: N 776 > 775
+    the old gap (no row: C as for xmin 0): changed: N 776 > 775
+    C from the open's next xid: UNCHANGED
+  stb open:  morm statement generation 2 | xmin 775 | H0 774 N0 776 | C 775 (old gap: 775, from N0: 776) pid 1913381
+  stb later: morm statement generation 2 | xmin 775 | N 776 pid 1913381
+    as written (no row: C = H0): changed: N 776 > 775
+    the old gap (no row: C as for xmin 0): changed: N 776 > 775
+    C from the open's next xid: UNCHANGED
+  -- after COMMIT PREPARED
+  pri open:  morm statement generation 2 | xmin 775 | H0 776 N0 776 | C 4294968071 (old gap: 4294968071, from N0: 776) pid 1913400
+  pri later: morm statement generation 2 | xmin 775 | N 776 pid 1913400
+    as written (no row: C = H0): UNCHANGED
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: UNCHANGED
+  stb open:  morm statement generation 2 | xmin 775 | H0 776 N0 776 | C 4294968071 (old gap: 4294968071, from N0: 776) pid 1913403
+  stb later: morm statement generation 2 | xmin 775 | N 776 pid 1913403
+    as written (no row: C = H0): UNCHANGED
+    the old gap (no row: C as for xmin 0): UNCHANGED
+    C from the open's next xid: UNCHANGED

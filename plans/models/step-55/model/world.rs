@@ -143,6 +143,13 @@ pub fn swap(s: &mut Sim, st: TS) {
     }
     s.db.last_change = now;
 }
+// the thirty-third review's FK1: the comment removed by hand, DROP SCHEMA _morm or COMMENT ON SCHEMA _morm IS NULL,
+// which lowers <n> to 0 and leaves no row: a committed write (a delete) of the row, replayed as any lowering
+pub fn remove_comment(s: &mut Sim) {
+    s.xs.norow_next = true;
+    bump(s, 0);
+    s.inc("(k) removals of the comment by hand");
+}
 pub fn migrate_now(s: &mut Sim) {
     swap(s, TS::Retired);
     s.db.resets += 1;
@@ -425,6 +432,9 @@ pub async fn fj2c_driver() {
     if w().c.fj2c == 4 {
         return fj2h_long().await;
     }
+    if w().c.fj2c == 5 || w().c.fj2c == 6 {
+        return fk1_removal(w().c.fj2c == 6).await;
+    }
     // 2: a lowering and a migration that bring B's <n> back to the value a connection opened under
     let quick = |s: &mut Sim, d: Vec<u64>| s.db.force_d = Some(d);
     sleep(at(&mut t, 10 * MS)).await;
@@ -556,6 +566,117 @@ async fn fj2h_wrap() {
         out(f);
     }
 }
+// the thirty-third review's FK1, the owner's option (a), two scripts at W = 1 s, max 1, a pool that reaches two
+// servers, A (0) and B (1), in a database that starts with no `_morm` comment.
+// 5, "(k) removal", the review's probe 1: at 0.01 s a migration (<n> 0 to 1), replayed on A at once and on B at 0.85 s;
+// at 0.05 s the comment removed by hand (no row, <n> 0), on B at 0.86 s. At 0.1 s stored text holding _morm_retired_x
+// fails a call on a connection on B: its read finds no row, as at its open, but it opened before the epoch the
+// failure starts, so it's replaced; the new connection opens on B at about 0.1 s with no row, C its open's H0, and
+// at 0.15 s compiles the function against B's type. From 0.9 s, after B's replay of both, it fails; its read finds no
+// row again, but a next xid above C, so it's old and replaced. Switch 52, C as for an xmin of 0, finds it unchanged:
+// its error returns as it is past the migration's commit plus W, 1.01 s, failing I8 and its clause on a written
+// comment judged unchanged.
+// 6, "(k) removal, writers before the open", the review's probe 5: the same, but the migration and the removal take
+// their xids at 0.05 s and 0.06 s and commit at 0.12 s and 0.13 s, after the new connection's open at about 0.1 s, and
+// an xid is burnt at 0.07 s, so the open's next xid is above both writers'. Its later read's next xid is the open's:
+// C from the open's next xid (FK1_OPT=n0) misses it, while C from the open's H0 catches it.
+async fn fk1_removal(early: bool) {
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    let f = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let st = Spec { stmt: ST, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let land = |srv: usize| {
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(srv);
+        s.land_q.push_back(srv);
+    };
+    let out = |sp: Spec| {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    };
+    let mut writers = (0usize, 0usize);
+    if !early {
+        sleep(at(&mut t, 10 * MS)).await;
+        {
+            let s = w();
+            s.db.force_d = Some(vec![MS, 840 * MS]);
+            swap(s, TS::Retired);
+            s.db.resets += 1;
+            let n = s.db.n + 1;
+            bump(s, n);
+            s.db.force_d = None;
+            s.inc("(k) script: the migration");
+        }
+        sleep(at(&mut t, 50 * MS)).await;
+        {
+            let s = w();
+            s.db.force_d = Some(vec![MS, 810 * MS]);
+            remove_comment(s);
+            s.db.force_d = None;
+            s.inc("(k) script: the removal");
+        }
+    } else {
+        sleep(at(&mut t, 50 * MS)).await;
+        {
+            let s = w();
+            s.xs.force = Some(vec![MS, MS]);
+            writers.0 = s.xtake(1, true, true);
+            s.xs.force = None;
+        }
+        sleep(at(&mut t, 60 * MS)).await;
+        {
+            let s = w();
+            s.xs.force = Some(vec![MS, MS]);
+            writers.1 = s.xtake(1, true, true);
+            s.xs.force = None;
+        }
+        sleep(at(&mut t, 70 * MS)).await;
+        {
+            let s = w();
+            s.xs.force = Some(vec![MS, MS]);
+            s.xtake(1, false, false);
+            s.xs.force = None;
+        }
+    }
+    sleep(at(&mut t, 100 * MS)).await;
+    w().db.stored_bad = true;
+    land(1);
+    out(st);
+    if early {
+        sleep(at(&mut t, 120 * MS)).await;
+        {
+            let s = w();
+            s.db.force_d = Some(vec![MS, 730 * MS]);
+            s.xs.parent = Some((writers.0, false));
+            swap(s, TS::Retired);
+            s.db.resets += 1;
+            let n = s.db.n + 1;
+            bump(s, n);
+            s.db.force_d = None;
+            s.inc("(k) script: the migration, its xid taken before the open");
+        }
+        sleep(at(&mut t, 130 * MS)).await;
+        {
+            let s = w();
+            s.db.force_d = Some(vec![MS, 730 * MS]);
+            s.xs.parent = Some((writers.1, false));
+            remove_comment(s);
+            s.db.force_d = None;
+            s.inc("(k) script: the removal, its xid taken before the open");
+        }
+    }
+    sleep(at(&mut t, 150 * MS)).await;
+    w().db.stored_bad = false;
+    land(1);
+    out(f);
+    for k in [900u64, 1000, 1080, 1200, 1300] {
+        sleep(at(&mut t, k * MS)).await;
+        land(1);
+        out(f);
+    }
+}
 async fn fj2h_long() {
     let mut t = 0u64;
     let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
@@ -620,7 +741,7 @@ pub async fn driver() {
     {
         let s = w();
         let c = &s.c;
-        if c.xburn > 0 || c.xwrap > 0.0 || c.xltx > 0.0 || c.xsame > 0.0 || c.xback > 0.0 {
+        if c.xburn > 0 || c.xwrap > 0.0 || c.xltx > 0.0 || c.xsame > 0.0 || c.xback > 0.0 || c.xrm > 0.0 {
             let now = s.now;
             s.spawn(Box::pin(crate::xid::xid_driver()), now);
         }
@@ -847,6 +968,7 @@ pub fn end_checks(s: &mut Sim) {
         let mut sw: Vec<u64> = vec![];
         for k in 0..s.xs.cv.len() {
             for e in s.xs.cv[k].iter().skip(1) {
+                // a removal of the comment (FK1) is a committed write of its row too, a delete
                 sw.push(e.0);
             }
         }
@@ -910,6 +1032,10 @@ pub fn end_checks(s: &mut Sim) {
             let (a, b) = (a as u64, b as u64);
             s.inc_by("(h) spare (ii) replacements and closes while an older transaction ran", a);
             s.inc_by("(h) spare (ii) replacements and closes after it ended", b);
+            if s.c.nocom || s.c.xrm > 0.0 {
+                let c3 = s.xs.sp3.len() as u64;
+                s.inc_by("(k) spare (iii) replacements and closes, no row at the open", c3);
+            }
         }
         let e = s.cnt.entry("(c) most replacements and closes by <n> alone in a span (max)").or_insert(0);
         *e = (*e).max(most);

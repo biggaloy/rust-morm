@@ -217,6 +217,9 @@ pub async fn end_read(p: usize, conn: &mut Conn) {
             let o = s.xolder_now(k);
             s.xs.sp2.push((now, o));
             s.inc("(h) closes at a transaction's end: spare (ii)");
+        } else if why == 4 {
+            s.xs.sp3.push(now);
+            s.inc("(k) closes at a transaction's end: spare (iii)");
         } else {
             s.pools[p].endc_t.push(now);
             s.inc("(c) closes at a transaction's end: <n> changed since it opened");

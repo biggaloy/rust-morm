@@ -161,6 +161,11 @@ pub struct Cfg {
     pub xback: f64,
     pub xslow: f64,
     pub xlag: u64,
+    // the thirty-third review's FK1 (the owner's option (a)): whether the database starts with no `_morm` comment
+    // (nocom), and the rate per tick of xid_driver of a removal of the comment by hand (xrm), DROP SCHEMA _morm or
+    // COMMENT ON SCHEMA _morm IS NULL, which lowers <n> to 0 and leaves no row
+    pub nocom: bool,
+    pub xrm: f64,
     pub pooled2: bool,
     pub wait_at: u64,
     pub fault: u32,
@@ -234,6 +239,8 @@ impl Cfg {
             xback: 0.0,
             xslow: 0.0,
             xlag: 0,
+            nocom: false,
+            xrm: 0.0,
             pooled2: false,
             wait_at: 0,
             fault: 0,
@@ -648,17 +655,24 @@ impl Sim {
             nr_txn: HashMap::new(),
             txn_seq: 0,
             xrng: Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x0BAD_5EED_1234),
-            xs: crate::xid::XState::new(c.servers, c.xq, 1000),
+            xs: crate::xid::XState::new(c.servers, c.xq, 1000, c.nocom),
             xdone: false,
         });
         s.db.replay = (0..c.servers).map(|_| vec![(0, 1)]).collect();
         s.db.tlag = (0..c.servers).map(|_| vec![0]).collect();
         if c.xq < (1 << 32) {
             let b = s.xrng.r(c.xq, 2 * c.xq);
-            s.xs = crate::xid::XState::new(c.servers, c.xq, b);
+            s.xs = crate::xid::XState::new(c.servers, c.xq, b, c.nocom);
+        }
+        // FK1: a database with no `_morm` comment reads as <n> 0 with no row, the pool's start read included
+        let n0: i64 = if c.nocom { 0 } else { 1 };
+        if c.nocom {
+            s.db.n = 0;
+            s.db.nhist = vec![(0, 0)];
+            s.db.replay = (0..c.servers).map(|_| vec![(0, 0)]).collect();
         }
         for _ in 0..c.procs {
-            s.pools.push(Pool { n: 1, tickets: 1, horizon: 1, highest: 1, marker: (1, 0), step_n0: 1, ..Pool::default() });
+            s.pools.push(Pool { n: n0, tickets: 1, horizon: 1, highest: n0, marker: (n0, 0), step_n0: n0, ..Pool::default() });
         }
         if c.pooled {
             for _ in 0..3 {
