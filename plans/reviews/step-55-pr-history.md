@@ -1,6 +1,6 @@
 # Step 55, PR #3: the earlier rounds' sections
 
-PR #3's body reached GitHub's size limit, 262,144 bytes, so the sections of its earlier rounds moved here on 2026-11-25, word for word, from the body at `19be048`. "Above" and "below" in them mean the body as it was then: a section named "written in above" is in this file, and the changed IDs, the choices, the questions and the end-to-end result are in [the PR's body](https://github.com/biggaloy/rust-morm/pull/3). Links to runs, commits and other files are as they were. The sections of the next four rounds, the owner's answers from `19be048` to `e417bc8`, moved here on 2026-11-27, word for word, from the body at `3686e86`, and follow the twenty-second review's section, in the body's order, newest first; "above" and "below" in them mean the body as it was at `3686e86`. The sections of the seven reviews after those, from the twenty-third to the twenty-ninth, moved here on 2026-12-02, word for word, from the body at `9066409`, and follow the owner's five answers' section, in the body's order, newest first; "above" and "below" in them mean the body as it was at `9066409`.
+PR #3's body reached GitHub's size limit, 262,144 bytes, so the sections of its earlier rounds moved here on 2026-11-25, word for word, from the body at `19be048`. "Above" and "below" in them mean the body as it was then: a section named "written in above" is in this file, and the changed IDs, the choices, the questions and the end-to-end result are in [the PR's body](https://github.com/biggaloy/rust-morm/pull/3). Links to runs, commits and other files are as they were. The sections of the next four rounds, the owner's answers from `19be048` to `e417bc8`, moved here on 2026-11-27, word for word, from the body at `3686e86`, and follow the twenty-second review's section, in the body's order, newest first; "above" and "below" in them mean the body as it was at `3686e86`. The sections of the nine reviews after those, from the twenty-third to the thirty-first, moved here on 2026-12-02, word for word, from the body at `9066409`, and follow the owner's five answers' section, in the body's order, newest first, the twenty-ninth to the twenty-third first and then, moved the same day, the thirty-first and the thirtieth; "above" and "below" in them mean the body as it was at `9066409`.
 
 ## The consolidated stale-session rewrite (MA to ME), since `0f26ba7`
 
@@ -759,5 +759,75 @@ The twenty-third review (`plans/reviews/step-55-review-23.md` on `main`) found F
 - **Checked with the model, carried on** (`proofs.md`; FA2 changes what it checks, FA4 doesn't): I14's new clauses are in, with two new settings, transactions with no `.retry(n)` with entries off and with `E` a fifth of `W`: 74 settings, 41 straight to Postgres and 33 behind PgBouncer, with no failure with no fault over 256, 2,048 and 20,000 sequences each. At the load of transactions with no `.retry(n)`, `Error::SchemaChanged` for bad text or a kept function's error came 13,888 times straight to Postgres with entries on, 14,892 with `E` a fifth of `W` and 20,368 with entries off, and 15,105, 16,814 and 21,622 behind PgBouncer, with entries off at every cached first attempt that met such text. Break 124, entries off still keeping an entry, fails the new clause in 249 to 256 of 256, and switch 28 at the entries-off setting fails it in 256. All 39 switches are caught as before, in 54 to 256 of 256 and 411 to 2,048 of 2,048, the 33rd now more often, by the new clause too. The model is in `plans/models/step-55/` on `main` (choice 239).
 - **No open question.**
 - **The files:** `manifest.json` follows every changed block; `coverage.md`'s rows for T-0151 and T-0153 follow their new openings (choice 240); `contracts.md` doesn't change. No new IDs.
+
+Recording this round in INDEX's Decisions is the coordinator's, whatever INDEX holds when this merges; this PR doesn't edit INDEX.
+
+The two sections below moved here on 2026-12-02 too, word for word, from PR #3's body at `9066409`, in its order, newest first, after the seven above, to keep the body under about 200,000 bytes once the thirty-second review's section was added. "Above" and "below" in them mean that body: a section they name that isn't one of them is earlier in this file or still in the body.
+
+## The thirty-first review, since `77c3d50`
+
+The thirty-first review (`plans/reviews/step-55-review-31.md` on `main`) found FI1 to FI3, all minor, none needing an owner choice. Each is fixed as it recommends, read literally, and none changes the procedure.
+
+- **FI1: a move adds `2 × max + 2` stale-driven opens to a span** (R-1271 and T-0319, step 20). The base, `4 × max + 4`, is two epochs' `max + 2` opens and two *replace* actions' `max`. A move of the pool's last-read `<n>` lets one more of each start, so it adds `2 × max + 2`, not the `2 × max` the text gave, whose reason counted replacements. `proofs.md` derives it from the procedure's rules: an epoch's `max` replacements and its two failed opens, one beside and one in a slot on `53300`; an action's `max`, each in its slot; and one epoch and one action per move (choice 281).
+  - **R-1271's "Churn":** "`4 × max + 4` stale-driven opens, plus `2 × max + 2` per migration that the pool learns, …, because each such move lets a new epoch of up to `max` replacements and `max + 2` opens start, and one *replace* of up to `max` through a closed window".
+  - **T-0319's I4:** "plus `2 × max + 2` per move of the pool's last-read `<n>` …".
+  - **The review's trace holds:** `max` = 1, a budget of two, a role limit of one: three opens per move, 21 in a span with six moves, past the old 20 and within the new 32.
+  - **The sweep** (choice 282): every other bound that adds something per move or per migration is right as written. An epoch's replacements add `max` per move, both kinds together `2 × max`, and actions, adoptions, salts and pending entries one per move (R-0975, R-0981, R-0982, R-1246, R-1270, R-1271's other bullets, and the README's R-1040, R-1249, R-1250, R-1253, R-1268, R-1272 and R-1294). "Churn" and I4 are the only bounds on opens per move.
+- **FI2: R-0984's "never" holds once the pool has learned the migration** (R-0984, step 20). Until then a migration starts no epoch, so inside a savepoint, or after a read that overlapped another, a connection opened since the epoch's start returns its stale session's error as it is, as R-0981 and R-1271 already say. R-0984 now reads "and a migration the pool learns lets the next session-class failure start a new epoch, so once it's learned its stale sessions are never taken for that text; until then, inside a savepoint or after a read that overlapped another, a connection opened since the epoch's start returns such an error as it is, as step 14 and R-1271 say" (choice 283).
+  - **The re-check** (choice 284): each place the last round left as it is, for FH1 and for FH2, and every "never", "always" or "every" beside "migration" in steps 11, 14, 20, 50 and 59 and `contracts.md`. None else breaks for a migration the pool hasn't learned. R-0981's, R-1040's and R-1292's times after a migration hold, because any epoch that starts after the commit holds every older connection old.
+- **FI3: two thirds, not a third** (`proofs.md`). The record of the last round's model world now says two thirds of the values its function fails on another way fail with another `22P02`, a third from `enum_in` and a third from another routine, as T-0319 and choices 275 and 279 say (choice 285).
+- **The records** (choice 286): `proofs.md`'s earlier records of the opens bound's per-move term, from EQ5's on, and the thirtieth round's quotations of I4 and "Churn" now say in place that FI1 made it `2 × max + 2`; its list of places left as they are says R-0984's was wrong. Here, choice 143 and the thirtieth section's quotations say the same.
+- **Checked with the model, carried on** (`proofs.md`, choice 287). FI1 changes what it checks.
+  - **What's new:**
+    - "I4 span" allows `2 × max + 2` per move, and "lit FI1", the thirtieth round's `2 × max`, is an older wording's check;
+    - three settings straight to Postgres: moves close together with stored text toggled under a role limit at the pool's size, at `max` 1 and 4, and the review's trace, scripted.
+  - **What it showed:**
+    - the review's trace, scripted, seed 0: 7 epochs, 7 actions, 6 moves, 21 stale-driven opens in a span, 14 replacements; "lit FI1" fails (21 against 20) and "I4 span" holds (32), and over 256 seeds "lit FI1" fails in 224, the rest a step short;
+    - the random settings stay within the older term too: at most 1.5 opens past `4 × max + 4` per move at `max` 1, and 3.25 at `max` 4;
+    - in the 89 settings no check fails over 256, 2,048 and 20,000 sequences, apart from the older wordings', and every output is `77c3d50`'s once FI1's lines and the new settings are set aside;
+    - every switch is caught, all 39, in exactly the counts at `77c3d50`, 69 to 256 of 256 and 422 to 2,048 of 2,048, and every break in the same counts.
+- **Not run:** Postgres and PgBouncer. FI1 to FI3 are wording of morm's own procedure and records, and the review's probes on 17.11 and 18.6 show the server's side.
+- **No open question.**
+- **The files:** `manifest.json` follows R-0984's, R-1271's and T-0319's changed text. `contracts.md`, `coverage.md` and the deliverable lines don't change, because no signature and no row's opening did. No new IDs.
+
+Recording this round in INDEX's Decisions is the coordinator's, whatever INDEX holds when this merges; this PR doesn't edit INDEX.
+
+## The thirtieth review, since `2fcbbcd`
+
+The thirtieth review (`plans/reviews/step-55-review-30.md` on `main`) found FH1 and FH2, minor wording, neither needing an owner choice. Each is fixed as it recommends, read literally, and FH2's sweep covers every bound that adds something per migration.
+
+- **FH1: a run that fails with another `22P02` doesn't confirm** (R-1249 and R-1250, step 50; T-0319, step 20). By R-1245 a run that ends in the first error's SQLSTATE fails the same way. So in R-1270's `session()` and at B3's next attempt, a stored-text function that now fails with another `22P02` requests nothing, whether `enum_in` raised it for another bad label or another routine raised it for bad text for a number. R-1250 also left out the no-confirm list.
+  - **R-1249:** "or your function fails another way, with an error other than another `22P02` and other than one that can stop it before it reaches the value, …, is taken for a cured stale session". Then: "One that fails with another `22P02`, such as another bad label or bad text for a number, isn't: you get that error as it is, and nothing more is replaced." (choice 274)
+  - **R-1250:** "and answers, or fails with an error other than a `22P02` and other than one that can stop it before it reaches the value, which morm takes for a cured stale session".
+  - **T-0319** takes the review's optional change. A third of its world's values a function fails on another way now fail with another `22P02` from `enum_in`, and a third with one from another routine, "which confirms nothing". Its I13 also judges row A2's run on the new connection and B3's next attempt that way (choice 275).
+  - **Left as they are:** R-0981, R-0984 and R-1040, which state the case exactly, and T-0318, which asserts the rule.
+- **FH2: every per-migration bound says which migrations it counts** (R-0981, R-0982, R-1246 and R-1270, step 14; R-1271 and T-0319, step 20; R-0975, step 11; R-1249, R-1250, R-1253, R-1268, R-1272, R-1288 and R-1294, step 50; R-1040, step 59). The pool learns a migration only by a move of its last-read `<n>`, at a read that comes only on a stale error. Counted by commit time, the span bounds fail.
+  - **The review's three places, its words** (choice 276):
+    - **T-0319's I4:** "plus `2 × max` per move of the pool's last-read `<n>` from `stale_cooldown` before the span's start to its end, whenever the change was committed", `2 × max + 2` since the thirty-first review's FI1;
+    - **R-1271's "Churn":** "plus `2 × max` per migration that the pool learns, by a move of its last-read `<n>`, from `W` before the span to its end, whenever it was committed", with the review's reason, `2 × max + 2` since the thirty-first review's FI1;
+    - **R-0981:** "plus `max` per migration the pool learns from `stale_cooldown` before the span to its end", and so for its `2 × max`, with a sentence saying what a learned migration is.
+    - Both "Churn" and R-0981 now say "unless the pool's last-read `<n>` moves".
+  - **The sweep** (choice 277):
+    - **Bounds on actions and adoptions:** these said per `stale_cooldown` "plus one per migration". They now count each "migration the pool learns between two of them, by a move of its last-read `<n>`", as R-0982 explains, in R-0975, R-1270, R-0982, R-1246 and three of R-1271's bullets.
+    - **The README notices** say "per migration the pool sees from `stale_cooldown` before that span to its end", "plus once per migration the pool sees in between", "after each migration the pool sees" and "a migration the pool sees starts a new one".
+    - **R-1268** takes the review's optional sentence, in its own words: a migration counts "when the pool first sees it, at a read of morm's statement generation that finds it moved, which can be long after it ran" (choice 278).
+    - **Read and left as they are:** the per-epoch bounds, T-0311's span bound (no schema change), I1 and I3, R-0984's "a migration starts a new epoch" (whose "never" the thirty-first review's FI2 found false for a migration the pool hasn't learned), R-1258's `RECONNECT` after each migration, "a migration it sees", and R-1292's time after a migration.
+- **The records** (choice 280): `proofs.md`'s twenty-ninth records, choices 268 and 272 and the section "The twenty-ninth review" below now say what the text reads. The span-check correction there had said the text needed no change.
+- **Checked with the model, carried on** (`proofs.md`, choice 279). Both findings change what it checks.
+  - **What's new:**
+    - its world fails a third of the stored-text values its function fails on another way with another `22P02` from `enum_in`, and a third with one from another routine;
+    - a new check, "FH1 a run ending in another 22P02 brought a replace", with break 129, caught in 47, 213 and 22 of 256;
+    - "lit FH1", the older wording, as an older wording's check;
+    - the span checks count the moves of the pool's last-read `<n>` alone, and the commit-time counts are older readings' checks ("lit FH2").
+  - **What it showed:**
+    - at "stored text only", 256 sequences, another `22P02` on the new connection requested nothing 572 times, and at B3's next attempt 130 times;
+    - "lit FH2" fails at switch 16's setting with no fault, at seed 2,480, 9 of an epoch's replacements in a span with no change committed from `W` before it, while the moves-based check passes;
+    - in the 86 settings no check fails over 256, 2,048 and 20,000 sequences, apart from the older wordings';
+    - every switch is caught, all 39, in 69 to 256 of 256 and 422 to 2,048 of 2,048;
+    - with `FH1_OFF=1` the outputs and switch counts are the last round's, apart from the span checks' and the new lines.
+  - The model's last round said stored text gets a good label "half the time". It draws one two times in five, and the records now say so.
+- **Not run:** Postgres and PgBouncer. FH1 and FH2 are wording of morm's own procedure, and the review's probes on 17.11 and 18.6 show the server's side.
+- **No open question.**
+- **The files:** `manifest.json` follows every changed block. `contracts.md`, `coverage.md` and the deliverable lines don't change, because no signature and no row's opening did. No new IDs.
 
 Recording this round in INDEX's Decisions is the coordinator's, whatever INDEX holds when this merges; this PR doesn't edit INDEX.
