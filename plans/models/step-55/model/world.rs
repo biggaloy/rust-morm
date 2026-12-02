@@ -578,7 +578,7 @@ async fn fj2h_wrap() {
 // comment judged unchanged.
 // 6, "(k) removal, writers before the open", the review's probe 5: the same, but the migration and the removal take
 // their xids at 0.05 s and 0.06 s and commit at 0.12 s and 0.13 s, after the new connection's open at about 0.1 s, and
-// an xid is burnt at 0.07 s, so the open's next xid is above both writers'. Its later read's next xid is the open's:
+// an xid is burnt at 0.07 s, its end replayed on both servers at once (xs.force 1 ms each), so the open's next xid is above both writers'. Its later read's next xid is the open's:
 // C from the open's next xid (FK1_OPT=n0) misses it, while C from the open's H0 catches it.
 async fn fk1_removal(early: bool) {
     let mut t = 0u64;

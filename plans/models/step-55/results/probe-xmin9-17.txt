@@ -1,0 +1,13 @@
+version: 17.11
+-- A: nothing running at the open
+open:  ||738|738
+later, nothing run: ||738|738
+later, a statement with no xid: ||738|738
+a transaction took and ended xid 738
+later: ||739|739
+-- B: A below H0 ends after B began; B at H0 runs at the open
+A|739
+B|740
+open with B running: ||740|740
+later, A ended before the open, B running: ||740|740
+later, after B ended: ||741|741

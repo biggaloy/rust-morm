@@ -1205,6 +1205,20 @@ async fn on_error(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out, fre
     if !pooled && err == Err::XX {
         let old = if w().c.fault == 18 { old_split(p, conn, cx).await } else { w().old(p, conn, cx) };
         if old {
+            // FL2: row B2's XX000 runs the old-connection test too, so a connection a spare makes changed is discarded
+            // here, at a stale statement, besides at a session-class failure or a transaction's end
+            if cx.byn {
+                let s = w();
+                match cx.why {
+                    2 => s.inc("FL2 row B2's XX000 discards: spare (i)"),
+                    3 => s.inc("FL2 row B2's XX000 discards: spare (ii)"),
+                    4 => s.inc("FL2 row B2's XX000 discards: spare (iii)"),
+                    _ => s.inc("FL2 row B2's XX000 discards: by a write"),
+                }
+                if std::env::var_os("FL2_OFF").is_none() {
+                    byn_class(s, p, cx);
+                }
+            }
             w().expect_confirm(p, sp, err.code(), cx);
             return Res::Sc(o);
         }
@@ -1392,24 +1406,7 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
         // option (c)'s bound counts a replacement by <n> at the step that decides it, while the connection is open,
         // not when its replacement's run ends, after the old one closed; a held connection once, at its first mark,
         // as it's replaced once, at its release
-        let s = w();
-        let now = s.now;
-        // option (b) on xid wraparound: a replacement by a committed write of the comment row counts against I4's
-        // bound per write; the horizon's spares are counted apart (xid.rs)
-        match cx.why {
-            2 => {
-                let k = cx.k.unwrap_or(0);
-                s.xs.sp1.push((now, k, cx.xo.c));
-            }
-            3 => {
-                let k = cx.k.unwrap_or(0);
-                let o = s.xolder_now(k);
-                s.xs.sp2.push((now, o));
-            }
-            // FK1(a): spare (iii), a connection that opened with no row, past its H0
-            4 => s.xs.sp3.push(now),
-            _ => s.pools[p].byn_t.push(now),
-        }
+        byn_class(w(), p, cx);
     }
     if std::env::var_os("DBGC").is_some() && cx.byn {
         let s = w();
@@ -1594,6 +1591,27 @@ fn fg2_record(p: usize, conn: &Conn) {
 }
 
 // FJ2(b): a replacement of a connection old by its <n> alone, counted apart from the epoch's max
+// option (b) on xid wraparound: a replacement or close of a connection old by its own server's read counts against
+// I4's bound per committed write of the comment row; the horizon's spares are counted apart (xid.rs). Row A2 to A4,
+// B3 and B4 (session) and, since the thirty-fourth review's FL2, row B2's XX000 (on_error) class it here; FL2_OFF=1
+// leaves B2's out, as the model did before
+pub fn byn_class(s: &mut Sim, p: usize, cx: &Cx) {
+    let now = s.now;
+    match cx.why {
+        2 => {
+            let k = cx.k.unwrap_or(0);
+            s.xs.sp1.push((now, k, cx.xo.c));
+        }
+        3 => {
+            let k = cx.k.unwrap_or(0);
+            let o = s.xolder_now(k);
+            s.xs.sp2.push((now, o));
+        }
+        // FK1(a): spare (iii), a connection that opened with no row, past its H0
+        4 => s.xs.sp3.push(now),
+        _ => s.pools[p].byn_t.push(now),
+    }
+}
 pub fn byn_record(s: &mut Sim, p: usize, ep: u64) {
     let now = s.now;
     *s.pools[p].byn_repl.entry(ep).or_insert(0) += 1;

@@ -1,0 +1,272 @@
+#### FL2_OFF=unset
+== FJ2 the review's trace [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (c) savepoints first [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (c) lowering and back [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) wraparound [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) long transaction [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 256
+        (h) spare (ii) replacements and closes while an older transaction ran = 1011
+== (k) removal [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) removal, writers before the open [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== two servers, the function, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 9
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== two servers, stored text, lowerings [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 18
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== two servers [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 9
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 196
+== three servers [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 10
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 172
+== two servers, landing always, heavy [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 561
+== several, one server [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 159
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 14
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
+        (h) most replacements and closes by a write in a span (max) = 3
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) two servers, the function, wraparound, lowerings and back [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) two servers, stored text, long transactions [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 3603
+        (h) spare (ii) replacements and closes while an older transaction ran = 59758
+== (h) several, one server, wraparound and long transactions [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 18
+        (h) spare (i) replacements and closes, total = 1872
+        (h) spare (ii) replacements and closes after it ended = 1769
+        (h) spare (ii) replacements and closes while an older transaction ran = 7341
+        FL2 row B2's XX000 discards: by a write = 283
+        FL2 row B2's XX000 discards: spare (i) = 68
+        FL2 row B2's XX000 discards: spare (ii) = 90
+== (h) three servers, savepoints, everything [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) replacements and closes, total = 171
+        (h) spare (ii) replacements and closes after it ended = 658
+        (h) spare (ii) replacements and closes while an older transaction ran = 6397
+== (k) two servers, the function, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 15
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) two servers, stored text, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 20
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 5455
+== (k) several, one server, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 14
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 18195
+        FL2 row B2's XX000 discards: by a write = 152
+        FL2 row B2's XX000 discards: spare (iii) = 368
+== (k) three servers, savepoints, no comment, everything [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) replacements and closes, total = 199
+        (h) spare (ii) replacements and closes after it ended = 533
+        (h) spare (ii) replacements and closes while an older transaction ran = 5766
+        (k) spare (iii) replacements and closes, no row at the open = 2980
+#### FL2_OFF=1
+== FJ2 the review's trace [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (c) savepoints first [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (c) lowering and back [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) wraparound [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) long transaction [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 0
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 256
+        (h) spare (ii) replacements and closes while an older transaction ran = 1011
+== (k) removal [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) removal, writers before the open [straight] fault 0 seeds 0..256 (0.0s)
+        (h) most replacements and closes by a write in a span (max) = 1
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== two servers, the function, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 9
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== three servers, savepoints, migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== two servers, stored text, lowerings [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 18
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== two servers [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 9
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 196
+== three servers [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 10
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 172
+== two servers, landing always, heavy [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 561
+== several, one server [straight] fault 0 seeds 0..256 (0.1s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        FL2 row B2's XX000 discards: by a write = 159
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 14
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
+        (h) most replacements and closes by a write in a span (max) = 3
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) two servers, the function, wraparound, lowerings and back [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 12
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+== (h) two servers, stored text, long transactions [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 3603
+        (h) spare (ii) replacements and closes while an older transaction ran = 59758
+== (h) several, one server, wraparound and long transactions [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 18
+        (h) spare (i) replacements and closes, total = 1872
+        (h) spare (ii) replacements and closes after it ended = 1769
+        (h) spare (ii) replacements and closes while an older transaction ran = 7341
+        FL2 row B2's XX000 discards: by a write = 283
+        FL2 row B2's XX000 discards: spare (i) = 68
+        FL2 row B2's XX000 discards: spare (ii) = 90
+== (h) three servers, savepoints, everything [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) replacements and closes, total = 171
+        (h) spare (ii) replacements and closes after it ended = 658
+        (h) spare (ii) replacements and closes while an older transaction ran = 6397
+== (k) two servers, the function, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 15
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 0
+== (k) two servers, stored text, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 20
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 5455
+== (k) several, one server, no comment, removals [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 14
+        (h) spare (i) replacements and closes, total = 0
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (k) spare (iii) replacements and closes, no row at the open = 18195
+        FL2 row B2's XX000 discards: by a write = 152
+        FL2 row B2's XX000 discards: spare (iii) = 368
+== (k) three servers, savepoints, no comment, everything [straight] fault 0 seeds 0..256 (0.2s)
+        (h) most replacements and closes by a write in a span (max) = 17
+        (h) spare (i) replacements and closes, total = 199
+        (h) spare (ii) replacements and closes after it ended = 533
+        (h) spare (ii) replacements and closes while an older transaction ran = 5766
+        (k) spare (iii) replacements and closes, no row at the open = 2980

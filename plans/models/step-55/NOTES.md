@@ -1,3 +1,9 @@
+# Step 55's stale-session model, after the thirty-fourth review's fix
+
+Started from `plans/models/step-55/` on `main` (the thirty-third review's fix, PR #3 `7743813`), copied to `plans/wip/step-55/`. FL2 changes what the model counts: row B2's `XX000` runs the old-connection test (`on_error`, `old`), so a connection that spare (i), (ii) or (iii) makes count as changed, or a write did, is discarded there; `session` classed rows A2 to A4, B3 and B4's discards into `xs.sp1`, `sp2`, `sp3` or `byn_t`, but B2's went only to `byn_repl`. Now `byn_class` does it for both, and B2's are counted apart. FL1 and FL3 are wording: the model's horizon is already the snapshot's lowest running xid, the next xid with none running, and `fk1_removal` already burns its xid at 0.07 s with `xs.force` 1 ms on both servers.
+
+Results: no check fails at fault 0 in the 109 settings over 256, 2,048 and 20,000 sequences, apart from older wordings'. Switches and breaks: the same counts, `faults256.txt`, `faults2048.txt` and `breaks.txt` byte for byte. B2's discards per 256 sequences: by a write 152 to 561 in six settings; spare (i) 68 and (ii) 90 at "(h) several, one server, wraparound and long transactions"; spare (iii) 368 at "(k) several, one server, no comment, removals" (625, 807 and 2,736 over 2,048). `FL2_OFF=1` gives the last round's output line for line but the new counters.
+
 # Step 55's stale-session model, after the thirty-first review's fix
 
 Started from `plans/models/step-55/` on `main` (the thirtieth review's fix, PR #3 `77c3d50`), copied to `plans/wip/step-55/`. FI1 changes what the model checks: "I4 span" allowed `4 × max + 4` stale-driven opens in a span of `W` plus `2 × max` per move of the pool's last-read `<n>`, but a move lets one more epoch start, of up to `max + 2` opens, and one more *replace* action through a closed window, of up to `max`, so `2 × max + 2` per move. FI2 and FI3 are wording and a record; nothing the model checks changes for them.

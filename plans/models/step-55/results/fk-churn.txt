@@ -44,9 +44,10 @@
         (h) spare (ii) replacements and closes while an older transaction ran = 0
         (k) closes at a transaction's end: spare (iii) = 2581
         (k) no row at the open and again, the comment written and removed between, caught by C = H0 = 817
-        (k) spare (iii) replacements and closes, no row at the open = 18195
+        (k) spare (iii) replacements and closes, no row at the open = 18563
         (k) spare (iii): no row at the open, next xid past its H0 = 26733
         FJ2 replacements of connections old by their <n> alone = 20758
+        FL2 row B2's XX000 discards: spare (iii) = 368
 -- fault 0
 == (k) three servers, savepoints, no comment, everything [straight] fault 0 seeds 0..256 (0.2s)
         (c) closes at a transaction's end whose read failed, total = 401
@@ -71,7 +72,7 @@
         FJ2 replacements of connections old by their <n> alone = 12016
 -- fault 52
 == (k) two servers, the function, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
-   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=14338355 n=0 xmin=18446744073709551615 next=1789 opened under vid 99 (full xid 1754, C 4294967296, N0 1757) read vid 103 (full xid 1784)
+   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 4: t=841813 n=0 xmin=18446744073709551615 next=1025 opened under vid 0 (full xid 1000, C 4294967296, N0 1001) read vid 3 (full xid 1013)
    FAIL    1/256 I8 in a savepoint   e.g. seed 231: t=40304171 stmt=3 P22 { named: Ret(208), ret: true, lab: Newest, stored: false } Sess(39176846) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    2/256 I8 in a transaction   e.g. seed 166: t=40460003 stmt=3 P22 { named: Ret(194), ret: true, lab: Shared, stored: false } Sess(39364108) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    2/256 I8 outside a transaction   e.g. seed 102: t=40179446 stmt=3 P22 { named: Ret(216), ret: true, lab: Shared, stored: false } Sess(39079794) Out tested=Some(false) ptest=false
@@ -90,7 +91,7 @@
         FJ2 replacements of connections old by their <n> alone = 34111
 -- fault 52
 == (k) two servers, stored text, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
-   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=29237570 n=0 xmin=18446744073709551615 next=1914 opened under vid 194 (full xid 1905, C 4294967296, N0 1910) read vid 196 (full xid 1912)
+   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=36402328 n=0 xmin=18446744073709551615 next=2180 opened under vid 221 (full xid 2164, C 4294967296, N0 2166) read vid 224 (full xid 2177)
    FAIL    1/256 I8 outside a transaction   e.g. seed 184: t=9699069 stmt=4 P22 { named: Ret(21), ret: true, lab: Shared, stored: false } Sess(8550852) Out tested=Some(false) ptest=false
    FAIL   10/256 R-1271 from t0+W on   e.g. seed 19: t=18498588 stmt=4 P22 { named: Ret(43), ret: true, lab: Shared, stored: false } Sess(17363129) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=3 ept=Some(17664417) rep_at=18073055 mig=true srv=1
         (c) closes at a transaction's end whose read failed, total = 238
@@ -107,7 +108,7 @@
         FJ2 replacements of connections old by their <n> alone = 43354
 -- fault 52
 == (k) several, one server, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
-   FAIL  227/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=34288787 n=0 xmin=18446744073709551615 next=2808 opened under vid 42 (full xid 2633, C 4294967296, N0 2673) read vid 45 (full xid 2772)
+   FAIL  227/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=19492661 n=0 xmin=18446744073709551615 next=2045 opened under vid 14 (full xid 1960, C 4294967296, N0 2012) read vid 16 (full xid 2040)
         (c) closes at a transaction's end whose read failed, total = 50
         (c) closes at a transaction's end: <n> changed since it opened = 1150
         (c) closes at a transaction's end: the read failed = 50

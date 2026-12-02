@@ -251,7 +251,7 @@
         FJ2 opens for connections old by their <n> alone = 3443
         FJ2 reads of <n> at open = 129948
         FJ2 replacements of connections old by their <n> alone = 4185
-== two servers, landing always, heavy [straight] fault 0 seeds 0..256 (0.2s)
+== two servers, landing always, heavy [straight] fault 0 seeds 0..256 (0.1s)
    FAIL    1/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 172: t=5551252 stmt=7 Sess(4546181) Tx { retry: 0 }
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 7
         (c) closes at a transaction's end whose read failed, total = 44
@@ -322,7 +322,7 @@
         FJ2 opens for connections old by their <n> alone = 3951
         FJ2 reads of <n> at open = 142989
         FJ2 replacements of connections old by their <n> alone = 5085
-== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.4s)
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
         (c) closes at a transaction's end whose read failed, total = 3
         (c) closes at a transaction's end: <n> changed since it opened = 710
         (c) closes at a transaction's end: the read failed = 3
@@ -397,7 +397,7 @@
         FJ2 reads of <n> at open = 222163
         FJ2 replacements of connections old by their <n> alone = 95768
 == (h) several, one server, wraparound and long transactions [straight] fault 0 seeds 0..256 (0.2s)
-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 6 in 11924460..12244456, 0 changes or writes
+   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 6 in 11924460..12244456, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 63
         (c) closes at a transaction's end: <n> changed since it opened = 2672
         (c) closes at a transaction's end: the read failed = 63
@@ -414,12 +414,12 @@
         (h) lowerings by hand followed by a migration back = 14258
         (h) most replacements and closes by a write in a span (max) = 18
         (h) reads at open = 150182
-        (h) spare (i) crossings of C, per server = 1210
+        (h) spare (i) crossings of C, per server = 1244
         (h) spare (i) most per server and crossing (max) = 4
-        (h) spare (i) replacements and closes, total = 1872
+        (h) spare (i) replacements and closes, total = 1940
         (h) spare (i): next xid past C = 2911
-        (h) spare (ii) replacements and closes after it ended = 1769
-        (h) spare (ii) replacements and closes while an older transaction ran = 7341
+        (h) spare (ii) replacements and closes after it ended = 1790
+        (h) spare (ii) replacements and closes while an older transaction ran = 7410
         (h) spare (ii): C below the open's next xid = 12028
         (h) the same text set again by hand = 10180
         (h) wraparound events = 5120
@@ -540,7 +540,7 @@
         (k) reads at open that found no row = 94209
         (k) removals of the comment by hand = 4212
         (k) removals that took their xid before they commit = 1276
-        (k) spare (iii) replacements and closes, no row at the open = 18195
+        (k) spare (iii) replacements and closes, no row at the open = 18563
         (k) spare (iii): no row at the open, next xid past its H0 = 26733
         FJ2 epochs past max, counting replacements by <n> = 3239
         FJ2 most replacements by <n> in an epoch (max) = 20
@@ -591,9 +591,9 @@
         FJ2 replacements of connections old by their <n> alone = 12016
 == FJ2 the review's trace [straight] fault 47 seeds 0..256 (0.0s)
    FAIL  240/256 ANY   e.g. 
-   FAIL  240/256 I8 outside a transaction   e.g. seed 3: t=1154416 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Out tested=Some(false) ptest=false
-   FAIL  240/256 R-1271 from t0+W on   e.g. seed 3: t=1154416 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Out tested=Some(false) ptest=false own=Some(2) nopen=1 srvn=2 susp=false ep_n=2 ept=Some(437849) rep_at=600000 mig=true srv=0
-   FAIL  231/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 3: t=1252020 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Sp { retry: 0 } tested=Some(false) ptest=false
+   FAIL  240/256 I8 outside a transaction   e.g. seed 0: t=1156893 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Out tested=Some(false) ptest=false
+   FAIL  240/256 R-1271 from t0+W on   e.g. seed 0: t=1156893 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Out tested=Some(false) ptest=false own=Some(2) nopen=1 srvn=2 susp=false ep_n=2 ept=Some(444696) rep_at=600000 mig=true srv=0
+   FAIL  231/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 0: t=1258644 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Sp { retry: 0 } tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) closes at a transaction's end: <n> changed since it opened = 231
         (c) most replacements and closes by <n> alone in a span (max) = 1
@@ -630,8 +630,8 @@
         FJ2 reads of <n> at open = 996
 == (c) lowering and back [straight] fault 47 seeds 0..256 (0.0s)
    FAIL  245/256 ANY   e.g. 
-   FAIL  245/256 I8 outside a transaction   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(132188) rep_at=860000 mig=true srv=1
+   FAIL  245/256 I8 outside a transaction   e.g. seed 2: t=1090551 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 2: t=1090551 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(128806) rep_at=860000 mig=true srv=1
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
         (c) script: the lowering = 256
@@ -679,8 +679,8 @@
         FJ2 reads of <n> at open = 512
 == (k) removal [straight] fault 47 seeds 0..256 (0.0s)
    FAIL  245/256 ANY   e.g. 
-   FAIL  245/256 I8 outside a transaction   e.g. seed 3: t=1011091 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 3: t=1011091 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(129694) rep_at=850000 mig=true srv=1
+   FAIL  245/256 I8 outside a transaction   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(114390) rep_at=850000 mig=true srv=1
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
         (h) committed writes of the comment row = 512
@@ -719,7 +719,7 @@
         FJ2 reads of <n> at open = 1029
 == two servers, the function, migrations [straight] fault 47 seeds 0..256 (0.2s)
    FAIL  183/256 ANY   e.g. 
-   FAIL   12/256 I8 in a transaction   e.g. seed 11: t=20209776 stmt=3 P22 { named: Ret(88), ret: true, lab: Shared, stored: false } Sess(19195563) Tx { retry: 2 } tested=Some(false) ptest=false
+   FAIL   12/256 I8 in a transaction   e.g. seed 19: t=30537999 stmt=3 P22 { named: Ret(164), ret: true, lab: Shared, stored: false } Sess(29380553) Tx { retry: 1 } tested=Some(false) ptest=false
    FAIL   25/256 I8 outside a transaction   e.g. seed 11: t=20321801 stmt=3 P22 { named: Ret(88), ret: true, lab: Shared, stored: false } Sess(19195563) Out tested=Some(false) ptest=false
    FAIL  183/256 R-1271 from t0+W on   e.g. seed 4: t=34433294 stmt=3 P22 { named: Ret(157), ret: true, lab: Shared, stored: false } Sess(33412525) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(160) nopen=158 srvn=160 susp=false ep_n=160 ept=Some(34027130) rep_at=34132974 mig=true srv=1
    FAIL    7/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 11: t=20215361 stmt=3 P22 { named: Ret(88), ret: true, lab: Shared, stored: false } Sess(19195563) Sp { retry: 0 } tested=Some(false) ptest=false
@@ -745,7 +745,7 @@
    FAIL   54/256 ANY   e.g. 
    FAIL    2/256 I8 in a transaction   e.g. seed 117: t=39364137 stmt=3 P22 { named: Ret(180), ret: true, lab: Shared, stored: false } Sess(38270350) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    6/256 I8 outside a transaction   e.g. seed 3: t=14880056 stmt=3 P22 { named: Ret(64), ret: true, lab: Shared, stored: false } Sess(13867090) Out tested=Some(false) ptest=false
-   FAIL   54/256 R-1271 from t0+W on   e.g. seed 5: t=18504696 stmt=3 P22 { named: Ret(87), ret: true, lab: Shared, stored: false } Sess(17335230) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(89) nopen=88 srvn=89 susp=false ep_n=89 ept=Some(17870972) rep_at=17970065 mig=true srv=2
+   FAIL   54/256 R-1271 from t0+W on   e.g. seed 3: t=14880056 stmt=3 P22 { named: Ret(64), ret: true, lab: Shared, stored: false } Sess(13867090) Out tested=Some(false) ptest=false own=Some(66) nopen=65 srvn=66 susp=false ep_n=66 ept=Some(14478544) rep_at=14644835 mig=true srv=2
    FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 79: t=13153017 stmt=3 P22 { named: Ret(55), ret: true, lab: Shared, stored: false } Sess(12136941) Sp { retry: 2 } tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 273
         (c) closes at a transaction's end: <n> changed since it opened = 29037
@@ -767,8 +767,8 @@
 == two servers, stored text, lowerings [straight] fault 47 seeds 0..256 (0.2s)
    FAIL  246/256 ANY   e.g. 
    FAIL   42/256 I8 in a transaction   e.g. seed 10: t=6338725 stmt=4 P22 { named: Ret(9), ret: true, lab: Shared, stored: false } Sess(5162537) Tx { retry: 2 } tested=Some(false) ptest=false
-   FAIL   67/256 I8 outside a transaction   e.g. seed 1: t=18428091 stmt=4 P22 { named: Ret(54), ret: true, lab: Shared, stored: false } Sess(17384018) Out tested=Some(false) ptest=false
-   FAIL  246/256 R-1271 from t0+W on   e.g. seed 4: t=2187899 stmt=4 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(1176663) Out tested=Some(false) ptest=false own=Some(1) nopen=0 srvn=1 susp=false ep_n=1 ept=Some(1244517) rep_at=1494295 mig=true srv=1
+   FAIL   67/256 I8 outside a transaction   e.g. seed 6: t=34719976 stmt=4 P22 { named: Ret(107), ret: true, lab: Shared, stored: false } Sess(33667353) Out tested=Some(false) ptest=false
+   FAIL  246/256 R-1271 from t0+W on   e.g. seed 0: t=25867094 stmt=4 P22 { named: Ret(77), ret: true, lab: Shared, stored: false } Sess(24822501) Out tested=Some(false) ptest=false own=Some(3) nopen=0 srvn=3 susp=false ep_n=4 ept=Some(25088218) rep_at=25470547 mig=true srv=0
    FAIL   10/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 12: t=10384588 stmt=4 P22 { named: Ret(22), ret: true, lab: Shared, stored: false } Sess(9373063) Sp { retry: 0 } tested=Some(false) ptest=false
    FAIL   11/256 new I8 held, from then on   e.g. seed 36: t=25097729 stmt=4 P22 { named: Ret(59), ret: true, lab: Shared, stored: false } Sess(23991632) Held tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 215
@@ -849,7 +849,7 @@
         FJ2 reads of <n> at open = 125013
 == two servers, landing always, heavy [straight] fault 47 seeds 0..256 (0.1s)
    FAIL   91/256 ANY   e.g. 
-   FAIL   91/256 R-1271 from t0+W on   e.g. seed 4: t=8308042 stmt=7 P22 { named: Ret(32), ret: true, lab: Shared, stored: false } Sess(7046275) Tx { retry: 2 } tested=Some(false) ptest=false own=Some(11) nopen=11 srvn=11 susp=false ep_n=11 ept=Some(7370605) rep_at=7673346 mig=true srv=1
+   FAIL   91/256 R-1271 from t0+W on   e.g. seed 6: t=32054626 stmt=7 P22 { named: Ret(163), ret: true, lab: Shared, stored: false } Sess(30976725) Tx { retry: 2 } tested=Some(false) ptest=false own=Some(30) nopen=29 srvn=30 susp=false ep_n=30 ept=Some(31057422) rep_at=31427503 mig=true srv=1
    FAIL    1/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 94: t=10565566 stmt=7 XX Sess(9474856) Tx { retry: 2 } tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 7
         (c) closes at a transaction's end whose read failed, total = 59
@@ -913,7 +913,7 @@
         (h) spare (ii) replacements and closes after it ended = 0
         (h) spare (ii) replacements and closes while an older transaction ran = 0
         FJ2 reads of <n> at open = 137487
-== (c) two servers, held, migrations [straight] fault 47 seeds 0..256 (0.4s)
+== (c) two servers, held, migrations [straight] fault 47 seeds 0..256 (0.3s)
    FAIL    5/256 ANY   e.g. 
    FAIL    1/256 I8 in a transaction   e.g. seed 108: t=25462088 stmt=3 P22 { named: Ret(117), ret: true, lab: Shared, stored: false } Sess(24439993) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    5/256 R-1271 from t0+W on   e.g. seed 3: t=28394196 stmt=3 P22 { named: Ret(143), ret: true, lab: Shared, stored: false } Sess(27387930) Out tested=Some(false) ptest=false own=Some(146) nopen=144 srvn=146 susp=false ep_n=146 ept=Some(27967149) rep_at=28184080 mig=true srv=0
@@ -937,7 +937,7 @@
 == (h) two servers, the function, wraparound, lowerings and back [straight] fault 47 seeds 0..256 (0.2s)
    FAIL  225/256 ANY   e.g. 
    FAIL    3/256 I8 outside a transaction   e.g. seed 49: t=30062936 stmt=3 P22 { named: Ret(221), ret: true, lab: Shared, stored: false } Sess(29040772) Out tested=Some(false) ptest=false
-   FAIL  224/256 R-1271 from t0+W on   e.g. seed 8: t=27030856 stmt=3 P22 { named: Ret(214), ret: true, lab: Shared, stored: false } Sess(25955144) Out tested=Some(false) ptest=false own=Some(162) nopen=162 srvn=162 susp=false ep_n=162 ept=Some(26400100) rep_at=26690849 mig=true srv=1
+   FAIL  224/256 R-1271 from t0+W on   e.g. seed 6: t=22743371 stmt=3 P22 { named: Ret(159), ret: true, lab: Shared, stored: false } Sess(21677916) Out tested=Some(false) ptest=false own=Some(105) nopen=105 srvn=105 susp=false ep_n=105 ept=Some(22111693) rep_at=22390915 mig=true srv=1
    FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 73: t=13432559 stmt=3 P22 { named: Ret(75), ret: true, lab: Newest, stored: false } Sess(12430571) Sp { retry: 0 } tested=Some(false) ptest=false
    FAIL    2/256 new I8 held, from then on   e.g. seed 81: t=5810879 stmt=3 P22 { named: Ret(37), ret: true, lab: Shared, stored: false } Sess(4657079) Held tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 73
@@ -965,8 +965,8 @@
 == (h) two servers, stored text, long transactions [straight] fault 47 seeds 0..256 (0.2s)
    FAIL  253/256 ANY   e.g. 
    FAIL   44/256 I8 in a transaction   e.g. seed 8: t=6005666 stmt=4 P22 { named: Ret(24), ret: true, lab: Shared, stored: false } Sess(4922717) Tx { retry: 0 } tested=Some(false) ptest=false
-   FAIL   68/256 I8 outside a transaction   e.g. seed 6: t=11259078 stmt=4 P22 { named: Ret(31), ret: true, lab: Shared, stored: false } Sess(10213532) Out tested=Some(false) ptest=false
-   FAIL  253/256 R-1271 from t0+W on   e.g. seed 3: t=1856145 stmt=4 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(757290) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=1 ept=Some(1100211) rep_at=1352707 mig=true srv=0
+   FAIL   68/256 I8 outside a transaction   e.g. seed 10: t=4004734 stmt=4 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(2923366) Out tested=Some(false) ptest=false
+   FAIL  253/256 R-1271 from t0+W on   e.g. seed 10: t=4004734 stmt=4 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(2923366) Out tested=Some(false) ptest=false own=Some(0) nopen=1 srvn=0 susp=false ep_n=1 ept=Some(3430404) rep_at=3470574 mig=true srv=0
    FAIL   17/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1: t=9435529 stmt=4 P22 { named: Ret(26), ret: true, lab: Shared, stored: false } Sess(8193520) Sp { retry: 0 } tested=Some(false) ptest=false
    FAIL   11/256 new I8 held, from then on   e.g. seed 2: t=16335477 stmt=4 P22 { named: Ret(38), ret: true, lab: Shared, stored: false } Sess(15285473) Held tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 236
@@ -1060,7 +1060,7 @@
    FAIL  256/256 ANY   e.g. 
    FAIL   32/256 I8 in a transaction   e.g. seed 9: t=7594723 stmt=3 P22 { named: Ret(31), ret: true, lab: Newest, stored: false } Sess(6521572) Tx { retry: 0 } tested=Some(false) ptest=false
    FAIL   58/256 I8 outside a transaction   e.g. seed 9: t=7583049 stmt=3 P22 { named: Ret(31), ret: true, lab: Shared, stored: false } Sess(6521572) Out tested=Some(false) ptest=false
-   FAIL  256/256 R-1271 from t0+W on   e.g. seed 1: t=5475823 stmt=3 P22 { named: Ret(20), ret: true, lab: Shared, stored: false } Sess(4328564) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(0) nopen=1 srvn=0 susp=false ep_n=8 ept=Some(4724442) rep_at=5088874 mig=true srv=1
+   FAIL  256/256 R-1271 from t0+W on   e.g. seed 7: t=3197447 stmt=3 P22 { named: Ret(10), ret: true, lab: Newest, stored: false } Sess(1968921) Tx { retry: 2 } tested=Some(false) ptest=false own=Some(1) nopen=5 srvn=1 susp=false ep_n=5 ept=Some(2243785) rep_at=2552640 mig=true srv=1
    FAIL   15/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 9: t=7912982 stmt=3 P22 { named: Ret(31), ret: true, lab: Shared, stored: false } Sess(6521572) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    6/256 new I8 held, from then on   e.g. seed 12: t=29586060 stmt=3 P22 { named: Ret(149), ret: true, lab: Shared, stored: false } Sess(28365287) Held tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 111
@@ -1088,11 +1088,11 @@
         FJ2 reads of <n> at open = 144261
 == (k) two servers, stored text, no comment, removals [straight] fault 47 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL   58/256 I8 in a transaction   e.g. seed 5: t=35014908 stmt=4 P22 { named: Ret(129), ret: true, lab: Shared, stored: false } Sess(34008451) Tx { retry: 2 } tested=Some(false) ptest=false
-   FAIL  101/256 I8 outside a transaction   e.g. seed 5: t=35040304 stmt=4 P22 { named: Ret(128), ret: true, lab: Shared, stored: false } Sess(33781884) Out tested=Some(false) ptest=false
-   FAIL  256/256 R-1271 from t0+W on   e.g. seed 5: t=11419549 stmt=4 P22 { named: Ret(40), ret: true, lab: Shared, stored: false } Sess(10397181) Out tested=Some(false) ptest=false own=Some(0) nopen=1 srvn=0 susp=false ep_n=4 ept=Some(10871965) rep_at=11122037 mig=true srv=0
+   FAIL   58/256 I8 in a transaction   e.g. seed 3: t=9969345 stmt=4 P22 { named: Ret(28), ret: true, lab: Shared, stored: false } Sess(8909983) Tx { retry: 2 } tested=Some(false) ptest=false
+   FAIL  101/256 I8 outside a transaction   e.g. seed 9: t=2901330 stmt=4 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(1739362) Out tested=Some(false) ptest=false
+   FAIL  256/256 R-1271 from t0+W on   e.g. seed 9: t=1780393 stmt=4 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(654968) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(1113344) rep_at=1358903 mig=true srv=0
    FAIL   17/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 9: t=30725846 stmt=4 P22 { named: Ret(90), ret: true, lab: Shared, stored: false } Sess(29429800) Sp { retry: 1 } tested=Some(false) ptest=false
-   FAIL   14/256 new I8 held, from then on   e.g. seed 2: t=33210375 stmt=4 P22 { named: Ret(99), ret: true, lab: Shared, stored: false } Sess(32145768) Held tested=Some(false) ptest=false
+   FAIL   14/256 new I8 held, from then on   e.g. seed 9: t=3046785 stmt=4 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(1739362) Held tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 234
         (c) closes at a transaction's end: <n> changed since it opened = 13914
         (c) closes at a transaction's end: the read failed = 234
@@ -1221,7 +1221,7 @@
         FJ2 reads of <n> at open = 996
         FJ2 replacements of connections old by their <n> alone = 240
 == (c) lowering and back [straight] fault 48 seeds 0..256 (0.0s)
-   FAIL  245/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 3: t=1090723 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
+   FAIL  245/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
         (c) script: the lowering = 256
@@ -1266,7 +1266,7 @@
         (h) spare (ii) replacements and closes while an older transaction ran = 0
         FJ2 reads of <n> at open = 512
 == (k) removal [straight] fault 48 seeds 0..256 (0.0s)
-   FAIL  245/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
+   FAIL  245/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
         (h) committed writes of the comment row = 512
@@ -1339,8 +1339,8 @@
         FJ2 replacements of connections old by their <n> alone = 10743
 == two servers, stored text, lowerings [straight] fault 48 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 1: 13 in 4023599..4438506, 1 changes or writes
-   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1: 13 in 4023599..4438506, 1 changes or writes
+   FAIL  256/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 2: 32 in 11745236..12704006, 5 changes or writes
+   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 2: 32 in 11745236..12704006, 5 changes or writes
    FAIL    6/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 124: t=2942813 stmt=4 P22 { named: Ret(4), ret: true, lab: Shared, stored: false } Sess(1910196) Tx { retry: 0 } tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 52
@@ -1359,9 +1359,9 @@
         FJ2 reads of <n> at open = 265505
         FJ2 replacements of connections old by their <n> alone = 161570
 == two servers [straight] fault 48 seeds 0..256 (0.2s)
-   FAIL  249/256 ANY   e.g. 
-   FAIL  249/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 5: 12 in 5836346..6730833, 0 changes or writes
-   FAIL  249/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 5: 12 in 5836346..6730833, 0 changes or writes
+   FAIL  250/256 ANY   e.g. 
+   FAIL  250/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 4: 6 in 8246793..8591704, 0 changes or writes
+   FAIL  250/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 6 in 8246793..8591704, 0 changes or writes
    FAIL   20/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 9: t=31836450 stmt=3 XX Sess(30705346) Tx { retry: 1 } tested=Some(false) ptest=false
    FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 180: t=32676219 stmt=7 P22 { named: Ret(49), ret: true, lab: Shared, stored: false } Sess(31593522) Out tested=Some(false) ptest=false
    FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 28: t=30899693 stmt=4 Sess(29696510) Tx { retry: 0 }
@@ -1384,8 +1384,8 @@
         FJ2 replacements of connections old by their <n> alone = 26339
 == three servers [straight] fault 48 seeds 0..256 (0.2s)
    FAIL  243/256 ANY   e.g. 
-   FAIL  243/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 3: 6 in 2880008..3199358, 0 changes or writes
-   FAIL  243/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 3: 6 in 2880008..3199358, 0 changes or writes
+   FAIL  243/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 1: 6 in 8021053..8759759, 0 changes or writes
+   FAIL  243/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1: 6 in 8021053..8759759, 0 changes or writes
    FAIL   18/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 17: t=5199472 stmt=7 XX Sess(4008267) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    5/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 34: t=4062209 stmt=7 P22 { named: Ret(5), ret: true, lab: Shared, stored: false } Sess(3043823) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 69: t=16689316 stmt=4 Sess(15387733) Tx { retry: 0 }
@@ -1407,9 +1407,9 @@
         FJ2 reads of <n> at open = 150124
         FJ2 replacements of connections old by their <n> alone = 27188
 == two servers, landing always, heavy [straight] fault 48 seeds 0..256 (0.1s)
-   FAIL  169/256 ANY   e.g. 
-   FAIL  169/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 4: 17 in 33676749..34185633, 1 changes or writes
-   FAIL  169/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 17 in 33676749..34185633, 1 changes or writes
+   FAIL  170/256 ANY   e.g. 
+   FAIL  170/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 6: 6 in 29404641..29849486, 0 changes or writes
+   FAIL  170/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 6: 6 in 29404641..29849486, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 28
         (h) committed writes of the comment row = 38295
@@ -1427,10 +1427,10 @@
         FJ2 opens for connections old by their <n> alone = 13615
         FJ2 reads of <n> at open = 132185
         FJ2 replacements of connections old by their <n> alone = 20081
-== several, one server [straight] fault 48 seeds 0..256 (0.2s)
+== several, one server [straight] fault 48 seeds 0..256 (0.1s)
    FAIL  254/256 ANY   e.g. 
-   FAIL  254/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 6: 6 in 23833279..24027667, 0 changes or writes
-   FAIL  254/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 6: 6 in 23833279..24027667, 0 changes or writes
+   FAIL  254/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 7: 6 in 11406840..11830006, 0 changes or writes
+   FAIL  254/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 7: 6 in 11406840..11830006, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 38
         (h) committed writes of the comment row = 10284
@@ -1467,7 +1467,7 @@
         FJ2 opens for connections old by their <n> alone = 24311
         FJ2 reads of <n> at open = 163513
         FJ2 replacements of connections old by their <n> alone = 43297
-== (c) two servers, held, migrations [straight] fault 48 seeds 0..256 (0.4s)
+== (c) two servers, held, migrations [straight] fault 48 seeds 0..256 (0.3s)
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 6
         (h) committed writes of the comment row = 51433
@@ -1508,8 +1508,8 @@
         FJ2 replacements of connections old by their <n> alone = 4640
 == (h) two servers, stored text, long transactions [straight] fault 48 seeds 0..256 (0.2s)
    FAIL  255/256 ANY   e.g. 
-   FAIL  255/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 5: 28 in 6019523..6998711, 3 changes or writes
-   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 5: 28 in 6019523..6998711, 1 changes or writes
+   FAIL  255/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 1: 16 in 26160481..26966035, 2 changes or writes
+   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1: 20 in 21263471..22246087, 2 changes or writes
    FAIL   14/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 10: t=16388673 stmt=4 P22 { named: Ret(47), ret: true, lab: Shared, stored: false } Sess(14954211) Out tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 48
@@ -1531,8 +1531,8 @@
         FJ2 reads of <n> at open = 266825
         FJ2 replacements of connections old by their <n> alone = 163153
 == (h) several, one server, wraparound and long transactions [straight] fault 48 seeds 0..256 (0.2s)
-   FAIL  230/256 ANY   e.g. 
-   FAIL  230/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 4: 8 in 11315036..11703046, 0 changes or writes
+   FAIL  231/256 ANY   e.g. 
+   FAIL  231/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 4: 8 in 11315036..11703046, 0 changes or writes
    FAIL  236/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 8 in 11315036..11703046, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 38
@@ -1605,8 +1605,8 @@
         FJ2 replacements of connections old by their <n> alone = 40524
 == (k) two servers, stored text, no comment, removals [straight] fault 48 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 8: 6 in 9211248..9309767, 0 changes or writes
-   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 8: 6 in 9211248..9309767, 0 changes or writes
+   FAIL  256/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 2: 9 in 1501032..2207186, 0 changes or writes
+   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 2: 9 in 1501032..2207186, 0 changes or writes
    FAIL    8/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 2: t=1566464 stmt=4 P22 { named: Ret(2), ret: true, lab: Shared, stored: false } Sess(434996) Out tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 56
@@ -1629,13 +1629,13 @@
         FJ2 replacements of connections old by their <n> alone = 162755
 == (k) several, one server, no comment, removals [straight] fault 48 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 6: 6 in 14994465..15597113, 0 changes or writes
-   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 6: 6 in 14994465..15597113, 0 changes or writes
+   FAIL  256/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 7: 6 in 4156493..4616072, 0 changes or writes
+   FAIL  256/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 7: 6 in 4156493..4616072, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 0
-        (c) most replacements and closes by <n> alone in a span (max) = 36
+        (c) most replacements and closes by <n> alone in a span (max) = 37
         (h) committed writes of the comment row = 12419
         (h) cutovers that took their xid before they commit = 2180
-        (h) most replacements and closes by a write in a span (max) = 36
+        (h) most replacements and closes by a write in a span (max) = 37
         (h) reads at open = 161469
         (h) spare (i) crossings of C, per server = 0
         (h) spare (i) most per server and crossing (max) = 0
@@ -1653,8 +1653,8 @@
         FJ2 replacements of connections old by their <n> alone = 40944
 == (k) three servers, savepoints, no comment, everything [straight] fault 48 seeds 0..256 (0.2s)
    FAIL  149/256 ANY   e.g. 
-   FAIL  149/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 10: 6 in 28108359..28127918, 0 changes or writes
-   FAIL  180/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 2: 16 in 32308136..33164669, 1 changes or writes
+   FAIL  149/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row   e.g. seed 0: 6 in 33729460..34340048, 0 changes or writes
+   FAIL  180/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 0: 6 in 33729460..34340048, 0 changes or writes
    FAIL    7/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 76: t=1495931 stmt=7 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(462145) Sp { retry: 0 } tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 48
@@ -1700,7 +1700,7 @@
         FJ2 script: the migration = 256
 == (c) savepoints first [straight] fault 49 seeds 0..256 (0.0s)
    FAIL  226/256 ANY   e.g. 
-   FAIL  226/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 2: t=703713 conn=6 txn 4 then 5 srv=0 n=2 nopen=1 Sess(100000)
+   FAIL  226/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 4: t=706394 conn=6 txn 4 then 5 srv=0 n=2 nopen=1 Sess(100000)
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 1
         (c) not old with no read, within W of the replay, until its transaction ends = 578
@@ -1820,7 +1820,7 @@
         FJ2 replacements of connections old by their <n> alone = 248
 == two servers, the function, migrations [straight] fault 49 seeds 0..256 (0.2s)
    FAIL  172/256 ANY   e.g. 
-   FAIL  172/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 9: t=12373338 conn=434 txn 919 then 920 srv=0 n=50 nopen=49 Sess(12092036)
+   FAIL  172/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 3: t=6441181 conn=243 txn 480 then 481 srv=0 n=26 nopen=25 Sess(6230711)
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 8
         (c) not old with no read, within W of the replay, until its transaction ends = 10698
@@ -1903,7 +1903,7 @@
         FJ2 replacements of connections old by their <n> alone = 4463
 == three servers [straight] fault 49 seeds 0..256 (0.2s)
    FAIL   15/256 ANY   e.g. 
-   FAIL   15/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 57: t=10155693 conn=651 txn 758 then 761 srv=0 n=11 nopen=10 Sess(9968663)
+   FAIL   15/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 54: t=22381397 conn=1488 txn 1718 then 1731 srv=2 n=14 nopen=13 Sess(22102729)
    FAIL   27/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 7: t=24767621 stmt=4 XX Sess(23633392) Tx { retry: 1 } tested=Some(false) ptest=false
    FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 158: t=3379299 stmt=7 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(2351517) Sp { retry: 0 } tested=Some(false) ptest=false
    FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 27: t=27028637 stmt=7 Sess(25875583) Tx { retry: 0 }
@@ -1926,7 +1926,7 @@
         FJ2 opens for connections old by their <n> alone = 3834
         FJ2 reads of <n> at open = 129290
         FJ2 replacements of connections old by their <n> alone = 4639
-== two servers, landing always, heavy [straight] fault 49 seeds 0..256 (0.2s)
+== two servers, landing always, heavy [straight] fault 49 seeds 0..256 (0.1s)
    FAIL   16/256 ANY   e.g. 
    FAIL   16/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 51: t=35095198 conn=2291 txn 2473 then 2475 srv=1 n=41 nopen=40 Sess(34486024)
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 8
@@ -1948,7 +1948,7 @@
         FJ2 opens for connections old by their <n> alone = 6536
         FJ2 reads of <n> at open = 120953
         FJ2 replacements of connections old by their <n> alone = 7801
-== several, one server [straight] fault 49 seeds 0..256 (0.2s)
+== several, one server [straight] fault 49 seeds 0..256 (0.1s)
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 8
         (h) committed writes of the comment row = 10128
@@ -1966,8 +1966,8 @@
         FJ2 replacements of connections old by their <n> alone = 3837
 == (c) two servers, savepoints, stored text and migrations [straight] fault 49 seeds 0..256 (0.2s)
    FAIL  255/256 ANY   e.g. 
-   FAIL  255/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 4: t=8204375 conn=629 txn 542 then 544 srv=1 n=25 nopen=24 Sess(7479921)
-   FAIL   21/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 25: t=25882420 stmt=7 P22 { named: Ret(82), ret: true, lab: Shared, stored: false } Sess(24684989) Sp { retry: 2 } tested=Some(false) ptest=false
+   FAIL  255/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 6: t=8928654 conn=758 txn 658 then 660 srv=1 n=26 nopen=26 Sess(8398323)
+   FAIL   21/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 26: t=14923909 stmt=7 P22 { named: Ret(55), ret: true, lab: Shared, stored: false } Sess(13567709) Sp { retry: 0 } tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 11
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 10
@@ -1985,7 +1985,7 @@
         FJ2 opens for connections old by their <n> alone = 6288
         FJ2 reads of <n> at open = 129654
         FJ2 replacements of connections old by their <n> alone = 8086
-== (c) two servers, held, migrations [straight] fault 49 seeds 0..256 (0.4s)
+== (c) two servers, held, migrations [straight] fault 49 seeds 0..256 (0.3s)
    FAIL   52/256 ANY   e.g. 
    FAIL   52/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 7: t=35215281 conn=1150 txn 1086 then 1087 srv=1 n=179 nopen=178 Sess(34977897)
         (c) closes at a transaction's end whose read failed, total = 0
@@ -2030,7 +2030,7 @@
         FJ2 replacements of connections old by their <n> alone = 12005
 == (h) two servers, stored text, long transactions [straight] fault 49 seeds 0..256 (0.2s)
    FAIL   43/256 ANY   e.g. 
-   FAIL   43/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 4: t=32671890 conn=1462 txn 1991 then 1994 srv=0 n=1 nopen=1 Sess(32144451)
+   FAIL   43/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 6: t=32053691 conn=1331 txn 2007 then 2009 srv=0 n=0 nopen=0 Sess(31264260)
    FAIL   39/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 5: 6 in 37927440..38678411, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 17
@@ -2053,7 +2053,7 @@
         FJ2 reads of <n> at open = 218570
         FJ2 replacements of connections old by their <n> alone = 105197
 == (h) several, one server, wraparound and long transactions [straight] fault 49 seeds 0..256 (0.2s)
-   FAIL   25/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 10: 6 in 2286051..3268551, 0 changes or writes
+   FAIL   27/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 2: 6 in 24362721..24845205, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 13
         (h) a later version with the same xmin, caught by the horizon = 125
@@ -2063,12 +2063,12 @@
         (h) lowerings by hand followed by a migration back = 14266
         (h) most replacements and closes by a write in a span (max) = 13
         (h) reads at open = 147449
-        (h) spare (i) crossings of C, per server = 1094
+        (h) spare (i) crossings of C, per server = 1121
         (h) spare (i) most per server and crossing (max) = 4
-        (h) spare (i) replacements and closes, total = 1627
+        (h) spare (i) replacements and closes, total = 1690
         (h) spare (i): next xid past C = 2770
-        (h) spare (ii) replacements and closes after it ended = 1493
-        (h) spare (ii) replacements and closes while an older transaction ran = 6457
+        (h) spare (ii) replacements and closes after it ended = 1511
+        (h) spare (ii) replacements and closes while an older transaction ran = 6536
         (h) spare (ii): C below the open's next xid = 10760
         (h) the same text set again by hand = 10111
         (h) wraparound events = 5159
@@ -2079,7 +2079,7 @@
         FJ2 replacements of connections old by their <n> alone = 21828
 == (h) three servers, savepoints, everything [straight] fault 49 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 6: t=1796113 conn=87 txn 93 then 117 srv=1 n=1 nopen=1 Sess(641214)
+   FAIL  256/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 3: t=2280061 conn=149 txn 149 then 151 srv=1 n=5 nopen=2 Sess(1358001)
    FAIL    8/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 53: t=6096244 stmt=3 P22 { named: Ret(35), ret: true, lab: Shared, stored: false } Sess(5067038) Sp { retry: 1 } tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 34
         (c) closes at a transaction's end whose read failed, total = 0
@@ -2108,7 +2108,7 @@
         FJ2 replacements of connections old by their <n> alone = 12885
 == (k) two servers, the function, no comment, removals [straight] fault 49 seeds 0..256 (0.2s)
    FAIL  194/256 ANY   e.g. 
-   FAIL  194/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 7: t=33692551 conn=978 txn 2678 then 2679 srv=0 n=0 nopen=3 Sess(33055700)
+   FAIL  194/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 5: t=8311047 conn=287 txn 571 then 573 srv=1 n=11 nopen=9 Sess(7494206)
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 15
         (c) not old with no read, within W of the replay, until its transaction ends = 12232
@@ -2133,7 +2133,7 @@
         FJ2 replacements of connections old by their <n> alone = 38316
 == (k) two servers, stored text, no comment, removals [straight] fault 49 seeds 0..256 (0.2s)
    FAIL   64/256 ANY   e.g. 
-   FAIL   64/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 0: t=15354215 conn=478 txn 856 then 858 srv=1 n=1 nopen=0 Sess(14649129)
+   FAIL   64/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 7: t=39505487 conn=1375 txn 2277 then 2278 srv=0 n=1 nopen=0 Sess(38901739)
    FAIL    1/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 228: t=6698439 stmt=4 P22 { named: Ret(19), ret: true, lab: Shared, stored: false } Sess(5303506) Sp { retry: 0 } tested=Some(false) ptest=false
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 18
@@ -2173,7 +2173,7 @@
         (k) reads at open that found no row = 91377
         (k) removals of the comment by hand = 4175
         (k) removals that took their xid before they commit = 1288
-        (k) spare (iii) replacements and closes, no row at the open = 15727
+        (k) spare (iii) replacements and closes, no row at the open = 16091
         (k) spare (iii): no row at the open, next xid past its H0 = 24370
         FJ2 epochs past max, counting replacements by <n> = 3291
         FJ2 most replacements by <n> in an epoch (max) = 22
@@ -2182,9 +2182,9 @@
         FJ2 replacements of connections old by their <n> alone = 21027
 == (k) three servers, savepoints, no comment, everything [straight] fault 49 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 5: t=7544426 conn=559 txn 520 then 525 srv=2 n=2 nopen=1 Sess(6852281)
+   FAIL  256/256 I8 (c) an error as it is with no read past its transaction's end   e.g. seed 8: t=2679980 conn=155 txn 144 then 164 srv=0 n=0 nopen=3 Sess(2519801)
    FAIL    1/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 206: 6 in 34814638..35812871, 0 changes or writes
-   FAIL   19/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 3: t=20570507 stmt=3 P22 { named: Ret(79), ret: true, lab: Newest, stored: false } Sess(19566017) Sp { retry: 0 } tested=Some(false) ptest=false
+   FAIL   19/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1: t=21751877 stmt=7 P22 { named: Ret(97), ret: true, lab: Newest, stored: false } Sess(20718020) Sp { retry: 2 } tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 12
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 10
@@ -2252,9 +2252,9 @@
         FJ2 reads of <n> at open = 996
 == (c) lowering and back [straight] fault 50 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=907599 n=2 xmin=1003 next=1004 opened under vid 1 (full xid 1001, C 4294968297, N0 1002) read vid 3 (full xid 1003)
-   FAIL  245/256 I8 outside a transaction   e.g. seed 3: t=1090723 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 3: t=1090723 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(129694) rep_at=860000 mig=true srv=1
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=2 xmin=1003 next=1004 opened under vid 1 (full xid 1001, C 4294968297, N0 1002) read vid 3 (full xid 1003)
+   FAIL  245/256 I8 outside a transaction   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(132188) rep_at=860000 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -2272,9 +2272,9 @@
         FJ2 reads of <n> at open = 1029
 == (h) wraparound [straight] fault 50 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=2 xmin=7 next=40 opened under vid 1 (full xid 23, C 39, N0 38) read vid 3 (full xid 39)
-   FAIL  245/256 I8 outside a transaction   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(132188) rep_at=860000 mig=true srv=1
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=2 xmin=0 next=49 opened under vid 1 (full xid 32, C 48, N0 47) read vid 3 (full xid 48)
+   FAIL  245/256 I8 outside a transaction   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(114390) rep_at=860000 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -2305,9 +2305,9 @@
         FJ2 reads of <n> at open = 512
 == (k) removal [straight] fault 50 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=0 xmin=18446744073709551615 next=1003 opened under vid 0 (full xid 1000, C 1001, N0 1001) read vid 2 (full xid 1002)
-   FAIL  245/256 I8 outside a transaction   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(132188) rep_at=850000 mig=true srv=1
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=0 xmin=18446744073709551615 next=1003 opened under vid 0 (full xid 1000, C 1001, N0 1001) read vid 2 (full xid 1002)
+   FAIL  245/256 I8 outside a transaction   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(114390) rep_at=850000 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -2328,7 +2328,7 @@
         FJ2 reads of <n> at open = 1029
 == (k) removal, writers before the open [straight] fault 50 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 1001, N0 1004) read vid 2 (full xid 1002)
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=903026 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 1001, N0 1004) read vid 2 (full xid 1002)
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -2391,13 +2391,13 @@
         FJ2 replacements of connections old by their <n> alone = 1665
 == two servers, stored text, lowerings [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 10: t=4592070 n=0 xmin=1019 next=1020 opened under vid 15 (full xid 1015, C 4294968311, N0 1016) read vid 19 (full xid 1019)
-   FAIL    9/256 I8 in a savepoint   e.g. seed 73: t=27026390 stmt=4 P22 { named: Ret(64), ret: true, lab: Shared, stored: false } Sess(25989697) Sp { retry: 0 } tested=Some(false) ptest=false
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 4: t=1786703 n=1 xmin=1004 next=1005 opened under vid 2 (full xid 1002, C 4294968298, N0 1003) read vid 4 (full xid 1004)
+   FAIL    9/256 I8 in a savepoint   e.g. seed 75: t=41189067 stmt=4 P22 { named: Ret(118), ret: true, lab: Shared, stored: false } Sess(40161571) Sp { retry: 0 } tested=Some(false) ptest=false
    FAIL   23/256 I8 in a transaction   e.g. seed 5: t=33625721 stmt=4 P22 { named: Ret(100), ret: true, lab: Shared, stored: false } Sess(32417523) Tx { retry: 0 } tested=Some(false) ptest=false
    FAIL   28/256 I8 outside a transaction   e.g. seed 10: t=27735705 stmt=4 P22 { named: Ret(84), ret: true, lab: Shared, stored: false } Sess(26505001) Out tested=Some(false) ptest=false
-   FAIL  167/256 R-1271 from t0+W on   e.g. seed 10: t=8593053 stmt=4 P22 { named: Ret(23), ret: true, lab: Shared, stored: false } Sess(7546471) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=5 ept=Some(8109292) rep_at=8320897 mig=true srv=0
+   FAIL  167/256 R-1271 from t0+W on   e.g. seed 4: t=10247460 stmt=4 P22 { named: Ret(22), ret: true, lab: Shared, stored: false } Sess(9245626) Out tested=Some(false) ptest=false own=Some(1) nopen=1 srvn=1 susp=false ep_n=2 ept=Some(9363284) rep_at=9840155 mig=true srv=0
    FAIL    2/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 44: t=10487789 stmt=4 P22 { named: Ret(16), ret: true, lab: Shared, stored: false } Sess(9373730) Sp { retry: 0 } tested=Some(false) ptest=false
-   FAIL   11/256 new I8 held, from then on   e.g. seed 33: t=35933801 stmt=4 P22 { named: Ret(102), ret: true, lab: Shared, stored: false } Sess(34927213) HeldApp tested=Some(false) ptest=false
+   FAIL   11/256 new I8 held, from then on   e.g. seed 29: t=34868054 stmt=4 P22 { named: Ret(103), ret: true, lab: Shared, stored: false } Sess(33827834) Held tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 7019
         (c) closes at a transaction's end whose read failed, total = 197
         (c) closes at a transaction's end: <n> changed since it opened = 6251
@@ -2459,7 +2459,7 @@
         FJ2 replacements of connections old by their <n> alone = 3824
 == three servers [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  204/256 ANY   e.g. 
-   FAIL  204/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=2416931 n=1 xmin=1002 next=1003 opened under vid 0 (full xid 1000, C 4294968296, N0 1001) read vid 2 (full xid 1002)
+   FAIL  204/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=8972300 n=2 xmin=1010 next=1011 opened under vid 7 (full xid 1007, C 4294968303, N0 1008) read vid 10 (full xid 1010)
    FAIL    1/256 I8 in a savepoint   e.g. seed 250: t=5896069 stmt=3 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(4883191) Sp { retry: 0 } tested=Some(false) ptest=false
    FAIL    3/256 I8 in a transaction   e.g. seed 17: t=7503753 stmt=7 P22 { named: Ret(11), ret: true, lab: Shared, stored: false } Sess(6476018) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    3/256 I8 outside a transaction   e.g. seed 87: t=33129203 stmt=7 P22 { named: Ret(47), ret: true, lab: Newest, stored: false } Sess(31996956) Out tested=Some(false) ptest=false
@@ -2493,9 +2493,9 @@
         FJ2 opens for connections old by their <n> alone = 3306
         FJ2 reads of <n> at open = 129861
         FJ2 replacements of connections old by their <n> alone = 4029
-== two servers, landing always, heavy [straight] fault 50 seeds 0..256 (0.1s)
+== two servers, landing always, heavy [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=10414391 n=5 xmin=1028 next=1029 opened under vid 22 (full xid 1022, C 4294968318, N0 1023) read vid 28 (full xid 1028)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 8: t=11630299 n=5 xmin=1042 next=1043 opened under vid 40 (full xid 1040, C 4294968336, N0 1041) read vid 42 (full xid 1042)
    FAIL   26/256 R-1271 from t0+W on   e.g. seed 11: t=5659669 stmt=3 P22 { named: Ret(29), ret: true, lab: Newest, stored: false } Sess(4577636) Out tested=Some(false) ptest=false own=None nopen=8 srvn=8 susp=false ep_n=11 ept=Some(5154149) rep_at=5279372 mig=true srv=0
    FAIL    1/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 172: t=5551252 stmt=7 Sess(4546181) Tx { retry: 0 }
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 543
@@ -2524,9 +2524,9 @@
         FJ2 opens for connections old by their <n> alone = 5536
         FJ2 reads of <n> at open = 121652
         FJ2 replacements of connections old by their <n> alone = 6599
-== several, one server [straight] fault 50 seeds 0..256 (0.1s)
+== several, one server [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  195/256 ANY   e.g. 
-   FAIL  195/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=821305 n=1 xmin=1002 next=1003 opened under vid 0 (full xid 1000, C 4294968296, N0 1001) read vid 2 (full xid 1002)
+   FAIL  195/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=13897368 n=0 xmin=1008 next=1009 opened under vid 6 (full xid 1006, C 4294968302, N0 1007) read vid 8 (full xid 1008)
         (c) closes at a transaction's end whose read failed, total = 51
         (c) closes at a transaction's end: <n> changed since it opened = 1056
         (c) closes at a transaction's end: the read failed = 51
@@ -2549,7 +2549,7 @@
         FJ2 replacements of connections old by their <n> alone = 3491
 == (c) two servers, savepoints, stored text and migrations [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=3751412 n=8 xmin=1014 next=1015 opened under vid 11 (full xid 1011, C 4294968307, N0 1012) read vid 14 (full xid 1014)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 6: t=1027437 n=2 xmin=1006 next=1007 opened under vid 1 (full xid 1001, C 4294968297, N0 1002) read vid 6 (full xid 1006)
    FAIL    5/256 I8 in a savepoint   e.g. seed 63: t=2337596 stmt=7 P22 { named: Ret(3), ret: true, lab: Shared, stored: false } Sess(1122127) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    1/256 I8 in a transaction   e.g. seed 73: t=37884021 stmt=4 P22 { named: Ret(165), ret: true, lab: Shared, stored: false } Sess(36322651) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    3/256 I8 outside a transaction   e.g. seed 169: t=36766274 stmt=7 P22 { named: Ret(154), ret: true, lab: Shared, stored: false } Sess(35581436) Out tested=Some(false) ptest=false
@@ -2601,9 +2601,9 @@
         FJ2 replacements of connections old by their <n> alone = 65
 == (h) two servers, the function, wraparound, lowerings and back [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=1177212 n=5 xmin=1 next=98 opened under vid 4 (full xid 69, C 101, N0 78) read vid 7 (full xid 97)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 6: t=1904018 n=6 xmin=6 next=108 opened under vid 11 (full xid 91, C 123, N0 97) read vid 14 (full xid 102)
    FAIL    2/256 I8 outside a transaction   e.g. seed 29: t=40225380 stmt=3 P22 { named: Ret(294), ret: true, lab: Shared, stored: false } Sess(39177933) Out tested=Some(false) ptest=false
-   FAIL  195/256 R-1271 from t0+W on   e.g. seed 3: t=39130922 stmt=3 P22 { named: Ret(298), ret: true, lab: Shared, stored: false } Sess(38129157) Out tested=Some(false) ptest=false own=Some(216) nopen=216 srvn=216 susp=false ep_n=216 ept=Some(38703912) rep_at=38886028 mig=true srv=1
+   FAIL  195/256 R-1271 from t0+W on   e.g. seed 6: t=11268015 stmt=3 P22 { named: Ret(71), ret: true, lab: Shared, stored: false } Sess(10169174) Out tested=Some(false) ptest=false own=Some(50) nopen=50 srvn=50 susp=false ep_n=50 ept=Some(10752905) rep_at=10822589 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 9891
         (c) closes at a transaction's end whose read failed, total = 64
         (c) closes at a transaction's end: <n> changed since it opened = 5840
@@ -2634,11 +2634,11 @@
         FJ2 replacements of connections old by their <n> alone = 5093
 == (h) two servers, stored text, long transactions [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=1798699 n=0 xmin=1011 next=1012 opened under vid 8 (full xid 1008, C 4294968304, N0 1009) read vid 10 (full xid 1011)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 7: t=1605195 n=0 xmin=1009 next=1010 opened under vid 5 (full xid 1007, C 1007, N0 1008) read vid 7 (full xid 1009)
    FAIL    6/256 I8 in a savepoint   e.g. seed 32: t=20876123 stmt=4 P22 { named: Ret(62), ret: true, lab: Shared, stored: false } Sess(19845345) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL   21/256 I8 in a transaction   e.g. seed 15: t=20526315 stmt=4 P22 { named: Ret(49), ret: true, lab: Shared, stored: false } Sess(19122372) Tx { retry: 0 } tested=Some(false) ptest=false
    FAIL   37/256 I8 outside a transaction   e.g. seed 5: t=38263390 stmt=4 P22 { named: Ret(104), ret: true, lab: Shared, stored: false } Sess(37124164) Out tested=Some(false) ptest=false
-   FAIL  194/256 R-1271 from t0+W on   e.g. seed 2: t=12114388 stmt=4 P22 { named: Ret(41), ret: true, lab: Shared, stored: false } Sess(11046202) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=5 ept=Some(11327691) rep_at=11649765 mig=true srv=0
+   FAIL  194/256 R-1271 from t0+W on   e.g. seed 7: t=2107241 stmt=4 P22 { named: Ret(2), ret: true, lab: Shared, stored: false } Sess(1041894) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=1 ept=Some(1213897) rep_at=1535569 mig=true srv=0
    FAIL   10/256 new I8 held, from then on   e.g. seed 32: t=20878838 stmt=4 P22 { named: Ret(62), ret: true, lab: Shared, stored: false } Sess(19845345) Held tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 7400
         (c) closes at a transaction's end whose read failed, total = 213
@@ -2669,7 +2669,7 @@
         FJ2 replacements of connections old by their <n> alone = 30660
 == (h) several, one server, wraparound and long transactions [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 7: t=598966 n=1 xmin=33 next=169 opened under vid 0 (full xid 122, C 186, N0 127) read vid 5 (full xid 161)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 6: t=3517786 n=1 xmin=63 next=407 opened under vid 12 (full xid 332, C 396, N0 360) read vid 16 (full xid 383)
         (c) closes at a transaction's end whose read failed, total = 59
         (c) closes at a transaction's end: <n> changed since it opened = 1330
         (c) closes at a transaction's end: the read failed = 59
@@ -2733,7 +2733,7 @@
         FJ2 replacements of connections old by their <n> alone = 5593
 == (k) two servers, the function, no comment, removals [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=4306211 n=0 xmin=18446744073709551615 next=1215 opened under vid 16 (full xid 1199, C 1200, N0 1200) read vid 18 (full xid 1205)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=2094703 n=0 xmin=18446744073709551615 next=1065 opened under vid 7 (full xid 1047, C 1052, N0 1052) read vid 9 (full xid 1060)
    FAIL    1/256 I8 in a savepoint   e.g. seed 92: t=21445611 stmt=3 P22 { named: Ret(103), ret: true, lab: Shared, stored: false } Sess(20433342) Sp { retry: 2 } tested=Some(false) ptest=false
    FAIL    4/256 I8 in a transaction   e.g. seed 6: t=9880219 stmt=3 P22 { named: Ret(35), ret: true, lab: Shared, stored: false } Sess(8753719) Tx { retry: 0 } tested=Some(false) ptest=false
    FAIL    2/256 I8 outside a transaction   e.g. seed 47: t=23789327 stmt=3 P22 { named: Ret(115), ret: true, lab: Shared, stored: false } Sess(22668309) Out tested=Some(false) ptest=false
@@ -2770,11 +2770,11 @@
         FJ2 replacements of connections old by their <n> alone = 32510
 == (k) two servers, stored text, no comment, removals [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=2998639 n=0 xmin=1072 next=1073 opened under vid 6 (full xid 1063, C 4294968359, N0 1068) read vid 8 (full xid 1072)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 6: t=1471934 n=0 xmin=1020 next=1027 opened under vid 0 (full xid 1000, C 1002, N0 1002) read vid 2 (full xid 1020)
    FAIL   14/256 I8 in a savepoint   e.g. seed 17: t=36240802 stmt=4 P22 { named: Ret(112), ret: true, lab: Shared, stored: false } Sess(35218487) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL   23/256 I8 in a transaction   e.g. seed 5: t=24627668 stmt=4 P22 { named: Ret(84), ret: true, lab: Shared, stored: false } Sess(23538822) Tx { retry: 1 } tested=Some(false) ptest=false
    FAIL   35/256 I8 outside a transaction   e.g. seed 8: t=17239237 stmt=4 P22 { named: Ret(44), ret: true, lab: Shared, stored: false } Sess(16215294) Out tested=Some(false) ptest=false
-   FAIL  215/256 R-1271 from t0+W on   e.g. seed 3: t=10200376 stmt=4 P22 { named: Ret(31), ret: true, lab: Shared, stored: false } Sess(9186152) Tx { retry: 2 } tested=Some(false) ptest=false own=Some(1) nopen=1 srvn=0 susp=false ep_n=4 ept=Some(9492169) rep_at=9849914 mig=true srv=1
+   FAIL  215/256 R-1271 from t0+W on   e.g. seed 6: t=26599101 stmt=4 P22 { named: Ret(78), ret: true, lab: Shared, stored: false } Sess(25570721) Sp { retry: 1 } tested=Some(false) ptest=false own=None nopen=0 srvn=0 susp=false ep_n=3 ept=Some(25864491) rep_at=26353378 mig=true srv=0
    FAIL   20/256 new I8 held, from then on   e.g. seed 5: t=30394792 stmt=4 P22 { named: Ret(94), ret: true, lab: Shared, stored: false } Sess(29393115) HeldApp tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 7759
         (c) closes at a transaction's end whose read failed, total = 234
@@ -2833,12 +2833,12 @@
         FJ2 replacements of connections old by their <n> alone = 4461
 == (k) three servers, savepoints, no comment, everything [straight] fault 50 seeds 0..256 (0.2s)
    FAIL  256/256 ANY   e.g. 
-   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=1959026 n=1 xmin=48 next=186 opened under vid 2 (full xid 125, C 189, N0 133) read vid 4 (full xid 176)
+   FAIL  256/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 7: t=4950483 n=0 xmin=57 next=520 opened under vid 43 (full xid 481, C 490, N0 490) read vid 44 (full xid 505)
    FAIL   10/256 I8 in a savepoint   e.g. seed 25: t=17408062 stmt=3 P22 { named: Ret(94), ret: true, lab: Newest, stored: false } Sess(16344348) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    3/256 I8 in a transaction   e.g. seed 48: t=3144230 stmt=3 P22 { named: Ret(12), ret: true, lab: Shared, stored: false } Sess(2133418) Tx { retry: 0 } tested=Some(false) ptest=false
    FAIL    5/256 I8 outside a transaction   e.g. seed 3: t=4184508 stmt=7 P22 { named: Ret(10), ret: true, lab: Shared, stored: false } Sess(3129152) Out tested=Some(false) ptest=false
-   FAIL  137/256 R-1271 from t0+W on   e.g. seed 3: t=4184508 stmt=7 P22 { named: Ret(10), ret: true, lab: Shared, stored: false } Sess(3129152) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=3 ept=Some(3274382) rep_at=3753532 mig=true srv=2
-   FAIL    8/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 28: t=34817865 stmt=3 P22 { named: Ret(181), ret: true, lab: Shared, stored: false } Sess(33788638) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL  137/256 R-1271 from t0+W on   e.g. seed 10: t=20619754 stmt=3 P22 { named: Ret(75), ret: true, lab: Shared, stored: false } Sess(19415906) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=4 ept=Some(19964501) rep_at=20172744 mig=true srv=2
+   FAIL    8/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 22: t=25605297 stmt=3 P22 { named: Ret(126), ret: true, lab: Newest, stored: false } Sess(24431094) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    2/256 new I8 held, from then on   e.g. seed 160: t=3503595 stmt=4 P22 { named: Ret(9), ret: true, lab: Shared, stored: false } Sess(2065672) Held tested=Some(false) ptest=false
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 2838
         (c) closes at a transaction's end whose read failed, total = 377
@@ -2927,9 +2927,9 @@
         FJ2 replacements of connections old by their <n> alone = 248
 == (h) wraparound [straight] fault 51 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=2 xmin=7 next=40 opened under vid 1 (full xid 23, C 39, N0 38) read vid 3 (full xid 39)
-   FAIL  245/256 I8 outside a transaction   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(132188) rep_at=860000 mig=true srv=1
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=2 xmin=0 next=49 opened under vid 1 (full xid 32, C 48, N0 47) read vid 3 (full xid 48)
+   FAIL  245/256 I8 outside a transaction   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(1), ret: true, lab: Shared, stored: false } Sess(60000) Out tested=Some(false) ptest=false own=Some(2) nopen=2 srvn=2 susp=false ep_n=2 ept=Some(114390) rep_at=860000 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -2960,9 +2960,9 @@
         FJ2 reads of <n> at open = 512
 == (k) removal [straight] fault 51 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=0 xmin=18446744073709551615 next=1003 opened under vid 0 (full xid 1000, C 1001, N0 1001) read vid 2 (full xid 1002)
-   FAIL  245/256 I8 outside a transaction   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 0: t=1087945 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(132188) rep_at=850000 mig=true srv=1
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=0 xmin=18446744073709551615 next=1003 opened under vid 0 (full xid 1000, C 1001, N0 1001) read vid 2 (full xid 1002)
+   FAIL  245/256 I8 outside a transaction   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(114390) rep_at=850000 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -2983,7 +2983,7 @@
         FJ2 reads of <n> at open = 1029
 == (k) removal, writers before the open [straight] fault 51 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=907599 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 1001, N0 1004) read vid 2 (full xid 1002)
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 1001, N0 1004) read vid 2 (full xid 1002)
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -3094,9 +3094,9 @@
         FJ2 reads of <n> at open = 130066
         FJ2 replacements of connections old by their <n> alone = 4122
 == three servers [straight] fault 51 seeds 0..256 (0.2s)
-   FAIL   26/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 19: t=24954610 stmt=4 XX Sess(23772682) Out tested=Some(false) ptest=false
+   FAIL   26/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 18: t=3435719 stmt=7 XX Sess(2166178) Out tested=Some(false) ptest=false
    FAIL    2/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 72: t=37490294 stmt=7 P22 { named: Ret(52), ret: true, lab: Shared, stored: false } Sess(36474356) Sp { retry: 2 } tested=Some(false) ptest=false
-   FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 2: t=2114600 stmt=3 Sess(694165) Tx { retry: 0 }
+   FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 6: t=18705377 stmt=7 Sess(17495819) Tx { retry: 0 }
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 3
         (c) closes at a transaction's end whose read failed, total = 63
         (c) closes at a transaction's end: <n> changed since it opened = 1144
@@ -3192,7 +3192,7 @@
         FJ2 opens for connections old by their <n> alone = 3951
         FJ2 reads of <n> at open = 142989
         FJ2 replacements of connections old by their <n> alone = 5085
-== (c) two servers, held, migrations [straight] fault 51 seeds 0..256 (0.4s)
+== (c) two servers, held, migrations [straight] fault 51 seeds 0..256 (0.3s)
         (c) closes at a transaction's end whose read failed, total = 3
         (c) closes at a transaction's end: <n> changed since it opened = 710
         (c) closes at a transaction's end: the read failed = 3
@@ -3273,8 +3273,8 @@
         FJ2 replacements of connections old by their <n> alone = 44220
 == (h) several, one server, wraparound and long transactions [straight] fault 51 seeds 0..256 (0.2s)
    FAIL   72/256 ANY   e.g. 
-   FAIL   72/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=12798401 n=4 xmin=30 next=1712 opened under vid 56 (full xid 1630, C 1566, N0 1657) read vid 60 (full xid 1694)
-   FAIL   44/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 7: 6 in 34527987..34900670, 0 changes or writes
+   FAIL   72/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 6: t=7438663 n=3 xmin=26 next=1051 opened under vid 39 (full xid 986, C 986, N0 1015) read vid 46 (full xid 1050)
+   FAIL   46/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 2: 6 in 10785331..11489971, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 72
         (c) closes at a transaction's end: <n> changed since it opened = 2692
         (c) closes at a transaction's end: the read failed = 72
@@ -3336,11 +3336,11 @@
         FJ2 replacements of connections old by their <n> alone = 7248
 == (k) two servers, the function, no comment, removals [straight] fault 51 seeds 0..256 (0.2s)
    FAIL  248/256 ANY   e.g. 
-   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=14338355 n=0 xmin=18446744073709551615 next=1789 opened under vid 99 (full xid 1754, C 1757, N0 1757) read vid 103 (full xid 1784)
+   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=2094703 n=0 xmin=18446744073709551615 next=1065 opened under vid 7 (full xid 1047, C 1052, N0 1052) read vid 9 (full xid 1060)
    FAIL    1/256 I8 in a savepoint   e.g. seed 231: t=40304171 stmt=3 P22 { named: Ret(208), ret: true, lab: Newest, stored: false } Sess(39176846) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    2/256 I8 in a transaction   e.g. seed 166: t=40460003 stmt=3 P22 { named: Ret(194), ret: true, lab: Shared, stored: false } Sess(39364108) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    2/256 I8 outside a transaction   e.g. seed 102: t=40179446 stmt=3 P22 { named: Ret(216), ret: true, lab: Shared, stored: false } Sess(39079794) Out tested=Some(false) ptest=false
-   FAIL   76/256 R-1271 from t0+W on   e.g. seed 5: t=40214524 stmt=3 P22 { named: Ret(217), ret: true, lab: Shared, stored: false } Sess(39119487) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=16 ept=Some(39504500) rep_at=39890711 mig=true srv=1
+   FAIL   76/256 R-1271 from t0+W on   e.g. seed 0: t=17367214 stmt=3 P22 { named: Ret(71), ret: true, lab: Shared, stored: false } Sess(16338800) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=1 susp=false ep_n=9 ept=Some(16561684) rep_at=16994002 mig=true srv=0
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 1091
         (c) closes at a transaction's end whose read failed, total = 45
         (c) closes at a transaction's end: <n> changed since it opened = 5387
@@ -3372,7 +3372,7 @@
         FJ2 replacements of connections old by their <n> alone = 34111
 == (k) two servers, stored text, no comment, removals [straight] fault 51 seeds 0..256 (0.2s)
    FAIL  141/256 ANY   e.g. 
-   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 10: t=1182061 n=0 xmin=18446744073709551615 next=1010 opened under vid 0 (full xid 1000, C 1002, N0 1002) read vid 3 (full xid 1008)
+   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=36402328 n=0 xmin=18446744073709551615 next=2180 opened under vid 221 (full xid 2164, C 2166, N0 2166) read vid 224 (full xid 2177)
    FAIL    1/256 I8 outside a transaction   e.g. seed 184: t=9699069 stmt=4 P22 { named: Ret(21), ret: true, lab: Shared, stored: false } Sess(8550852) Out tested=Some(false) ptest=false
    FAIL   10/256 R-1271 from t0+W on   e.g. seed 19: t=18498588 stmt=4 P22 { named: Ret(43), ret: true, lab: Shared, stored: false } Sess(17363129) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=3 ept=Some(17664417) rep_at=18073055 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 159
@@ -3404,7 +3404,7 @@
         FJ2 replacements of connections old by their <n> alone = 43354
 == (k) several, one server, no comment, removals [straight] fault 51 seeds 0..256 (0.2s)
    FAIL  227/256 ANY   e.g. 
-   FAIL  227/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=14491120 n=0 xmin=18446744073709551615 next=1710 opened under vid 11 (full xid 1663, C 1682, N0 1682) read vid 14 (full xid 1699)
+   FAIL  227/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=19492661 n=0 xmin=18446744073709551615 next=2045 opened under vid 14 (full xid 1960, C 2012, N0 2012) read vid 16 (full xid 2040)
         (c) closes at a transaction's end whose read failed, total = 50
         (c) closes at a transaction's end: <n> changed since it opened = 1150
         (c) closes at a transaction's end: the read failed = 50
@@ -3432,7 +3432,7 @@
         FJ2 replacements of connections old by their <n> alone = 4640
 == (k) three servers, savepoints, no comment, everything [straight] fault 51 seeds 0..256 (0.2s)
    FAIL  224/256 ANY   e.g. 
-   FAIL  224/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 7: t=7171182 n=0 xmin=18446744073709551615 next=667 opened under vid 55 (full xid 599, C 580, N0 647) read vid 59 (full xid 665)
+   FAIL  224/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=22337659 n=0 xmin=18446744073709551615 next=2176 opened under vid 153 (full xid 2103, C 2124, N0 2124) read vid 157 (full xid 2172)
    FAIL   20/256 R-1271 from t0+W on   e.g. seed 4: t=3833364 stmt=3 P22 { named: Ret(7), ret: true, lab: Shared, stored: false } Sess(2797601) Sp { retry: 0 } tested=Some(false) ptest=false own=None nopen=0 srvn=0 susp=false ep_n=2 ept=Some(3195311) rep_at=3510975 mig=true srv=0
    FAIL    3/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 42: 8 in 5508971..6249505, 0 changes or writes
    FAIL    6/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 80: t=31960809 stmt=4 P22 { named: Ret(154), ret: true, lab: Shared, stored: false } Sess(30587873) Sp { retry: 1 } tested=Some(false) ptest=false
@@ -3560,9 +3560,9 @@
         FJ2 replacements of connections old by their <n> alone = 1267
 == (k) removal [straight] fault 52 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 1: t=906707 n=0 xmin=18446744073709551615 next=1003 opened under vid 0 (full xid 1000, C 4294967296, N0 1001) read vid 2 (full xid 1002)
-   FAIL  245/256 I8 outside a transaction   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
-   FAIL  245/256 R-1271 from t0+W on   e.g. seed 1: t=1083506 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(114390) rep_at=850000 mig=true srv=1
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=903026 n=0 xmin=18446744073709551615 next=1003 opened under vid 0 (full xid 1000, C 4294967296, N0 1001) read vid 2 (full xid 1002)
+   FAIL  245/256 I8 outside a transaction   e.g. seed 2: t=1010790 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false
+   FAIL  245/256 R-1271 from t0+W on   e.g. seed 2: t=1010790 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(10000) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(128806) rep_at=850000 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -3583,7 +3583,7 @@
         FJ2 reads of <n> at open = 1029
 == (k) removal, writers before the open [straight] fault 52 seeds 0..256 (0.0s)
    FAIL  252/256 ANY   e.g. 
-   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 0: t=903183 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 4294967296, N0 1004) read vid 2 (full xid 1002)
+   FAIL  252/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=903026 n=0 xmin=18446744073709551615 next=1004 opened under vid 0 (full xid 1000, C 4294967296, N0 1004) read vid 2 (full xid 1002)
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 733
         (c) closes at a transaction's end whose read failed, total = 0
         (c) most replacements and closes by <n> alone in a span (max) = 0
@@ -3694,9 +3694,9 @@
         FJ2 reads of <n> at open = 130066
         FJ2 replacements of connections old by their <n> alone = 4122
 == three servers [straight] fault 52 seeds 0..256 (0.2s)
-   FAIL   26/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 19: t=24954610 stmt=4 XX Sess(23772682) Out tested=Some(false) ptest=false
+   FAIL   26/256 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 22: t=9914798 stmt=7 XX Sess(8913887) Out tested=Some(false) ptest=false
    FAIL    2/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 72: t=37490294 stmt=7 P22 { named: Ret(52), ret: true, lab: Shared, stored: false } Sess(36474356) Sp { retry: 2 } tested=Some(false) ptest=false
-   FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 2: t=2114600 stmt=3 Sess(694165) Tx { retry: 0 }
+   FAIL   10/256 lit FJ2b I8 from the commit, once per connection   e.g. seed 6: t=18705377 stmt=7 Sess(17495819) Tx { retry: 0 }
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 3
         (c) closes at a transaction's end whose read failed, total = 63
         (c) closes at a transaction's end: <n> changed since it opened = 1144
@@ -3747,7 +3747,7 @@
         FJ2 opens for connections old by their <n> alone = 6220
         FJ2 reads of <n> at open = 122216
         FJ2 replacements of connections old by their <n> alone = 7385
-== several, one server [straight] fault 52 seeds 0..256 (0.2s)
+== several, one server [straight] fault 52 seeds 0..256 (0.1s)
         (c) closes at a transaction's end whose read failed, total = 45
         (c) closes at a transaction's end: <n> changed since it opened = 1094
         (c) closes at a transaction's end: the read failed = 45
@@ -3867,7 +3867,7 @@
         FJ2 reads of <n> at open = 222163
         FJ2 replacements of connections old by their <n> alone = 95768
 == (h) several, one server, wraparound and long transactions [straight] fault 52 seeds 0..256 (0.2s)
-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 6 in 11924460..12244456, 0 changes or writes
+   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 4: 6 in 11924460..12244456, 0 changes or writes
         (c) closes at a transaction's end whose read failed, total = 63
         (c) closes at a transaction's end: <n> changed since it opened = 2672
         (c) closes at a transaction's end: the read failed = 63
@@ -3884,12 +3884,12 @@
         (h) lowerings by hand followed by a migration back = 14258
         (h) most replacements and closes by a write in a span (max) = 18
         (h) reads at open = 150182
-        (h) spare (i) crossings of C, per server = 1210
+        (h) spare (i) crossings of C, per server = 1244
         (h) spare (i) most per server and crossing (max) = 4
-        (h) spare (i) replacements and closes, total = 1872
+        (h) spare (i) replacements and closes, total = 1940
         (h) spare (i): next xid past C = 2911
-        (h) spare (ii) replacements and closes after it ended = 1769
-        (h) spare (ii) replacements and closes while an older transaction ran = 7341
+        (h) spare (ii) replacements and closes after it ended = 1790
+        (h) spare (ii) replacements and closes while an older transaction ran = 7410
         (h) spare (ii): C below the open's next xid = 12028
         (h) the same text set again by hand = 10180
         (h) wraparound events = 5120
@@ -3935,11 +3935,11 @@
         FJ2 replacements of connections old by their <n> alone = 9570
 == (k) two servers, the function, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
    FAIL  248/256 ANY   e.g. 
-   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 7: t=23025164 n=0 xmin=18446744073709551615 next=2269 opened under vid 130 (full xid 2244, C 4294967296, N0 2248) read vid 134 (full xid 2268)
+   FAIL  248/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 6: t=7341240 n=0 xmin=18446744073709551615 next=1410 opened under vid 29 (full xid 1397, C 4294967296, N0 1398) read vid 32 (full xid 1406)
    FAIL    1/256 I8 in a savepoint   e.g. seed 231: t=40304171 stmt=3 P22 { named: Ret(208), ret: true, lab: Newest, stored: false } Sess(39176846) Sp { retry: 1 } tested=Some(false) ptest=false
    FAIL    2/256 I8 in a transaction   e.g. seed 166: t=40460003 stmt=3 P22 { named: Ret(194), ret: true, lab: Shared, stored: false } Sess(39364108) Tx { retry: 2 } tested=Some(false) ptest=false
    FAIL    2/256 I8 outside a transaction   e.g. seed 102: t=40179446 stmt=3 P22 { named: Ret(216), ret: true, lab: Shared, stored: false } Sess(39079794) Out tested=Some(false) ptest=false
-   FAIL   76/256 R-1271 from t0+W on   e.g. seed 0: t=17367214 stmt=3 P22 { named: Ret(71), ret: true, lab: Shared, stored: false } Sess(16338800) Tx { retry: 1 } tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=1 susp=false ep_n=9 ept=Some(16561684) rep_at=16994002 mig=true srv=0
+   FAIL   76/256 R-1271 from t0+W on   e.g. seed 6: t=11219770 stmt=3 P22 { named: Ret(38), ret: true, lab: Shared, stored: false } Sess(10208125) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=5 ept=Some(10694825) rep_at=10946466 mig=true srv=0
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 1091
         (c) closes at a transaction's end whose read failed, total = 45
         (c) closes at a transaction's end: <n> changed since it opened = 5387
@@ -3971,7 +3971,7 @@
         FJ2 replacements of connections old by their <n> alone = 34111
 == (k) two servers, stored text, no comment, removals [straight] fault 52 seeds 0..256 (0.2s)
    FAIL  141/256 ANY   e.g. 
-   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 2: t=4378516 n=0 xmin=18446744073709551615 next=1130 opened under vid 17 (full xid 1119, C 4294967296, N0 1125) read vid 19 (full xid 1127)
+   FAIL  141/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 5: t=36402328 n=0 xmin=18446744073709551615 next=2180 opened under vid 221 (full xid 2164, C 4294967296, N0 2166) read vid 224 (full xid 2177)
    FAIL    1/256 I8 outside a transaction   e.g. seed 184: t=9699069 stmt=4 P22 { named: Ret(21), ret: true, lab: Shared, stored: false } Sess(8550852) Out tested=Some(false) ptest=false
    FAIL   10/256 R-1271 from t0+W on   e.g. seed 19: t=18498588 stmt=4 P22 { named: Ret(43), ret: true, lab: Shared, stored: false } Sess(17363129) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=3 ept=Some(17664417) rep_at=18073055 mig=true srv=1
         (c) a migration that brought <n> back to the value the connection opened under, within W of its replay = 159
@@ -4031,7 +4031,7 @@
         FJ2 replacements of connections old by their <n> alone = 4640
 == (k) three servers, savepoints, no comment, everything [straight] fault 52 seeds 0..256 (0.2s)
    FAIL  113/256 ANY   e.g. 
-   FAIL  113/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 4: t=794700 n=0 xmin=18446744073709551615 next=83 opened under vid 0 (full xid 66, C 128, N0 68) read vid 2 (full xid 80)
+   FAIL  113/256 I8 (h) a connection whose server's comment was written since it opened judged unchanged   e.g. seed 3: t=10710881 n=0 xmin=18446744073709551615 next=1137 opened under vid 84 (full xid 1102, C 1152, N0 1107) read vid 86 (full xid 1109)
    FAIL    4/256 R-1271 from t0+W on   e.g. seed 24: t=1165321 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(161574) Out tested=Some(false) ptest=false own=Some(0) nopen=0 srvn=0 susp=false ep_n=0 ept=Some(194657) rep_at=910911 mig=true srv=1
    FAIL    5/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 42: 8 in 5508971..6249505, 0 changes or writes
    FAIL    3/256 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 11: t=14213862 stmt=7 P22 { named: Ret(61), ret: true, lab: Shared, stored: false } Sess(13062704) Sp { retry: 0 } tested=Some(false) ptest=false

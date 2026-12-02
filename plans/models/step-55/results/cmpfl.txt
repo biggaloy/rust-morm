@@ -1,0 +1,246 @@
+### all256
+--- 
++++ 
+@@ -692 +692 @@
+-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+### all2048
+--- 
++++ 
+@@ -737 +737 @@
+-   FAIL  295/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  307/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+### all20000-straight
+--- 
++++ 
+@@ -774 +774 @@
+-   FAIL 2848/20000 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL 2979/20000 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+### all20000-pooled
+same 417 lines
+### faults256
+same 64 lines
+### faults2048
+same 64 lines
+### breaks
+same 169 lines
+### fk
+--- 
++++ 
+@@ -400 +400 @@
+-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -417 +417 @@
+-        (h) spare (i) crossings of C, per server = 1210
++        (h) spare (i) crossings of C, per server = 1244
+@@ -419 +419 @@
+-        (h) spare (i) replacements and closes, total = 1872
++        (h) spare (i) replacements and closes, total = 1940
+@@ -421,2 +421,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 1769
+-        (h) spare (ii) replacements and closes while an older transaction ran = 7341
++        (h) spare (ii) replacements and closes after it ended = 1790
++        (h) spare (ii) replacements and closes while an older transaction ran = 7410
+@@ -543 +543 @@
+-        (k) spare (iii) replacements and closes, no row at the open = 18195
++        (k) spare (iii) replacements and closes, no row at the open = 18563
+@@ -1362,3 +1362,3 @@
+-   FAIL  249/256 ANY
+-   FAIL  249/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL  249/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  250/256 ANY
++   FAIL  250/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL  250/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1410,3 +1410,3 @@
+-   FAIL  169/256 ANY
+-   FAIL  169/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL  169/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  170/256 ANY
++   FAIL  170/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL  170/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1534,2 +1534,2 @@
+-   FAIL  230/256 ANY
+-   FAIL  230/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL  231/256 ANY
++   FAIL  231/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+@@ -1635 +1635 @@
+-        (c) most replacements and closes by <n> alone in a span (max) = 36
++        (c) most replacements and closes by <n> alone in a span (max) = 37
+@@ -1638 +1638 @@
+-        (h) most replacements and closes by a write in a span (max) = 36
++        (h) most replacements and closes by a write in a span (max) = 37
+@@ -2056 +2056 @@
+-   FAIL   25/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   27/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -2066 +2066 @@
+-        (h) spare (i) crossings of C, per server = 1094
++        (h) spare (i) crossings of C, per server = 1121
+@@ -2068 +2068 @@
+-        (h) spare (i) replacements and closes, total = 1627
++        (h) spare (i) replacements and closes, total = 1690
+@@ -2070,2 +2070,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 1493
+-        (h) spare (ii) replacements and closes while an older transaction ran = 6457
++        (h) spare (ii) replacements and closes after it ended = 1511
++        (h) spare (ii) replacements and closes while an older transaction ran = 6536
+@@ -2176 +2176 @@
+-        (k) spare (iii) replacements and closes, no row at the open = 15727
++        (k) spare (iii) replacements and closes, no row at the open = 16091
+@@ -3277 +3277 @@
+-   FAIL   44/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   46/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -3870 +3870 @@
+-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -3887 +3887 @@
+-        (h) spare (i) crossings of C, per server = 1210
++        (h) spare (i) crossings of C, per server = 1244
+@@ -3889 +3889 @@
+-        (h) spare (i) replacements and closes, total = 1872
++        (h) spare (i) replacements and closes, total = 1940
+@@ -3891,2 +3891,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 1769
+-        (h) spare (ii) replacements and closes while an older transaction ran = 7341
++        (h) spare (ii) replacements and closes after it ended = 1790
++        (h) spare (ii) replacements and closes while an older transaction ran = 7410
+### fk2048
+--- 
++++ 
+@@ -411 +411 @@
+-   FAIL  295/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  307/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -428 +428 @@
+-        (h) spare (i) crossings of C, per server = 9942
++        (h) spare (i) crossings of C, per server = 10215
+@@ -430 +430 @@
+-        (h) spare (i) replacements and closes, total = 15287
++        (h) spare (i) replacements and closes, total = 15912
+@@ -432,2 +432,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 13442
+-        (h) spare (ii) replacements and closes while an older transaction ran = 60343
++        (h) spare (ii) replacements and closes after it ended = 13688
++        (h) spare (ii) replacements and closes while an older transaction ran = 60904
+@@ -558 +558 @@
+-        (k) spare (iii) replacements and closes, no row at the open = 143283
++        (k) spare (iii) replacements and closes, no row at the open = 146019
+@@ -1415,3 +1415,3 @@
+-   FAIL 1941/2048 ANY
+-   FAIL 1941/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL 1941/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL 1947/2048 ANY
++   FAIL 1947/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL 1947/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1439,3 +1439,3 @@
+-   FAIL 1401/2048 ANY
+-   FAIL 1401/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL 1401/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL 1417/2048 ANY
++   FAIL 1417/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL 1417/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1463,3 +1463,3 @@
+-   FAIL 2009/2048 ANY
+-   FAIL 2009/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL 2009/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL 2011/2048 ANY
++   FAIL 2011/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL 2011/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1566,2 +1566,2 @@
+-   FAIL 1850/2048 ANY
+-   FAIL 1850/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL 1852/2048 ANY
++   FAIL 1852/2048 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+@@ -2094 +2094 @@
+-   FAIL  201/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  216/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -2104 +2104 @@
+-        (h) spare (i) crossings of C, per server = 8723
++        (h) spare (i) crossings of C, per server = 9043
+@@ -2106 +2106 @@
+-        (h) spare (i) replacements and closes, total = 13008
++        (h) spare (i) replacements and closes, total = 13659
+@@ -2108,2 +2108,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 11974
+-        (h) spare (ii) replacements and closes while an older transaction ran = 52350
++        (h) spare (ii) replacements and closes after it ended = 12198
++        (h) spare (ii) replacements and closes while an older transaction ran = 52936
+@@ -2216 +2216 @@
+-        (k) spare (iii) replacements and closes, no row at the open = 126006
++        (k) spare (iii) replacements and closes, no row at the open = 128938
+@@ -3348 +3348 @@
+-   FAIL  316/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  337/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -3962 +3962 @@
+-   FAIL  295/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  307/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -3979 +3979 @@
+-        (h) spare (i) crossings of C, per server = 9942
++        (h) spare (i) crossings of C, per server = 10215
+@@ -3981 +3981 @@
+-        (h) spare (i) replacements and closes, total = 15287
++        (h) spare (i) replacements and closes, total = 15912
+@@ -3983,2 +3983,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 13442
+-        (h) spare (ii) replacements and closes while an older transaction ran = 60343
++        (h) spare (ii) replacements and closes after it ended = 13688
++        (h) spare (ii) replacements and closes while an older transaction ran = 60904
+### fk-churn
+--- 
++++ 
+@@ -47 +47 @@
+-        (k) spare (iii) replacements and closes, no row at the open = 18195
++        (k) spare (iii) replacements and closes, no row at the open = 18563
+@@ -49,0 +50 @@
++        FL2 row B2's XX000 discards: spare (iii) = 368
+### xh
+--- 
++++ 
+@@ -355 +355 @@
+-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -372 +372 @@
+-        (h) spare (i) crossings of C, per server = 1210
++        (h) spare (i) crossings of C, per server = 1244
+@@ -374 +374 @@
+-        (h) spare (i) replacements and closes, total = 1872
++        (h) spare (i) replacements and closes, total = 1940
+@@ -376,2 +376,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 1769
+-        (h) spare (ii) replacements and closes while an older transaction ran = 7341
++        (h) spare (ii) replacements and closes after it ended = 1790
++        (h) spare (ii) replacements and closes while an older transaction ran = 7410
+@@ -983,3 +983,3 @@
+-   FAIL  249/256 ANY
+-   FAIL  249/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL  249/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  250/256 ANY
++   FAIL  250/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL  250/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1031,3 +1031,3 @@
+-   FAIL  169/256 ANY
+-   FAIL  169/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+-   FAIL  169/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL  170/256 ANY
++   FAIL  170/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL  170/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1155,2 +1155,2 @@
+-   FAIL  230/256 ANY
+-   FAIL  230/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
++   FAIL  231/256 ANY
++   FAIL  231/256 I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row
+@@ -1531 +1531 @@
+-   FAIL   25/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   27/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+@@ -1541 +1541 @@
+-        (h) spare (i) crossings of C, per server = 1094
++        (h) spare (i) crossings of C, per server = 1121
+@@ -1543 +1543 @@
+-        (h) spare (i) replacements and closes, total = 1627
++        (h) spare (i) replacements and closes, total = 1690
+@@ -1545,2 +1545,2 @@
+-        (h) spare (ii) replacements and closes after it ended = 1493
+-        (h) spare (ii) replacements and closes while an older transaction ran = 6457
++        (h) spare (ii) replacements and closes after it ended = 1511
++        (h) spare (ii) replacements and closes while an older transaction ran = 6536
+@@ -2412 +2412 @@
+-   FAIL   44/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
++   FAIL   46/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>

@@ -439,7 +439,7 @@
 == every call a cast beside a second type [straight] fault 0 seeds 0..256 (0.1s)
    FAIL    2/256 lit I1
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== held [straight] fault 0 seeds 0..256 (0.2s)
+== held [straight] fault 0 seeds 0..256 (0.1s)
    FAIL   16/256 ez I8 held, before then, every error
    FAIL    1/256 ez I8 held, before then, visible errors
    FAIL   20/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -658,7 +658,7 @@
    FAIL   53/256 lit I8 held, before then
    FAIL   21/256 lit I8 search_path once per E
    FAIL   47/256 lit R-1271 before t0+W, not judged not old (parameter test)
-== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.4s)
+== (c) two servers, held, migrations [straight] fault 0 seeds 0..256 (0.3s)
    FAIL  256/256 ez I8 held, before then, every error
    FAIL   11/256 ez I8 held, from then on
    FAIL  255/256 lit FG2 R-1249 the action replaces every other connection
@@ -689,7 +689,7 @@
 == (h) several, one server, wraparound and long transactions [straight] fault 0 seeds 0..256 (0.2s)
    FAIL   18/256 ez I8 held, before then, every error
    FAIL    3/256 ez I8 held, before then, visible errors
-   FAIL   37/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
+   FAIL   38/256 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>
    FAIL   58/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  107/256 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL  155/256 lit FG1 R-0981 a replace from stored text only when it changes to a good label
@@ -933,7 +933,7 @@
    FAIL  255/256 lit I9 loud half
    FAIL   62/256 lit I9 loud: a request, entry or replacement
    FAIL   38/256 mid I8 stale statement once per E, running calls and actions apart
-== quiet [pooled] fault 0 seeds 0..256 (0.2s)
+== quiet [pooled] fault 0 seeds 0..256 (0.1s)
    FAIL   87/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit FE1 R-1249 and R-1258, a stale session's SchemaChanged once per stale_cooldown
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
@@ -945,7 +945,7 @@
    FAIL   18/256 lit I9 loud: a request, entry or replacement
    FAIL    1/256 lit I9 silent past W of the first confirmation
    FAIL   11/256 mid I8 stale statement once per E, running calls and actions apart
-== hand relabels [pooled] fault 0 seeds 0..256 (0.2s)
+== hand relabels [pooled] fault 0 seeds 0..256 (0.1s)
    FAIL   79/256 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  256/256 lit FE1 R-1249 and R-1258, a stale session's SchemaChanged once per stale_cooldown
    FAIL  256/256 lit I11 (a serialization failure returned as it is fails the whole transaction)
