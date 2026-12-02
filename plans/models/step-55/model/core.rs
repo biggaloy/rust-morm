@@ -135,6 +135,9 @@ pub struct Cfg {
     pub only: Option<u8>,
     pub client: bool,
     pub co_gap: u64,
+    // the thirty-first review's FI1: the review's trace, scripted (world::fi1_driver), and the longest read of <n>
+    pub fi1: bool,
+    pub read_hi: u64,
     pub retired_real: bool,
     pub both_stmt: bool,
     pub trig: bool,
@@ -196,6 +199,8 @@ impl Cfg {
             only: None,
             client: true,
             co_gap: 0,
+            fi1: false,
+            read_hi: 200 * MS,
             retired_real: false,
             both_stmt: true,
             trig: true,
@@ -520,6 +525,8 @@ pub struct Sim {
     pub app_copy: HashSet<u64>,
     pub noreset_at: HashMap<u32, u64>,
     pub connfail: HashMap<u64, u32>,
+    // FI1's script: the next open that succeeds changes the stored text to a good label, before the run on it
+    pub fi1_arm: bool,
 }
 
 impl Sim {
@@ -561,6 +568,7 @@ impl Sim {
             app_copy: HashSet::new(),
             noreset_at: HashMap::new(),
             connfail: HashMap::new(),
+            fi1_arm: false,
         });
         s.db.replay = (0..c.servers).map(|_| vec![(0, 1)]).collect();
         for _ in 0..c.procs {

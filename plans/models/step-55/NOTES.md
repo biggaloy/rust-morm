@@ -1,3 +1,24 @@
+# Step 55's stale-session model, after the thirty-first review's fix
+
+Started from `plans/models/step-55/` on `main` (the thirtieth review's fix, PR #3 `77c3d50`), copied to `plans/wip/step-55/`. FI1 changes what the model checks: "I4 span" allowed `4 × max + 4` stale-driven opens in a span of `W` plus `2 × max` per move of the pool's last-read `<n>`, but a move lets one more epoch start, of up to `max + 2` opens, and one more *replace* action through a closed window, of up to `max`, so `2 × max + 2` per move. FI2 and FI3 are wording and a record; nothing the model checks changes for them.
+
+What changed:
+
+- `model/world.rs`, `end_checks`: "I4 span" allows `2 × max + 2` per move; "lit FI1 I4 span opens, 2 × max per move" is the thirtieth round's term, as an older wording's check; the counter "FI1 most opens past 4 × max + 4 per move in a span, thousandths (max)".
+- `model/world.rs`, `fi1_driver`: the review's trace, scripted, when `Cfg::fi1` is set. `max` 1, a budget of two, a role limit of one, `W` = 1 s; a call at 0.1 s opens the one connection; at 0.5 s, and after a move of `<n>` (`bump`, no swap) at each 0.1 s step from 0.6 s to 1.1 s, the stored text holds `_morm_retired_x` and a call fails on it, and a call 60 ms later replaces the connection at checkout. `Sim::fi1_arm`: the next open that succeeds, the slot's after the `53300` beside, changes the stored text to a good label before the run on it, so that run confirms (`machine.rs`, `open_try`).
+- `model/core.rs`: `Cfg::fi1`, `Cfg::read_hi` (the longest read of `<n>`, 200 ms, the same draw as before, 2 ms in the trace so each step's calls end before the next), `Sim::fi1_arm`.
+- `model/main.rs`: three settings straight to Postgres, "max 1, role limit 1, moves and stored text" and "role limit, moves and stored text" (statement `ST`, world events at 30%, migrations, lowerings and stored-text toggles 1 : 1 : 2) and "FI1 the review's trace"; 89 settings, 50 straight and 39 behind PgBouncer.
+- `model/fi.sh <binary> [count] [seed0]` prints FI1's lines (`results/fi.txt`); `model/cmp.py` also sets aside FI1's lines and the three settings.
+
+Results:
+
+- **The review's trace,** seed 0: 7 epochs, 7 actions, 7 `53300`, 6 moves, 21 stale-driven opens in a span of `W`, 14 replacements of which 7 an epoch's. "lit FI1" fails ("21 opens, 6 moves", past 20), "I4 span" passes (32). "lit FI1" fails in 224 of 256 seeds, 1,783 of 2,048 and 17,345 of 20,000, and in no other setting; in the rest the random run and open times push one step's checkout replacement past the next step's start, its open takes the stored-text change, and that step's call meets a good label, so the span holds 18. The most opens past `4 × max + 4` per move: 2.166.
+- **The random settings** don't reach the older term: the most opens past `4 × max + 4` per move are 1.5 at "max 1, role limit 1, moves and stored text" (19 in a span) and 3.25 at "role limit, moves and stored text" (40, `max` 4), against `2 × max` = 2 and 8 (`results/fi.txt`).
+- **No fault, 89 settings,** over 256, 2,048 and 20,000 sequences: no check fails apart from the older wordings'. `cmp.py` against `77c3d50`'s outputs: the same at 256 and 2,048 sequences (756 and 806 lines) and at 20,000, once FI1's lines and the three settings are set aside.
+- **Switches:** every one caught in exactly the counts at `77c3d50` (`results/switches.txt`, the same file); switch 2's catches by "I4 span" alone fall from 284 to 278 of 2,048, as the check is looser. **Breaks:** the same counts (`results/breaks.txt`).
+
+Not run: Postgres and PgBouncer. FI1 to FI3 are wording of morm's own procedure and records.
+
 # Step 55's stale-session model, after the thirtieth review's fix
 
 Started from `plans/models/step-55/` on `main` (the twenty-ninth review's fix, PR #3 `2fcbbcd`), copied to `plans/wip/step-55/`. Both findings change what the model checks:

@@ -1,0 +1,58 @@
+== FI1 the review's trace [straight] fault 0 seeds 0..256 (0.0s)
+   FAIL  224/256 lit FI1 I4 span opens, 2 × max per move   e.g. seed 0: 21 opens, 6 moves
+        FF1 most of an epoch's in a span (max) = 7
+        FF1 most replacements in a span (max) = 14
+        FI1 most opens past 4 × max + 4 per move in a span, thousandths (max) = 2166
+        FI1 script: moves = 1536
+        FI1 script: stored text good before the new connection's run = 1780
+        most stale-driven opens in a span (max) = 21
+        ms simulated = 302045
+== max 1, role limit 1, moves and stored text [straight] fault 0 seeds 0..256 (0.3s)
+        FF1 most of an epoch's in a span (max) = 10
+        FF1 most replacements in a span (max) = 12
+        FI1 most opens past 4 × max + 4 per move in a span, thousandths (max) = 1500
+        most stale-driven opens in a span (max) = 19
+        ms simulated = 22205319
+== role limit, moves and stored text [straight] fault 0 seeds 0..256 (0.4s)
+        FF1 most of an epoch's in a span (max) = 31
+        FF1 most replacements in a span (max) = 37
+        FI1 most opens past 4 × max + 4 per move in a span, thousandths (max) = 3250
+        most stale-driven opens in a span (max) = 40
+        ms simulated = 10294668
+== role limit [straight] fault 0 seeds 0..256 (0.3s)
+        FF1 most of an epoch's in a span (max) = 13
+        FF1 most replacements in a span (max) = 17
+        most stale-driven opens in a span (max) = 20
+        ms simulated = 10250964
+== role limit, heavy [straight] fault 0 seeds 0..256 (0.3s)
+        FF1 most of an epoch's in a span (max) = 21
+        FF1 most replacements in a span (max) = 23
+        FI1 most opens past 4 × max + 4 per move in a span, thousandths (max) = 857
+        most stale-driven opens in a span (max) = 26
+        ms simulated = 10282267
+== max 1 [straight] fault 0 seeds 0..256 (0.5s)
+        FF1 most of an epoch's in a span (max) = 5
+        FF1 most replacements in a span (max) = 6
+        most stale-driven opens in a span (max) = 6
+        ms simulated = 12578665
+== max 2, budget 2, heavy [straight] fault 0 seeds 0..256 (0.3s)
+        FF1 most of an epoch's in a span (max) = 12
+        FF1 most replacements in a span (max) = 14
+        most stale-driven opens in a span (max) = 12
+        ms simulated = 10264045
+== heavy [straight] fault 0 seeds 0..256 (0.3s)
+        FF1 most of an epoch's in a span (max) = 23
+        FF1 most replacements in a span (max) = 23
+        FI1 most opens past 4 × max + 4 per move in a span, thousandths (max) = 166
+        most stale-driven opens in a span (max) = 21
+        ms simulated = 10245849
+== stored text only, no schema change [straight] fault 0 seeds 0..256 (0.4s)
+        FF1 most of an epoch's in a span (max) = 8
+        FF1 most replacements in a span (max) = 12
+        most stale-driven opens in a span (max) = 12
+        ms simulated = 10337106
+== defaults [straight] fault 0 seeds 0..256 (0.3s)
+        FF1 most of an epoch's in a span (max) = 16
+        FF1 most replacements in a span (max) = 19
+        most stale-driven opens in a span (max) = 17
+        ms simulated = 10262195

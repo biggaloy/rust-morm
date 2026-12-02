@@ -1,6 +1,6 @@
 switch 1 [straight]: ANY=2048; I4 span replacements, FF1=1; new I1=2048   | no fault: 
 switch 1 [pooled]: ANY=2048; new I1=2048   | no fault: 
-switch 2 [straight]: ANY=2048; I3 more than open at its start=2048; I3 span, an epoch's replacements, R-0981=2044; I4 per epoch opens=2047; I4 per epoch replacements=2048; I4 span=284; I4 span replacements, FF1=1778   | no fault: 
+switch 2 [straight]: ANY=2048; I3 more than open at its start=2048; I3 span, an epoch's replacements, R-0981=2044; I4 per epoch opens=2047; I4 per epoch replacements=2048; I4 span=278; I4 span replacements, FF1=1778   | no fault: 
 switch 3 [straight]: ANY=2048; I4 span replacements, FF1=2; new I1=2048   | no fault: 
 switch 4 [straight]: ANY=2046; I8 in a savepoint=1822; I8 in a transaction=2004; I8 once per connection=129; I8 outside a transaction=2030; R-1271 from t0+W on=2046; new I8 held, from then on=1948   | no fault: 
 switch 5 [straight]: ANY=2048; I8 outside a transaction=2047; R-1271 before t0+W, not judged not old=2048; R-1271 from t0+W on=2047   | no fault: 

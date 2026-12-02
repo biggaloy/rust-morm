@@ -209,7 +209,46 @@ fn world(s: &mut Sim) {
         }
     }
 }
+// the thirty-first review's FI1, its trace scripted: max 1, a budget of two, a role limit of one, W = 1 s. A call at
+// 0.1 s opens the one connection. At 0.5 s, and after a move of <n> at each 0.1 s step from 0.6 s to 1.1 s, the
+// stored text holds _morm_retired_x and a call fails on it: the read starts an epoch, row A2's open beside gets 53300
+// and the open in its slot succeeds, the stored text changes to a good label before the run there, which confirms,
+// and its *replace* is taken, by the open window or the moved <n>; a call 60 ms later replaces the connection at
+// checkout. Each move makes three stale-driven opens: 21 in [0.5 s, 1.5 s) with six moves, past the thirtieth round's
+// 4 × max + 4 + 2 × max per move (20) and within 2 × max + 2 per move (32)
+pub async fn fi1_driver() {
+    let sp = Spec { stmt: ST, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    sleep(at(&mut t, 100 * MS)).await;
+    let s = w();
+    let now = s.now;
+    s.spawn(Box::pin(call_out(0, sp)), now);
+    for k in 0..7u64 {
+        let tk = 500 * MS + k * 100 * MS;
+        sleep(at(&mut t, tk - 5 * MS)).await;
+        let s = w();
+        if k > 0 {
+            let n = s.db.n + 1;
+            bump(s, n);
+            s.inc("FI1 script: moves");
+        }
+        s.db.stored_bad = true;
+        s.fi1_arm = true;
+        sleep(at(&mut t, tk)).await;
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+        sleep(at(&mut t, tk + 60 * MS)).await;
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    }
+}
 pub async fn driver() {
+    if w().c.fi1 {
+        return fi1_driver().await;
+    }
     let n = w().c.events;
     for _ in 0..n {
         let g = {
@@ -422,8 +461,19 @@ pub fn end_checks(s: &mut Sim) {
             let mc = ch.iter().filter(|c| **c >= so[lo] && **c <= so[hi]).count() as u64;
             let m = mv_t.iter().filter(|t| **t + wd >= so[lo] && **t <= so[hi]).count() as u64;
             let n = (hi - lo + 1) as u64;
-            if n > 4 * max as u64 + 4 + 2 * max as u64 * m {
+            // the thirty-first review's FI1: each move lets one more epoch start, of up to max + 2 opens, and one more
+            // *replace* through a closed window, of up to max, so 2 × max + 2 per move; the thirtieth round's 2 × max
+            // per move is an older wording's check ("lit FI1")
+            if n > 4 * max as u64 + 4 + (2 * max as u64 + 2) * m {
                 s.fail("I4 span", format!("{} opens, {} moves", n, m));
+            }
+            if n > 4 * max as u64 + 4 + 2 * max as u64 * m {
+                s.fail("lit FI1 I4 span opens, 2 × max per move", format!("{} opens, {} moves", n, m));
+            }
+            if m > 0 && n > 4 * max as u64 + 4 {
+                let x = (n - 4 * max as u64 - 4) * 1000 / m;
+                let e = s.cnt.entry("FI1 most opens past 4 × max + 4 per move in a span, thousandths (max)").or_insert(0);
+                *e = (*e).max(x);
             }
             // the reading FH2 rules out, per migration committed within the span, as an older wording's check
             if n > 4 * max as u64 + 4 + 2 * max as u64 * mc {

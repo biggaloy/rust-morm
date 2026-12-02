@@ -72,6 +72,15 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         v.push(Cfg { name: "role limit, heavy", role_limit: 4, world: 0.2, ..b() });
         v.push(Cfg { name: "refusals", world: 0.15, mix: [4., 1., 2., 1., 2., 0., 2., 6., 0.], ..b() });
         v.push(Cfg { name: "held, no rerun", held_rerun: 0.0, ..b() });
+        // the thirty-first review's FI1: moves of <n> close together, by migrations and lowerings, with stored text
+        // toggled between _morm_retired_x and other values, under a role limit at the pool's size, so each move's epoch
+        // makes its failed open beside and one in its slot, and its confirming run takes a *replace* through the
+        // closed window; the review's trace is max 1, a budget of two and a role limit of one
+        v.push(Cfg { name: "max 1, role limit 1, moves and stored text", max: 1, budget: 2, role_limit: 1, only: Some(ST), world: 0.3, mix: [1., 1., 0., 0., 0., 0., 2., 0., 0.], ..b() });
+        v.push(Cfg { name: "role limit, moves and stored text", role_limit: 4, only: Some(ST), world: 0.3, mix: [1., 1., 0., 0., 0., 0., 2., 0., 0.], ..b() });
+        // the review's trace itself, scripted (world::fi1_driver), with reads of <n> of up to 2 ms, none failing, so
+        // each step's calls end before the next step
+        v.push(Cfg { name: "FI1 the review's trace", max: 1, budget: 2, role_limit: 1, only: Some(ST), fi1: true, read_hi: 2 * MS, readfail: 0.0, ..b() });
     }
     v
 }

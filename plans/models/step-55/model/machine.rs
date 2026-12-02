@@ -495,7 +495,8 @@ pub async fn read(p: usize, cx: &mut Cx, snap_over: Option<u64>) -> bool {
     let (lat, off, fail, t, sent) = {
         let s = w();
         s.inc("reads");
-        let lat = s.rng.r(MS, 200 * MS);
+        let hi = s.c.read_hi;
+        let lat = s.rng.r(MS, hi);
         let off = s.rng.r(0, lat);
         let rf = s.c.readfail;
         let fail = s.rng.p(rf);
@@ -1350,6 +1351,13 @@ pub async fn open_try(p: usize) -> Result<(usize, u64, u64, u64), bool> {
             s.inc("53300");
             return Err(true);
         }
+    }
+    if s.fi1_arm {
+        // FI1's script: the stored text changes between the failure and the run on the new connection
+        s.fi1_arm = false;
+        s.db.stored_bad = false;
+        s.db.stored_alt = 0;
+        s.inc("FI1 script: stored text good before the new connection's run");
     }
     let sess = if s.c.pooled { 0 } else { s.new_sess() };
     Ok((sess, s.now, sg, cg))
