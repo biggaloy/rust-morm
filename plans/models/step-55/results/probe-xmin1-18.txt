@@ -1,0 +1,85 @@
+version: 18.6
+== no comment yet
+  primary: <none> | xmin=<none>
+  standby: <none> | xmin=<none>
+== migration 1
+  primary: morm statement generation 1 | xmin=753
+  standby: morm statement generation 1 | xmin=753
+== migration 2
+  primary: morm statement generation 2 | xmin=754
+  standby: morm statement generation 2 | xmin=754
+== read by a role with no grant
+  morm statement generation 2 | xmin=754
+== a write rolled back
+  primary: morm statement generation 2 | xmin=754
+  standby: morm statement generation 2 | xmin=754
+== same text written again
+  primary: morm statement generation 2 | xmin=756
+  standby: morm statement generation 2 | xmin=756
+== lowering to 1 by hand
+  primary: morm statement generation 1 | xmin=757
+  standby: morm statement generation 1 | xmin=757
+== migration back to 2
+  primary: morm statement generation 2 | xmin=758
+  standby: morm statement generation 2 | xmin=758
+== migration to 3, lowering to 2 by hand
+  primary: morm statement generation 2 | xmin=760
+  standby: morm statement generation 2 | xmin=760
+== two writes in one transaction, 5 then 2
+  primary: morm statement generation 2 | xmin=761
+  standby: morm statement generation 2 | xmin=761
+== write in a savepoint, released
+762 762 
+  primary: morm statement generation 2 | xmin=763
+  standby: morm statement generation 2 | xmin=763
+== comment dropped (IS NULL), then a migration
+  primary: <none> | xmin=<none>
+  standby: <none> | xmin=<none>
+  primary: morm statement generation 1 | xmin=765
+  standby: morm statement generation 1 | xmin=765
+== schema dropped and made again, then a migration
+  primary: morm statement generation 1 | xmin=767
+  standby: morm statement generation 1 | xmin=767
+== set to 7; frozen bits before any vacuum
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+  page: lp=13 raw_xmin=768 frozen=false text=9morm statement generation 7
+== VACUUM pg_description
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+  page: lp=13 raw_xmin=768 frozen=false text=9morm statement generation 7
+== VACUUM FREEZE pg_description
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+  page: lp=13 raw_xmin=768 frozen=true text=9morm statement generation 7
+  standby page: lp=13 raw_xmin=768 frozen=false text=9morm statement generation 7
+== VACUUM FULL pg_description
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+  page: lp=111 raw_xmin=768 frozen=true text=9morm statement generation 7
+== VACUUM FULL FREEZE pg_description
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+  page: lp=111 raw_xmin=768 frozen=true text=9morm statement generation 7
+== CLUSTER pg_description
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+== vacuumdb --all --freeze
+  primary: morm statement generation 7 | xmin=768
+  standby: morm statement generation 7 | xmin=768
+== a write after freezing
+  primary: morm statement generation 8 | xmin=773
+  standby: morm statement generation 8 | xmin=773
+  page: lp=2 raw_xmin=773 frozen=false text=9morm statement generation 8
+== autovacuum's freezing: freeze_max_age 100000, min_age 0, xids burnt
+  pg_description relfrozenxid 773 -> 130775; last autovacuum: 2026-12-02 19:40:06.644765+06
+  primary: morm statement generation 8 | xmin=773
+  standby: morm statement generation 8 | xmin=773
+  page: lp=2 raw_xmin=773 frozen=true text=9morm statement generation 8
+  standby page: lp=2 raw_xmin=773 frozen=true text=9morm statement generation 8
+== one standby session across a lowering and a migration back on the primary
+open:  morm statement generation 8 | xmin=773 pid=1860544
+mid:   morm statement generation 7 | xmin=130786
+later: morm statement generation 8 | xmin=130787
+after VACUUM FREEZE and FULL: morm statement generation 8 | xmin=130787
+snapshot on the standby: 130789:130789: pid=1860544

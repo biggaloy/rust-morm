@@ -1,0 +1,13 @@
+== 17 before pg_upgrade: morm statement generation 3 | xmin=742; next 5743
+== 18 after pg_upgrade: morm statement generation 3 | xmin=5767; next 5768
+  page: lp=110 raw_xmin=5767 frozen=false text=9morm statement generation 3
+== a migration after pg_upgrade: morm statement generation 4 | xmin=5769
+== pg_dump, then pg_restore into a new database
+  source: morm statement generation 4 | xmin=5769
+  restored: morm statement generation 4 | xmin=5772
+== one session on app across a migration, then pg_restore --clean of the dump taken before it
+  open:  morm statement generation 4 | xmin=5769 pid=1862380
+  after a migration: morm statement generation 5 | xmin=5775
+  after the restore: morm statement generation 4 | xmin=5779 pid=1862380
+== the same session-free check: the same text written again by hand
+  morm statement generation 4 | xmin=5779  ->  morm statement generation 4 | xmin=5782

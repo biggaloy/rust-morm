@@ -1,0 +1,4 @@
+version 17.11
+top 739
+sub 740
+other session: snapshot 739:742:739; sub 740 in its list: 0; pg_visible_in_snapshot(sub): true; pg_visible_in_snapshot(top 739): false; pg_xact_status(sub): in progress; sub row seen: 0

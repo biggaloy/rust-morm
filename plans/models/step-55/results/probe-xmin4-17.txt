@@ -1,0 +1,21 @@
+version 17.11
+== no write while open, primary and standby
+  primary open:  morm statement generation 1 X=739 H0=740 N0=740 C=4294968035 (C - N0 = 4294967295)
+  primary later: morm statement generation 1 X=739 N=740  changed: no
+  standby open:  morm statement generation 1 X=739 H0=740 N0=740 C=4294968035 (C - N0 = 4294967295)
+  standby later: morm statement generation 1 X=739 N=740  changed: no
+== a lowering and a migration back while open
+  primary open:  morm statement generation 1 X=739 H0=740 N0=740 C=4294968035 (C - N0 = 4294967295)
+  primary later: morm statement generation 1 X=741 N=742  changed: yes, xmin
+  standby open:  morm statement generation 1 X=741 H0=742 N0=742 C=4294968037 (C - N0 = 4294967295)
+  standby later: morm statement generation 1 X=743 N=744  changed: yes, xmin
+== a transaction holding an xid since before the last write: sessions opened meanwhile
+  primary open:  morm statement generation 2 X=745 H0=744 N0=746 C=745 (C - N0 = -1)
+  primary later: morm statement generation 2 X=745 N=746  changed: yes, N > C (spare)
+  standby open:  morm statement generation 2 X=745 H0=744 N0=746 C=745 (C - N0 = -1)
+  standby later: morm statement generation 2 X=745 N=746  changed: yes, N > C (spare)
+== and once it has ended
+  primary open:  morm statement generation 2 X=745 H0=746 N0=746 C=4294968041 (C - N0 = 4294967295)
+  primary later: morm statement generation 2 X=745 N=746  changed: no
+  standby open:  morm statement generation 2 X=745 H0=746 N0=746 C=4294968041 (C - N0 = 4294967295)
+  standby later: morm statement generation 2 X=745 N=746  changed: no

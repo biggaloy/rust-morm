@@ -1,0 +1,85 @@
+version: 17.11
+== no comment yet
+  primary: <none> | xmin=<none>
+  standby: <none> | xmin=<none>
+== migration 1
+  primary: morm statement generation 1 | xmin=739
+  standby: morm statement generation 1 | xmin=739
+== migration 2
+  primary: morm statement generation 2 | xmin=740
+  standby: morm statement generation 2 | xmin=740
+== read by a role with no grant
+  morm statement generation 2 | xmin=740
+== a write rolled back
+  primary: morm statement generation 2 | xmin=740
+  standby: morm statement generation 2 | xmin=740
+== same text written again
+  primary: morm statement generation 2 | xmin=742
+  standby: morm statement generation 2 | xmin=742
+== lowering to 1 by hand
+  primary: morm statement generation 1 | xmin=743
+  standby: morm statement generation 1 | xmin=743
+== migration back to 2
+  primary: morm statement generation 2 | xmin=744
+  standby: morm statement generation 2 | xmin=744
+== migration to 3, lowering to 2 by hand
+  primary: morm statement generation 2 | xmin=746
+  standby: morm statement generation 2 | xmin=746
+== two writes in one transaction, 5 then 2
+  primary: morm statement generation 2 | xmin=747
+  standby: morm statement generation 2 | xmin=747
+== write in a savepoint, released
+748 748 
+  primary: morm statement generation 2 | xmin=749
+  standby: morm statement generation 2 | xmin=749
+== comment dropped (IS NULL), then a migration
+  primary: <none> | xmin=<none>
+  standby: <none> | xmin=<none>
+  primary: morm statement generation 1 | xmin=751
+  standby: morm statement generation 1 | xmin=751
+== schema dropped and made again, then a migration
+  primary: morm statement generation 1 | xmin=753
+  standby: morm statement generation 1 | xmin=753
+== set to 7; frozen bits before any vacuum
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+  page: lp=34 raw_xmin=754 frozen=false text=9morm statement generation 7
+== VACUUM pg_description
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+  page: lp=34 raw_xmin=754 frozen=false text=9morm statement generation 7
+== VACUUM FREEZE pg_description
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+  page: lp=34 raw_xmin=754 frozen=true text=9morm statement generation 7
+  standby page: lp=34 raw_xmin=754 frozen=false text=9morm statement generation 7
+== VACUUM FULL pg_description
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+  page: lp=21 raw_xmin=754 frozen=true text=9morm statement generation 7
+== VACUUM FULL FREEZE pg_description
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+  page: lp=21 raw_xmin=754 frozen=true text=9morm statement generation 7
+== CLUSTER pg_description
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+== vacuumdb --all --freeze
+  primary: morm statement generation 7 | xmin=754
+  standby: morm statement generation 7 | xmin=754
+== a write after freezing
+  primary: morm statement generation 8 | xmin=759
+  standby: morm statement generation 8 | xmin=759
+  page: lp=26 raw_xmin=759 frozen=false text=9morm statement generation 8
+== autovacuum's freezing: freeze_max_age 100000, min_age 0, xids burnt
+  pg_description relfrozenxid 759 -> 130761; last autovacuum: 2026-12-02 19:40:28.120649+06
+  primary: morm statement generation 8 | xmin=759
+  standby: morm statement generation 8 | xmin=759
+  page: lp=26 raw_xmin=759 frozen=true text=9morm statement generation 8
+  standby page: lp=26 raw_xmin=759 frozen=true text=9morm statement generation 8
+== one standby session across a lowering and a migration back on the primary
+open:  morm statement generation 8 | xmin=759 pid=1861121
+mid:   morm statement generation 7 | xmin=130772
+later: morm statement generation 8 | xmin=130773
+after VACUUM FREEZE and FULL: morm statement generation 8 | xmin=130773
+snapshot on the standby: 130775:130775: pid=1861121

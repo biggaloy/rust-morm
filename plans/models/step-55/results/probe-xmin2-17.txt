@@ -1,0 +1,12 @@
+version 17.11; written: morm statement generation 2 | xmin=741, full xid of that write: 741
+  before hop: morm statement generation 2 | xmin=741; oldest datfrozenxid 743; next 743
+  hop to xid 1499463680, epoch 0: next now 1499463680; read: morm statement generation 2 | xmin=741
+  before hop: morm statement generation 2 | xmin=741; oldest datfrozenxid 1499463680; next 1499463680
+  hop to xid 2998927360, epoch 0: next now 2998927360; read: morm statement generation 2 | xmin=741
+  before hop: morm statement generation 2 | xmin=741; oldest datfrozenxid 2998927360; next 2998927360
+  hop to xid 740, epoch 1: next now 4294968036; read: morm statement generation 2 | xmin=741
+== after the wrap, in one session: it opens, then another session lowers <n> to 1 (xid 740) and migrates back to 2 (xid 741)
+  open:  morm statement generation 2 | xmin=741 pid=1862964 next=4294968036 H0=4294968036 C=4294968037
+  mid:   morm statement generation 1 | xmin=740
+  later: morm statement generation 2 | xmin=741 pid=1862964 next=4294968038  (b): unchanged; with the horizon: changed, N > C
+  page: lp=23 raw_xmin=741 frozen=false text=9morm statement generation 2
