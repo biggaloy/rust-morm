@@ -251,7 +251,8 @@ session(call, conn, err, ctx):
                                                     # inside a savepoint no read: old() judges by
                                                     # the last-read <n>, as after a read that
                                                     # applies nothing
-    if !old(conn): return AsIs                      # A3, B4: opened since T, or suspended; inside a
+    if !old(conn): return AsIs                      # A3, B4: opened since T, with several under
+                                                    # epoch.n or above, or suspended; inside a
                                                     # savepoint nothing is rolled back but the
                                                     # savepoint, so the app can catch it there
     sure = err in {42804, XX000}                    # confirmed on its own, R-1245
