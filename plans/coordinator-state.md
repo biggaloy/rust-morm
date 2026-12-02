@@ -2,12 +2,12 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-02, option (c) written in at `2d012b6`; its open question is with the owner.
+**Last updated:** 2026-12-02, the owner chose (b) on the `<n>`-returns case; its fix started.
 
 ## Where things stand
 
 - **Steps done:** 01 (PR #1, merged `ccd4413`) and 02 (PR #2, merged `34c81aa`), both approved by the owner.
-- **Step 55 is `in review`:** PR #3, branch `step-55-enum-proofs`, head `2d012b6`, CI green (36 checks), checker 1294 R / 329 T, 0 problems, PR body 217,130 bytes. The thirty-second review's FJ1 and FJ2(b) are fixed and recorded (INDEX Decisions "The thirty-second review's fix (2026-12-02)"), and the model is in `plans/models/step-55/`. The owner chose **(c)** on its open question; written in and recorded (INDEX Decisions "The read at open's leftovers, written in (2026-12-02)"), model in `plans/models/step-55/`. **Waiting on the owner:** the new open question, a lowering and a migration that return a server's `<n>` to a connection's value: (a) keep it stated as a change made by hand (the agent's recommendation), (b) read the `pg_description` row's `xmin` beside `<n>` (the coordinator's recommendation). No agent is running. Once answered: if (a), start the thirty-third review (pattern `briefs/step-55-review-32.md`, scope since `9066409`, findings `FK1…`, checking FJ2(b) and (c) as design changes); if (b), record it, write a fix brief from `briefs/step-55-review-32-fix-2.md`, then the review.
+- **Step 55 is `in review`:** PR #3, branch `step-55-enum-proofs`, head `2d012b6`, CI green (36 checks), checker 1294 R / 329 T, 0 problems, PR body 217,130 bytes. The thirty-second review's FJ1 and FJ2(b) are fixed and recorded (INDEX Decisions "The thirty-second review's fix (2026-12-02)"), and the model is in `plans/models/step-55/`. The owner chose **(c)** on its open question; written in and recorded (INDEX Decisions "The read at open's leftovers, written in (2026-12-02)"), model in `plans/models/step-55/`. The owner chose **(b)** on its open question, the `xmin` compare (INDEX Decisions "The `<n>`-returns case (2026-12-02)"). **Running:** its fix agent, `briefs/step-55-review-32-fix-3.md`. Then the thirty-third review (scope since `9066409`, findings `FK1…`).
 - **PR body:** 238,632 bytes (the next fix agent must move older rounds first) of GitHub's 262,144 after a second move (`b46a0ea`); it grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again, word for word, when it passes about 240,000.
 - **Token use, owner decisions (2026-11-25):** keep models in `plans/models/` (the EZ round's is in `plans/models/step-55/`), a fresh session at milestones, an hourly wake-up, and the models and efforts in `coordinator-briefs.md` (Opus 5.5 medium for the coordinator, high for every agent). Full review rounds stay, after wording-only fixes too.
 - **Next free IDs:** R-1295, T-0330.
@@ -31,7 +31,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 ## What comes next
 
-1. Step 55: the owner's answer on the `<n>`-returns case, then the thirty-third review; repeat until clean, then PR #3 to the owner.
+1. Step 55: the `<n>`-returns case, option (b) (running), then the thirty-third review; repeat until clean, then PR #3 to the owner.
 2. Step 03 (freeze the contracts) depends on 55. Then follow the order in `INDEX.md`.
 
 ## Rules that hold for every agent
