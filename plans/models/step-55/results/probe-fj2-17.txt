@@ -1,0 +1,17 @@
+== 17: postgres (PostgreSQL) 17.11
+primary after the cutover: f(1) = a, comment = n=6
+  read at open: n=5, pid 1774388
+  k2 before replay, f(1) = a
+  k2 after replay, comment = n=6, pid 1774388
+  ERROR:  22P02: invalid input value for enum _morm_retired_st: "a"
+  CONTEXT:  PL/pgSQL function f(integer) line 1 at SQL statement
+  LOCATION:  enum_in, enum.c:129
+  BEGIN
+  SAVEPOINT
+  ERROR:  22P02: invalid input value for enum _morm_retired_st: "a"
+  CONTEXT:  PL/pgSQL function f(integer) line 1 at SQL statement
+  LOCATION:  enum_in, enum.c:129
+  ROLLBACK
+  k2 savepoint cleared
+  COMMIT
+k3, opened after the replay: read at open n=6, f(1) = a

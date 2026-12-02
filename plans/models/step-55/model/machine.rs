@@ -38,10 +38,19 @@ pub struct Cx {
     pub first: Option<Result<u32, Err>>,
     pub carry: i64,
     pub tx_t: u64, // the twenty-sixth review's FD1: when the transaction began, before its checkout
+    // FJ2: the connection's server, straight to Postgres with several; whether the test found it old by its <n>
+    // alone; the epoch's <n> and the connection's <n> at the test
+    pub k: Option<usize>,
+    pub byn: bool,
+    // the <n> this call's own read on its connection found, read or not applied, for the open question's option (b)
+    pub own_n: Option<i64>,
+    pub ep_n: i64,
+    pub nopen: i64,
 }
 impl Cx {
     pub fn fresh_call(&mut self) {
         self.tested = None;
+        self.own_n = None;
         self.reqs = 0;
         self.made_entry = false;
         self.replaced = false;
@@ -350,9 +359,10 @@ impl Sim {
         }
         mv
     }
-    fn n_at(&mut self, snap: u64) -> i64 {
+    fn n_at(&mut self, snap: u64, on: Option<usize>) -> i64 {
         let hist = if self.c.servers > 1 {
-            let k = self.rng.n(self.c.servers as u64) as usize;
+            // FJ2: straight to Postgres a read runs on its call's connection, so on that connection's server
+            let k = on.unwrap_or_else(|| self.rng.n(self.c.servers as u64) as usize);
             &self.db.replay[k]
         } else {
             &self.db.nhist
@@ -374,7 +384,21 @@ impl Sim {
             self.inc("epochs");
         }
         let e = self.pools[p].epoch.as_ref().unwrap();
-        let r = conn.opened < e.t && !e.susp;
+        // the thirty-second review's FJ2(b): in a pool that reaches several servers a connection is old too in an
+        // epoch whose <n> is above the one it opened under; switch 47 judges by the open time alone, as before
+        // the open question's option (b), FJ2_OPT=b: where this call's own read on the connection found an <n>, the
+        // connection is old by it when that <n> is above the one it opened under; elsewhere by the epoch's <n>
+        // the connection is old by it when that <n> differs from the one it opened under, so a migration or a
+        // lowering reached its server since it opened; elsewhere by the epoch's <n>
+        let byn = match (std::env::var_os("FJ2_OPT").is_some(), cx.own_n) {
+            (true, Some(v)) => conn.nopen != v,
+            _ => conn.nopen < e.n,
+        };
+        let byn = self.c.several && !self.c.pooled && byn && self.c.fault != 47;
+        let r = (conn.opened < e.t || byn) && !e.susp;
+        cx.byn = r && conn.opened >= e.t;
+        cx.ep_n = e.n;
+        cx.nopen = conn.nopen;
         let id = e.id;
         cx.discard = Some(id);
         cx.epoch_t = Some(e.t);
@@ -524,7 +548,8 @@ pub async fn read(p: usize, cx: &mut Cx, snap_over: Option<u64>) -> bool {
     let (v, snap) = {
         let s = w();
         let snap = snap_over.unwrap_or(s.now);
-        (s.n_at(snap), snap)
+        let on = cx.k;
+        (s.n_at(snap, on), snap)
     };
     sleep(lat - off).await;
     let s = w();
@@ -538,6 +563,7 @@ pub async fn read(p: usize, cx: &mut Cx, snap_over: Option<u64>) -> bool {
         s.finish_take(p);
     }
     cx.carry = v;
+    cx.own_n = Some(v);
     if s.c.fault == 18 {
         return arrive_split(p, t, v, snap).await;
     }
@@ -645,7 +671,12 @@ async fn old_split(p: usize, conn: &Conn, cx: &mut Cx) -> bool {
         (e.0, e.1, e.4)
     };
     gap().await;
-    let r = conn.opened < t && !susp;
+    let en = w().pools[p].epoch.as_ref().map_or(n, |e| e.n);
+    let byn = w().c.several && !w().c.pooled && conn.nopen < en && w().c.fault != 47;
+    let r = (conn.opened < t || byn) && !susp;
+    cx.byn = r && conn.opened >= t;
+    cx.ep_n = en;
+    cx.nopen = conn.nopen;
     cx.discard = Some(id);
     cx.tested = Some(r);
     cx.epoch_t = Some(t);
@@ -777,7 +808,7 @@ pub async fn run_once(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, mode: M
         if let Some(e) = inj {
             let s = w();
             let oracle = s.oracle(sp);
-            Out { r: Err(e), cause: Cause::Inj, oracle, cached: false, copy: None, copy_at: 0, copy_by: p, comp: None, sess_opened: 0, t: s.now, ver: 0 }
+            Out { r: Err(e), cause: Cause::Inj, oracle, cached: false, copy: None, copy_at: 0, copy_by: p, comp: None, sess_opened: 0, t: s.now, ver: 0, srv: 0, rep_at: 0, mig: false }
         } else {
             let (how, keep) = match mode {
                 Mode::Cached(t) => (Some(t), None),
@@ -850,6 +881,7 @@ pub async fn run_call(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec) -> Res 
     };
     cx.cached_mode = matches!(mode, Mode::Cached(_));
     cx.conn = conn.id;
+    cx.k = { let s = w(); if s.lagmode() { Some(s.sess[conn.sess].srv) } else { None } };
     // the twenty-fourth review's FB1: with pending entries off no entry is made, so with the caches on every run a
     // call starts, outside .retry(n)'s later attempts, runs the cached copy: a statement under a per-transaction
     // search_path meets whatever path its connection's copy, or behind PgBouncer its server session's, was prepared
@@ -1157,7 +1189,7 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
                 // gives its own back, then checks out as any call does, taking another if one is idle
                 let own = conn.id;
                 let queue = !w().pools[p].waiters.is_empty();
-                let gone = Conn { id: 0, opened: 0, sgen: 0, cgen: 0, cc: (0, 0), sess: 0, cache: HashMap::new(), last_srv: 0, mark: None };
+                let gone = Conn { id: 0, opened: 0, sgen: 0, cgen: 0, cc: (0, 0), sess: 0, cache: HashMap::new(), last_srv: 0, mark: None, nopen: 0, mark_n: false };
                 crate::calls::release(p, std::mem::replace(conn, gone));
                 if queue {
                     w().inc("C2 waits behind the queue");
@@ -1292,6 +1324,7 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
     if cx.held {
         cx.discard = None;
         conn.mark = Some(ep);
+        conn.mark_n = cx.byn;
         cx.replaced = true;
         if w().c.fault == 32 {
             return Res::Pg(o);
@@ -1367,11 +1400,19 @@ pub fn mk_conn(p: usize, o: (usize, u64, u64, u64)) -> Conn {
     let id = s.id();
     let _ = p;
     let srv = s.rng.n(3) as usize;
-    Conn { id, opened: o.1, sgen: o.2, cgen: o.3, cc: (o.2, o.3), sess: o.0, cache: HashMap::new(), last_srv: srv, mark: None }
+    // the thirty-second review's FJ2(b): in a pool that reaches several servers, straight to Postgres, a connection
+    // reads <n> as it opens, on its own server, in its startup statement, before any call runs on it
+    let nopen = if !s.c.pooled && s.c.several { let k = s.sess[o.0].srv; s.inc("FJ2 reads of <n> at open"); s.n_now_at(k) } else { 0 };
+    Conn { id, opened: o.1, sgen: o.2, cgen: o.3, cc: (o.2, o.3), sess: o.0, cache: HashMap::new(), last_srv: srv, mark: None, nopen, mark_n: false }
 }
-fn count_open(p: usize, ep: u64) {
+fn count_open(p: usize, ep: u64, byn: bool) {
     let s = w();
     let now = s.now;
+    if byn {
+        // FJ2(b): an open for a connection old by its <n> alone, counted apart
+        s.inc("FJ2 opens for connections old by their <n> alone");
+        return;
+    }
     s.pools[p].sopens.push(now);
     *s.pools[p].ep_open.entry(ep).or_insert(0) += 1;
 }
@@ -1441,6 +1482,13 @@ fn fg2_record(p: usize, conn: &Conn) {
     s.inc(if conn.cgen < s.pools[p].cgen { "FG2 requester behind at once (action taken)" } else { "FG2 requester not yet behind (action due)" });
 }
 
+// FJ2(b): a replacement of a connection old by its <n> alone, counted apart from the epoch's max
+pub fn byn_record(s: &mut Sim, p: usize, ep: u64) {
+    let now = s.now;
+    *s.pools[p].byn_repl.entry(ep).or_insert(0) += 1;
+    s.pools[p].byn_t.push(now);
+    s.inc("FJ2 replacements of connections old by their <n> alone");
+}
 async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> Option<Out> {
     let beside = {
         let s = w();
@@ -1453,7 +1501,7 @@ async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> 
         ok
     };
     if beside {
-        count_open(p, ep);
+        count_open(p, ep, cx.byn);
         match open_try(p).await {
             Ok(o) => {
                 let mut nc = mk_conn(p, o);
@@ -1462,7 +1510,7 @@ async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> 
                 let s = w();
                 s.pools[p].extra -= 1;
                 s.pools[p].open -= 1; // the old one closes
-                *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 1));
+                if cx.byn { byn_record(s, p, ep) } else { *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 1)); }
                 *conn = nc;
                 return Some(r);
             }
@@ -1486,13 +1534,13 @@ async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> 
     }
     // in the slot
     w().pools[p].open -= 1;
-    count_open(p, ep);
+    count_open(p, ep, cx.byn);
     match open_try(p).await {
         Ok(o) => {
             let mut nc = mk_conn(p, o);
             let mode = if w().c.caches { Mode::Keep((sp.stmt, 0, 0)) } else { Mode::Unnamed };
             let r = run_once(p, &mut nc, cx, sp, mode).await;
-            { let s = w(); *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 2)); }
+            { let s = w(); if cx.byn { byn_record(s, p, ep) } else { *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 2)); } }
             *conn = nc;
             Some(r)
         }

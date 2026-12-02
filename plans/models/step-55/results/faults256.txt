@@ -56,3 +56,4 @@ switch 39 [pooled]: ANY=256; I13 a confirming run that ends in another error doe
 switch 40 [straight]: ANY=23; I9 a renamed label guessed=23   | no fault: 
 switch 40 [pooled]: ANY=102; I9 a renamed label guessed=102   | no fault: 
 switch 132 [straight]: ANY=256; new I8 held, before then=256; new I8 held, from then on=233   | no fault: 
+switch 47 [straight]: ANY=251; I8 in a savepoint=120; I8 in a transaction=197; I8 outside a transaction=230; R-1271 from t0+W on=250; new I8 held, from then on=145   | no fault: 

@@ -81,6 +81,12 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         // the review's trace itself, scripted (world::fi1_driver), with reads of <n> of up to 2 ms, none failing, so
         // each step's calls end before the next step
         v.push(Cfg { name: "FI1 the review's trace", max: 1, budget: 2, role_limit: 1, only: Some(ST), fi1: true, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        // the thirty-second review's FJ2: its trace, scripted (world::fj2_driver), and standbys replaying every change
+        // at their own delays with the stale function and stored text, migrations and lowerings
+        v.push(Cfg { name: "FJ2 the review's trace", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2: true, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "two servers, the function, migrations", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() });
+        v.push(Cfg { name: "three servers, savepoints, migrations", servers: 3, several: true, only: Some(F), sp: 0.9, tx: 0.6, two: 0.9, world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() });
+        v.push(Cfg { name: "two servers, stored text, lowerings", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], ..b() });
     }
     v
 }
@@ -114,6 +120,8 @@ fn fault_setting(f: u32, pooled: bool) -> Cfg {
         36 => Cfg { name: "f36", only: Some(TWO), tx: 0.8, held: if pooled { 0. } else { 0.1 }, world: 0.1, mix: [1., 0., 0., 4., 0., 0., 0., 0., 0.], ..b() },
         38 => Cfg { name: "f38", only: Some(TRIG), held: 0.4, held_app: 1.0, held_two: 1.0, held_gap: 300 * MS, gap: 40_000.0, mig_refresh: 0.0, world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() },
         132 => Cfg { name: "f132", long: 1.0, gap: 120_000.0, ..b() },
+        // the thirty-second review's FJ2(b): the read at open ignored, a connection judged by its open time alone
+        47 => Cfg { name: "f47", servers: 2, several: true, only: Some(F), world: 0.03, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() },
         _ => Cfg { name: "defaults", ..b() },
     }
 }
@@ -176,7 +184,7 @@ fn main() {
     }
     if which == "faults" {
         let pl = [1, 6, 7, 8, 9, 10, 14, 20, 22, 23, 25, 26, 27, 28, 29, 33, 35, 36, 37, 38, 39, 40];
-        for f in (0..41u32).chain([132]) {
+        for f in (0..41u32).chain([132, 47]) {
             for pooled in [false, true] {
                 if (pooled && !pl.contains(&f)) || (!pooled && [22, 23, 26, 27, 35].contains(&f)) || f == 0 {
                     continue;

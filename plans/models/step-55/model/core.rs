@@ -137,6 +137,8 @@ pub struct Cfg {
     pub co_gap: u64,
     // the thirty-first review's FI1: the review's trace, scripted (world::fi1_driver), and the longest read of <n>
     pub fi1: bool,
+    // the thirty-second review's FJ2: its trace, scripted (world::fj2_driver)
+    pub fj2: bool,
     pub read_hi: u64,
     pub retired_real: bool,
     pub both_stmt: bool,
@@ -200,6 +202,7 @@ impl Cfg {
             client: true,
             co_gap: 0,
             fi1: false,
+            fj2: false,
             read_hi: 200 * MS,
             retired_real: false,
             both_stmt: true,
@@ -339,6 +342,8 @@ pub struct Comp {
 }
 pub struct Sess {
     pub opened: u64,
+    // FJ2: the server this session is on, straight to Postgres
+    pub srv: usize,
     pub f: Option<Comp>,
     pub s: Option<Comp>,
     pub h: Option<(u8, u32, u32, u64)>,
@@ -358,6 +363,11 @@ pub struct Out {
     pub sess_opened: u64,
     pub t: u64,
     pub ver: u32,
+    // FJ2: the session's server, when the change that left its compiled code stale replayed there, and whether that
+    // change was a migration's
+    pub srv: usize,
+    pub rep_at: u64,
+    pub mig: bool,
 }
 
 pub struct Db {
@@ -381,6 +391,13 @@ pub struct Db {
     pub refused_until: u64,
     pub last_refusal_end: u64,
     pub last_reconnect: u64,
+    // the thirty-second review's FJ2: per server, when each type version became current there (a standby replays a
+    // change after its commit), whether each version was left by a migration, the replay times of the change made
+    // now (a migration's type change and its <n> replay together), and the scripted trace's lags
+    pub tlag: Vec<Vec<u64>>,
+    pub vmig: Vec<bool>,
+    pub mig_t: Option<(u64, Vec<u64>)>,
+    pub force_d: Option<Vec<u64>>,
 }
 // ---- pool ----
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -417,6 +434,10 @@ pub struct Conn {
     pub cache: HashMap<u8, Text>,
     pub last_srv: usize,
     pub mark: Option<u64>,
+    // the thirty-second review's FJ2(b): the <n> it opened under, read as it opened, in a pool that reaches several
+    // servers straight to Postgres; and whether row A4's mark came from that <n> alone
+    pub nopen: i64,
+    pub mark_n: bool,
 }
 pub struct ActRec {
     pub t: u64,
@@ -466,6 +487,9 @@ pub struct Pool {
     // the twenty-eighth review's FF1: each stale-driven replacement, when it's counted, and whose it is, 0 an
     // epoch's (a replacement, a discard, a held connection's release), 1 a *replace* action's at checkout
     pub repl_t: Vec<(u64, u8)>,
+    // FJ2(b): replacements and opens of connections old only by the <n> they opened under, per epoch
+    pub byn_repl: HashMap<u64, u32>,
+    pub byn_t: Vec<u64>,
     // the twenty-ninth review's FG2: each connection whose own confirming run requested *replace* (rows A2 and B3),
     // by id, until a checkout replaces it
     pub req_conn: HashMap<u64, u64>,
@@ -527,6 +551,8 @@ pub struct Sim {
     pub connfail: HashMap<u64, u32>,
     // FI1's script: the next open that succeeds changes the stored text to a good label, before the run on it
     pub fi1_arm: bool,
+    // FJ2: servers the next opens land on, in order, straight to Postgres; random when empty
+    pub land_q: VecDeque<usize>,
 }
 
 impl Sim {
@@ -555,6 +581,10 @@ impl Sim {
                 refused_until: 0,
                 last_refusal_end: 0,
                 last_reconnect: 0,
+                tlag: vec![],
+                vmig: vec![false],
+                mig_t: None,
+                force_d: None,
             },
             sess: vec![],
             pools: vec![],
@@ -569,8 +599,10 @@ impl Sim {
             noreset_at: HashMap::new(),
             connfail: HashMap::new(),
             fi1_arm: false,
+            land_q: VecDeque::new(),
         });
         s.db.replay = (0..c.servers).map(|_| vec![(0, 1)]).collect();
+        s.db.tlag = (0..c.servers).map(|_| vec![0]).collect();
         for _ in 0..c.procs {
             s.pools.push(Pool { n: 1, tickets: 1, horizon: 1, highest: 1, marker: (1, 0), step_n0: 1, ..Pool::default() });
         }
@@ -588,7 +620,9 @@ impl Sim {
     }
     pub fn new_sess(&mut self) -> usize {
         let o = self.now;
-        self.sess.push(Sess { opened: o, f: None, s: None, h: None, b: None, copies: vec![] });
+        // FJ2: straight to Postgres a session is on one server, the scripted one or one at random
+        let srv = if self.lagmode() { self.land_q.pop_front().unwrap_or_else(|| self.rng.n(self.c.servers as u64) as usize) } else { 0 };
+        self.sess.push(Sess { opened: o, srv, f: None, s: None, h: None, b: None, copies: vec![] });
         self.sess.len() - 1
     }
     pub fn fail(&mut self, k: &'static str, m: String) {
@@ -610,6 +644,46 @@ impl Sim {
     }
     pub fn cur_ver(&self) -> u32 {
         (self.db.types.len() - 1) as u32
+    }
+    // FJ2: straight to Postgres with more than one server, each server replays every type change at its own delay
+    pub fn lagmode(&self) -> bool {
+        !self.c.pooled && self.c.servers > 1
+    }
+    // the type version current on server k now
+    pub fn sver(&self, k: usize) -> u32 {
+        if !self.lagmode() {
+            return self.cur_ver();
+        }
+        let now = self.now;
+        self.db.tlag[k].iter().rposition(|t| *t <= now).unwrap_or(0) as u32
+    }
+    // when the version after v became current on server k: the replay there of the change that left v
+    pub fn rep_at(&self, k: usize, v: u32) -> u64 {
+        if !self.lagmode() {
+            return self.db.types[v as usize].1;
+        }
+        self.db.tlag[k].get(v as usize + 1).copied().unwrap_or(u64::MAX)
+    }
+    // the <n> server k holds now
+    pub fn n_now_at(&self, k: usize) -> i64 {
+        if self.c.servers <= 1 {
+            return self.db.n;
+        }
+        let now = self.now;
+        self.db.replay[k].iter().rev().find(|x| x.0 <= now || x.0 == 0).unwrap().1
+    }
+    // enum_in on server k: a version still current there is current, whatever the primary holds
+    pub fn enum_in_at(&self, k: usize, v: u32, l: Label) -> Result<u32, Err> {
+        if self.lagmode() && v == self.sver(k) && v != self.cur_ver() {
+            let ret = matches!(l, Label::RetX | Label::RetReal);
+            let has = match l {
+                Label::Shared => true,
+                Label::New(x) => x <= v,
+                _ => false,
+            };
+            return if has { Ok(v) } else { Err(Err::P22 { named: Named::Cur, ret, lab: l, stored: false }) };
+        }
+        self.enum_in(v, l)
     }
     pub fn spawn(&mut self, t: Task, at: u64) {
         let id = self.tasks.len();
@@ -646,7 +720,23 @@ impl Sim {
         if self.db.stored_nm { Label::Newest } else { Label::Shared }
     }
     pub fn oracle(&self, sp: &Spec) -> Result<u32, u8> {
+        self.oracle_at(sp, None)
+    }
+    // FJ2: what a fresh session on the call's server answers; a function compiles against that server's catalog
+    pub fn oracle_at(&self, sp: &Spec, k: Option<usize>) -> Result<u32, u8> {
         let cur = self.cur_ver();
+        if let Some(k) = k.filter(|_| self.lagmode() && matches!(sp.stmt, F | TRIG | ST)) {
+            let ck = self.sver(k);
+            if ck != cur {
+                return match sp.stmt {
+                    F | TRIG => self.enum_in_at(k, ck, sp.label).map_err(|e| e.code()),
+                    _ if !self.db.stored_bad && self.db.stored_alt == 3 => Err(Err::OT.code()),
+                    _ if !self.db.stored_bad && self.db.stored_alt >= 4 => Err(Err::N22.code()),
+                    _ if !self.db.stored_bad && self.db.stored_alt != 0 => Ok(ck),
+                    _ => self.enum_in_at(k, ck, self.stored()).map_err(|e| e.code()),
+                };
+            }
+        }
         match sp.stmt {
             CAST | F | TRIG | TWO => self.enum_in(cur, sp.label).map_err(|e| e.code()),
             ST if !self.db.stored_bad && self.db.stored_alt == 3 => Err(Err::OT.code()),
@@ -659,7 +749,8 @@ impl Sim {
         }
     }
     fn comp(&mut self, sid: usize, f: bool) -> Comp {
-        let (cur, rf, now) = (self.cur_ver(), self.db.refresh, self.now);
+        let k = self.sess[sid].srv;
+        let (cur, rf, now) = (self.sver(k), self.db.refresh, self.now);
         let slot = if f { &mut self.sess[sid].f } else { &mut self.sess[sid].s };
         match slot {
             Some(c) if c.refresh == rf => *c,
@@ -704,7 +795,8 @@ impl Sim {
             }
             copy = Some(l.1.clone());
         }
-        let oracle = self.oracle(sp);
+        let k = self.sess[sid].srv;
+        let oracle = self.oracle_at(sp, Some(k));
         let mut comp = None;
         let mut ver = cur;
         let (r, cause) = match sp.stmt {
@@ -745,10 +837,11 @@ impl Sim {
                         let c = self.comp(sid, true);
                         comp = Some(c);
                         ver = c.ver;
-                        let r = self.enum_in(c.ver, sp.label);
+                        let r = self.enum_in_at(k, c.ver, sp.label);
+                        let ck = self.sver(k);
                         let cause = match r {
                             Err(Err::P22 { named: Named::Kept(x), .. }) => Cause::Kept(x),
-                            Err(_) if c.ver != cur => Cause::Sess(self.db.types[c.ver as usize].1),
+                            Err(_) if c.ver != ck => Cause::Sess(self.db.types[c.ver as usize].1),
                             _ => Cause::None,
                         };
                         (r, cause)
@@ -782,20 +875,21 @@ impl Sim {
                 comp = Some(c);
                 ver = c.ver;
                 let l = if sp.stmt == F { sp.label } else { self.stored() };
-                let mut r = self.enum_in(c.ver, l);
+                let mut r = self.enum_in_at(k, c.ver, l);
+                let ck = self.sver(k);
                 // FG1: NULL or no row never reaches the conversion, and answers; a value the function fails on
                 // another way fails so on any session; a session whose compiled type was dropped fails first
                 if sp.stmt == ST && !self.db.stored_bad && self.db.stored_alt == 4 {
                     // FH1: another bad label fails in enum_in on every session, naming the type that session
                     // compiled, so a stale one's names the retired type, which holds _morm_retired_
-                    r = self.enum_in(c.ver, Label::Bad).map_err(|e| if let Err::P22 { named, ret, lab, .. } = e { Err::P22 { named, ret, lab, stored: true } } else { e });
+                    r = self.enum_in_at(k, c.ver, Label::Bad).map_err(|e| if let Err::P22 { named, ret, lab, .. } = e { Err::P22 { named, ret, lab, stored: true } } else { e });
                 } else if sp.stmt == ST && !self.db.stored_bad && self.db.stored_alt == 5 {
                     // FH1: a good label, then bad text for a number: a stale session fails at the label first
                     if r.is_ok() {
                         r = Err(Err::N22);
                     }
                 } else if sp.stmt == ST && !self.db.stored_bad && self.db.stored_alt != 0 && r != Err(Err::XX) {
-                    r = if self.db.stored_alt == 3 { Err(Err::OT) } else { Ok(cur) };
+                    r = if self.db.stored_alt == 3 { Err(Err::OT) } else { Ok(ck) };
                 }
                 let cause = match r {
                     // FH1: another bad label is bad on every session, the kept type's and the current one's alike;
@@ -803,7 +897,7 @@ impl Sim {
                     Err(Err::P22 { named, lab: Label::Bad, .. }) if sp.stmt == ST && !matches!(named, Named::Ret(_)) => Cause::None,
                     Err(Err::P22 { named: Named::Kept(v), .. }) => Cause::Kept(v),
                     Err(Err::OT) | Err(Err::N22) => Cause::None,
-                    Err(_) if c.ver != cur => Cause::Sess(self.db.types[c.ver as usize].1),
+                    Err(_) if c.ver != ck => Cause::Sess(self.db.types[c.ver as usize].1),
                     _ => Cause::None,
                 };
                 (r, cause)
@@ -844,6 +938,9 @@ impl Sim {
             sess_opened: self.sess[sid].opened,
             t: now,
             ver,
+            srv: k,
+            rep_at: if matches!(sp.stmt, F | ST | TRIG) { comp.map_or(0, |c| self.rep_at(k, c.ver)) } else { 0 },
+            mig: !matches!(sp.stmt, F | ST | TRIG) || comp.is_some_and(|c| self.db.vmig.get(c.ver as usize).copied().unwrap_or(false)),
         }
     }
     pub fn visible(&self, o: &Out) -> bool {

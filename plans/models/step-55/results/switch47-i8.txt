@@ -1,0 +1,2 @@
+set47 fault 47 [straight] seeds 0..256: 238 fail a check starting 'I8'
+set47 fault 47 [straight] seeds 1000..3048: 1929 fail a check starting 'I8'

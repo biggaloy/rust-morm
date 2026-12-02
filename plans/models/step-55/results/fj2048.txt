@@ -1,0 +1,143 @@
+== FJ2 the review's trace [straight] fault 0 seeds 1000..3048 (0.0s)
+        FJ2 epochs past max, counting replacements by <n> = 1974
+        FJ2 most replacements by <n> in an epoch (max) = 1
+        FJ2 opens for connections old by their <n> alone = 1974
+        FJ2 reads of <n> at open = 8058
+        FJ2 replacements of connections old by their <n> alone = 1974
+        FJ2 script: the migration = 2048
+== two servers, the function, migrations [straight] fault 0 seeds 1000..3048 (1.3s)
+        FJ2 epochs past max, counting replacements by <n> = 7125
+        FJ2 most replacements by <n> in an epoch (max) = 8
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 68204
+        FJ2 opens for connections old by their <n> alone = 34389
+        FJ2 reads of <n> at open = 1468648
+        FJ2 replacements of connections old by their <n> alone = 48159
+== three servers, savepoints, migrations [straight] fault 0 seeds 1000..3048 (1.5s)
+   FAIL   13/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1072: t=34161306 stmt=3 P22 { named: Ret(153), ret: true, lab: Shared, stored: false } Sess(33156757) Sp { retry: 0 } tested=Some(false) ptest=false
+        FJ2 epochs past max, counting replacements by <n> = 12227
+        FJ2 most replacements by <n> in an epoch (max) = 9
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 376229
+        FJ2 opens for connections old by their <n> alone = 55066
+        FJ2 reads of <n> at open = 1462159
+        FJ2 replacements of connections old by their <n> alone = 85211
+== two servers, stored text, lowerings [straight] fault 0 seeds 1000..3048 (1.2s)
+   FAIL   71/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1069: t=5512151 stmt=4 P22 { named: Ret(14), ret: true, lab: Shared, stored: false } Sess(4305131) Out tested=Some(false) ptest=false
+        FJ2 epochs past max, counting replacements by <n> = 75326
+        FJ2 most replacements by <n> in an epoch (max) = 51
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 14594
+        FJ2 opens for connections old by their <n> alone = 904178
+        FJ2 reads of <n> at open = 2137087
+        FJ2 replacements of connections old by their <n> alone = 1304798
+== two servers [straight] fault 0 seeds 1000..3048 (1.1s)
+   FAIL  145/2048 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 1003: t=15043786 stmt=3 XX Sess(14003185) Out tested=Some(false) ptest=false
+   FAIL   29/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1128: t=22201855 stmt=3 P22 { named: Ret(22), ret: true, lab: Shared, stored: false } Sess(21071773) Out tested=Some(false) ptest=false
+   FAIL   59/2048 lit FJ2b I8 from the commit, once per connection   e.g. seed 1072: t=18734444 stmt=7 Sess(17709384) Tx { retry: 0 }
+        FJ2 a change made by hand, within W of its replay on the connection's server = 14012
+        FJ2 epochs past max, counting replacements by <n> = 23634
+        FJ2 most replacements by <n> in an epoch (max) = 42
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 3474
+        FJ2 opens for connections old by their <n> alone = 137392
+        FJ2 reads of <n> at open = 1195133
+        FJ2 replacements of connections old by their <n> alone = 210808
+== three servers [straight] fault 0 seeds 1000..3048 (1.1s)
+   FAIL  139/2048 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 1005: t=16210579 stmt=7 XX Sess(14916507) Sp { retry: 2 } tested=Some(false) ptest=false
+   FAIL   22/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1016: t=32350971 stmt=7 P22 { named: Ret(48), ret: true, lab: Newest, stored: false } Sess(31295026) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL   68/2048 lit FJ2b I8 from the commit, once per connection   e.g. seed 1043: t=28936360 stmt=4 Sess(27826216) Tx { retry: 0 }
+        FJ2 a change made by hand, within W of its replay on the connection's server = 13799
+        FJ2 epochs past max, counting replacements by <n> = 24199
+        FJ2 most replacements by <n> in an epoch (max) = 36
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 3351
+        FJ2 opens for connections old by their <n> alone = 138964
+        FJ2 reads of <n> at open = 1200876
+        FJ2 replacements of connections old by their <n> alone = 212960
+== two servers, landing always, heavy [straight] fault 0 seeds 1000..3048 (1.1s)
+   FAIL    2/2048 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 1142: t=16460816 stmt=3 XX Sess(15183999) Out tested=Some(false) ptest=false
+   FAIL    4/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1060: t=24607834 stmt=3 P22 { named: Ret(111), ret: true, lab: Shared, stored: false } Sess(23365478) Tx { retry: 2 } tested=Some(false) ptest=false
+   FAIL    2/2048 lit FJ2b I8 from the commit, once per connection   e.g. seed 2356: t=4363740 stmt=3 Sess(3110165) Tx { retry: 0 }
+        FJ2 a change made by hand, within W of its replay on the connection's server = 22351
+        FJ2 epochs past max, counting replacements by <n> = 23174
+        FJ2 most replacements by <n> in an epoch (max) = 30
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 6585
+        FJ2 opens for connections old by their <n> alone = 109368
+        FJ2 reads of <n> at open = 1057806
+        FJ2 replacements of connections old by their <n> alone = 161868
+== several, one server [straight] fault 0 seeds 1000..3048 (1.1s)
+        FJ2 epochs past max, counting replacements by <n> = 22399
+        FJ2 most replacements by <n> in an epoch (max) = 40
+        FJ2 opens for connections old by their <n> alone = 133406
+        FJ2 reads of <n> at open = 1184707
+        FJ2 replacements of connections old by their <n> alone = 205416
+== FJ2 the review's trace [straight] fault 47 seeds 1000..3048 (0.0s)
+   FAIL 1974/2048 ANY   e.g. 
+   FAIL 1911/2048 I8 in a savepoint   e.g. seed 1000: t=1259663 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Sp { retry: 0 } tested=Some(false) ptest=false
+   FAIL 1974/2048 I8 outside a transaction   e.g. seed 1000: t=1158719 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Out tested=Some(false) ptest=false
+   FAIL 1974/2048 R-1271 from t0+W on   e.g. seed 1000: t=1158719 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(100000) Out tested=Some(false) ptest=false
+        FJ2 reads of <n> at open = 6084
+        FJ2 script: the migration = 2048
+== two servers, the function, migrations [straight] fault 47 seeds 1000..3048 (1.3s)
+   FAIL 1694/2048 ANY   e.g. 
+   FAIL   59/2048 I8 in a savepoint   e.g. seed 1035: t=36952384 stmt=3 P22 { named: Ret(184), ret: true, lab: Newest, stored: false } Sess(35783586) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL  147/2048 I8 in a transaction   e.g. seed 1003: t=8608396 stmt=3 P22 { named: Ret(37), ret: true, lab: Newest, stored: false } Sess(7556244) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL  234/2048 I8 outside a transaction   e.g. seed 1022: t=21402633 stmt=3 P22 { named: Ret(129), ret: true, lab: Shared, stored: false } Sess(20079858) Out tested=Some(false) ptest=false
+   FAIL 1693/2048 R-1271 from t0+W on   e.g. seed 1003: t=8608396 stmt=3 P22 { named: Ret(37), ret: true, lab: Newest, stored: false } Sess(7556244) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL   80/2048 new I8 held, from then on   e.g. seed 1022: t=21416805 stmt=3 P22 { named: Ret(129), ret: true, lab: Newest, stored: false } Sess(20079858) HeldApp tested=Some(false) ptest=false
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 67266
+        FJ2 reads of <n> at open = 1431421
+== three servers, savepoints, migrations [straight] fault 47 seeds 1000..3048 (1.6s)
+   FAIL 1836/2048 ANY   e.g. 
+   FAIL  283/2048 I8 in a savepoint   e.g. seed 1014: t=19432939 stmt=3 P22 { named: Ret(77), ret: true, lab: Shared, stored: false } Sess(18389620) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL  109/2048 I8 in a transaction   e.g. seed 1045: t=22933571 stmt=3 P22 { named: Ret(117), ret: true, lab: Shared, stored: false } Sess(21907220) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL  268/2048 I8 outside a transaction   e.g. seed 1014: t=19651941 stmt=3 P22 { named: Ret(77), ret: true, lab: Shared, stored: false } Sess(18389620) Out tested=Some(false) ptest=false
+   FAIL 1831/2048 R-1271 from t0+W on   e.g. seed 1005: t=7602976 stmt=3 P22 { named: Ret(40), ret: true, lab: Shared, stored: false } Sess(6580177) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL    8/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1148: t=23790396 stmt=3 P22 { named: Ret(113), ret: true, lab: Shared, stored: false } Sess(22783937) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL  142/2048 new I8 held, from then on   e.g. seed 1042: t=4822426 stmt=3 P22 { named: Ret(22), ret: true, lab: Shared, stored: false } Sess(3596229) Held tested=Some(false) ptest=false
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 351554
+        FJ2 reads of <n> at open = 1399268
+== two servers, stored text, lowerings [straight] fault 47 seeds 1000..3048 (1.2s)
+   FAIL 2022/2048 ANY   e.g. 
+   FAIL  142/2048 I8 in a savepoint   e.g. seed 1014: t=12900553 stmt=4 P22 { named: Ret(40), ret: true, lab: Shared, stored: false } Sess(11606499) Sp { retry: 0 } tested=Some(false) ptest=false
+   FAIL  400/2048 I8 in a transaction   e.g. seed 1006: t=23539955 stmt=4 P22 { named: Ret(64), ret: true, lab: Shared, stored: false } Sess(21993691) Tx { retry: 0 } tested=Some(false) ptest=false
+   FAIL  648/2048 I8 outside a transaction   e.g. seed 1006: t=23281939 stmt=4 P22 { named: Ret(64), ret: true, lab: Shared, stored: false } Sess(21993691) Out tested=Some(false) ptest=false
+   FAIL 2021/2048 R-1271 from t0+W on   e.g. seed 1004: t=6342813 stmt=4 P22 { named: Ret(13), ret: true, lab: Shared, stored: false } Sess(5304128) Out tested=Some(false) ptest=false
+   FAIL   91/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1076: t=14141987 stmt=4 P22 { named: Ret(44), ret: true, lab: Shared, stored: false } Sess(13038638) Out tested=Some(false) ptest=false
+   FAIL  220/2048 new I8 held, from then on   e.g. seed 1035: t=28268667 stmt=4 P22 { named: Ret(65), ret: true, lab: Shared, stored: false } Sess(26776615) HeldApp tested=Some(false) ptest=false
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 13531
+        FJ2 reads of <n> at open = 910761
+== two servers [straight] fault 47 seeds 1000..3048 (1.1s)
+   FAIL  870/2048 ANY   e.g. 
+   FAIL   44/2048 I8 in a savepoint   e.g. seed 1181: t=26962130 stmt=7 P22 { named: Ret(41), ret: true, lab: Newest, stored: false } Sess(25825958) Sp { retry: 2 } tested=Some(false) ptest=false
+   FAIL  105/2048 I8 in a transaction   e.g. seed 1001: t=38969300 stmt=3 P22 { named: Ret(53), ret: true, lab: Shared, stored: false } Sess(37967834) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL  178/2048 I8 outside a transaction   e.g. seed 1006: t=18289987 stmt=4 P22 { named: Ret(25), ret: true, lab: Shared, stored: false } Sess(16658611) Out tested=Some(false) ptest=false
+   FAIL  855/2048 R-1271 from t0+W on   e.g. seed 1003: t=16691808 stmt=7 P22 { named: Ret(21), ret: true, lab: Shared, stored: false } Sess(15586360) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL  304/2048 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 1003: t=15043786 stmt=3 XX Sess(14003185) Out tested=Some(false) ptest=false
+   FAIL   30/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1136: t=27521926 stmt=3 P22 { named: Ret(32), ret: true, lab: Shared, stored: false } Sess(26406831) Out tested=Some(false) ptest=false
+   FAIL   99/2048 lit FJ2b I8 from the commit, once per connection   e.g. seed 1006: t=5184540 stmt=4 Sess(3783228) Tx { retry: 0 }
+   FAIL   47/2048 new I8 held, from then on   e.g. seed 1006: t=17707119 stmt=3 P22 { named: Ret(25), ret: true, lab: Shared, stored: false } Sess(16658611) HeldApp tested=Some(false) ptest=false
+        FJ2 a change made by hand, within W of its replay on the connection's server = 23095
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 3409
+        FJ2 reads of <n> at open = 992413
+== three servers [straight] fault 47 seeds 1000..3048 (1.1s)
+   FAIL  983/2048 ANY   e.g. 
+   FAIL   36/2048 I8 in a savepoint   e.g. seed 1012: t=20023535 stmt=7 P22 { named: Ret(27), ret: true, lab: Shared, stored: false } Sess(18803711) Sp { retry: 1 } tested=Some(false) ptest=false
+   FAIL  118/2048 I8 in a transaction   e.g. seed 1008: t=28162008 stmt=7 P22 { named: Ret(32), ret: true, lab: Shared, stored: false } Sess(27158926) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL  240/2048 I8 outside a transaction   e.g. seed 1007: t=39427402 stmt=7 P22 { named: Ret(44), ret: true, lab: Shared, stored: false } Sess(38257812) Out tested=Some(false) ptest=false
+   FAIL  966/2048 R-1271 from t0+W on   e.g. seed 1005: t=39465872 stmt=3 P22 { named: Ret(59), ret: true, lab: Shared, stored: false } Sess(38389831) Tx { retry: 0 } tested=Some(false) ptest=false
+   FAIL  280/2048 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 1009: t=33849426 stmt=3 XX Sess(32786730) Out tested=Some(false) ptest=false
+   FAIL   24/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1000: t=11134070 stmt=7 P22 { named: Ret(17), ret: true, lab: Newest, stored: false } Sess(10043755) Out tested=Some(false) ptest=false
+   FAIL   89/2048 lit FJ2b I8 from the commit, once per connection   e.g. seed 1025: t=24293096 stmt=3 Sess(23075018) Tx { retry: 0 }
+   FAIL   51/2048 new I8 held, from then on   e.g. seed 1001: t=3932415 stmt=3 P22 { named: Ret(0), ret: true, lab: Shared, stored: false } Sess(2859075) Held tested=Some(false) ptest=false
+        FJ2 a change made by hand, within W of its replay on the connection's server = 23028
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 3269
+        FJ2 reads of <n> at open = 991716
+== two servers, landing always, heavy [straight] fault 47 seeds 1000..3048 (1.0s)
+   FAIL  796/2048 ANY   e.g. 
+   FAIL    4/2048 I8 outside a transaction   e.g. seed 1304: t=22591501 stmt=7 P22 { named: Ret(115), ret: true, lab: Shared, stored: false } Sess(21551099) Out tested=Some(false) ptest=false
+   FAIL  796/2048 R-1271 from t0+W on   e.g. seed 1005: t=16900076 stmt=7 P22 { named: Ret(62), ret: true, lab: Shared, stored: false } Sess(15892496) Out tested=Some(false) ptest=false
+   FAIL    7/2048 lit FJ2b I8 from the commit, a change made by hand replayed late   e.g. seed 1219: t=7484941 stmt=7 XX Sess(6432876) Tx { retry: 1 } tested=Some(false) ptest=false
+   FAIL    5/2048 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned   e.g. seed 1127: t=28729287 stmt=7 P22 { named: Ret(138), ret: true, lab: Shared, stored: false } Sess(27379129) Out tested=Some(false) ptest=false
+   FAIL    1/2048 lit FJ2b I8 from the commit, once per connection   e.g. seed 2802: t=5291313 stmt=7 Sess(4192898) Tx { retry: 0 }
+        FJ2 a change made by hand, within W of its replay on the connection's server = 32184
+        FJ2 not old in an epoch under an <n> not yet learned, within W of the replay = 6348
+        FJ2 reads of <n> at open = 897437
+== several, one server [straight] fault 47 seeds 1000..3048 (1.1s)
+        FJ2 reads of <n> at open = 982813

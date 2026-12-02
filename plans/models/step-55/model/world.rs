@@ -92,22 +92,51 @@ async fn call_held_long(p: usize, v: Vec<Spec>, app: bool) {
     call_held_gap(p, v, app, 3 * S / 8).await
 }
 
-fn bump(s: &mut Sim, n: i64) {
+// the thirty-second review's FJ2: each server replays a change at its own delay, up to 0.8 s, in order; a migration's
+// type change and its <n> replay there together, at one time per server
+fn lag_times(s: &mut Sim) -> Vec<u64> {
+    let now = s.now;
+    if let Some((t, v)) = &s.db.mig_t {
+        if *t == now {
+            return v.clone();
+        }
+    }
+    let lag = s.lagmode();
+    let mut v = vec![];
+    for k in 0..s.c.servers {
+        let d = if let Some(f) = &s.db.force_d { f[k] } else if s.c.servers > 1 { s.rng.r(0, 800 * MS) } else { 0 };
+        let mut last = s.db.replay[k].last().unwrap().0;
+        if lag {
+            last = last.max(*s.db.tlag[k].last().unwrap());
+        }
+        v.push((now + d).max(last + 1));
+    }
+    s.db.mig_t = Some((now, v.clone()));
+    v
+}
+pub fn bump(s: &mut Sim, n: i64) {
     let now = s.now;
     s.db.n = n;
     s.db.nhist.push((now, n));
+    let ts = lag_times(s);
     for k in 0..s.c.servers {
-        let d = if s.c.servers > 1 { s.rng.r(0, 800 * MS) } else { 0 };
-        let last = s.db.replay[k].last().unwrap().0;
-        let t = (now + d).max(last + 1);
-        s.db.replay[k].push((t, n));
+        s.db.replay[k].push((ts[k], n));
     }
 }
-fn swap(s: &mut Sim, st: TS) {
+pub fn swap(s: &mut Sim, st: TS) {
     let now = s.now;
+    // a migration's change replays with its <n>; one made by hand replays at its own delays, straight to Postgres
+    // with several servers, and at once elsewhere, as before
+    let ts = if st == TS::Retired || s.lagmode() { lag_times(s) } else { vec![now; s.c.servers] };
     let l = s.db.types.last_mut().unwrap();
     *l = (st, now, now);
     s.db.types.push((TS::Cur, now, u64::MAX));
+    let nv = s.db.vmig.len() - 1;
+    s.db.vmig[nv] = st == TS::Retired;
+    s.db.vmig.push(false);
+    for k in 0..s.c.servers {
+        s.db.tlag[k].push(ts[k]);
+    }
     s.db.last_change = now;
 }
 fn col(s: &mut Sim) {
@@ -245,9 +274,64 @@ pub async fn fi1_driver() {
         s.spawn(Box::pin(call_out(0, sp)), now);
     }
 }
+// the thirty-second review's FJ2, its trace scripted, at W = 1 s: a pool that reaches two servers, B (0) and C (1),
+// max 1. A call at 0.05 s opens the one connection, on C, compiling the function. At 0.1 s a migration commits, <n>
+// 1 to 2; C replays it at 0.101 s and B at 0.6 s. At 0.433 s a call fails on the connection to C; its read finds 2, so
+// the pool learns it, an epoch starts under 2, row A2 replaces the connection on C, whose run answers, confirming, and
+// *replace* is taken. At 0.517 s a call replaces that connection at checkout, on B, which hasn't replayed: it compiles
+// the function against the old type and answers, and its read at open finds 1. From 0.617 s, after B's replay, calls
+// on it fail: the procedure before FJ2(b) finds it not old until the epoch ends at 1.433 s, so the calls at 1.15 s to
+// 1.4 s return the stale error as it is past the commit plus W, 1.1 s, failing I8; FJ2(b) finds it old, opened under
+// 1, below the epoch's 2, and replaces it at 0.617 s. The calls at 0.9 s and 1.25 s run inside a savepoint
+pub async fn fj2_driver() {
+    let sp = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    w().land_q.push_back(1);
+    sleep(at(&mut t, 50 * MS)).await;
+    {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    }
+    sleep(at(&mut t, 100 * MS)).await;
+    {
+        let s = w();
+        s.db.force_d = Some(vec![500 * MS, MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+        s.inc("FJ2 script: the migration");
+    }
+    for (k, srv) in [(433u64, 1usize), (517, 0)] {
+        sleep(at(&mut t, k * MS)).await;
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(srv);
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    }
+    for k in [617u64, 800, 900, 1150, 1200, 1250, 1300, 1400] {
+        sleep(at(&mut t, k * MS)).await;
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(0);
+        let now = s.now;
+        if k == 900 || k == 1250 {
+            s.spawn(Box::pin(call_tx(0, vec![(sp, true)], 0, false)), now);
+        } else {
+            s.spawn(Box::pin(call_out(0, sp)), now);
+        }
+    }
+}
 pub async fn driver() {
     if w().c.fi1 {
         return fi1_driver().await;
+    }
+    if w().c.fj2 {
+        return fj2_driver().await;
     }
     let n = w().c.events;
     for _ in 0..n {
@@ -432,6 +516,18 @@ pub fn end_checks(s: &mut Sim) {
             if n as u64 > at {
                 s.fail("I3 more than open at its start", format!("epoch {} {} of {}", id, n, at));
             }
+        }
+        // the thirty-second review's FJ2(b): replacements of connections old only by the <n> they opened under, opened
+        // since the epoch's start under a lower <n>, counted apart from its max, as R-0981 and I4 now state them; the
+        // most in one epoch, and the epochs whose replacements together pass max
+        let bn: Vec<(u64, u32)> = s.pools[p].byn_repl.iter().map(|x| (*x.0, *x.1)).collect();
+        for (id, n) in bn {
+            let e0 = s.pools[p].ep_repl.get(&id).copied().unwrap_or(0);
+            if e0 + n > max {
+                s.inc("FJ2 epochs past max, counting replacements by <n>");
+            }
+            let e = s.cnt.entry("FJ2 most replacements by <n> in an epoch (max)").or_insert(0);
+            *e = (*e).max(n as u64);
         }
         let eo: Vec<u32> = s.pools[p].ep_open.values().copied().collect();
         for n in eo {

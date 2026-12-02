@@ -180,7 +180,7 @@ fn release_held(p: usize, conn: Conn) {
     s.wake(p);
     if let Some(ep) = conn.mark {
         s.inc("marked held releases");
-        *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 4));
+        if conn.mark_n { crate::machine::byn_record(s, p, ep) } else { *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 4)); }
     }
 }
 
@@ -193,11 +193,33 @@ pub enum At {
     Sp { retry: u32 },
 }
 
+// the thirty-second review's FJ2(b): whether a stale session's visible error is one of I8's cases apart in a pool
+// that reaches several servers, straight to Postgres: a change made by hand, from its replay on the connection's
+// server; or a connection not old in an epoch under an <n> at or below the one it opened under, within W of its
+// server's replay of the change
+pub fn fj2_apart(s: &mut Sim, cx: &Cx, o: &Out, notold: bool) -> (bool, bool) {
+    if !(s.lagmode() && s.c.several) {
+        return (false, false);
+    }
+    let wd = s.c.w;
+    let within = s.now < o.rep_at.saturating_add(wd);
+    let hand = !o.mig && within;
+    let resid = o.mig && notold && cx.ep_n <= cx.nopen && within;
+    if hand {
+        s.inc("FJ2 a change made by hand, within W of its replay on the connection's server");
+    }
+    if resid {
+        s.inc("FJ2 not old in an epoch under an <n> not yet learned, within W of the replay");
+    }
+    (hand, resid)
+}
 fn bound_lit(s: &Sim) -> u64 {
     s.db.last_change.max(s.db.last_refusal_end) + s.c.w
 }
 fn loud_lit(s: &Sim, sp: &Spec, o: &Out, v: u32) -> bool {
-    let since = s.db.types[v as usize].1;
+    // the thirty-second review's FJ2: straight to Postgres with several servers, a swap made by hand reaches a
+    // session's server when that server replays it, so "compiled before the swap" counts from that replay
+    let since = if s.lagmode() && o.rep_at > 0 { o.rep_at } else { s.db.types[v as usize].1 };
     let newlab = matches!(sp.label, Label::New(x) if x > v && x <= s.cur_ver()) || matches!(sp.label, Label::Newest);
     matches!(o.cause, Cause::Kept(_)) && o.comp.is_some_and(|c| c.at <= since) && matches!(sp.stmt, F | TRIG) && newlab && o.sess_opened <= since
 }
@@ -387,7 +409,9 @@ pub fn check_pg(p: usize, cx: &Cx, sp: &Spec, o: &Out, at: At) {
                         }
                     }
                 }
-                // the final sentence
+                // the final sentence; FJ2(b)'s cases apart, as above
+                let (hand_lag, resid) = fj2_apart(s, cx, o, notold);
+                let then = then && !hand_lag && !resid;
                 if !xx && vis && !cx.ptest && (then || !notold) {
                     s.fail(if then { "new I8 held, from then on" } else { "new I8 held, before then" }, d.clone());
                 }
@@ -409,6 +433,15 @@ pub fn check_pg(p: usize, cx: &Cx, sp: &Spec, o: &Out, at: At) {
                 return;
             }
             s.inc("stale sessions' errors as they are");
+            // the thirty-second review's FJ2(b), the cases T-0319's I8 states apart, straight to Postgres in a pool that
+            // reaches several servers: a change made by hand counts from its replay on the connection's server; and
+            // until the pool learns a migration, a connection opened on a standby before it replayed it, after the start
+            // of an epoch under an <n> at or below the one it opened under, isn't old in it, within W of that replay
+            let (hand_lag, resid) = fj2_apart(s, cx, o, notold);
+            let then = then && !hand_lag && !resid;
+            if (hand_lag || resid) && now >= bound_lit(s) {
+                s.fail(if resid { "lit FJ2b I8 from the commit, an epoch under an <n> not yet learned" } else { "lit FJ2b I8 from the commit, a change made by hand replayed late" }, d.clone());
+            }
             if then {
                 if cx.ptest {
                     s.fail("lit I8 visible from then on (parameter test)", d.clone());
@@ -416,7 +449,7 @@ pub fn check_pg(p: usize, cx: &Cx, sp: &Spec, o: &Out, at: At) {
                     s.fail(if matches!(at, At::Out) { "I8 outside a transaction" } else if matches!(at, At::Sp { .. }) { "I8 in a savepoint" } else { "I8 in a transaction" }, d.clone());
                 }
             }
-            if now >= t0 + wd && now >= s.db.last_refusal_end + wd && now >= s.db.refused_until && !cx.ptest {
+            if now >= t0 + wd && now >= s.db.last_refusal_end + wd && now >= s.db.refused_until && !cx.ptest && !hand_lag && !resid {
                 s.fail("R-1271 from t0+W on", d.clone());
             }
             if !notold && now >= s.db.last_refusal_end + wd {
@@ -457,6 +490,8 @@ pub fn check_ok(p: usize, cx: &Cx, sp: &Spec, o: &Out, _at: At) {
         }
         return;
     }
+    // the thirty-second review's FJ2: on a standby a swap takes effect when it replays there
+    let left = if s.lagmode() && !castlike(sp.stmt) && o.rep_at > 0 { o.rep_at } else { left };
     if !(left <= o.t && at <= left && (st == TS::Kept || since >= o.t)) {
         s.fail("I9 silent", d);
         return;
@@ -512,7 +547,14 @@ pub fn check_sc(p: usize, cx: &Cx, sp: &Spec, o: &Out, at: At, conn: u64) {
     }
     match o.cause {
         Cause::Sess(t0) => {
-            if !s.c.pooled && retry0 && now >= bound_lit(s) {
+            // the thirty-second review's FJ2(b): I8's cases apart in a pool that reaches several servers count from
+            // the replay on the connection's server, so the clause "without it fails at most once per connection"
+            // does too; the commit-time reading is counted as an older reading's check
+            let (hand_lag, resid) = fj2_apart(s, cx, o, cx.tested == Some(false));
+            if (hand_lag || resid) && !s.c.pooled && retry0 && now >= bound_lit(s) {
+                s.fail("lit FJ2b I8 from the commit, once per connection", d.clone());
+            }
+            if !s.c.pooled && retry0 && now >= bound_lit(s) && !hand_lag && !resid {
                 let c = s.connfail.entry(conn).or_insert(0);
                 *c += 1;
                 if *c > 1 {
@@ -804,7 +846,7 @@ pub async fn call_tx(p: usize, sps: Vec<(Spec, bool)>, retry: u32, rr: bool) {
                         {
                             let s = w();
                             s.pools[p].open -= 1;
-                            *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 3));
+                            if cx.byn { crate::machine::byn_record(s, p, ep) } else { *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 3)); }
                         }
                         if last {
                             conn.id = 0;
@@ -812,8 +854,9 @@ pub async fn call_tx(p: usize, sps: Vec<(Spec, bool)>, retry: u32, rr: bool) {
                             {
                                 let s = w();
                                 let now = s.now;
+                                if cx.byn { s.inc("FJ2 opens for connections old by their <n> alone") } else {
                                 s.pools[p].sopens.push(now);
-                                *s.pools[p].ep_open.entry(ep).or_insert(0) += 1;
+                                *s.pools[p].ep_open.entry(ep).or_insert(0) += 1; }
                             }
                             match open_try(p).await {
                                 Ok(o) => conn = mk_conn(p, o),
