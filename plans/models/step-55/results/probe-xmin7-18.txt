@@ -1,0 +1,31 @@
+version 18.6
+== a transaction with an xid and no write, across a migration
+  while it runs:
+    primary 755:757:755  standby 755:757:
+  ended, synced:
+    primary 757:757:  standby 757:757:
+  2 s later:
+    primary 757:757:  standby 757:757:
+  after pg_log_standby_snapshot():
+    primary 757:757:  standby 757:757:
+  after another committed write:
+    primary 758:758:  standby 758:758:
+  after a checkpoint:
+    primary 758:758:  standby 758:758:
+  after a second pg_log_standby_snapshot():
+    primary 758:758:  standby 758:758:
+== a transaction with an xid and a write, across a migration
+  while it runs:
+    primary 758:760:758  standby 758:760:
+  ended, synced:
+    primary 760:760:  standby 760:760:
+  2 s later:
+    primary 760:760:  standby 760:760:
+  after pg_log_standby_snapshot():
+    primary 760:760:  standby 760:760:
+  after another committed write:
+    primary 761:761:  standby 761:761:
+  after a checkpoint:
+    primary 761:761:  standby 761:761:
+  after a second pg_log_standby_snapshot():
+    primary 761:761:  standby 761:761:

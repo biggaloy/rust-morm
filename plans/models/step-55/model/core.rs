@@ -148,6 +148,19 @@ pub struct Cfg {
     pub trig: bool,
     pub noreset: bool,
     pub splitgap: u64,
+    // the owner's option (b) on xid wraparound (xid.rs): the 32-bit xmin's modulus, 2^32 unless a setting makes it
+    // small so the counter goes round in a run; the xid world's rates per tick of about 20 ms (xid_driver): up to
+    // xburn xids burnt, a wraparound event, a long transaction, the same text set again by hand, a lowering followed
+    // by a migration back; the share of migrations whose cutover took its xid before it commits (xslow); and how
+    // long a standby may still count an ended long transaction running (xlag)
+    pub xq: u64,
+    pub xburn: u64,
+    pub xwrap: f64,
+    pub xltx: f64,
+    pub xsame: f64,
+    pub xback: f64,
+    pub xslow: f64,
+    pub xlag: u64,
     pub pooled2: bool,
     pub wait_at: u64,
     pub fault: u32,
@@ -213,6 +226,14 @@ impl Cfg {
             trig: true,
             noreset: false,
             splitgap: 500,
+            xq: 1 << 32,
+            xburn: 0,
+            xwrap: 0.0,
+            xltx: 0.0,
+            xsame: 0.0,
+            xback: 0.0,
+            xslow: 0.0,
+            xlag: 0,
             pooled2: false,
             wait_at: 0,
             fault: 0,
@@ -447,6 +468,8 @@ pub struct Conn {
     // closed before it's used again or goes back to the pool (closepend)
     pub endchk: bool,
     pub closepend: bool,
+    // option (b) on xid wraparound: the read at open's <n>, xmin and C (xid.rs)
+    pub xo: crate::xid::OpenRd,
 }
 pub struct ActRec {
     pub t: u64,
@@ -570,6 +593,11 @@ pub struct Sim {
     // <n> on it, by connection id, and a counter of transactions (an attempt, a call outside one)
     pub nr_txn: HashMap<u64, u64>,
     pub txn_seq: u64,
+    // option (b) on xid wraparound: its own random stream, so settings without the xid world draw as before; the
+    // xid state; and the end of the main driver, which stops the xid driver
+    pub xrng: Rng,
+    pub xs: crate::xid::XState,
+    pub xdone: bool,
 }
 
 impl Sim {
@@ -619,9 +647,16 @@ impl Sim {
             land_q: VecDeque::new(),
             nr_txn: HashMap::new(),
             txn_seq: 0,
+            xrng: Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x0BAD_5EED_1234),
+            xs: crate::xid::XState::new(c.servers, c.xq, 1000),
+            xdone: false,
         });
         s.db.replay = (0..c.servers).map(|_| vec![(0, 1)]).collect();
         s.db.tlag = (0..c.servers).map(|_| vec![0]).collect();
+        if c.xq < (1 << 32) {
+            let b = s.xrng.r(c.xq, 2 * c.xq);
+            s.xs = crate::xid::XState::new(c.servers, c.xq, b);
+        }
         for _ in 0..c.procs {
             s.pools.push(Pool { n: 1, tickets: 1, horizon: 1, highest: 1, marker: (1, 0), step_n0: 1, ..Pool::default() });
         }

@@ -51,11 +51,18 @@ pub struct Cx {
     pub nr: bool,
     pub txn: u64,
     pub susp: bool,
+    // option (b) on xid wraparound: what this call's own read found beside <n> (xmin, the snapshot's bounds), the
+    // connection's read at open, and the test's verdict (xid.rs: 1 by a write, 2 spare (i), 3 spare (ii))
+    pub own_x: Option<crate::xid::Rd>,
+    pub xo: crate::xid::OpenRd,
+    pub why: u8,
 }
 impl Cx {
     pub fn fresh_call(&mut self) {
         self.tested = None;
         self.own_n = None;
+        self.own_x = None;
+        self.why = 0;
         self.nr = false;
         self.reqs = 0;
         self.made_entry = false;
@@ -366,14 +373,18 @@ impl Sim {
         mv
     }
     fn n_at(&mut self, snap: u64, on: Option<usize>) -> i64 {
-        let hist = if self.c.servers > 1 {
+        self.n_at_k(snap, on).0
+    }
+    // the <n> a read at snap finds, and the server it ran on (0 with one server)
+    pub fn n_at_k(&mut self, snap: u64, on: Option<usize>) -> (i64, usize) {
+        let (hist, k) = if self.c.servers > 1 {
             // FJ2: straight to Postgres a read runs on its call's connection, so on that connection's server
             let k = on.unwrap_or_else(|| self.rng.n(self.c.servers as u64) as usize);
-            &self.db.replay[k]
+            (&self.db.replay[k], k)
         } else {
-            &self.db.nhist
+            (&self.db.nhist, 0)
         };
-        hist.iter().rev().find(|x| x.0 < snap || x.0 == 0).unwrap().1
+        (hist.iter().rev().find(|x| x.0 < snap || x.0 == 0).unwrap().1, k)
     }
     fn old(&mut self, p: usize, conn: &Conn, cx: &mut Cx) -> bool {
         let (wd, now) = (self.c.w, self.now);
@@ -389,7 +400,6 @@ impl Sim {
             q.epochs.push(x);
             self.inc("epochs");
         }
-        let e = self.pools[p].epoch.as_ref().unwrap();
         // the thirty-second review's FJ2(b): in a pool that reaches several servers a connection is old too in an
         // epoch whose <n> is above the one it opened under; switch 47 judges by the open time alone, as before
         // the open question's option (b), FJ2_OPT=b: where this call's own read on the connection found an <n>, the
@@ -402,17 +412,31 @@ impl Sim {
         // alone, and its transaction's end reads <n> on it (session(), calls::end_read). FJ2_OPT=a, or switch 48, is the
         // procedure at 74ff319, FJ2(b) as written, the open question's option (a): by the epoch's <n> everywhere and no
         // read at a transaction's end; FJ2_OPT=b is the open question's option (b), the last round's sketch
+        // the owner's option (b) on xid wraparound, now the procedure (b'h'): the read on the connection counts its
+        // server changed when <n> or the comment row's xmin differs from the open's, or its next xid is above C;
+        // switch 51 (b'x') is xmin without the horizon, switch 50 and FJ2_OPT=c (b'c') option (c)'s <n> alone
         let mode = self.fj2_mode();
-        let byn = match (mode, cx.own_n) {
-            (b'c', Some(v)) => conn.nopen != v,
-            (b'c', None) => false,
-            (b'b', Some(v)) => conn.nopen != v,
-            _ => conn.nopen < e.n,
+        let e_n = self.pools[p].epoch.as_ref().unwrap().n;
+        let why = match (mode, cx.own_n) {
+            (b'c' | b'x' | b'h', Some(v)) => match cx.own_x {
+                Some(r) => {
+                    let o = conn.xo;
+                    self.xverdict(mode, &o, conn.nopen, &r)
+                }
+                None => (conn.nopen != v) as u8,
+            },
+            (b'c' | b'x' | b'h', None) => 0,
+            (b'b', Some(v)) => (conn.nopen != v) as u8,
+            _ => (conn.nopen < e_n) as u8,
         };
+        let e = self.pools[p].epoch.as_ref().unwrap();
+        let byn = why > 0;
         let byn = self.c.several && !self.c.pooled && byn && self.c.fault != 47;
         let r = (conn.opened < e.t || byn) && !e.susp;
+        cx.why = if byn { why } else { 0 };
+        cx.xo = conn.xo;
         cx.susp = e.susp;
-        cx.nr = mode == b'c' && self.c.several && !self.c.pooled && !r && !e.susp && cx.own_n.is_none() && !cx.held;
+        cx.nr = matches!(mode, b'c' | b'x' | b'h') && self.c.several && !self.c.pooled && !r && !e.susp && cx.own_n.is_none() && !cx.held;
         cx.byn = r && conn.opened >= e.t;
         cx.ep_n = e.n;
         cx.nopen = conn.nopen;
@@ -435,10 +459,18 @@ impl Sim {
         if self.c.fault == 48 {
             return b'a';
         }
+        if self.c.fault == 50 {
+            return b'c';
+        }
+        if self.c.fault == 51 {
+            return b'x';
+        }
         match std::env::var("FJ2_OPT").as_deref() {
             Ok("a") => b'a',
             Ok("b") => b'b',
-            _ => b'c',
+            Ok("c") => b'c',
+            Ok("x") => b'x',
+            _ => b'h',
         }
     }
     fn entry(&mut self, p: usize, sp: &Spec, err: Err, marked: bool) {
@@ -574,11 +606,22 @@ pub async fn read(p: usize, cx: &mut Cx, snap_over: Option<u64>) -> bool {
         return false;
     }
     sleep(off).await;
-    let (v, snap) = {
+    let (v, snap, xr) = {
         let s = w();
         let snap = snap_over.unwrap_or(s.now);
         let on = cx.k;
-        (s.n_at(snap, on), snap)
+        let (v, k) = s.n_at_k(snap, on);
+        // option (b) on xid wraparound: the same query reads the comment row's xmin and the snapshot's bounds
+        let xr = if s.c.several && !s.c.pooled {
+            let r = s.xread(k, snap, true);
+            if r.n != v {
+                s.fail("model: the xid state's <n> differs from the model's", format!("t={} {} {}", s.now, r.n, v));
+            }
+            Some(r)
+        } else {
+            None
+        };
+        (v, snap, xr)
     };
     sleep(lat - off).await;
     let s = w();
@@ -593,6 +636,7 @@ pub async fn read(p: usize, cx: &mut Cx, snap_over: Option<u64>) -> bool {
     }
     cx.carry = v;
     cx.own_n = Some(v);
+    cx.own_x = xr;
     if s.c.fault == 18 {
         return arrive_split(p, t, v, snap).await;
     }
@@ -1218,7 +1262,7 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
                 // gives its own back, then checks out as any call does, taking another if one is idle
                 let own = conn.id;
                 let queue = !w().pools[p].waiters.is_empty();
-                let gone = Conn { id: 0, opened: 0, sgen: 0, cgen: 0, cc: (0, 0), sess: 0, cache: HashMap::new(), last_srv: 0, mark: None, nopen: 0, mark_n: false, endchk: false, closepend: false };
+                let gone = Conn { id: 0, opened: 0, sgen: 0, cgen: 0, cc: (0, 0), sess: 0, cache: HashMap::new(), last_srv: 0, mark: None, nopen: 0, mark_n: false, endchk: false, closepend: false, xo: Default::default() };
                 crate::calls::release(p, std::mem::replace(conn, gone));
                 if queue {
                     w().inc("C2 waits behind the queue");
@@ -1350,7 +1394,20 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
         // as it's replaced once, at its release
         let s = w();
         let now = s.now;
-        s.pools[p].byn_t.push(now);
+        // option (b) on xid wraparound: a replacement by a committed write of the comment row counts against I4's
+        // bound per write; the horizon's spares are counted apart (xid.rs)
+        match cx.why {
+            2 => {
+                let k = cx.k.unwrap_or(0);
+                s.xs.sp1.push((now, k, cx.xo.c));
+            }
+            3 => {
+                let k = cx.k.unwrap_or(0);
+                let o = s.xolder_now(k);
+                s.xs.sp2.push((now, o));
+            }
+            _ => s.pools[p].byn_t.push(now),
+        }
     }
     if std::env::var_os("DBGC").is_some() && cx.byn {
         let s = w();
@@ -1449,7 +1506,13 @@ pub fn mk_conn(p: usize, o: (usize, u64, u64, u64)) -> Conn {
     // the thirty-second review's FJ2(b): in a pool that reaches several servers, straight to Postgres, a connection
     // reads <n> as it opens, on its own server, in its startup statement, before any call runs on it
     let nopen = if !s.c.pooled && s.c.several { let k = s.sess[o.0].srv; s.inc("FJ2 reads of <n> at open"); s.n_now_at(k) } else { 0 };
-    Conn { id, opened: o.1, sgen: o.2, cgen: o.3, cc: (o.2, o.3), sess: o.0, cache: HashMap::new(), last_srv: srv, mark: None, nopen, mark_n: false, endchk: false, closepend: false }
+    // option (b) on xid wraparound: the same query reads the comment row's xmin and the snapshot's lowest running xid,
+    // and the connection keeps <n>, xmin and C
+    let xo = if !s.c.pooled && s.c.several { let k = s.sess[o.0].srv; s.xopen(k) } else { Default::default() };
+    if !s.c.pooled && s.c.several && xo.n != nopen {
+        s.fail("model: the xid state's <n> differs from the model's", format!("t={} {} {}", s.now, xo.n, nopen));
+    }
+    Conn { id, opened: o.1, sgen: o.2, cgen: o.3, cc: (o.2, o.3), sess: o.0, cache: HashMap::new(), last_srv: srv, mark: None, nopen, mark_n: false, endchk: false, closepend: false, xo }
 }
 fn count_open(p: usize, ep: u64, byn: bool) {
     let s = w();

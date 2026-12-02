@@ -193,12 +193,30 @@ pub async fn end_read(p: usize, conn: &mut Conn) {
     if std::env::var_os("DBGC").is_some() {
         println!("end_read t={} conn={} srv={} v={} nopen={} fail={}", s.now, conn.id, k, v, conn.nopen, fail);
     }
-    if fail || v != conn.nopen {
+    // option (b) on xid wraparound: the same query reads xmin and the snapshot's bounds, and the verdict is the test's
+    let mode = s.fj2_mode();
+    let why = if fail {
+        0
+    } else {
+        let now = s.now;
+        let r = s.xread(k, now, false);
+        let o = conn.xo;
+        s.xverdict(mode, &o, conn.nopen, &r)
+    };
+    if fail || why > 0 {
         conn.closepend = true;
         let now = s.now;
         if fail {
             s.pools[p].endc_fail += 1;
             s.inc("(c) closes at a transaction's end: the read failed");
+        } else if why == 2 {
+            let c = conn.xo.c;
+            s.xs.sp1.push((now, k, c));
+            s.inc("(h) closes at a transaction's end: spare (i)");
+        } else if why == 3 {
+            let o = s.xolder_now(k);
+            s.xs.sp2.push((now, o));
+            s.inc("(h) closes at a transaction's end: spare (ii)");
         } else {
             s.pools[p].endc_t.push(now);
             s.inc("(c) closes at a transaction's end: <n> changed since it opened");
@@ -255,7 +273,8 @@ pub fn fj2_apart(s: &mut Sim, cx: &Cx, o: &Out, notold: bool) -> (bool, bool) {
     let wd = s.c.w;
     let within = s.now < o.rep_at.saturating_add(wd);
     let hand = !o.mig && within;
-    if s.fj2_mode() != b'c' {
+    let mode = s.fj2_mode();
+    if !matches!(mode, b'c' | b'x' | b'h') {
         let resid = o.mig && notold && cx.ep_n <= cx.nopen && within;
         if hand {
             s.inc("FJ2 a change made by hand, within W of its replay on the connection's server");
@@ -272,7 +291,20 @@ pub fn fj2_apart(s: &mut Sim, cx: &Cx, o: &Out, notold: bool) -> (bool, bool) {
     // server's <n> changed since it opened ("nr"), until its transaction ends, within W of that server's replay
     // the <n> the failure's own read found, or with none the server's now: a migration and a lowering, in either order,
     // that bring it back to the value the connection opened under can't be told from no change
-    let same = notold && cx.own_n.unwrap_or_else(|| s.n_now_at(o.srv)) == cx.nopen;
+    // option (b) on xid wraparound: "unchanged" is the test's verdict on the failure's own read, or with none on a
+    // read on the connection's server now; the case is closed, so I8 leaves it out only for FJ2_OPT=c, option (c)
+    // as at d4e23d9, never for switch 50 or the procedure as now written
+    let unchanged = match (cx.own_n, cx.own_x) {
+        (Some(_), Some(r)) => s.xjudge(mode, &cx.xo, cx.nopen, &r) == 0,
+        (Some(v), None) => v == cx.nopen,
+        (None, _) => {
+            let now = s.now;
+            let r = s.xread(o.srv, now, false);
+            s.xjudge(mode, &cx.xo, cx.nopen, &r) == 0
+        }
+    };
+    let same = notold && unchanged;
+    let back_ex = mode == b'c' && s.c.fault != 50;
     let back = o.mig && notold && same && within;
     let nr = o.mig && notold && !same && cx.own_n.is_none() && !cx.susp && within;
     // a stale session's error with no read, by option (c), never outlasts the transaction it was first returned in on
@@ -297,13 +329,19 @@ pub fn fj2_apart(s: &mut Sim, cx: &Cx, o: &Out, notold: bool) -> (bool, bool) {
     if back {
         s.inc("(c) a migration that brought <n> back to the value the connection opened under, within W of its replay");
     }
+    if o.mig && notold && same && within && o.rep_at > 0 {
+        s.inc("(h) a migration's stale session on a connection its read judged unchanged");
+        if std::env::var_os("DBGH").is_some() {
+            println!("same t={} conn={} srv={} rep_at={} own_n={:?} own_x={:?} xo={:?} nopen={} held={} out={} sp={} susp={} comp={:?} sess_opened={}", s.now, cx.conn, o.srv, o.rep_at, cx.own_n, cx.own_x, cx.xo, cx.nopen, cx.held, cx.out, cx.sp, cx.susp, o.comp.map(|c| c.at), o.sess_opened);
+        }
+    }
     if nr {
         s.inc("(c) not old with no read, within W of the replay, until its transaction ends");
     }
     if o.mig && notold && cx.own_n.is_some_and(|v| v != cx.nopen) {
         s.inc("(c) not old though its own read found <n> changed: the epoch suspended");
     }
-    (hand || back, nr)
+    (hand || (back && back_ex), nr)
 }
 fn bound_lit(s: &Sim) -> u64 {
     s.db.last_change.max(s.db.last_refusal_end) + s.c.w

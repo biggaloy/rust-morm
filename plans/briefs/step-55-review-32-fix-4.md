@@ -1,6 +1,6 @@
 # Brief: step 55, the `xmin` compare with an xid horizon
 
-Started 2026-12-02 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/step-55-enum-proofs` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` (commit and push any uncommitted work to a `wip/step-55-review-32-fix-4` branch), then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: written in at `db94975`, 2026-12-02. Started 2026-12-02 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/step-55-enum-proofs` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` (commit and push any uncommitted work to a `wip/step-55-review-32-fix-4` branch), then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

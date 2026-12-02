@@ -108,6 +108,8 @@ fn lag_times(s: &mut Sim) -> Vec<u64> {
         let mut last = s.db.replay[k].last().unwrap().0;
         if lag {
             last = last.max(*s.db.tlag[k].last().unwrap());
+            // option (b) on xid wraparound: WAL replays in order, the xid world's records included
+            last = last.max(s.xs.wal_last[k]);
         }
         v.push((now + d).max(last + 1));
     }
@@ -122,6 +124,8 @@ pub fn bump(s: &mut Sim, n: i64) {
     for k in 0..s.c.servers {
         s.db.replay[k].push((ts[k], n));
     }
+    // option (b) on xid wraparound: a committed write of the comment row, its writer's xid and its version
+    s.xwrite(n, &ts);
 }
 pub fn swap(s: &mut Sim, st: TS) {
     let now = s.now;
@@ -138,6 +142,27 @@ pub fn swap(s: &mut Sim, st: TS) {
         s.db.tlag[k].push(ts[k]);
     }
     s.db.last_change = now;
+}
+pub fn migrate_now(s: &mut Sim) {
+    swap(s, TS::Retired);
+    s.db.resets += 1;
+    let n = s.db.n + 1;
+    bump(s, n);
+    let (r, c) = (s.c.mig_refresh, s.c.mig_col);
+    if s.rng.p(r) {
+        s.db.refresh += 1;
+    } else if s.rng.p(c) {
+        col(s);
+    }
+    if s.c.pooled && s.rng.p(0.5) {
+        reconnect(s);
+    }
+}
+async fn slow_mig(i: usize, sub: bool, d: u64) {
+    sleep(d).await;
+    let s = w();
+    s.xs.parent = Some((i, sub));
+    migrate_now(s);
 }
 fn col(s: &mut Sim) {
     let now = s.now;
@@ -170,19 +195,17 @@ fn world(s: &mut Sim) {
     let now = s.now;
     match k {
         0 => {
-            swap(s, TS::Retired);
-            s.db.resets += 1;
-            let n = s.db.n + 1;
-            bump(s, n);
-            let (r, c) = (s.c.mig_refresh, s.c.mig_col);
-            if s.rng.p(r) {
-                s.db.refresh += 1;
-            } else if s.rng.p(c) {
-                col(s);
+            // option (b) on xid wraparound: a share of cutovers take their xid before they commit, the write at top
+            // level or in a subtransaction of its own
+            if s.c.xslow > 0.0 && s.xrng.p(s.c.xslow) {
+                let i = s.xtake(1, true, true);
+                let sub = s.xrng.p(0.5);
+                let d = s.xrng.r(MS, 100 * MS);
+                s.inc("(h) cutovers that took their xid before they commit");
+                s.spawn(Box::pin(slow_mig(i, sub, d)), now);
+                return;
             }
-            if s.c.pooled && s.rng.p(0.5) {
-                reconnect(s);
-            }
+            migrate_now(s);
         }
         1 => {
             let n = (s.db.n - s.rng.r(1, 2) as i64).max(0);
@@ -396,6 +419,12 @@ pub async fn fj2c_driver() {
         }
         return;
     }
+    if w().c.fj2c == 3 {
+        return fj2h_wrap().await;
+    }
+    if w().c.fj2c == 4 {
+        return fj2h_long().await;
+    }
     // 2: a lowering and a migration that bring B's <n> back to the value a connection opened under
     let quick = |s: &mut Sim, d: Vec<u64>| s.db.force_d = Some(d);
     sleep(at(&mut t, 10 * MS)).await;
@@ -442,6 +471,141 @@ pub async fn fj2c_driver() {
         out(f);
     }
 }
+// the owner's option (b) on xid wraparound, two scripts at W = 1 s, max 1, a pool that reaches two servers, A (0)
+// and B (1).
+// 3, "(h) wraparound", with a 32-bit xmin modelled modulo 16: "(c) lowering and back" with the counter moved round
+// between the migration at 0.01 s (xid X) and the lowering (X + 15) and the migration back (X + 16, the same xmin), as
+// probe 6's part D does with pg_resetwal. The connection on B opens at 0.1 s under 2 and xmin X, its H0 and next xid
+// X + 15, so C is X + 16; from 0.9 s, after B's replay, its read finds 2 and xmin X again, and a next xid above C, so
+// it's old and replaced. Switch 51, xmin without the horizon, finds it unchanged: its error returns as it is past the
+// migration's commit plus W, 1.06 s, failing I8, and so does switch 50, <n> alone.
+// 4, "(h) long transaction": a transaction takes its xid at 0.01 s (L) and ends at 0.6 s, replayed at once; a
+// migration at 0.02 s (X > L). Stored text holding _morm_retired_x fails a call on B at 0.1 s, 0.2 s, ..., 1.0 s. At
+// 0.1 s the read finds 2, the connection opened under 1, so it's replaced; the new one opens while L runs, its H0 L
+// and C X, below its next xid: spare (ii), replaced at its first failure, at 0.2 s, and so is each replacement opened
+// while L runs, the one opened at 0.5 s at 0.6 s or 0.7 s; one opened after L ended isn't: from then on the failures
+// cost nothing, as on one server. Switch 50 replaces nothing after 0.1 s.
+async fn fj2h_wrap() {
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    let f = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let st = Spec { stmt: ST, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let land = |srv: usize| {
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(srv);
+        s.land_q.push_back(srv);
+    };
+    let out = |sp: Spec| {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    };
+    sleep(at(&mut t, 10 * MS)).await;
+    {
+        let s = w();
+        s.db.force_d = Some(vec![MS, MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+        // the counter goes round: the lowering will take X + q - 1 and the migration back X + q
+        let q = s.c.xq;
+        let x = s.xs.cv[0].last().unwrap().2;
+        let burn = x + q - 1 - s.xs.next;
+        s.xs.force = Some(vec![MS, MS]);
+        s.xtake(burn, false, false);
+        s.xs.force = None;
+        s.inc("(h) script: the migration, then the counter round");
+    }
+    sleep(at(&mut t, 50 * MS)).await;
+    {
+        let s = w();
+        s.db.force_d = Some(vec![MS, 800 * MS]);
+        let n = s.db.n - 1;
+        bump(s, n);
+        s.db.force_d = None;
+    }
+    sleep(at(&mut t, 60 * MS)).await;
+    {
+        let s = w();
+        s.db.force_d = Some(vec![MS, 800 * MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+        let q = s.c.xq;
+        let (a, b) = (s.xs.cv[0][1].2, s.xs.cv[0].last().unwrap().2);
+        if a % q == b % q && b == a + q {
+            s.inc("(h) script: the migration back has the first migration's xmin");
+        }
+    }
+    sleep(at(&mut t, 100 * MS)).await;
+    w().db.stored_bad = true;
+    land(1);
+    out(st);
+    sleep(at(&mut t, 150 * MS)).await;
+    w().db.stored_bad = false;
+    land(1);
+    out(f);
+    for k in [900u64, 1000, 1080, 1200, 1300] {
+        sleep(at(&mut t, k * MS)).await;
+        land(1);
+        out(f);
+    }
+}
+async fn fj2h_long() {
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    let f = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let st = Spec { stmt: ST, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let land = |srv: usize| {
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(srv);
+        s.land_q.push_back(srv);
+    };
+    let out = |sp: Spec| {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    };
+    land(1);
+    out(f);
+    sleep(at(&mut t, 10 * MS)).await;
+    let li = {
+        let s = w();
+        s.xs.force = Some(vec![MS, MS]);
+        let i = s.xtake(1, true, true);
+        s.xs.force = None;
+        i
+    };
+    sleep(at(&mut t, 20 * MS)).await;
+    {
+        let s = w();
+        s.db.force_d = Some(vec![MS, MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+        s.db.stored_bad = true;
+    }
+    for k in 1..=10u64 {
+        sleep(at(&mut t, k * 100 * MS)).await;
+        if k == 6 {
+            let s = w();
+            s.xs.force = Some(vec![MS, MS]);
+            s.xend(li, 0);
+            s.xs.force = None;
+            s.inc("(h) script: the long transaction ends");
+        }
+        land(1);
+        out(st);
+    }
+}
 pub async fn driver() {
     if w().c.fj2c > 0 {
         return fj2c_driver().await;
@@ -453,6 +617,14 @@ pub async fn driver() {
         return fj2_driver().await;
     }
     let n = w().c.events;
+    {
+        let s = w();
+        let c = &s.c;
+        if c.xburn > 0 || c.xwrap > 0.0 || c.xltx > 0.0 || c.xsame > 0.0 || c.xback > 0.0 {
+            let now = s.now;
+            s.spawn(Box::pin(crate::xid::xid_driver()), now);
+        }
+    }
     for _ in 0..n {
         let g = {
             let s = w();
@@ -473,6 +645,7 @@ pub async fn driver() {
             call(s, sp);
         }
     }
+    w().xdone = true;
 }
 // I1, I3, I4 from the records
 pub fn end_checks(s: &mut Sim) {
@@ -669,21 +842,74 @@ pub fn end_checks(s: &mut Sim) {
                 }
             }
         }
-        let (mut lo, mut most, mut over) = (0usize, 0u64, String::new());
-        for hi in 0..bt.len() {
-            while bt[hi] - bt[lo] >= wd {
-                lo += 1;
+        // option (b) on xid wraparound: each committed write of a server's comment row, at its visibility there (a
+        // migration's, a lowering's, the same text set again), the unit of the bound now
+        let mut sw: Vec<u64> = vec![];
+        for k in 0..s.xs.cv.len() {
+            for e in s.xs.cv[k].iter().skip(1) {
+                sw.push(e.0);
             }
-            let n = (hi - lo + 1) as u64;
-            let c = sc.iter().filter(|t| **t >= bt[lo] && **t <= bt[hi]).count() as u64;
-            let mx1 = max as u64 + 1;
-            if n > mx1 + mx1 * c && over.is_empty() {
-                over = format!("{} in {}..{}, {} changes of a server's <n>", n, bt[lo], bt[hi], c);
-            }
-            most = most.max(n);
         }
-        if !over.is_empty() {
-            s.fail("I4 (c) by <n> alone, max + 1 per change of a server's <n>", over);
+        let span = |bt: &Vec<u64>, sc: &Vec<u64>| {
+            let (mut lo, mut most, mut over) = (0usize, 0u64, String::new());
+            for hi in 0..bt.len() {
+                while bt[hi] - bt[lo] >= wd {
+                    lo += 1;
+                }
+                let n = (hi - lo + 1) as u64;
+                let c = sc.iter().filter(|t| **t >= bt[lo] && **t <= bt[hi]).count() as u64;
+                let mx1 = max as u64 + 1;
+                if n > mx1 + mx1 * c && over.is_empty() {
+                    over = format!("{} in {}..{}, {} changes or writes", n, bt[lo], bt[hi], c);
+                }
+                most = most.max(n);
+            }
+            (most, over)
+        };
+        let mode = s.fj2_mode();
+        let (most, over) = span(&bt, &sc);
+        // FJ2_OPT=c alone keeps option (c)'s check as it was, to compare with d4e23d9's outputs; switches 48 and
+        // 50 and FJ2_OPT=a or b are judged by the bound as now written
+        if mode == b'c' && s.c.fault != 50 {
+            if !over.is_empty() {
+                s.fail("I4 (c) by <n> alone, max + 1 per change of a server's <n>", over);
+            }
+        } else {
+            // the procedure as now written: the bound per committed write; option (c)'s per change of <n> is an older
+            // wording's check
+            if !over.is_empty() {
+                s.fail("lit (c) I4 by <n> alone, max + 1 per change of a server's <n>", over);
+            }
+            let (most_w, over_w) = span(&bt, &sw);
+            if !over_w.is_empty() {
+                s.fail("I4 (h) by <n> or xmin, max + 1 per committed write of a server's comment row", over_w);
+            }
+            let e = s.cnt.entry("(h) most replacements and closes by a write in a span (max)").or_insert(0);
+            *e = (*e).max(most_w);
+        }
+        // the horizon's spares, counted apart: spare (i) once per connection per crossing of its C, so at most max + 1
+        // per server and C; spare (ii) at each read on a connection opened while a transaction older than the last
+        // xid with the comment row's 32 bits ran on its server, while it runs there or after
+        if p == 0 {
+            let mut by: std::collections::HashMap<(usize, u64), u64> = std::collections::HashMap::new();
+            for (_, k, c) in s.xs.sp1.iter() {
+                *by.entry((*k, *c)).or_insert(0) += 1;
+            }
+            let worst = by.values().copied().max().unwrap_or(0);
+            if worst > max as u64 + 1 {
+                s.fail("I4 (h) spare (i) past max + 1 per server and crossing of C", format!("{}", worst));
+            }
+            let n1 = s.xs.sp1.len() as u64;
+            let nc = by.len() as u64;
+            s.inc_by("(h) spare (i) replacements and closes, total", n1);
+            s.inc_by("(h) spare (i) crossings of C, per server", nc);
+            let e = s.cnt.entry("(h) spare (i) most per server and crossing (max)").or_insert(0);
+            *e = (*e).max(worst);
+            let a = s.xs.sp2.iter().filter(|x| x.1).count();
+            let b = s.xs.sp2.len() - a;
+            let (a, b) = (a as u64, b as u64);
+            s.inc_by("(h) spare (ii) replacements and closes while an older transaction ran", a);
+            s.inc_by("(h) spare (ii) replacements and closes after it ended", b);
         }
         let e = s.cnt.entry("(c) most replacements and closes by <n> alone in a span (max)").or_insert(0);
         *e = (*e).max(most);

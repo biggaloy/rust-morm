@@ -3,6 +3,7 @@ mod calls;
 mod core;
 mod machine;
 mod world;
+mod xid;
 use crate::core::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
@@ -95,6 +96,16 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         v.push(Cfg { name: "(c) lowering and back", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2c: 2, read_hi: 2 * MS, readfail: 0.0, ..b() });
         v.push(Cfg { name: "(c) two servers, savepoints, stored text and migrations", servers: 2, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], ..b() });
         v.push(Cfg { name: "(c) two servers, held, migrations", servers: 2, several: true, only: Some(F), held: 0.4, held_app: 1.0, held_two: 1.0, held_gap: 300 * MS, world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() });
+        // the owner's option (b) on xid wraparound: its two scripts (world::fj2h_wrap, world::fj2h_long), and random
+        // settings with the xid world (xid.rs): a small xmin modulus so the counter goes round, burnt xids,
+        // wraparound events, long transactions, the same text set again, lowerings each followed by a migration
+        // back, and cutovers that take their xid before they commit
+        v.push(Cfg { name: "(h) wraparound", max: 1, budget: 2, servers: 2, several: true, only: Some(F), fj2c: 3, xq: 16, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(h) long transaction", max: 1, budget: 2, servers: 2, several: true, only: Some(ST), fj2c: 4, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(h) two servers, the function, wraparound, lowerings and back", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], xq: 32, xburn: 2, xwrap: 0.005, xback: 0.05, xsame: 0.02, xslow: 0.3, ..b() });
+        v.push(Cfg { name: "(h) two servers, stored text, long transactions", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], xltx: 0.02, xlag: 300 * MS, xslow: 0.3, xsame: 0.02, ..b() });
+        v.push(Cfg { name: "(h) several, one server, wraparound and long transactions", several: true, xq: 64, xburn: 4, xwrap: 0.01, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, ..b() });
+        v.push(Cfg { name: "(h) three servers, savepoints, everything", servers: 3, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], xq: 64, xburn: 3, xwrap: 0.005, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, xlag: 300 * MS, ..b() });
     }
     v
 }
@@ -135,6 +146,11 @@ fn fault_setting(f: u32, pooled: bool) -> Cfg {
         // the read at a transaction's end, caught by I8's clause on errors with no read
         48 => Cfg { name: "f48", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], ..b() },
         49 => Cfg { name: "f49", servers: 2, several: true, only: Some(F), tx: 0.9, sp: 1.0, two: 1.0, world: 0.03, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], ..b() },
+        // option (b) on xid wraparound: switch 50 is option (c)'s <n>-only compare, caught by I8 where a lowering and
+        // a migration back return a server's <n> to a connection's; switch 51 the xmin compare without the horizon,
+        // caught by I8 where after the counter goes round a migration back has the xmin a connection opened under
+        50 => Cfg { name: "f50", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], xback: 0.05, ..b() },
+        51 => Cfg { name: "f51", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], xq: 8, xburn: 2, xback: 0.05, ..b() },
         _ => Cfg { name: "defaults", ..b() },
     }
 }
@@ -197,7 +213,7 @@ fn main() {
     }
     if which == "faults" {
         let pl = [1, 6, 7, 8, 9, 10, 14, 20, 22, 23, 25, 26, 27, 28, 29, 33, 35, 36, 37, 38, 39, 40];
-        for f in (0..41u32).chain([132, 47, 48, 49]) {
+        for f in (0..41u32).chain([132, 47, 48, 49, 50, 51]) {
             for pooled in [false, true] {
                 if (pooled && !pl.contains(&f)) || (!pooled && [22, 23, 26, 27, 35].contains(&f)) || f == 0 {
                     continue;

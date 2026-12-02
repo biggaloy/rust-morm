@@ -1,0 +1,326 @@
+// The owner's option (b) on xid wraparound (INDEX's Decisions, "xid wraparound (2026-12-02)"): the comment row's
+// versions with their writers' full xids, a 32-bit xmin (modelled modulo Cfg::xq, 2^32 unless a setting makes it
+// small so the counter goes round within a run), each server's snapshot (its lowest running xid H0 and its next xid
+// N, the snapshot's xmin and xmax), wraparound events and long transactions that hold H0 back.
+//
+// Each xid, or block of burnt xids, has per server the time that server learns it (seen, its first WAL record
+// replayed) and the time it ends there (done, its commit or abort replayed); on a server at time t the snapshot's
+// next xid is one more than the highest xid seen, and its lowest running xid the lowest xid below that not done, as
+// a standby's known-assigned xids give it. WAL replays in order on each server (wal_last), so a standby that has
+// replayed a write has replayed every record before it.
+//
+// The procedure, by mode (Sim::fj2_mode): b'h' the decision as written in (the default): a read counts the server
+// changed when <n> or xmin differs from the open's, or its next xid is above C, the first full xid at or after the
+// open's H0 whose low 32 bits are the open's xmin; b'x' (switch 51) the xmin compare without the horizon; b'c'
+// (switch 50, or FJ2_OPT=c) the <n>-only compare of option (c), as at d4e23d9.
+use crate::core::*;
+
+pub struct Xr {
+    pub x0: u64,
+    pub len: u64,
+    pub seen: Vec<u64>,
+    pub done: Vec<u64>,
+    // a transaction that can hold H0 back past a later write: a long transaction, or a slow cutover's parent
+    pub older: bool,
+}
+#[derive(Clone, Copy, Default, Debug)]
+pub struct OpenRd {
+    pub n: i64,
+    pub xmin: u64,
+    pub c: u64,
+    pub n0: u64,
+    pub vid: u64,
+    pub xfull: u64,
+    // the model's own record, not the procedure's: a transaction older than this version's write ran on the
+    // connection's server at the open
+    pub older: bool,
+}
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Rd {
+    pub n: i64,
+    pub xmin: u64,
+    pub h0: u64,
+    pub next: u64,
+    pub vid: u64,
+    pub xfull: u64,
+}
+pub struct XState {
+    pub next: u64,
+    pub recs: Vec<Xr>,
+    // the indices of records that may still run somewhere, pruned as time passes
+    pub live: Vec<usize>,
+    // per server: (visible from, <n>, writer's full xid, version id)
+    pub cv: Vec<Vec<(u64, i64, u64, u64)>>,
+    pub wal_last: Vec<u64>,
+    pub vseq: u64,
+    pub force: Option<Vec<u64>>,
+    // a slow cutover's parent, taken before its write commits: (record index, whether the write runs in a savepoint
+    // with an xid of its own)
+    pub parent: Option<(usize, bool)>,
+    // spares and writes, for the checks: (time, server, C) of spare (i); time of spare (ii), and whether an older
+    // transaction still ran on that server then
+    pub sp1: Vec<(u64, usize, u64)>,
+    pub sp2: Vec<(u64, bool)>,
+}
+impl XState {
+    pub fn new(servers: usize, q: u64, base: u64) -> XState {
+        let k = servers.max(1);
+        let _ = q;
+        XState {
+            next: base + 1,
+            recs: vec![Xr { x0: base, len: 1, seen: vec![0; k], done: vec![0; k], older: false }],
+            live: vec![],
+            cv: (0..k).map(|_| vec![(0, 1, base, 0)]).collect(),
+            wal_last: vec![0; k],
+            vseq: 0,
+            force: None,
+            parent: None,
+            sp1: vec![],
+            sp2: vec![],
+        }
+    }
+}
+pub fn horizon(xmin: u64, h0: u64, q: u64) -> u64 {
+    h0 + ((xmin + q - h0 % q) % q)
+}
+impl Sim {
+    fn nsrv(&self) -> usize {
+        self.c.servers.max(1)
+    }
+    // when each server replays a WAL record written now: in order, at its own delay straight to Postgres with several
+    // servers, at once elsewhere
+    pub fn wal_times(&mut self) -> Vec<u64> {
+        let now = self.now;
+        let k = self.nsrv();
+        let mut v = vec![];
+        for i in 0..k {
+            let d = if let Some(f) = &self.xs.force { f[i] } else if self.lagmode() { self.xrng.r(0, 800 * MS) } else { 0 };
+            let t = (now + d).max(self.xs.wal_last[i]);
+            self.xs.wal_last[i] = t;
+            v.push(t);
+        }
+        v
+    }
+    // take xids: a block of len, seen and done at once (burnt), or one that runs until xend
+    pub fn xtake(&mut self, len: u64, running: bool, older: bool) -> usize {
+        let ts = self.wal_times();
+        let x0 = self.xs.next;
+        self.xs.next += len;
+        let done = if running { vec![u64::MAX; ts.len()] } else { ts.clone() };
+        self.xs.recs.push(Xr { x0, len, seen: ts, done, older });
+        let i = self.xs.recs.len() - 1;
+        if running {
+            self.xs.live.push(i);
+        }
+        i
+    }
+    // a running record ends: each server learns it at its own replay, a standby a while later when extra is set
+    pub fn xend(&mut self, i: usize, extra: u64) {
+        let ts = self.wal_times();
+        for (k, t) in ts.into_iter().enumerate() {
+            let e = if k > 0 || self.lagmode() { self.xrng.r(0, extra) } else { 0 };
+            self.xs.recs[i].done[k] = t + e;
+        }
+    }
+    // a committed write of the comment row: its writer's xid (a new one, the slow cutover's parent's, or a
+    // subtransaction's taken now under that parent), visible on each server at ts (the <n>'s replay times)
+    pub fn xwrite(&mut self, n: i64, ts: &[u64]) {
+        let now = self.now;
+        let k = self.nsrv();
+        let x = match self.xs.parent.take() {
+            Some((pi, sub)) => {
+                let x = if sub {
+                    let x = self.xs.next;
+                    self.xs.next += 1;
+                    self.xs.recs.push(Xr { x0: x, len: 1, seen: ts.to_vec(), done: ts.to_vec(), older: false });
+                    x
+                } else {
+                    self.xs.recs[pi].x0
+                };
+                self.xs.recs[pi].done = ts.to_vec();
+                x
+            }
+            None => {
+                let x = self.xs.next;
+                self.xs.next += 1;
+                self.xs.recs.push(Xr { x0: x, len: 1, seen: ts.to_vec(), done: ts.to_vec(), older: false });
+                x
+            }
+        };
+        for i in 0..k {
+            self.xs.wal_last[i] = self.xs.wal_last[i].max(ts[i]);
+        }
+        self.xs.vseq += 1;
+        let vid = self.xs.vseq;
+        for i in 0..k {
+            let t = if self.c.servers <= 1 { now } else { ts[i] };
+            self.xs.cv[i].push((t, n, x, vid));
+        }
+        self.inc("(h) committed writes of the comment row");
+    }
+    // what a read on server k at t finds: the row version and the snapshot's bounds
+    pub fn xread(&mut self, k: usize, t: u64, strict: bool) -> Rd {
+        let q = self.c.xq;
+        let vis = |a: u64| if strict { a < t } else { a <= t };
+        let e = *self.xs.cv[k].iter().rev().find(|e| vis(e.0) || e.0 == 0).unwrap();
+        // the snapshot's next xid: one more than the highest xid this server has seen
+        // (the snapshot's xmax: one more than the highest xid ended there; records that aren't long transactions or
+        // parents end in WAL order, so the first such one ended, from the newest, bounds the rest)
+        let mut next = 0;
+        for r in self.xs.recs.iter().rev() {
+            if vis(r.done[k]) || r.done[k] == 0 {
+                next = next.max(r.x0 + r.len);
+                if !r.older {
+                    break;
+                }
+            }
+        }
+        // its lowest running xid: the lowest xid below next not yet done on this server
+        let horizon_t = t.saturating_sub(20 * S);
+        let mut h0 = next;
+        let recs = &self.xs.recs;
+        self.xs.live.retain(|i| recs[*i].done.iter().any(|d| *d > horizon_t));
+        for i in self.xs.live.iter() {
+            let r = &self.xs.recs[*i];
+            let running = if strict { r.done[k] >= t } else { r.done[k] > t };
+            if r.x0 < next && running {
+                h0 = h0.min(r.x0);
+            }
+        }
+        // the versions written after a long transaction began are counted in recs, not live; a write's own record is
+        // done at its visibility, so a version not yet visible is above next or running in live through its parent
+        Rd { n: e.1, xmin: e.2 % q, h0, next, vid: e.3, xfull: e.2 }
+    }
+    // the read at open, kept per connection: <n>, xmin and C (and the model's own record of the version)
+    pub fn xopen(&mut self, k: usize) -> OpenRd {
+        let now = self.now;
+        let r = self.xread(k, now, false);
+        let q = self.c.xq;
+        let c = horizon(r.xmin, r.h0, q);
+        // the model's own record: a transaction still running there that took its xid at or before the last xid below
+        // the open's next xid with the version's 32 bits, the version's write itself unless the counter went round
+        let last = r.next - 1 - ((r.next - 1 + q - r.xmin) % q);
+        let older = self.xs.live.iter().any(|i| {
+            let x = &self.xs.recs[*i];
+            x.older && x.x0 <= last && x.done[k] > now
+        });
+        self.inc("(h) reads at open");
+        OpenRd { n: r.n, xmin: r.xmin, c, n0: r.next, vid: r.vid, xfull: r.xfull, older }
+    }
+    // a later read's verdict against the open's: 0 unchanged; 1 changed by a write (<n> or xmin, or with mode b'c'
+    // <n> alone); 2 spare (i), the next xid past C with C at or above the open's next xid; 3 spare (ii), C below it,
+    // a transaction older than the version's write running at the open. The model checks it against the versions
+    // themselves: a later version judged unchanged fails I8's new clause
+    pub fn xjudge(&self, mode: u8, o: &OpenRd, nopen: i64, r: &Rd) -> u8 {
+        if r.n != nopen {
+            1
+        } else if mode != b'c' && r.xmin != o.xmin {
+            1
+        } else if mode == b'h' && r.next > o.c {
+            if o.c >= o.n0 { 2 } else { 3 }
+        } else {
+            0
+        }
+    }
+    pub fn xverdict(&mut self, mode: u8, o: &OpenRd, nopen: i64, r: &Rd) -> u8 {
+        let mut v = self.xjudge(mode, o, nopen, r);
+        // the model knows the versions: past C with a later version read is a write caught by the horizon (its xmin
+        // the same 32 bits after the counter went round), not a spare
+        if v >= 2 && r.vid != o.vid {
+            v = 1;
+            self.inc("(h) a later version with the same xmin, caught by the horizon");
+        }
+        let lit = mode == b'c' && self.c.fault != 50;
+        if v == 0 && r.vid != o.vid && !lit {
+            let m = format!("t={} n={} xmin={} next={} opened under vid {} (full xid {}, C {}, N0 {}) read vid {} (full xid {})", self.now, r.n, r.xmin, r.next, o.vid, o.xfull, o.c, o.n0, r.vid, r.xfull);
+            self.fail("I8 (h) a connection whose server's comment was written since it opened judged unchanged", m);
+        }
+        if v == 2 {
+            self.inc("(h) spare (i): next xid past C");
+        }
+        if v == 3 {
+            self.inc("(h) spare (ii): C below the open's next xid");
+            if !o.older {
+                self.fail("(h) spare (ii) with no transaction older than the comment's last write running at the open", format!("t={} C={} N0={}", self.now, o.c, o.n0));
+            }
+        }
+        v
+    }
+    // whether a transaction older than the server's current comment version still runs there now
+    pub fn xolder_now(&self, k: usize) -> bool {
+        let now = self.now;
+        let e = self.xs.cv[k].iter().rev().find(|e| e.0 <= now || e.0 == 0).unwrap();
+        self.xs.live.iter().any(|i| {
+            let x = &self.xs.recs[*i];
+            x.older && x.x0 <= e.2 && x.done[k] > now
+        })
+    }
+    // the model's own check of spare (ii)'s cause, kept for xverdict
+    #[allow(dead_code)]
+    pub fn xq(&self) -> u64 {
+        self.c.xq
+    }
+}
+
+// the xid world, straight to Postgres in the settings that turn it on: burnt xids, wraparound events (the counter
+// moved round, as pg_resetwal or about 2^32 real transactions would), long transactions holding an xid, the same
+// text set again by hand, and lowerings each followed by a migration back
+pub async fn xid_driver() {
+    loop {
+        let g = {
+            let s = w();
+            if s.xdone {
+                return;
+            }
+            s.xrng.exp(20_000.0)
+        };
+        sleep(g.max(1)).await;
+        let s = w();
+        let b = s.c.xburn;
+        if b > 0 {
+            let n = s.xrng.r(0, b);
+            if n > 0 {
+                s.xtake(n, false, false);
+            }
+        }
+        if s.xrng.p(s.c.xwrap) {
+            let q = s.c.xq;
+            let n = q - s.xrng.r(1, 8.min(q - 1));
+            s.xtake(n, false, false);
+            s.inc("(h) wraparound events");
+        }
+        if s.xrng.p(s.c.xltx) {
+            let i = s.xtake(1, true, true);
+            let d = s.xrng.r(100 * MS, 2 * S);
+            let now = s.now;
+            s.inc("(h) long transactions");
+            s.spawn(Box::pin(ltx_end(i, d)), now);
+        }
+        if s.xrng.p(s.c.xsame) {
+            let n = s.db.n;
+            crate::world::bump(s, n);
+            s.inc("(h) the same text set again by hand");
+        }
+        if s.xrng.p(s.c.xback) {
+            let n = s.db.n;
+            if n > 0 {
+                crate::world::bump(s, n - 1);
+                let d = s.xrng.r(MS, 50 * MS);
+                let now = s.now;
+                s.inc("(h) lowerings by hand followed by a migration back");
+                s.spawn(Box::pin(mig_back(d)), now);
+            }
+        }
+    }
+}
+async fn ltx_end(i: usize, d: u64) {
+    sleep(d).await;
+    let s = w();
+    let extra = s.c.xlag;
+    s.xend(i, extra);
+}
+async fn mig_back(d: u64) {
+    sleep(d).await;
+    let s = w();
+    crate::world::migrate_now(s);
+}

@@ -1,0 +1,86 @@
+version 17.11
+== A. the read: one statement, the same at open and later
+  a read on the primary: morm statement generation 1|739|741|741 
+  a read on the standby: morm statement generation 1|739|741|741 
+  no comment row (schema absent in a new database): ||742|742 
+  next xid before 100 reads by role app (no grant) on both: 742, after: 742
+  -- no write while open
+  primary open:  morm statement generation 1 | xmin 739 | H0 742 N0 742 | C 4294968035 (C - N0 = 4294967293) pid 1870391
+  primary later: morm statement generation 1 | xmin 739 | N 742 pid 1870391 -> unchanged
+  standby open:  morm statement generation 1 | xmin 739 | H0 742 N0 742 | C 4294968035 (C - N0 = 4294967293) pid 1870394
+  standby later: morm statement generation 1 | xmin 739 | N 742 pid 1870394 -> unchanged
+  -- the same text set again by hand while open
+  primary open:  morm statement generation 1 | xmin 739 | H0 742 N0 742 | C 4294968035 (C - N0 = 4294967293) pid 1870397
+  primary later: morm statement generation 1 | xmin 742 | N 743 pid 1870397 -> changed: xmin
+  standby open:  morm statement generation 1 | xmin 742 | H0 743 N0 743 | C 4294968038 (C - N0 = 4294967295) pid 1870401
+  standby later: morm statement generation 1 | xmin 743 | N 744 pid 1870401 -> changed: xmin
+  -- a lowering by hand and a migration back while open
+  primary open:  morm statement generation 1 | xmin 743 | H0 744 N0 744 | C 4294968039 (C - N0 = 4294967295) pid 1870411
+  primary later: morm statement generation 1 | xmin 745 | N 746 pid 1870411 -> changed: xmin
+  standby open:  morm statement generation 1 | xmin 745 | H0 746 N0 746 | C 4294968041 (C - N0 = 4294967295) pid 1870419
+  standby later: morm statement generation 1 | xmin 747 | N 748 pid 1870419 -> changed: xmin
+== B. a transaction holding an xid since before the comment's last write
+  the last write's xmin: 749
+  primary open:  morm statement generation 2 | xmin 749 | H0 748 N0 750 | C 749 (C - N0 = -1) pid 1870446
+  primary later: morm statement generation 2 | xmin 749 | N 750 pid 1870446 -> changed: next xid 750 above C
+  standby open:  morm statement generation 2 | xmin 749 | H0 748 N0 750 | C 749 (C - N0 = -1) pid 1870449
+  standby later: morm statement generation 2 | xmin 749 | N 750 pid 1870449 -> changed: next xid 750 above C
+  -- once it has ended
+long transaction xid 748|
+  primary open:  morm statement generation 2 | xmin 749 | H0 750 N0 750 | C 4294968045 (C - N0 = 4294967295) pid 1870466
+  primary later: morm statement generation 2 | xmin 749 | N 750 pid 1870466 -> unchanged
+  standby, before a running-xacts record open:  morm statement generation 2 | xmin 749 | H0 748 N0 750 | C 749 (C - N0 = -1) pid 1870469
+  standby, before a running-xacts record later: morm statement generation 2 | xmin 749 | N 750 pid 1870469 -> changed: next xid 750 above C
+  standby, after pg_log_standby_snapshot() open:  morm statement generation 2 | xmin 749 | H0 748 N0 750 | C 749 (C - N0 = -1) pid 1870480
+  standby, after pg_log_standby_snapshot() later: morm statement generation 2 | xmin 749 | N 750 pid 1870480 -> changed: next xid 750 above C
+== C. subtransactions
+  -- a lowering at top level and a migration back in a savepoint, while open
+  primary open:  morm statement generation 4 | xmin 750 | H0 751 N0 751 | C 4294968046 (C - N0 = 4294967295) pid 1870491
+  ?column?   
+-------------
+ sub xid 752
+(1 row)
+
+  primary later: morm statement generation 4 | xmin 752 | N 753 pid 1870491 -> changed: xmin
+  standby open:  morm statement generation 4 | xmin 752 | H0 753 N0 753 | C 4294968048 (C - N0 = 4294967295) pid 1870495
+  standby later: morm statement generation 4 | xmin 754 | N 755 pid 1870495 -> changed: xmin
+  -- a transaction takes its top xid before the open and writes in a savepoint after it
+  primary open:  morm statement generation 4 | xmin 754 | H0 755 N0 755 | C 4294968050 (C - N0 = 4294967295) pid 1870510
+  primary later: morm statement generation 4 | xmin 756 | N 757 pid 1870510 -> changed: xmin
+  top xid 755
+  
+  sub xid 756
+  standby open:  morm statement generation 4 | xmin 756 | H0 757 N0 757 | C 4294968052 (C - N0 = 4294967295) pid 1870531
+  standby later: morm statement generation 4 | xmin 758 | N 759 pid 1870531 -> changed: xmin
+  top xid 757
+  
+  sub xid 758
+== D. xid wraparound by pg_resetwal
+  w1 written: morm statement generation 2 | xmin=769, full xid 769
+  w2 written: morm statement generation 2 | xmin=791, full xid 791
+  w3 written: morm statement generation 2 | xmin=813, full xid 813
+  w4 written: morm statement generation 2 | xmin=835, full xid 835
+  hop to xid 1499463680, epoch 0: next now 1499463680; w1 reads: morm statement generation 2 | xmin=769
+  hop to xid 2998927360, epoch 0: next now 2998927360; w1 reads: morm statement generation 2 | xmin=769
+  hop to xid 765, epoch 1: next now 4294968061; w1 reads: morm statement generation 2 | xmin=769
+  a standby built after the wrap: w1 reads morm statement generation 2 | xmin=769, next xid 4294968061
+  -- primary, w1: the session opens with next xid E-1, a lowering takes E-1 and a migration back E (E = 4294968065, low 32 bits 769)
+  primary open:  morm statement generation 2 | xmin 769 | H0 4294968064 N0 4294968064 | C 4294968065 (C - N0 = 1) pid 1871118
+  primary later: morm statement generation 2 | xmin 769 | N 4294968066 pid 1871118 -> changed: next xid 4294968066 above C
+     after: next xid 4294968066; the row now: morm statement generation 2 | xmin=769
+  -- standby, w2: the session opens with next xid E-1, a lowering takes E-1 and a migration back E (E = 4294968087, low 32 bits 791)
+  standby open:  morm statement generation 2 | xmin 791 | H0 4294968081 N0 4294968081 | C 4294968087 (C - N0 = 6) pid 1871227
+  standby later: morm statement generation 2 | xmin 791 | N 4294968088 pid 1871227 -> changed: next xid 4294968088 above C
+     after: next xid 4294968088; the row now: morm statement generation 2 | xmin=791
+  -- primary, w3: a parent takes E-1 before the session opens, then writes a lowering and, in a savepoint, a migration back with E after it (E = 4294968109, low 32 bits 813)
+  primary open:  morm statement generation 2 | xmin 813 | H0 4294968108 N0 4294968108 | C 4294968109 (C - N0 = 1) pid 1871345
+  primary later: morm statement generation 2 | xmin 813 | N 4294968110 pid 1871345 -> changed: next xid 4294968110 above C
+     top xid 4294968108
+     
+     sub xid 813
+  -- standby, w4: a parent takes E-1 before the session opens, then writes a lowering and, in a savepoint, a migration back with E after it (E = 4294968131, low 32 bits 835)
+  standby open:  morm statement generation 2 | xmin 835 | H0 4294968130 N0 4294968130 | C 4294968131 (C - N0 = 1) pid 1871454
+  standby later: morm statement generation 2 | xmin 835 | N 4294968132 pid 1871454 -> changed: next xid 4294968132 above C
+     top xid 4294968130
+     
+     sub xid 835
