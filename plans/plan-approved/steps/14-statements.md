@@ -28,7 +28,8 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `20-transactions.md`
 - `21-pool-deadlocks.md`
 - `41-rolling.md` › Migrations / Rolling deploys
-- `50-readme-release.md`
+- `50-readme-release.md` › Notices on PgBouncer and schema changes made outside morm
+- `50-readme-release.md` › Notices on the stale-session settings, several servers and `tx.set_local`
 - `59-enum-stale.md` › Migrations / Managed enums / Dependents
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).

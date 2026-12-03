@@ -5,7 +5,7 @@
   check_step_refs.py --list     also lists every mention, step by step
 
 A step session reads only its reading set (`budget.py`), whose "Reads" list may
-name another step's file, whole or one part (INDEX Decisions, "Cross-step
+name another step's file, whole or by part (INDEX Decisions, "Cross-step
 reads (2026-12-04)"). This script finds every place a step file names another
 step ("step 14", "steps 39 and 52", "Steps 31, 32 and 33"), outside the lines
 that only place the step in the build: its title, the bullets under it

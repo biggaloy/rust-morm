@@ -104,15 +104,21 @@ READS = {
     "60": [],
 }
 
+# Parts of step 50's README section, which its subheadings group so a step reads only the notices it relies
+# on (INDEX Decisions, "Step 14's budget (2026-12-04)").
+N_PGB = "Notices on PgBouncer and schema changes made outside morm"
+N_SERVERS = "Notices on the stale-session settings, several servers and `tx.set_local`"
+N_HELD = "Notices on raw SQL and held connections"
+
 # step number -> other steps' files it reads, (step, None) for the whole file or (step, part) for the part
-# from that heading to the next (INDEX Decisions, "Cross-step reads (2026-12-04)"). A step reads another's
+# from that heading to the next, one entry per part (INDEX Decisions, "Cross-step reads (2026-12-04)"). A step reads another's
 # text where its own text relies on it: "as step N says", "under step N's rule", or a rule, list, setting,
 # test or job of that step that this step builds on, uses or tests. `check_step_refs.py` checks every
 # mention of another step against these lists, and says why each step it names but doesn't read needs
 # none of its text. A part is named where everything relied on sits in it.
 STEPS = {
     "10": [("29", None), ("33", None), ("42", None),  # morm-migrate, morm-admin and init's morm-mgr carry TLS "as step N says"
-           ("50", None)],                             # the refusal of servers = "one" names step 50's README notice
+           ("50", N_SERVERS)],                        # the refusal of servers = "one" names step 50's README notice (R-1288)
     "12": [("01", None)],                             # changes step 01's ci.yml, scripts and repo_policy tests, tagged with its CI requirement
     "13": [("05", None),                              # "as step 05 lets it widen", step 05's fit check
            ("41", None),                              # step 41's check_schema and its hold on narrowings, which the scale check relies on
@@ -123,11 +129,15 @@ STEPS = {
            ("20", None),                              # the rows inside a transaction; 14 and 20 read each other (owner, option a)
            ("21", None),                              # step 21's nested-connection check
            ("41", "Migrations / Rolling deploys"),    # the start read "as step 41's check does", folded into its startup statement
-           ("50", None),                              # README notices "as step 50 says"; a test runs a swap as step 50's notice says
+           ("50", N_PGB),                             # RECONNECT after a lowering (R-1258); a test renames a kept type as the notice
+                                                      # beside changes made outside morm says (R-1253, R-1294)
+           ("50", N_SERVERS),                         # the notice beside read_only, host lists and servers, "as step 50 says" (R-1288)
            ("59", "Migrations / Managed enums / Dependents")],  # RECONNECT and server_lifetime "as step 59 says" (R-1256)
     "20": [("12", None),                              # the connection task's kept error "as step 12 says"; the standby job
            ("14", None),                              # the stale-session machine; 14 and 20 read each other (owner, option a)
-           ("50", None)],                             # README notices "as step 50's README notice says", in R-0984's bullets and T-0319
+           ("50", N_PGB),                             # changes made outside morm (R-1253, R-1294), RECONNECT after a lowering (R-1258)
+           ("50", N_SERVERS),                         # the stale-session settings (R-1268) and tx.set_local (R-1272)
+           ("50", N_HELD)],                           # a held connection's release "as step 50's README notice says" (R-1293)
     "22": [("12", None)],                             # the pooler job "as step 12 sets the job up"
     "29": [("10", None),                              # sslmode's default and refusals "as step 10 says"
            ("33", None)],                             # morm-admin carries morm-migrate "as step 33 has morm-admin do"

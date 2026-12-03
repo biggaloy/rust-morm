@@ -75,7 +75,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 18 Decisions; 0 read, 18 in text.
 
-- in text: Rollback loss and the startup check (IDs here: R-0060; spans: 10 here)
+- in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0060, R-1205, R-1206; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02, DI1 and DI2 (IDs here: R-1235, T-0298; spans: 13 here)
@@ -100,7 +100,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
-- in text: A `servers` pool setting (names the step; spans: 11 here; `# WARNING:` in 10, 14, 20, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; 2 explained below)
+- in text: A `servers` pool setting (names the step; spans: 11 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; 2 explained below)
 - in text: The thirtieth review's fix (2026-11-27) (IDs here: R-0975; spans: 3 here)
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
@@ -118,12 +118,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 02 seventh review, DN1 to DN4 (IDs here: R-1238; spans: 2 here)
 - in text: Stale-statement design, SA to SH (IDs here: R-0697, R-1238, R-1244; spans: 18 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1238; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1238; spans: 3 here; `'...'` in 14, 20, 50, 55, 59; `<run>` in 14, 20, 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1238; spans: 3 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 - in text: Step 55 seventh review, EK1 to EK8 (IDs here: R-1238; spans: 5 here; `SHOW CONFIG` in 14, 59)
 - in text: Step 55 eighth review, EL1 to EL7 (IDs here: R-1238; spans: 6 here; `cache lookup failed for type` in 14, 20, 50, 55, 59)
 - in text: Step 55 ninth review, EM1 to EM6 (IDs here: R-1238; spans: 2 here; `cache lookup failed for type` in 14, 20, 50, 55)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-1238; spans: 9 here; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
-- in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 20, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
+- in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
 
 ## Step 13: Numbers and special types
 
@@ -137,7 +137,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 02, DG1 to DG4 (IDs here: T-0278; spans: 11 here; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: T-0278; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1207, R-1208, R-1213, T-0278, T-0280; spans: 15 here)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1213; spans: 3 here; `'...'` in 14, 20, 50, 55, 59; `<run>` in 14, 20, 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1213; spans: 3 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 
 ## Step 14: Statement caches and fragments
 
@@ -145,14 +145,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
-- in text: Cutover and view rewrites (IDs here: R-0981, R-0983, T-0152; spans: 6 here; `DROP VIEW` in 38, 39, 52; `pg_get_viewdef` in 32, 38, 39, 52, 59)
+- in text: Cutover and view rewrites (IDs here: R-0981, R-0983, T-0152; spans: 5 here; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `pg_get_viewdef` in 32, 38, 39, 52, 59)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-0434; spans: 9 here; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
-- in text: BS to BU, the same rules in steps 39 and 52 (IDs here: R-0434; spans: 5 here; `pg_get_indexdef` in 39, 52, 60)
+- in text: BS to BU, the same rules in steps 39 and 52 (IDs here: R-0434; spans: 3 here; `Error::Unique` in 39, 50, 52, 60; `USING INDEX` in 39, 50, 52, 60; `pg_get_indexdef` in 39, 52, 60)
 - in text: Step 02, DG1 to DG4 (IDs here: R-1104; spans: 11 here; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0433, R-0716, R-0718, R-1104, T-0151, T-0222; spans: 27 here; 2 explained below)
 - in text: Stale-statement design, SA to SH (IDs here: R-0718, R-0981, T-0151, T-0152, T-0153; spans: 24 here; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-0981, R-0982, R-1246, T-0152, T-0153; spans: 5 here; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-0981, R-1245, T-0314; spans: 10 here; `_morm_retired_<migration>_<name>_<run>` in 38, 52)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-0981, R-1245, T-0314; spans: 9 here; `<run>` in 38, 50, 52; `_morm_retired_<migration>_<name>_<run>` in 38, 52)
 - in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0981, T-0314; spans: 10 here; `up.sql` in 38, 52; 1 explained below)
 - in text: Step 55 fifth review, EI1 to EI9 (IDs here: R-0981, T-0311; spans: 1 here)
 - in text: Step 55 sixth review, EJ1 to EJ9 (IDs here: R-0981, T-0311; spans: 18 here)
@@ -163,7 +163,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 eleventh review, EO1 to EO10 (IDs here: R-0718, R-0982, R-1245, R-1246, R-1262, T-0306, T-0317; spans: 10 here; 1 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0718, R-0981, R-1245, R-1246, R-1262, R-1270, T-0152, T-0306, T-0311, T-0314, T-0317, T-0318; spans: 13 here; 1 explained below)
 - in text: Per-transaction `search_path` (EQ2) (IDs here: R-0718, R-0982, R-1245, R-1262, T-0318; spans: 19 here)
-- in text: `init` writes a found socket loudly (ER2) (IDs here: R-0981, R-0982, R-1245, R-1270, T-0318; spans: 15 here)
+- in text: `init` writes a found socket loudly (ER2) (IDs here: R-0981, R-0982, R-1245, R-1270, T-0318; spans: 14 here; `.env.example` in 10, 42, 50)
 - in text: `0A000` requests a repair once (IDs here: R-0718, R-1245, R-1270, T-0318; spans: 12 here)
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-0718, R-1245, R-1270, T-0318; spans: 8 here; 1 explained below)
 - in text: Sixteenth review fixed (ET1) (IDs here: R-0982, R-1270, T-0318; spans: 3 here)
@@ -206,7 +206,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The thirty-ninth review's fix (2026-12-03) (IDs here: T-0311; spans: 4 here; 4 explained below)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
-- in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 4 here; `migrate --resume` in 39, 52)
+- in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 3 here)
 
 ## Step 15: Reads
@@ -253,8 +253,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
 - in text: Stale-statement design, SA to SH (IDs here: R-0984; spans: 23 here; `ltree` in 14, 56; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-0984; spans: 5 here; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-0984, T-0312; spans: 8 here; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `standard_conforming_strings = on` in 14, 59)
-- in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0984, T-0312; spans: 9 here; `down.sql` in 14, 38, 52, 59; `up.sql` in 38, 52; 1 explained below)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-0984, T-0312; spans: 5 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0984, T-0312; spans: 8 here; `SET standard_conforming_strings = off` in 14, 50, 59; `down.sql` in 14, 38, 52, 59; `up.sql` in 38, 52; 1 explained below)
 - in text: Step 55 fifth review, EI1 to EI9 (IDs here: R-0984, T-0312; spans: 1 here)
 - in text: Step 55 sixth review, EJ1 to EJ9 (IDs here: R-0984, T-0312; spans: 17 here; `pg_terminate_backend` in 14, 52, 59)
 - in text: Step 55 seventh review, EK1 to EK8 (IDs here: R-0984, T-0312; spans: 5 here; `SHOW CONFIG` in 14, 59)
@@ -263,14 +263,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 tenth review, EN1 to EN5 (IDs here: R-0984, T-0312; spans: 14 here; 1 explained below)
 - in text: Step 55 eleventh review, EO1 to EO10 (IDs here: R-0984, T-0312; spans: 10 here; 1 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0984, T-0312; spans: 13 here; 1 explained below)
-- in text: Per-transaction `search_path` (EQ2) (IDs here: R-0984, T-0312; spans: 18 here; `SslMode::Disable` in 10, 14, 42)
-- in text: `init` writes a found socket loudly (ER2) (IDs here: T-0312, T-0319; spans: 15 here)
+- in text: Per-transaction `search_path` (EQ2) (IDs here: R-0984, T-0312; spans: 15 here; `SslMode::Disable` in 10, 14, 42; `crates/morm-core/morm.toml` in 10, 14, 42, 50; `morm-admin init` in 10, 14, 42, 50; `sslmode = "disable"` in 10, 14, 42, 50)
+- in text: `init` writes a found socket loudly (ER2) (IDs here: T-0312, T-0319; spans: 12 here; `# WARNING:` in 10, 14, 42, 50, 59; `.env.example` in 10, 42, 50; `morm-admin init` in 10, 14, 42, 50, 59)
 - in text: `0A000` requests a repair once (IDs here: R-1271, T-0312, T-0319; spans: 12 here)
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-1271, T-0312, T-0319; spans: 8 here; 1 explained below)
 - in text: Sixteenth review fixed (ET1) (IDs here: T-0319; spans: 3 here)
 - in text: Overlapping reads of `<n>` are ordered by ticket (IDs here: R-1271, T-0319; spans: 4 here)
 - in text: An overlapping read never counts; multi-server pools only rise (IDs here: R-1271, T-0319; spans: 3 here; 1 explained below)
-- in text: A `servers` pool setting (IDs here: T-0319; spans: 14 here; 2 explained below)
+- in text: A `servers` pool setting (IDs here: T-0319; spans: 13 here; `# WARNING:` in 10, 14, 50; 2 explained below)
 - in text: The stale-session machine runs its steps under a short pool lock (EU1), in one consolidated rewrite (IDs here: R-1271, T-0319; spans: 10 here)
 - in text: Three stale-copy cases closed (IDs here: R-1271, T-0319; spans: 6 here)
 - in text: Retries run unnamed; one attempt per stale thing; open in slot after `53300` (IDs here: R-0984, R-1271, T-0312, T-0319; spans: 9 here)
@@ -346,7 +346,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 1 Decisions; 0 read, 1 in text.
 
-- in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 20, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
+- in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
 
 ## Step 28: Registration and `morm-mgr`
 
@@ -381,7 +381,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
-- in text: Cutover and view rewrites (IDs here: R-0593; spans: 1 here; `%TYPE` in 14, 59; `22003` in 14, 39, 50, 52, 59; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 14, 38, 39, 50, 52; `USING` in 14, 38, 39, 50, 52; `integer out of range` in 14, 52, 59; `pg_depend` in 14, 38, 39, 50, 52, 59)
+- in text: Cutover and view rewrites (IDs here: R-0593; spans: 1 here; `%TYPE` in 14, 59; `22003` in 14, 39, 50, 52, 59; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `USING` in 14, 38, 39, 50, 52; `integer out of range` in 14, 52, 59; `pg_depend` in 14, 38, 39, 50, 52, 59)
 - in text: Exit codes (IDs here: R-0588, R-0593; spans: 7 here)
 - in text: Stale function search, wider (IDs here: T-0209; holds none of its spans: step 32 holds T-0209, a refusal and an open decision together, not the search's rules; spans: 0 here; `EXECUTE` in 33, 59; `integer out of range` in 59; `numeric field overflow` in 59; `pg_depend` in 33, 38, 59; `value too long` in 59)
 - in text: One general walk (IDs here: R-1095, T-0210; spans: 4 here; `pg_depend` in 33, 38, 50, 59)
@@ -446,8 +446,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1172, T-0258; spans: 8 here; `ON ONLY` in 29, 33, 34, 39, 41; `apt-get` in 41; 1 explained below)
 - in text: Stale-statement design, SA to SH (IDs here: R-0995; spans: 18 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1062; spans: 5 here; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1062; spans: 7 here; `'...'` in 14, 20, 50, 55, 59; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
-- in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0586, R-0995, R-1062; spans: 8 here; `SET standard_conforming_strings = off` in 14, 20, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1062; spans: 7 here; `'...'` in 14, 50, 55, 59; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0586, R-0995, R-1062; spans: 8 here; `SET standard_conforming_strings = off` in 14, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
 - in text: The EZ fix round's five open questions (2026-11-25) (IDs here: R-0995, T-0309; spans: 4 here)
 
 ## Step 39: Safe forms
@@ -465,7 +465,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1179, R-1184, T-0262; spans: 9 here; `apt-get` in 41; 1 explained below)
 - in text: CF to CI, a partition's key and identity (IDs here: R-1168, T-0254; spans: 6 here)
 - in text: Final check, CJ1 to CJ8 (IDs here: R-1159, R-1167, T-0249, T-0253, T-0270; spans: 9 here; 2 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1063; spans: 5 here; `'...'` in 14, 20, 50, 55, 59; `<run>` in 14, 20, 38, 50, 52; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1063; spans: 5 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
 - in text: Widening a referenced key is online in 0.1 (IDs here: R-0567; spans: 2 here; 1 explained below)
 - in text: Cutover defaults and pushing through (IDs here: R-1061, R-1072, T-0196; spans: 5 here)
@@ -506,7 +506,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 02 fourth review, DK5 (IDs here: R-1234, T-0297; spans: 6 here)
 - in text: Stale-statement design, SA to SH (IDs here: R-0997, R-1116; spans: 20 here; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `ltree` in 14, 56; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1116, T-0313; spans: 5 here; 3 explained below)
-- in text: `init` writes a found socket loudly (ER2) (IDs here: R-1116; spans: 12 here; `# WARNING:` in 10, 14, 20, 42, 50, 59; `.env.example` in 10, 14, 20, 42, 50; `morm-admin init` in 10, 14, 20, 42, 50, 59)
+- in text: `init` writes a found socket loudly (ER2) (IDs here: R-1116; spans: 12 here; `# WARNING:` in 10, 14, 42, 50, 59; `.env.example` in 10, 42, 50; `morm-admin init` in 10, 14, 42, 50, 59)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (names the step; spans: 8 here; `morm-admin init` in 10, 29, 42, 50)
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-1116; spans: 8 here; 1 explained below)
 - in text: No `<n>` read inside a transaction; a failed start read fails the pool (EV2, EV4) (names the step; spans: 6 here; `--cfg morm_loom` in 14, 20; `loom` in 14, 20)
@@ -522,7 +522,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 5 Decisions; 0 read, 5 in text.
 
-- in text: Per-transaction `search_path` (EQ2) (names the step; spans: 18 here; `tx.set_local` in 10, 14, 20, 50)
+- in text: Per-transaction `search_path` (EQ2) (names the step; spans: 19 here)
 - in text: `init` writes a found socket loudly (ER2) (IDs here: R-0107, R-1280, R-1281, T-0324; spans: 15 here)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1281, R-1287, T-0328; spans: 9 here)
 - in text: `morm-mgr` is a member of the app's workspace (IDs here: R-0058, R-1287, T-0328; spans: 11 here; 1 explained below)
@@ -550,7 +550,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 02's proofs, DA to DE (names the step; spans: 12 here; `db.transaction(f).retry(n)` in 02; `spikes/` in 02)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0431, T-0296; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1243, T-0303; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1243; spans: 4 here; `'...'` in 14, 20, 50, 55, 59; `<run>` in 14, 20, 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1243; spans: 4 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 
 ## Step 46: `morm-admin size`
 
@@ -562,7 +562,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 2 Decisions; 0 read, 2 in text.
 
 - in text: Third review corrections (IDs here: R-0741; spans: 2 here; `down_map` in 51, 52, 58)
-- in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 20, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
+- in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
 
 ## Step 48: Benchmarks
 
@@ -698,8 +698,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Final check, CJ1 to CJ8 (IDs here: R-1162, T-0251; spans: 9 here; 2 explained below)
 - in text: Stale-statement design, SA to SH (IDs here: R-1049, R-1050, T-0175; spans: 20 here; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `disable:check` in 14, 20, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1050, T-0175; spans: 5 here; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1050, T-0175; spans: 7 here; `'...'` in 14, 20, 50, 55, 59; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
-- in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-1050, T-0175; spans: 8 here; `SET standard_conforming_strings = off` in 14, 20, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1050, T-0175; spans: 7 here; `'...'` in 14, 50, 55, 59; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-1050, T-0175; spans: 8 here; `SET standard_conforming_strings = off` in 14, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
 - in text: Step 55 fifth review, EI1 to EI9 (IDs here: R-1050, T-0175, T-0315; spans: 1 here)
 - in text: Step 55 sixth review, EJ1 to EJ9 (IDs here: R-1050, T-0315; spans: 14 here; `53300` in 14, 20, 55, 59; `MORM_PGBOUNCER_ADMIN_URLS` in 14, 20, 50, 59; `RECONNECT` in 14, 20, 50, 55, 59; `server_lifetime` in 14, 20, 50, 59)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
@@ -727,8 +727,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: How `plpgsql_check` runs (names the step; spans: 8 here)
 - in text: Step 55, EA and the stale-statement design (names the step; spans: 1 here)
 - in text: Step 55 second review, EF1 to EF9 (names the step; spans: 5 here; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (names the step; spans: 5 here; `<run>` in 14, 20, 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
-- in text: Step 55 fourth review, EH1 to EH8 (names the step; spans: 7 here; `SET standard_conforming_strings = off` in 14, 20, 50, 59; `down.sql` in 14, 38, 52, 59; `morm-tests` in 14, 20, 59; `up.sql` in 38, 52; 1 explained below)
+- in text: Step 55 third review, EG1 to EG8 (names the step; spans: 5 here; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 fourth review, EH1 to EH8 (names the step; spans: 7 here; `SET standard_conforming_strings = off` in 14, 50, 59; `down.sql` in 14, 38, 52, 59; `morm-tests` in 14, 20, 59; `up.sql` in 38, 52; 1 explained below)
 - in text: Step 55 fifth review, EI1 to EI9 (names the step; spans: 1 here)
 - in text: Step 55 sixth review, EJ1 to EJ9 (names the step; spans: 13 here; `55P03` in 14, 20, 52, 59; `MORM_PGBOUNCER_ADMIN_URLS` in 14, 20, 50, 59; `[migrations] pgbouncer_admin_urls` in 14, 20, 50, 52, 59; `pg_terminate_backend` in 14, 52, 59; `server_lifetime` in 14, 20, 50, 59)
 - in text: Step 55 seventh review, EK1 to EK8 (names the step; spans: 3 here; `SHOW CONFIG` in 14, 59; `server_lifetime` in 12, 14, 20, 50, 59; `so_reuseport` in 12, 14, 20, 50, 59)
@@ -753,7 +753,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 02 third review, DJ3 (IDs here: R-1233; spans: 15 here)
 - in text: Stale-statement design, SA to SH (IDs here: R-0977, R-0978, R-1241, T-0148, T-0150, T-0301; spans: 18 here; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1241, T-0301; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1241; spans: 3 here; `'...'` in 14, 20, 50, 55, 59; `<run>` in 14, 20, 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 20, 50, 59; `standard_conforming_strings = on` in 14, 59)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1241; spans: 3 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 - in text: The EZ fix round's five open questions (2026-11-25) (IDs here: R-0977; spans: 3 here; `verify` in 14, 20, 38, 41, 44, 50, 52, 58)
 
 ## Step 57: Managed objects: enums, domains, composite types and sequences
@@ -785,7 +785,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Stale plpgsql, one general rule (IDs here: R-1038, R-1039, R-1040, T-0168)
 - in text: Stale connections recover in morm apps (IDs here: R-1040)
 - in text: The source search covers every schema (IDs here: R-1038)
-- in text: Cutover and view rewrites (IDs here: R-1040, T-0193; spans: 5 here; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 14, 38, 39, 50, 52; `USING` in 14, 38, 39, 50, 52)
+- in text: Cutover and view rewrites (IDs here: R-1040, T-0193; spans: 5 here; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `USING` in 14, 38, 39, 50, 52)
 - in text: How `plpgsql_check` runs (IDs here: R-1038, R-1076, T-0192, T-0198, T-0205; spans: 8 here)
 - in text: Exit codes (IDs here: R-1040, R-1076, R-1078, R-1080, T-0168, T-0184, T-0198, T-0202; spans: 7 here)
 - in text: Functions that reach a column indirectly (IDs here: R-1038, R-1040, R-1092, T-0206, T-0207; spans: 3 here)
@@ -797,7 +797,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Narrowing and type families (IDs here: R-1102, T-0218; spans: 12 here; 1 explained below)
 - in text: Stale-statement design, SA to SH (IDs here: R-1039, R-1040, R-1080, R-1093, T-0168, T-0171, T-0172, T-0310; spans: 22 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `ltree` in 14, 56; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1040, R-1080, R-1083, R-1093, T-0310; spans: 5 here; 3 explained below)
-- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1040, R-1080, R-1083, R-1093, T-0310; spans: 8 here; `<run>` in 14, 20, 38, 50, 52; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45)
+- in text: Step 55 third review, EG1 to EG8 (IDs here: R-1040, R-1080, R-1083, R-1093, T-0310; spans: 8 here; `<run>` in 38, 50, 52; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45)
 - in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-1040, R-1080, R-1093, T-0310; spans: 10 here; `up.sql` in 38, 52; 1 explained below)
 - in text: Step 55 fifth review, EI1 to EI9 (IDs here: R-1040, R-1093; spans: 1 here)
 - in text: Step 55 sixth review, EJ1 to EJ9 (IDs here: R-1040, R-1256, T-0316; spans: 18 here)
@@ -806,7 +806,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 eleventh review, EO1 to EO10 (IDs here: R-1040; spans: 10 here; 1 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-1040, R-1256, T-0316; spans: 11 here; `proptest` in 14, 20; `stale_pending_expiry = 0` in 10, 14, 20, 50; 1 explained below)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
-- in text: `init` writes a found socket loudly (ER2) (IDs here: T-0316; spans: 14 here; `.env.example` in 10, 14, 20, 42, 50)
+- in text: `init` writes a found socket loudly (ER2) (IDs here: T-0316; spans: 14 here; `.env.example` in 10, 42, 50)
 - in text: The twenty-seventh review's fix (2026-11-26) (IDs here: R-1040; spans: 6 here)
 - in text: The twenty-eighth review's fix (2026-11-27) (IDs here: R-1040; spans: 3 here)
 - in text: The twenty-ninth review's fix (2026-11-27) (IDs here: R-1040; spans: 2 here)

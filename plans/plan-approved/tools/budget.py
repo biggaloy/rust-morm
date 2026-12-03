@@ -12,9 +12,9 @@
 A step's reading set is `rules.md`, `contracts.md`, its step file and what its
 "## Reads" list names: sections of `proofs.md` and `INDEX.md`, each from its
 heading to the next heading of any level, or for an INDEX Decisions entry, that
-entry's bullet; and other step files, whole (- `20-transactions.md`) or one
-part, from its heading to the next (- `41-rolling.md` › Migrations / Rolling
-deploys), which a step names where its text relies on that step's text (INDEX
+entry's bullet; and other step files, whole (- `20-transactions.md`) or by
+part, each from its heading to the next (- `41-rolling.md` › Migrations / Rolling
+deploys), one item per part, which a step names where its text relies on that step's text (INDEX
 Decisions, "Cross-step reads (2026-12-04)"; `check_step_refs.py` checks it).
 A review reads the same plus the diff.
 

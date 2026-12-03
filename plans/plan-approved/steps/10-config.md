@@ -18,7 +18,7 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `29-schema-ir.md`
 - `33-execution.md`
 - `42-admin-init.md`
-- `50-readme-release.md`
+- `50-readme-release.md` › Notices on the stale-session settings, several servers and `tx.set_local`
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 

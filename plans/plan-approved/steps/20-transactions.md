@@ -21,7 +21,9 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `../proofs.md` › The stale-session state machine: evidence
 - `12-hold-pooler.md`
 - `14-statements.md`
-- `50-readme-release.md`
+- `50-readme-release.md` › Notices on PgBouncer and schema changes made outside morm
+- `50-readme-release.md` › Notices on raw SQL and held connections
+- `50-readme-release.md` › Notices on the stale-session settings, several servers and `tx.set_local`
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
