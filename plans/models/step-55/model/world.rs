@@ -435,8 +435,8 @@ pub async fn fj2c_driver() {
     if w().c.fj2c == 5 || w().c.fj2c == 6 {
         return fk1_removal(w().c.fj2c == 6).await;
     }
-    if w().c.fj2c == 7 || w().c.fj2c == 8 {
-        return fo_alias(w().c.fj2c == 8).await;
+    if (7..=9).contains(&w().c.fj2c) {
+        return fo_alias(w().c.fj2c).await;
     }
     // 2: a lowering and a migration that bring B's <n> back to the value a connection opened under
     let quick = |s: &mut Sim, d: Vec<u64>| s.db.force_d = Some(d);
@@ -744,7 +744,12 @@ async fn fj2h_long() {
 // take X + 15 (L1) and the alias X + 16 (L2), L2 ending at 0.45 s and L1 at 0.55 s; the replacement opened at 0.1 s
 // has H0 and next xid X + 15 and C X + 16, unchanged at 0.2 s and 0.3 s, changed from 0.4 s, with L1 before the alias.
 // With FO_OFF=1 the model classes the first replacement's spare as spare (i), C at or above its open's next xid.
-async fn fo_alias(two: bool) {
+// 9, "(p) the alias held, quiet" (the thirty-eighth review's FP1, its probe P1): as 7, but no xid is burnt at 0.35 s,
+// so nothing at or after the alias ends before L does: the connection opened at 0.1 s reads unchanged at 0.2 s to
+// 0.5 s, and counts as changed at 0.6 s, after L ended, the crossing's whole cost coming after the transaction ends.
+async fn fo_alias(mode: u8) {
+    let two = mode == 8;
+    let quiet = mode == 9;
     let mut t = 0u64;
     let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
     let f = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
@@ -796,6 +801,7 @@ async fn fo_alias(two: bool) {
         }
         let s = w();
         match k {
+            350 if quiet => {}
             350 => {
                 s.xs.force = Some(vec![MS, MS]);
                 s.xtake(1, false, false);
@@ -1124,6 +1130,37 @@ pub fn end_checks(s: &mut Sim) {
             let (a, b) = (a as u64, b as u64);
             s.inc_by("(h) spare (ii) replacements and closes while an older transaction ran", a);
             s.inc_by("(h) spare (ii) replacements and closes after it ended", b);
+            // the thirty-eighth review's FP1: after the transaction ends, each connection opened while it ran and still
+            // open there counts once more, at most max + 1 per server and end, the connections open on that server
+            // then; R-0981's, R-1271's and R-1288's wording before the fix ended the cost with the transaction
+            let mut ends: std::collections::HashMap<(usize, usize, u64), u64> = std::collections::HashMap::new();
+            let mut late = String::new();
+            let mut nlate = 0u64;
+            let sp2a = s.xs.sp2a.clone();
+            for (t, pp, k, opened, e) in sp2a.iter() {
+                match e {
+                    Some(e) if *opened < *e => *ends.entry((*pp, *k, *e)).or_insert(0) += 1,
+                    _ => {
+                        nlate += 1;
+                        if late.is_empty() {
+                            late = format!("t={} server={} opened={} end={:?}", t, k, opened, e);
+                        }
+                    }
+                }
+            }
+            if nlate > 0 {
+                s.fail("(p) spare (ii) after it ended of a connection opened after that end", format!("{} ({} of them)", late, nlate));
+            }
+            let worst = ends.values().copied().max().unwrap_or(0);
+            if worst > max as u64 + 1 {
+                s.fail("I4 (p) spare (ii) after it ended past max + 1 per server and end", format!("{}", worst));
+            }
+            s.inc_by("(p) spare (ii) after it ended: ends with any, per server", ends.len() as u64);
+            let e = s.cnt.entry("(p) spare (ii) after it ended, most per server and end (max)").or_insert(0);
+            *e = (*e).max(worst);
+            if b > 0 {
+                s.fail("lit FP1 spare (ii) counted after its transaction ended", format!("{}", b));
+            }
             if s.c.nocom || s.c.xrm > 0.0 {
                 let c3 = s.xs.sp3.len() as u64;
                 s.inc_by("(k) spare (iii) replacements and closes, no row at the open", c3);

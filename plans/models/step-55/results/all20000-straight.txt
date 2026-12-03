@@ -1,4 +1,4 @@
-== defaults [straight] fault 0 seeds 10000..30000 (10.9s)
+== defaults [straight] fault 0 seeds 10000..30000 (11.5s)
    FAIL  955/20000 ez I8 held, before then, every error
    FAIL   98/20000 ez I8 held, before then, visible errors
    FAIL 4083/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -13,7 +13,7 @@
    FAIL 18659/20000 lit I9 loud half
    FAIL  377/20000 lit I9 loud: a request, entry or replacement
    FAIL  477/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== entries off [straight] fault 0 seeds 10000..30000 (11.0s)
+== entries off [straight] fault 0 seeds 10000..30000 (11.1s)
    FAIL  976/20000 ez I8 held, before then, every error
    FAIL   99/20000 ez I8 held, before then, visible errors
    FAIL 3173/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -27,7 +27,7 @@
    FAIL 18707/20000 lit I9 loud half
    FAIL  396/20000 lit I9 loud: a request, entry or replacement
    FAIL  467/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== caps of 1 [straight] fault 0 seeds 10000..30000 (11.0s)
+== caps of 1 [straight] fault 0 seeds 10000..30000 (11.2s)
    FAIL  973/20000 ez I8 held, before then, every error
    FAIL   94/20000 ez I8 held, before then, visible errors
    FAIL 4313/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -42,7 +42,7 @@
    FAIL 18627/20000 lit I9 loud half
    FAIL  393/20000 lit I9 loud: a request, entry or replacement
    FAIL  462/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== W five times E [straight] fault 0 seeds 10000..30000 (11.0s)
+== W five times E [straight] fault 0 seeds 10000..30000 (11.4s)
    FAIL  953/20000 ez I8 held, before then, every error
    FAIL   88/20000 ez I8 held, before then, visible errors
    FAIL 4589/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -58,7 +58,7 @@
    FAIL  402/20000 lit I9 loud: a request, entry or replacement
    FAIL    1/20000 lit I9 silent past W of the first confirmation
    FAIL  471/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== budget 8 [straight] fault 0 seeds 10000..30000 (10.9s)
+== budget 8 [straight] fault 0 seeds 10000..30000 (11.4s)
    FAIL  955/20000 ez I8 held, before then, every error
    FAIL   98/20000 ez I8 held, before then, visible errors
    FAIL 4083/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -73,7 +73,7 @@
    FAIL 18659/20000 lit I9 loud half
    FAIL  377/20000 lit I9 loud: a request, entry or replacement
    FAIL  477/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== caches off [straight] fault 0 seeds 10000..30000 (9.6s)
+== caches off [straight] fault 0 seeds 10000..30000 (10.0s)
    FAIL  938/20000 ez I8 held, before then, every error
    FAIL  136/20000 ez I8 held, before then, visible errors
    FAIL 1524/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -86,7 +86,7 @@
    FAIL 17721/20000 lit I9 loud half
    FAIL  369/20000 lit I9 loud: a request, entry or replacement
    FAIL  483/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== no client input [straight] fault 0 seeds 10000..30000 (9.0s)
+== no client input [straight] fault 0 seeds 10000..30000 (9.3s)
    FAIL 4120/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL  528/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL    1/20000 lit FG1 R-0981 a replace from stored text only when it changes to a good label
@@ -98,7 +98,7 @@
    FAIL 5689/20000 lit I9 loud half
    FAIL   18/20000 lit I9 loud: a request, entry or replacement
    FAIL    1/20000 lit I9 silent past W of the first confirmation
-== several, one server [straight] fault 0 seeds 10000..30000 (11.5s)
+== several, one server [straight] fault 0 seeds 10000..30000 (11.6s)
    FAIL  979/20000 ez I8 held, before then, every error
    FAIL  112/20000 ez I8 held, before then, visible errors
    FAIL 4366/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -113,7 +113,7 @@
    FAIL 18462/20000 lit I9 loud half
    FAIL  443/20000 lit I9 loud: a request, entry or replacement
    FAIL  490/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== two servers [straight] fault 0 seeds 10000..30000 (11.9s)
+== two servers [straight] fault 0 seeds 10000..30000 (16.3s)
    FAIL 1691/20000 ez I8 held, before then, every error
    FAIL  205/20000 ez I8 held, before then, visible errors
    FAIL  270/20000 ez I8 held, from then on
@@ -134,7 +134,7 @@
    FAIL 18121/20000 lit I9 loud half
    FAIL  418/20000 lit I9 loud: a request, entry or replacement
    FAIL  837/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== three servers [straight] fault 0 seeds 10000..30000 (11.9s)
+== three servers [straight] fault 0 seeds 10000..30000 (23.5s)
    FAIL 1627/20000 ez I8 held, before then, every error
    FAIL  184/20000 ez I8 held, before then, visible errors
    FAIL  311/20000 ez I8 held, from then on
@@ -156,7 +156,7 @@
    FAIL  418/20000 lit I9 loud: a request, entry or replacement
    FAIL    1/20000 lit I9 silent past W of the first confirmation
    FAIL  840/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== heavy [straight] fault 0 seeds 10000..30000 (10.3s)
+== heavy [straight] fault 0 seeds 10000..30000 (10.6s)
    FAIL 1967/20000 ez I8 held, before then, every error
    FAIL  213/20000 ez I8 held, before then, visible errors
    FAIL 3267/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -171,7 +171,7 @@
    FAIL 19690/20000 lit I9 loud half
    FAIL 2384/20000 lit I9 loud: a request, entry or replacement
    FAIL  453/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== landing always [straight] fault 0 seeds 10000..30000 (11.0s)
+== landing always [straight] fault 0 seeds 10000..30000 (11.1s)
    FAIL  969/20000 ez I8 held, before then, every error
    FAIL  111/20000 ez I8 held, before then, visible errors
    FAIL 4136/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -186,7 +186,7 @@
    FAIL 18626/20000 lit I9 loud half
    FAIL  415/20000 lit I9 loud: a request, entry or replacement
    FAIL  499/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== two servers, landing always, heavy [straight] fault 0 seeds 10000..30000 (11.2s)
+== two servers, landing always, heavy [straight] fault 0 seeds 10000..30000 (11.4s)
    FAIL 2718/20000 ez I8 held, before then, every error
    FAIL  280/20000 ez I8 held, before then, visible errors
    FAIL    3/20000 ez I8 held, from then on
@@ -206,7 +206,7 @@
    FAIL 19086/20000 lit I9 loud half
    FAIL 1606/20000 lit I9 loud: a request, entry or replacement
    FAIL  634/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== savepoints [straight] fault 0 seeds 10000..30000 (14.0s)
+== savepoints [straight] fault 0 seeds 10000..30000 (14.1s)
    FAIL 1124/20000 ez I8 held, before then, every error
    FAIL  113/20000 ez I8 held, before then, visible errors
    FAIL 6444/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -221,7 +221,7 @@
    FAIL 19433/20000 lit I9 loud half
    FAIL  398/20000 lit I9 loud: a request, entry or replacement
    FAIL  785/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== RR and SERIALIZABLE only [straight] fault 0 seeds 10000..30000 (11.0s)
+== RR and SERIALIZABLE only [straight] fault 0 seeds 10000..30000 (11.1s)
    FAIL  955/20000 ez I8 held, before then, every error
    FAIL   98/20000 ez I8 held, before then, visible errors
    FAIL 4083/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -236,7 +236,7 @@
    FAIL 18659/20000 lit I9 loud half
    FAIL  377/20000 lit I9 loud: a request, entry or replacement
    FAIL  477/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== quiet [straight] fault 0 seeds 10000..30000 (10.6s)
+== quiet [straight] fault 0 seeds 10000..30000 (10.8s)
    FAIL  226/20000 ez I8 held, before then, every error
    FAIL   43/20000 ez I8 held, before then, visible errors
    FAIL 4503/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -251,7 +251,7 @@
    FAIL 17183/20000 lit I9 loud half
    FAIL   12/20000 lit I9 loud: a request, entry or replacement
    FAIL  202/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== hand relabels [straight] fault 0 seeds 10000..30000 (10.7s)
+== hand relabels [straight] fault 0 seeds 10000..30000 (11.0s)
    FAIL  628/20000 ez I8 held, before then, every error
    FAIL   81/20000 ez I8 held, before then, visible errors
    FAIL 4288/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -267,7 +267,7 @@
    FAIL 19882/20000 lit I9 loud half
    FAIL  707/20000 lit I9 loud: a request, entry or replacement
    FAIL  290/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== long transactions [straight] fault 0 seeds 10000..30000 (12.2s)
+== long transactions [straight] fault 0 seeds 10000..30000 (12.4s)
    FAIL  730/20000 ez I8 held, before then, every error
    FAIL   89/20000 ez I8 held, before then, visible errors
    FAIL    6/20000 ez I8 held, from then on
@@ -286,7 +286,7 @@
    FAIL  139/20000 lit I9 loud: a request, entry or replacement
    FAIL   39/20000 lit I9 silent past W of the first confirmation
    FAIL  601/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== slow [straight] fault 0 seeds 10000..30000 (8.7s)
+== slow [straight] fault 0 seeds 10000..30000 (8.9s)
    FAIL 1289/20000 ez I8 held, before then, every error
    FAIL  518/20000 ez I8 held, before then, visible errors
    FAIL  915/20000 ez I8 held, from then on
@@ -314,7 +314,7 @@
    FAIL  687/20000 lit I9 loud: a request, entry or replacement
    FAIL    2/20000 lit I9 silent past W of the first confirmation
    FAIL  879/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== transactions without retry, entries off [straight] fault 0 seeds 10000..30000 (11.3s)
+== transactions without retry, entries off [straight] fault 0 seeds 10000..30000 (11.5s)
    FAIL 11878/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL 2879/20000 lit FG1 R-0981 a replace from stored text only when it changes to a good label
    FAIL 17090/20000 lit FG2 R-1249 the action replaces every other connection
@@ -326,7 +326,7 @@
    FAIL 19304/20000 lit I9 loud half
    FAIL  445/20000 lit I9 loud: a request, entry or replacement
    FAIL  851/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== transactions without retry, E a fifth of W [straight] fault 0 seeds 10000..30000 (11.5s)
+== transactions without retry, E a fifth of W [straight] fault 0 seeds 10000..30000 (11.7s)
    FAIL 19409/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL 12487/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL 2846/20000 lit FG1 R-0981 a replace from stored text only when it changes to a good label
@@ -338,27 +338,27 @@
    FAIL 19322/20000 lit I9 loud half
    FAIL  536/20000 lit I9 loud: a request, entry or replacement
    FAIL  843/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== search_path only, no retry [straight] fault 0 seeds 10000..30000 (4.2s)
+== search_path only, no retry [straight] fault 0 seeds 10000..30000 (4.4s)
    FAIL 15229/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL 20000/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== search_path only, no retry, entries off [straight] fault 0 seeds 10000..30000 (6.6s)
+== search_path only, no retry, entries off [straight] fault 0 seeds 10000..30000 (6.7s)
    FAIL 20000/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 20000/20000 lit I8 search_path once per E
-== search_path only, no retry, E off by 0s [straight] fault 0 seeds 10000..30000 (6.7s)
+== search_path only, no retry, E off by 0s [straight] fault 0 seeds 10000..30000 (6.9s)
    FAIL 20000/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== search_path only, no retry, up to 100 ms to the run [straight] fault 0 seeds 10000..30000 (4.9s)
+== search_path only, no retry, up to 100 ms to the run [straight] fault 0 seeds 10000..30000 (5.0s)
    FAIL 19353/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
    FAIL 19999/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== stored text only, no schema change [straight] fault 0 seeds 10000..30000 (13.3s)
+== stored text only, no schema change [straight] fault 0 seeds 10000..30000 (13.5s)
    FAIL 16332/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL 19925/20000 lit FG1 R-0981 a replace from stored text only when it changes to a good label
    FAIL 19998/20000 lit FG2 R-1249 the action replaces every other connection
    FAIL 15704/20000 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
    FAIL 19996/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== record shapes only, no schema change [straight] fault 0 seeds 10000..30000 (14.2s)
+== record shapes only, no schema change [straight] fault 0 seeds 10000..30000 (14.4s)
    FAIL 19869/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL 19996/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== max 1 [straight] fault 0 seeds 10000..30000 (14.4s)
+== max 1 [straight] fault 0 seeds 10000..30000 (14.9s)
    FAIL  367/20000 ez I8 held, before then, every error
    FAIL   40/20000 ez I8 held, before then, visible errors
    FAIL 4364/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -373,7 +373,7 @@
    FAIL 15884/20000 lit I9 loud half
    FAIL  208/20000 lit I9 loud: a request, entry or replacement
    FAIL  183/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== max 1, budget 1 [straight] fault 0 seeds 10000..30000 (14.2s)
+== max 1, budget 1 [straight] fault 0 seeds 10000..30000 (14.9s)
    FAIL  376/20000 ez I8 held, before then, every error
    FAIL   41/20000 ez I8 held, before then, visible errors
    FAIL 4360/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -388,7 +388,7 @@
    FAIL 15851/20000 lit I9 loud half
    FAIL  206/20000 lit I9 loud: a request, entry or replacement
    FAIL  166/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== max 1, quick [straight] fault 0 seeds 10000..30000 (9.7s)
+== max 1, quick [straight] fault 0 seeds 10000..30000 (9.8s)
    FAIL  415/20000 ez I8 held, before then, every error
    FAIL   48/20000 ez I8 held, before then, visible errors
    FAIL  524/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -405,7 +405,7 @@
    FAIL   72/20000 lit I9 loud: a request, entry or replacement
    FAIL    2/20000 lit I9 silent past W of the first confirmation
    FAIL  214/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== max 2, budget 2, heavy [straight] fault 0 seeds 10000..30000 (10.2s)
+== max 2, budget 2, heavy [straight] fault 0 seeds 10000..30000 (10.3s)
    FAIL 1366/20000 ez I8 held, before then, every error
    FAIL  157/20000 ez I8 held, before then, visible errors
    FAIL 3334/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -420,7 +420,7 @@
    FAIL 19477/20000 lit I9 loud half
    FAIL 1396/20000 lit I9 loud: a request, entry or replacement
    FAIL  384/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== hand relabels without the reset [straight] fault 0 seeds 10000..30000 (10.9s)
+== hand relabels without the reset [straight] fault 0 seeds 10000..30000 (11.0s)
    FAIL  666/20000 ez I8 held, before then, every error
    FAIL   82/20000 ez I8 held, before then, visible errors
    FAIL 4343/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -442,7 +442,7 @@
    FAIL 6606/20000 lit FG2 R-1249 the action replaces every other connection
    FAIL 19999/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 18899/20000 lit I9 loud half
-== old labels copied [straight] fault 0 seeds 10000..30000 (11.0s)
+== old labels copied [straight] fault 0 seeds 10000..30000 (11.1s)
    FAIL  721/20000 ez I8 held, before then, every error
    FAIL  132/20000 ez I8 held, before then, visible errors
    FAIL 4114/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -457,7 +457,7 @@
    FAIL 18564/20000 lit I9 loud half
    FAIL  434/20000 lit I9 loud: a request, entry or replacement
    FAIL  437/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== record and column statements [straight] fault 0 seeds 10000..30000 (11.1s)
+== record and column statements [straight] fault 0 seeds 10000..30000 (11.3s)
    FAIL 1127/20000 ez I8 held, before then, every error
    FAIL  153/20000 ez I8 held, before then, visible errors
    FAIL 5260/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -479,7 +479,7 @@
    FAIL  190/20000 lit I1
    FAIL 20000/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL    2/20000 lit I9 silent past W of the first confirmation
-== held [straight] fault 0 seeds 10000..30000 (12.0s)
+== held [straight] fault 0 seeds 10000..30000 (12.1s)
    FAIL 1375/20000 ez I8 held, before then, every error
    FAIL  109/20000 ez I8 held, before then, visible errors
    FAIL 1446/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -494,7 +494,7 @@
    FAIL 15881/20000 lit I9 loud half
    FAIL   69/20000 lit I9 loud: a request, entry or replacement
    FAIL  158/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== held, quiet [straight] fault 0 seeds 10000..30000 (11.8s)
+== held, quiet [straight] fault 0 seeds 10000..30000 (11.9s)
    FAIL  255/20000 ez I8 held, before then, every error
    FAIL   45/20000 ez I8 held, before then, visible errors
    FAIL 1539/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -528,7 +528,7 @@
    FAIL   78/20000 lit I9 loud: a request, entry or replacement
    FAIL   18/20000 lit I9 silent past W of the first confirmation
    FAIL  346/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== long holds, held [straight] fault 0 seeds 10000..30000 (18.3s)
+== long holds, held [straight] fault 0 seeds 10000..30000 (18.5s)
    FAIL 3966/20000 ez I8 held, before then, every error
    FAIL  460/20000 ez I8 held, before then, visible errors
    FAIL  101/20000 ez I8 held, from then on
@@ -547,7 +547,7 @@
    FAIL    4/20000 lit I9 loud: a request, entry or replacement
    FAIL    4/20000 lit I9 silent past W of the first confirmation
    FAIL  102/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== long holds, quiet [straight] fault 0 seeds 10000..30000 (14.1s)
+== long holds, quiet [straight] fault 0 seeds 10000..30000 (14.3s)
    FAIL 1547/20000 ez I8 held, before then, every error
    FAIL  632/20000 ez I8 held, before then, visible errors
    FAIL  158/20000 ez I8 held, from then on
@@ -563,7 +563,7 @@
    FAIL 7923/20000 lit I9 loud half
    FAIL    2/20000 lit I9 silent past W of the first confirmation
    FAIL  240/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== long holds, hand relabels [straight] fault 0 seeds 10000..30000 (15.4s)
+== long holds, hand relabels [straight] fault 0 seeds 10000..30000 (15.6s)
    FAIL 2260/20000 ez I8 held, before then, every error
    FAIL  278/20000 ez I8 held, before then, visible errors
    FAIL   66/20000 ez I8 held, from then on
@@ -597,7 +597,7 @@
    FAIL 18559/20000 lit I9 loud half
    FAIL  551/20000 lit I9 loud: a request, entry or replacement
    FAIL  276/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== role limit, heavy [straight] fault 0 seeds 10000..30000 (10.3s)
+== role limit, heavy [straight] fault 0 seeds 10000..30000 (10.5s)
    FAIL 1924/20000 ez I8 held, before then, every error
    FAIL  208/20000 ez I8 held, before then, visible errors
    FAIL 3265/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -612,7 +612,7 @@
    FAIL 19710/20000 lit I9 loud half
    FAIL 2654/20000 lit I9 loud: a request, entry or replacement
    FAIL  195/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== refusals [straight] fault 0 seeds 10000..30000 (11.1s)
+== refusals [straight] fault 0 seeds 10000..30000 (11.4s)
    FAIL 1829/20000 ez I8 held, before then, every error
    FAIL  168/20000 ez I8 held, before then, visible errors
    FAIL 3727/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -627,7 +627,7 @@
    FAIL 17633/20000 lit I9 loud half
    FAIL 2694/20000 lit I9 loud: a request, entry or replacement
    FAIL   45/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== held, no rerun [straight] fault 0 seeds 10000..30000 (10.8s)
+== held, no rerun [straight] fault 0 seeds 10000..30000 (10.9s)
    FAIL  915/20000 ez I8 held, before then, every error
    FAIL  107/20000 ez I8 held, before then, visible errors
    FAIL 4211/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -642,7 +642,7 @@
    FAIL 18561/20000 lit I9 loud half
    FAIL  413/20000 lit I9 loud: a request, entry or replacement
    FAIL  455/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== max 1, role limit 1, moves and stored text [straight] fault 0 seeds 10000..30000 (17.0s)
+== max 1, role limit 1, moves and stored text [straight] fault 0 seeds 10000..30000 (17.1s)
    FAIL 4719/20000 ez I8 held, before then, every error
    FAIL 1722/20000 ez I8 held, before then, visible errors
    FAIL 9738/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -654,7 +654,7 @@
    FAIL 19969/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 4719/20000 lit I8 held, before then
    FAIL 1168/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== role limit, moves and stored text [straight] fault 0 seeds 10000..30000 (13.3s)
+== role limit, moves and stored text [straight] fault 0 seeds 10000..30000 (13.4s)
    FAIL 11316/20000 ez I8 held, before then, every error
    FAIL 4057/20000 ez I8 held, before then, visible errors
    FAIL 4448/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -673,7 +673,7 @@
 == FJ2 the review's trace [straight] fault 0 seeds 10000..30000 (0.1s)
    FAIL 19604/20000 lit FG2 R-1249 the action replaces every other connection
    FAIL  386/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
-== two servers, the function, migrations [straight] fault 0 seeds 10000..30000 (13.4s)
+== two servers, the function, migrations [straight] fault 0 seeds 10000..30000 (13.3s)
    FAIL 16743/20000 ez I8 held, before then, every error
    FAIL    1/20000 ez I8 held, from then on
    FAIL  396/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -684,7 +684,7 @@
    FAIL 19998/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 16743/20000 lit I8 held, before then
    FAIL    2/20000 lit I8 held, from then on
-== three servers, savepoints, migrations [straight] fault 0 seeds 10000..30000 (15.7s)
+== three servers, savepoints, migrations [straight] fault 0 seeds 10000..30000 (15.9s)
    FAIL 16311/20000 ez I8 held, before then, every error
    FAIL    1/20000 ez I8 held, from then on
    FAIL 1322/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -714,7 +714,7 @@
    FAIL 1384/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
 == (c) lowering and back [straight] fault 0 seeds 10000..30000 (0.1s)
    FAIL 19673/20000 lit FG2 R-1249 the action replaces every other connection
-== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 10000..30000 (13.7s)
+== (c) two servers, savepoints, stored text and migrations [straight] fault 0 seeds 10000..30000 (13.9s)
    FAIL 3767/20000 ez I8 held, before then, every error
    FAIL  375/20000 ez I8 held, before then, visible errors
    FAIL   30/20000 ez I8 held, from then on
@@ -731,7 +731,7 @@
    FAIL 2115/20000 lit I8 search_path once per E
    FAIL    7/20000 lit I8 visible from then on (parameter test)
    FAIL 3013/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== (c) two servers, held, migrations [straight] fault 0 seeds 10000..30000 (26.8s)
+== (c) two servers, held, migrations [straight] fault 0 seeds 10000..30000 (26.3s)
    FAIL 20000/20000 ez I8 held, before then, every error
    FAIL  599/20000 ez I8 held, from then on
    FAIL    2/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -743,7 +743,8 @@
 == (h) wraparound [straight] fault 0 seeds 10000..30000 (0.1s)
    FAIL 19673/20000 lit FG2 R-1249 the action replaces every other connection
 == (h) long transaction [straight] fault 0 seeds 10000..30000 (0.1s)
-== (h) two servers, the function, wraparound, lowerings and back [straight] fault 0 seeds 10000..30000 (17.7s)
+   FAIL 20000/20000 lit FP1 spare (ii) counted after its transaction ended
+== (h) two servers, the function, wraparound, lowerings and back [straight] fault 0 seeds 10000..30000 (17.9s)
    FAIL 18380/20000 ez I8 held, before then, every error
    FAIL 1205/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
    FAIL 20000/20000 lit FG2 R-1249 the action replaces every other connection
@@ -752,7 +753,7 @@
    FAIL 1682/20000 lit I1 several (rose between them)
    FAIL 19995/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 18380/20000 lit I8 held, before then
-== (h) two servers, stored text, long transactions [straight] fault 0 seeds 10000..30000 (15.8s)
+== (h) two servers, stored text, long transactions [straight] fault 0 seeds 10000..30000 (16.1s)
    FAIL 10816/20000 ez I8 held, before then, every error
    FAIL 4285/20000 ez I8 held, before then, visible errors
    FAIL   15/20000 ez I8 held, from then on
@@ -762,6 +763,7 @@
    FAIL 20000/20000 lit FG2 R-1249 the action replaces every other connection
    FAIL 20000/20000 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
    FAIL   21/20000 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
+   FAIL 19999/20000 lit FP1 spare (ii) counted after its transaction ended
    FAIL   59/20000 lit I1 several (rose between them)
    FAIL 19970/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 10816/20000 lit I8 held, before then
@@ -779,6 +781,7 @@
    FAIL 6344/20000 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
    FAIL  334/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
    FAIL   10/20000 lit FO2 the crossing counts a connection changed at its first read
+   FAIL 18510/20000 lit FP1 spare (ii) counted after its transaction ended
    FAIL 1033/20000 lit I1 several (rose between them)
    FAIL 19999/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 8524/20000 lit I8 held, before then
@@ -799,6 +802,7 @@
    FAIL  154/20000 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
    FAIL   35/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
    FAIL   13/20000 lit FO2 the crossing counts a connection changed at its first read
+   FAIL 17085/20000 lit FP1 spare (ii) counted after its transaction ended
    FAIL 1957/20000 lit I1 several (rose between them)
    FAIL 20000/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 4380/20000 lit I8 held, before then
@@ -810,7 +814,7 @@
    FAIL 19673/20000 lit FG2 R-1249 the action replaces every other connection
 == (k) removal, writers before the open [straight] fault 0 seeds 10000..30000 (0.1s)
    FAIL 19673/20000 lit FG2 R-1249 the action replaces every other connection
-== (k) two servers, the function, no comment, removals [straight] fault 0 seeds 10000..30000 (15.9s)
+== (k) two servers, the function, no comment, removals [straight] fault 0 seeds 10000..30000 (16.0s)
    FAIL 17816/20000 ez I8 held, before then, every error
    FAIL    4/20000 ez I8 held, from then on
    FAIL 17523/20000 lit FF1 R-1268 shorter stale_cooldown, 2 × max replacements per span
@@ -821,7 +825,7 @@
    FAIL 19994/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 17816/20000 lit I8 held, before then
    FAIL    8/20000 lit I8 held, from then on
-== (k) two servers, stored text, no comment, removals [straight] fault 0 seeds 10000..30000 (15.1s)
+== (k) two servers, stored text, no comment, removals [straight] fault 0 seeds 10000..30000 (15.2s)
    FAIL 12217/20000 ez I8 held, before then, every error
    FAIL 4772/20000 ez I8 held, before then, visible errors
    FAIL   18/20000 ez I8 held, from then on
@@ -836,7 +840,7 @@
    FAIL  146/20000 lit I8 held, from then on
    FAIL   22/20000 lit I8 visible from then on (parameter test)
    FAIL 14303/20000 lit R-1271 before t0+W, not judged not old (parameter test)
-== (k) several, one server, no comment, removals [straight] fault 0 seeds 10000..30000 (13.4s)
+== (k) several, one server, no comment, removals [straight] fault 0 seeds 10000..30000 (13.5s)
    FAIL  877/20000 ez I8 held, before then, every error
    FAIL   97/20000 ez I8 held, before then, visible errors
    FAIL 4322/20000 lit FD1 R-1253 and R-1272 gap clause, transactions that start while morm rolls back
@@ -844,6 +848,7 @@
    FAIL 11651/20000 lit FG1 R-0981 a replace from stored text only when it changes to a good label
    FAIL 18038/20000 lit FG2 R-1249 the action replaces every other connection
    FAIL 5293/20000 lit FH1 R-1249 and R-1250, a run failing another way off the stopping errors confirms
+   FAIL   55/20000 lit FP1 spare (ii) counted after its transaction ended
    FAIL  290/20000 lit I1 several (rose between them)
    FAIL 19999/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 8867/20000 lit I8 held, before then
@@ -854,8 +859,14 @@
 == (o) the alias held [straight] fault 0 seeds 10000..30000 (0.1s)
    FAIL 20000/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
    FAIL 19995/20000 lit FO2 the crossing counts a connection changed at its first read
+   FAIL 20000/20000 lit FP1 spare (ii) counted after its transaction ended
 == (o) the crossing, first read unchanged [straight] fault 0 seeds 10000..30000 (0.1s)
    FAIL 19995/20000 lit FO2 the crossing counts a connection changed at its first read
+   FAIL 20000/20000 lit FP1 spare (ii) counted after its transaction ended
+== (p) the alias held, quiet [straight] fault 0 seeds 10000..30000 (0.1s)
+   FAIL 20000/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
+   FAIL 20000/20000 lit FO2 the crossing counts a connection changed at its first read
+   FAIL 20000/20000 lit FP1 spare (ii) counted after its transaction ended
 == (k) three servers, savepoints, no comment, everything [straight] fault 0 seeds 10000..30000 (17.6s)
    FAIL 4381/20000 ez I8 held, before then, every error
    FAIL  442/20000 ez I8 held, before then, visible errors
@@ -869,6 +880,7 @@
    FAIL  361/20000 lit FJ2b I8 from the commit, an epoch under an <n> not yet learned
    FAIL   53/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
    FAIL   23/20000 lit FO2 the crossing counts a connection changed at its first read
+   FAIL 16391/20000 lit FP1 spare (ii) counted after its transaction ended
    FAIL  569/20000 lit I1 several (rose between them)
    FAIL 20000/20000 lit I11 (a serialization failure returned as it is fails the whole transaction)
    FAIL 4381/20000 lit I8 held, before then

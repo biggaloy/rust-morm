@@ -1,0 +1,14 @@
+=== all256.txt
+same 1153 lines
+=== faults256.txt
+same 64 lines
+=== breaks.txt
+same 176 lines
+=== all2048.txt
+same 1232 lines
+=== faults2048.txt
+same 64 lines
+=== all20000-straight.txt
+same 878 lines
+=== all20000-pooled.txt
+same 417 lines

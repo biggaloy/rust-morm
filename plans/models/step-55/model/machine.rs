@@ -1216,7 +1216,7 @@ async fn on_error(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out, fre
                     _ => s.inc("FL2 row B2's XX000 discards: by a write"),
                 }
                 if std::env::var_os("FL2_OFF").is_none() {
-                    byn_class(s, p, cx);
+                    byn_class(s, p, cx, conn.opened);
                 }
             }
             w().expect_confirm(p, sp, err.code(), cx);
@@ -1406,7 +1406,7 @@ async fn session(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, o: Out) -> R
         // option (c)'s bound counts a replacement by <n> at the step that decides it, while the connection is open,
         // not when its replacement's run ends, after the old one closed; a held connection once, at its first mark,
         // as it's replaced once, at its release
-        byn_class(w(), p, cx);
+        byn_class(w(), p, cx, conn.opened);
     }
     if std::env::var_os("DBGC").is_some() && cx.byn {
         let s = w();
@@ -1595,7 +1595,7 @@ fn fg2_record(p: usize, conn: &Conn) {
 // I4's bound per committed write of the comment row; the horizon's spares are counted apart (xid.rs). Row A2 to A4,
 // B3 and B4 (session) and, since the thirty-fourth review's FL2, row B2's XX000 (on_error) class it here; FL2_OFF=1
 // leaves B2's out, as the model did before
-pub fn byn_class(s: &mut Sim, p: usize, cx: &Cx) {
+pub fn byn_class(s: &mut Sim, p: usize, cx: &Cx, opened: u64) {
     let now = s.now;
     match cx.why {
         2 => {
@@ -1604,12 +1604,23 @@ pub fn byn_class(s: &mut Sim, p: usize, cx: &Cx) {
         }
         3 => {
             let k = cx.k.unwrap_or(0);
-            let o = s.xolder_now(k);
-            s.xs.sp2.push((now, o));
+            s.xsp2(p, k, opened);
         }
         // FK1(a): spare (iii), a connection that opened with no row, past its H0
         4 => s.xs.sp3.push(now),
         _ => s.pools[p].byn_t.push(now),
+    }
+}
+// break 131, the thirty-eighth review's FP1: a replacement of a connection a spare (ii) made count as changed keeps
+// the old connection's read at open, on the same server, so it counts as changed again after the transaction ended,
+// and the tail is no longer the connections open at that end, against "(p) spare (ii) after it ended of a connection
+// opened after that end" and "I4 (p) spare (ii) after it ended past max + 1 per server and end"
+fn brk131(old: &Conn, nc: &mut Conn, cx: &Cx) {
+    let s = w();
+    if s.c.fault == 131 && cx.why == 3 && s.sess[old.sess].srv == s.sess[nc.sess].srv {
+        nc.xo = old.xo;
+        nc.nopen = old.nopen;
+        s.inc("break 131: a replacement kept the old connection's read at open");
     }
 }
 pub fn byn_record(s: &mut Sim, p: usize, ep: u64) {
@@ -1636,6 +1647,7 @@ async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> 
         match open_try(p).await {
             Ok(o) => {
                 let mut nc = mk_conn(p, o);
+                brk131(conn, &mut nc, cx);
                 let mode = if w().c.caches { Mode::Keep((sp.stmt, 0, 0)) } else { Mode::Unnamed };
                 let r = run_once(p, &mut nc, cx, sp, mode).await;
                 let s = w();
@@ -1669,6 +1681,7 @@ async fn replace(p: usize, conn: &mut Conn, cx: &mut Cx, sp: &Spec, ep: u64) -> 
     match open_try(p).await {
         Ok(o) => {
             let mut nc = mk_conn(p, o);
+            brk131(conn, &mut nc, cx);
             let mode = if w().c.caches { Mode::Keep((sp.stmt, 0, 0)) } else { Mode::Unnamed };
             let r = run_once(p, &mut nc, cx, sp, mode).await;
             { let s = w(); if cx.byn { byn_record(s, p, ep) } else { *s.pools[p].ep_repl.entry(ep).or_insert(0) += 1; let rt = s.now; s.pools[p].repl_t.push((rt, 0)); s.pools[p].repl_dbg.push((rt, ep, 2)); } }

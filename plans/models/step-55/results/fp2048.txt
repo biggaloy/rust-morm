@@ -1,0 +1,130 @@
+== (o) the alias held [straight] fault 0 seeds 1000..3048 (0.0s)
+   FAIL 2048/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1001: 1
+        (h) spare (ii) replacements and closes after it ended = 2048
+        (h) spare (ii) replacements and closes while an older transaction ran = 4061
+        (h) spare (ii): C below the open's next xid = 4061
+        (o) spare (ii): the crossing = 6109
+        (o) spare (ii): the crossing held only by a transaction holding the last xid itself (FO1) = 6109
+        (o) spare (ii): the crossing, C at or above the open's next xid (FO2) = 2048
+        (p) spare (ii) after it ended, most per server and end (max) = 1
+        (p) spare (ii) after it ended: ends with any, per server = 2048
+== (o) the crossing, first read unchanged [straight] fault 0 seeds 1000..3048 (0.0s)
+   FAIL 2048/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1002: 1
+        (h) spare (ii) replacements and closes after it ended = 2048
+        (h) spare (ii) replacements and closes while an older transaction ran = 4061
+        (h) spare (ii): C below the open's next xid = 4061
+        (o) spare (ii): the crossing = 6109
+        (o) spare (ii): the crossing, C at or above the open's next xid (FO2) = 2048
+        (p) spare (ii) after it ended, most per server and end (max) = 1
+        (p) spare (ii) after it ended: ends with any, per server = 2048
+== (p) the alias held, quiet [straight] fault 0 seeds 1000..3048 (0.1s)
+   FAIL 2048/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1007: 1
+        (h) spare (ii) replacements and closes after it ended = 2048
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (o) spare (ii): the crossing = 2048
+        (o) spare (ii): the crossing held only by a transaction holding the last xid itself (FO1) = 2048
+        (o) spare (ii): the crossing, C at or above the open's next xid (FO2) = 2048
+        (p) spare (ii) after it ended, most per server and end (max) = 1
+        (p) spare (ii) after it ended: ends with any, per server = 2048
+== (h) wraparound [straight] fault 0 seeds 1000..3048 (0.0s)
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (p) spare (ii) after it ended, most per server and end (max) = 0
+        (p) spare (ii) after it ended: ends with any, per server = 0
+== (h) long transaction [straight] fault 0 seeds 1000..3048 (0.1s)
+   FAIL 2048/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1000: 1
+        (h) spare (ii) replacements and closes after it ended = 2048
+        (h) spare (ii) replacements and closes while an older transaction ran = 8099
+        (h) spare (ii): C below the open's next xid = 10573
+        (o) spare (ii): the comment's last write = 10573
+        (p) spare (ii) after it ended, most per server and end (max) = 1
+        (p) spare (ii) after it ended: ends with any, per server = 2048
+== (k) removal [straight] fault 0 seeds 1000..3048 (0.0s)
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (p) spare (ii) after it ended, most per server and end (max) = 0
+        (p) spare (ii) after it ended: ends with any, per server = 0
+== (k) removal, writers before the open [straight] fault 0 seeds 1000..3048 (0.0s)
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (p) spare (ii) after it ended, most per server and end (max) = 0
+        (p) spare (ii) after it ended: ends with any, per server = 0
+== (h) two servers, the function, wraparound, lowerings and back [straight] fault 0 seeds 1000..3048 (3.8s)
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (p) spare (ii) after it ended, most per server and end (max) = 0
+        (p) spare (ii) after it ended: ends with any, per server = 0
+== (h) two servers, stored text, long transactions [straight] fault 0 seeds 1000..3048 (3.1s)
+   FAIL  338/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1011: 6 in 27540295..28062591, 0 changes or writes
+   FAIL 2048/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1002: 14
+        (h) closes at a transaction's end: spare (ii) = 47774
+        (h) spare (ii) replacements and closes after it ended = 29477
+        (h) spare (ii) replacements and closes while an older transaction ran = 486008
+        (h) spare (ii): C below the open's next xid = 598201
+        (o) spare (ii): the comment's last write = 598201
+        (p) spare (ii) after it ended, most per server and end (max) = 4
+        (p) spare (ii) after it ended: ends with any, per server = 20386
+== (h) several, one server, wraparound and long transactions [straight] fault 0 seeds 1000..3048 (3.1s)
+   FAIL  307/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1032: 6 in 3353846..4340931, 0 changes or writes
+   FAIL 1919/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1002: 3
+        (h) closes at a transaction's end: spare (ii) = 8006
+        (h) spare (ii) replacements and closes after it ended = 8541
+        (h) spare (ii) replacements and closes while an older transaction ran = 66056
+        (h) spare (ii): C below the open's next xid = 97217
+        (o) spare (ii): the comment's last write = 89797
+        (o) spare (ii): the comment's last write, C an earlier xid with its 32 bits (small modulus) = 50597
+        (o) spare (ii): the crossing = 7426
+        (o) spare (ii): the crossing held only by a transaction holding the last xid itself (FO1) = 102
+        (o) spare (ii): the crossing, C an earlier xid with the 32 bits (small modulus) = 1871
+        (o) spare (ii): the crossing, C at or above the open's next xid (FO2) = 6
+        (p) spare (ii) after it ended, most per server and end (max) = 4
+        (p) spare (ii) after it ended: ends with any, per server = 5311
+        FL2 row B2's XX000 discards: spare (ii) = 807
+== (h) three servers, savepoints, everything [straight] fault 0 seeds 1000..3048 (3.8s)
+   FAIL   10/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1297: 6 in 38818630..39411200, 0 changes or writes
+   FAIL 1759/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1002: 1
+        (h) closes at a transaction's end: spare (ii) = 37025
+        (h) spare (ii) replacements and closes after it ended = 4693
+        (h) spare (ii) replacements and closes while an older transaction ran = 52438
+        (h) spare (ii): C below the open's next xid = 66227
+        (o) spare (ii): the comment's last write = 65959
+        (o) spare (ii): the comment's last write, C an earlier xid with its 32 bits (small modulus) = 35011
+        (o) spare (ii): the crossing = 268
+        (o) spare (ii): the crossing held only by a transaction holding the last xid itself (FO1) = 5
+        (o) spare (ii): the crossing, C an earlier xid with the 32 bits (small modulus) = 11
+        (p) spare (ii) after it ended, most per server and end (max) = 4
+        (p) spare (ii) after it ended: ends with any, per server = 4224
+== (k) two servers, the function, no comment, removals [straight] fault 0 seeds 1000..3048 (3.3s)
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (p) spare (ii) after it ended, most per server and end (max) = 0
+        (p) spare (ii) after it ended: ends with any, per server = 0
+== (k) two servers, stored text, no comment, removals [straight] fault 0 seeds 1000..3048 (3.4s)
+        (h) spare (ii) replacements and closes after it ended = 0
+        (h) spare (ii) replacements and closes while an older transaction ran = 0
+        (p) spare (ii) after it ended, most per server and end (max) = 0
+        (p) spare (ii) after it ended: ends with any, per server = 0
+== (k) several, one server, no comment, removals [straight] fault 0 seeds 1000..3048 (2.9s)
+   FAIL    9/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1110: 1
+        (h) closes at a transaction's end: spare (ii) = 1
+        (h) spare (ii) replacements and closes after it ended = 10
+        (h) spare (ii) replacements and closes while an older transaction ran = 7
+        (h) spare (ii): C below the open's next xid = 21
+        (o) spare (ii): the comment's last write = 21
+        (p) spare (ii) after it ended, most per server and end (max) = 2
+        (p) spare (ii) after it ended: ends with any, per server = 9
+== (k) three servers, savepoints, no comment, everything [straight] fault 0 seeds 1000..3048 (3.7s)
+   FAIL   40/2048 lit (c) I4 by <n> alone, max + 1 per change of a server's <n>   e.g. seed 1066: 6 in 20775049..21158304, 0 changes or writes
+   FAIL 1645/2048 lit FP1 spare (ii) counted after its transaction ended   e.g. seed 1007: 2
+        (h) closes at a transaction's end: spare (ii) = 31173
+        (h) spare (ii) replacements and closes after it ended = 4266
+        (h) spare (ii) replacements and closes while an older transaction ran = 46130
+        (h) spare (ii): C below the open's next xid = 55635
+        (o) spare (ii): the comment's last write = 55313
+        (o) spare (ii): the comment's last write, C an earlier xid with its 32 bits (small modulus) = 28788
+        (o) spare (ii): the crossing = 323
+        (o) spare (ii): the crossing held only by a transaction holding the last xid itself (FO1) = 13
+        (o) spare (ii): the crossing, C an earlier xid with the 32 bits (small modulus) = 16
+        (o) spare (ii): the crossing, C at or above the open's next xid (FO2) = 1
+        (p) spare (ii) after it ended, most per server and end (max) = 4
+        (p) spare (ii) after it ended: ends with any, per server = 3781

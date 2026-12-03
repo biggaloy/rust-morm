@@ -83,6 +83,11 @@ pub struct XState {
     // transaction still ran on that server then
     pub sp1: Vec<(u64, usize, u64)>,
     pub sp2: Vec<(u64, bool)>,
+    // the thirty-eighth review's FP1: each spare (ii) after its transaction ended, as (time, pool, server, the
+    // connection's open time, the end it follows: the latest end on that server of a transaction the condition
+    // counts now, or None if there's none); and the records that can hold H0 back (Xr::older), for that end
+    pub sp2a: Vec<(u64, usize, usize, u64, Option<u64>)>,
+    pub olds: Vec<usize>,
 }
 impl XState {
     pub fn new(servers: usize, q: u64, base: u64, nocom: bool) -> XState {
@@ -101,6 +106,8 @@ impl XState {
             parent: None,
             sp1: vec![],
             sp2: vec![],
+            sp2a: vec![],
+            olds: vec![],
         }
     }
 }
@@ -140,6 +147,9 @@ impl Sim {
         let i = self.xs.recs.len() - 1;
         if running {
             self.xs.live.push(i);
+        }
+        if older {
+            self.xs.olds.push(i);
         }
         i
     }
@@ -380,23 +390,51 @@ impl Sim {
         }
         v
     }
-    // whether a transaction older than the server's current comment version, or, since FO1, no newer than the last
-    // xid the server has seen with its 32 bits, still runs there now (FO_OFF=1: the first only)
-    pub fn xolder_now(&self, k: usize) -> bool {
+    // the condition's limit on server k now: a transaction that took its xid at or before it counts (the server's
+    // current comment version's write, or, since FO1, the last xid the server has seen with its 32 bits; FO_OFF=1:
+    // the write, which counts at or before it too, where the text says before, a write's xid never running then)
+    fn xlim(&self, k: usize) -> u64 {
         let now = self.now;
         let e = self.xs.cv[k].iter().rev().find(|e| e.0 <= now || e.0 == 0).unwrap();
-        let lim = if fo_off() || e.4 {
+        if fo_off() || e.4 {
             e.2
         } else {
             let q = self.c.xq;
             let xmin = e.2 % q;
             let hi = self.xs.recs.iter().rev().find(|x| x.seen[k] <= now).map_or(e.2 + 1, |x| x.x0 + x.len).max(e.2 + 1);
             hi - 1 - ((hi - 1 + q - xmin) % q)
-        };
+        }
+    }
+    // whether a transaction older than the server's current comment version, or, since FO1, no newer than the last
+    // xid the server has seen with its 32 bits, still runs there now (FO_OFF=1: the first only)
+    pub fn xolder_now(&self, k: usize) -> bool {
+        let now = self.now;
+        let lim = self.xlim(k);
         self.xs.live.iter().any(|i| {
             let x = &self.xs.recs[*i];
             x.older && x.x0 <= lim && x.done[k] > now
         })
+    }
+    // the thirty-eighth review's FP1: the latest end on server k, at or before now, of a transaction the condition
+    // counts now (its xid at or before xlim); the limit only rises, so every transaction the condition counted at a
+    // connection's open is among them, and once none runs, each has ended at or before that end
+    pub fn xlast_end(&self, k: usize) -> Option<u64> {
+        let now = self.now;
+        let lim = self.xlim(k);
+        self.xs.olds.iter().filter_map(|i| {
+            let x = &self.xs.recs[*i];
+            (x.x0 <= lim && x.done[k] <= now).then_some(x.done[k])
+        }).max()
+    }
+    // spare (ii): record it, and after its transaction ended the end it follows (FP1)
+    pub fn xsp2(&mut self, p: usize, k: usize, opened: u64) {
+        let now = self.now;
+        let o = self.xolder_now(k);
+        self.xs.sp2.push((now, o));
+        if !o {
+            let e = self.xlast_end(k);
+            self.xs.sp2a.push((now, p, k, opened, e));
+        }
     }
     // the model's own check of spare (ii)'s cause, kept for xverdict
     #[allow(dead_code)]

@@ -118,6 +118,9 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         // holding the alias xid itself, and a crossing whose connections' first reads find them unchanged
         v.push(Cfg { name: "(o) the alias held", max: 1, budget: 2, servers: 2, several: true, only: Some(ST), fj2c: 7, xq: 16, read_hi: 2 * MS, readfail: 0.0, ..b() });
         v.push(Cfg { name: "(o) the crossing, first read unchanged", max: 1, budget: 2, servers: 2, several: true, only: Some(ST), fj2c: 8, xq: 16, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        // the thirty-eighth review's FP1, its probe P1: the alias held on a quiet server, no xid after it ending first,
+        // so the crossing's whole cost comes after the transaction ends (world::fo_alias)
+        v.push(Cfg { name: "(p) the alias held, quiet", max: 1, budget: 2, servers: 2, several: true, only: Some(ST), fj2c: 9, xq: 16, read_hi: 2 * MS, readfail: 0.0, ..b() });
         v.push(Cfg { name: "(k) three servers, savepoints, no comment, everything", servers: 3, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], nocom: true, xrm: 0.03, xq: 64, xburn: 3, xwrap: 0.005, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, xlag: 300 * MS, ..b() });
     }
     v

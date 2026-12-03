@@ -37,6 +37,10 @@ RUNS += [("straight", 129, s) for s in ("defaults", "stored text only, no schema
 # against "(o) spare (i) with C below the open's next xid"
 # (the second script's crossing is held by a transaction before the alias too, so it stays in its class)
 RUNS += [("straight", 130, s) for s in ("(o) the alias held", "(o) the crossing, first read unchanged", "(h) several, one server, wraparound and long transactions")]
+# the thirty-eighth review's FP1: 131, a replacement of a connection a spare (ii) made count as changed keeping the old
+# connection's read at open, so connections opened after the transaction ended count as changed too, against
+# "(p) spare (ii) after it ended of a connection opened after that end"
+RUNS += [("straight", 131, s) for s in ("(h) long transaction", "(p) the alias held, quiet", "(h) two servers, stored text, long transactions", "(h) several, one server, wraparound and long transactions")]
 for mode, b, s in RUNS:
     out = subprocess.run([M, f"set{b}" if s == "set" else s, str(b), "0", "256", mode], capture_output=True, text=True).stdout
     print(f"-- break {b} [{mode}] {s}")
