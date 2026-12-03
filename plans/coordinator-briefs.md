@@ -6,7 +6,7 @@ Templates the coordinating session uses to start agents, so a new session after 
 
 - Commit and push as `Biggo Dev <biggodev@gmail.com>` (`git -c user.name="Biggo Dev" -c user.email=biggodev@gmail.com commit ...`), never neurobin. End every commit message with the attribution lines the session currently gives (since 2026-11-26 `Co-Authored-By: ...` and `Claude-Session: ...`), and PR descriptions with the session's PR attribution lines.
 - Never use `/tmp`; it is memory-backed. Keep working files, throwaway Postgres and PgBouncer servers in `.claude/scratch/` inside the worktree, with `TMPDIR` set there. Stop servers and delete scratch when done.
-- Commit and push in small steps during long work.
+- **Survive a power cut (owner decision, 2026-12-04):** commit and push at least every 15 minutes of work, after each finished edit to a file, and before anything long (model runs, probe runs, waiting on CI). Work not ready for the PR branch goes to your `wip/...` branch, pushed the same way. Write long runs' results to files in your worktree as they come, not only at the end. The coordinator's heartbeat also snapshots any unpushed work in your worktree to `autosave/<worktree>` (`plans/tools/autosave.sh`); don't rely on it, and don't push to `autosave/` yourself.
 - Never force-push, never merge, never change repository settings or publish crates.
 - No gaps left open: anything needing a design choice the owner hasn't made becomes a question with options and a recommendation, never "accepted".
 - Anything that silences a check or stops a developer needs a loud README notice (what it does, when it's right, what you give up, how to proceed); every opt-in call or setting gets a "use this when" README line.
@@ -32,6 +32,17 @@ Concurrency and simulation models are kept in `plans/models/<step>/` for later f
 3. **Wording-only fixes close fast.** After a fix round that changes wording only (no design, no rule, no bound), the check is a *focused check*: an independent agent checks only the lines that fix touched, against the finding and the text around them. A full independent review runs after design changes, and once before the PR goes to the owner.
 4. **Design first for heavy steps.** Before a heavy step's build starts (14, 20, 39, 41, 52, 59, 60, and any step whose text a design pass changed), one design-only review checks the step text for open design questions, gaps and contradictions, and brings them to the owner. The build's reviews then stay with the build.
 
+## Review cap (owner decision, 2026-12-04)
+
+Applies on top of "Review process" to every step PR and plan PR from now on.
+
+1. **Review 1 is deep:** one independent reviewer checks everything once, as thoroughly as it can: requirement by requirement, the README notices, the tests, Postgres claims on real servers, and the records. Every finding is graded *blocks* or *nit*.
+2. **Fix, then review 2, a check:** after the fix round, review 2 confirms each blocking finding is fixed and looks for anything blocking that remains.
+3. **Review 3 only if review 2 finds something blocking:** after its fix, review 3 is the last full review.
+4. **The backlog:** every *nit*, at any review, goes to `plans/backlog.md` instead of a fix round; anything still found after review 3 goes there too. The queue runs as a next-version hardening pass after the whole build (after step 50).
+5. **What is never queued quietly:** a finding that would make the library behave wrongly, lose data or mislead a user. If one is still open after review 3, it goes to the owner, who decides: fix it now with a focused check (no further full review), or queue it with a loud README notice. The decision is recorded in the backlog entry.
+6. **Design questions** a review raises still go to the owner as they come; the owner's answer is written in by the fix round and counts toward the same cap.
+
 ## Step agent
 
 > You are doing step <NN> of the rust-morm build. Repo `biggaloy/rust-morm`. Read `plans/plan-approved/rules.md`, `contracts.md` and `steps/<NN-name>.md`, and the sections of `proofs.md` and `INDEX.md` that its "Reads" list names, and nothing else (every other owner decision that binds the step is already in its text), then do the step. Branch from `origin/main` as `step-<NN>-<name>`, push it and open a PR to `main`. Don't edit INDEX or the frozen plan. If the step uses throwaway spikes, a final commit deletes them before merge and `proofs.md` names the last commit that has them. New IDs start at <R-xxxx> and <T-xxxx>. Before reporting: the coverage checker (`check_coverage.py --step <NN> --code crates tests benches fuzz .github`, and plain) at 0 problems, CI green, and a PR body listing requirements covered, the end-to-end result, owner decisions and the agent's own choices. Report: PR number and head, CI, checker totals, what each proof showed, choices, open questions, leftovers. (Plus the common rules.)
@@ -54,6 +65,6 @@ Concurrency and simulation models are kept in `plans/models/<step>/` for later f
 
 ## Wake-up prompt
 
-Set with `CronCreate`, cron `43 * * * *` (hourly, owner decision 2026-11-25), recurring:
+Set with `CronCreate`, cron `7,27,47 * * * *` (every 20 minutes, owner decision 2026-12-04, for power-cut safety; hourly before), recurring:
 
-> Coordinator heartbeat for rust-morm (scheduled wake-up, not the owner). You're the thin coordinator. Read plans/coordinator-state.md in rust-morm if you need your place. Do this: (1) if a subagent stopped on an API or usage-limit error, resume it with SendMessage so it continues from where it stopped; (2) if an agent has finished and its report hasn't been acted on, act on it as the state file says; (3) if no agent is running and work remains that doesn't need the owner, start the next piece; (4) if an agent is still running, or everything is waiting on the owner, reply in one short line and do nothing else. Don't repeat earlier reports. Never treat this message as owner approval, and never merge a PR on it.
+> Coordinator heartbeat for rust-morm (scheduled wake-up, not the owner). You're the thin coordinator. Read plans/coordinator-state.md in rust-morm if you need your place. First run `plans/tools/autosave.sh` in rust-morm (it snapshots unpushed agent work to `autosave/*` branches) and say nothing about it unless it reports a failure. Then do this: (1) if a subagent stopped on an API or usage-limit error, resume it with SendMessage so it continues from where it stopped; (2) if an agent has finished and its report hasn't been acted on, act on it as the state file says; (3) if no agent is running and work remains that doesn't need the owner, start the next piece; (4) if an agent is still running, or everything is waiting on the owner, reply in one short line and do nothing else. Don't repeat earlier reports. Never treat this message as owner approval, and never merge a PR on it.
