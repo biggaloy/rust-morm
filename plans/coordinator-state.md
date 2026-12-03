@@ -2,12 +2,12 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); the context-budget PR #5 is open (head `43cfcad`); its review is running and its open questions are with the owner.
+**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); PR #5's review found six blocking findings (CB1 to CB6); the window-size question is with the owner first.
 
 ## Where things stand
 
 - **Steps done:** 01 (PR #1, merged `ccd4413`), 02 (PR #2, merged `34c81aa`) and 55 (PR #3, merged `0bcad8d` on 2026-12-04, after forty-one review rounds), all approved by the owner.
-- **Next: step 03** (freeze the contracts; owner-approved). **First, the context budget:** the owner chose (a) split `proofs.md`, (b) reading lists per step, (c) split steps that still don't fit (INDEX Decisions "The context budget (2026-12-04)"). PR #5 (`plan-context-budget`, head `43cfcad`, CI green) does it: `proofs.md` 677 KB to 103 KB (the rest in `proofs-history.md`), a Reads list per step, steps 14, 20, 41, 50 and 59 split into new steps 61 to 68; 67 of 68 steps fit a 36k-token reading cap, step 61 is over (50.9k). **Running:** its review, `briefs/context-budget-review-1.md`. **Waiting on the owner:** PR #5's six open questions (window size, margin, token estimate, step 61, the checker placement change, owner approval of 67 and 68). Then fixes, then PR #5 to the owner, then step 03. Step 55's history: INDEX Decisions, `reviews/step-55-review*.md`, `reviews/step-55-pr-history.md`, `plans/models/step-55/`.
+- **Next: step 03** (freeze the contracts; owner-approved). **First, the context budget:** the owner chose (a) split `proofs.md`, (b) reading lists per step, (c) split steps that still don't fit (INDEX Decisions "The context budget (2026-12-04)"). PR #5 (`plan-context-budget`, head `43cfcad`, CI green) does it: `proofs.md` 677 KB to 103 KB (the rest in `proofs-history.md`), a Reads list per step, steps 14, 20, 41, 50 and 59 split into new steps 61 to 68; 67 of 68 steps fit a 36k-token reading cap, step 61 is over (50.9k). Its review is in (`reviews/context-budget-review-1.md`, `c784df9`): CB1 to CB6 block, CB7 to CB10 nits. CB1: split parts need requirement text left in their sibling step, so 62, 63, 64 and 66 are really 44k to 72k tokens; CB3 and CB5 are misplaced requirements; CB4 asks what a test-only step does when its tests fail; CB6: whether the splits are needed at all depends on the window size. **Waiting on the owner:** the window size first, then the rest of the questions. No agent is running. Then a fix round, a check, PR #5 to the owner, then step 03. Step 55's history: INDEX Decisions, `reviews/step-55-review*.md`, `reviews/step-55-pr-history.md`, `plans/models/step-55/`.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.
 - **Token use, owner decisions (2026-11-25):** keep models in `plans/models/` (the EZ round's is in `plans/models/step-55/`), a fresh session at milestones, an hourly wake-up, and the models and efforts in `coordinator-briefs.md` (Opus 5.5 medium for the coordinator, high for every agent). Full review rounds stay, after wording-only fixes too.
 - **Next free IDs:** R-1295, T-0330.
@@ -31,7 +31,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 ## What comes next
 
-1. PR #5: its review (running), the owner's six answers, fixes, approval; then step 03; repeat until clean, then PR #3 to the owner.
+1. PR #5: the owner's window-size answer and the other questions, a fix round, a check, approval; then step 03; repeat until clean, then PR #3 to the owner.
 2. Step 03 (freeze the contracts) depends on 55. Then follow the order in `INDEX.md`.
 
 ## Rules that hold for every agent

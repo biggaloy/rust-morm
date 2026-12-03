@@ -1,6 +1,6 @@
 # Brief: the context-budget PR's review
 
-Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/context-budget-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `plans/reviews/context-budget-review-1.md` at `c784df9`, CB1 to CB6 block, CB7 to CB10 nits, 2026-12-04. Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/context-budget-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 
