@@ -30,13 +30,13 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 12 | [`db.hold()`, jobs and PgBouncer](steps/12-hold-pooler.md) | Runtime | 11 | todo |
 | 13 | [Numbers and special types](steps/13-types.md) | Runtime | 05 | todo |
 | 14 | [Statement caches and fragments](steps/14-statements.md) | Runtime | 11, 12, 13, 56 | todo |
-| 15 | [Reads](steps/15-reads.md) | Runtime | 14, 07 | todo |
+| 15 | [Reads](steps/15-reads.md) | Runtime | 62, 07 | todo |
 | 16 | [Raw SQL, related rows and keyset pages](steps/16-reads-more.md) | Runtime | 15 | todo |
-| 17 | [Inserts](steps/17-inserts.md) | Runtime | 14, 07 | todo |
+| 17 | [Inserts](steps/17-inserts.md) | Runtime | 62, 07 | todo |
 | 18 | [Updates and deletes](steps/18-updates.md) | Runtime | 16, 17 | todo |
 | 19 | [Upsert](steps/19-upsert.md) | Runtime | 18 | todo |
 | 20 | [Transactions](steps/20-transactions.md) | Runtime | 18 | todo |
-| 21 | [Pool deadlocks](steps/21-pool-deadlocks.md) | Runtime | 20, 12 | todo |
+| 21 | [Pool deadlocks](steps/21-pool-deadlocks.md) | Runtime | 64, 12 | todo |
 | 22 | [Locks, timeouts and cancellation](steps/22-locks-timeouts.md) | Runtime | 21, 19 | todo |
 | 23 | [JSON output and schemas](steps/23-json.md) | Runtime | 16, 17 | todo |
 | 24 | [Hooks and write ordering](steps/24-hooks.md) | Runtime | 22, 09 | todo |
@@ -62,12 +62,12 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 44 | [`morm-admin import`](steps/44-import.md) | Tools | 42 | todo |
 | 45 | [`sql!`, `check-sql`, test support and the loop detector](steps/45-query-tooling.md) | Tools | 42 | todo |
 | 46 | [`morm-admin size`](steps/46-size.md) | Tools | 11, 43, 45 | todo |
-| 47 | [Telemetry](steps/47-telemetry.md) | Tools | 14, 25 | todo |
+| 47 | [Telemetry](steps/47-telemetry.md) | Tools | 62, 25 | todo |
 | 48 | [Benchmarks](steps/48-benchmarks.md) | Finish | 26, 27, 47, 45 | todo |
-| 49 | [Lock-order detector and hardening](steps/49-hardening.md) | Finish | 26, 27, 41, 45, 47 | todo |
-| 50 | [README and 0.1.0](steps/50-readme-release.md) | Finish | 48, 49, 44, 46, 43 | todo |
+| 49 | [Lock-order detector and hardening](steps/49-hardening.md) | Finish | 26, 27, 65, 45, 47 | todo |
+| 50 | [README notices on migrations, and 0.1.0](steps/50-readme-release.md) | Finish | 68 | todo |
 | 51 | [Managed enums: add and reorder](steps/51-enum-swap.md) | Migrations | 38 | todo |
-| 52 | [Managed enums: online swap](steps/52-enum-online.md) | Migrations | 39, 54, 59 | todo |
+| 52 | [Managed enums: online swap](steps/52-enum-online.md) | Migrations | 39, 54, 66 | todo |
 | 53 | [Managed enums: dependents](steps/53-enum-deps.md) | Migrations | 58 | todo |
 | 54 | [Managed enums: domains and composite types](steps/54-enum-wrappers.md) | Migrations | 53 | todo |
 | 55 | [Proofs of the managed enum design](steps/55-enum-proofs.md) | Foundation | 02 | done |
@@ -76,6 +76,14 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 58 | [Managed enums: removing values and inverses](steps/58-enum-remove.md) | Migrations | 51 | todo |
 | 59 | [Managed enums: stale functions and standbys](steps/59-enum-stale.md) | Migrations | 53, 12, 39 | todo |
 | 60 | [Online widening of a referenced key](steps/60-key-widening.md) | Migrations | 52 | todo |
+| 61 | [The stale-session machine](steps/61-stale-machine.md) | Runtime | 14 | todo |
+| 62 | [Stale-session settings and tests](steps/62-stale-tests.md) | Runtime | 61 | todo |
+| 63 | [Stale state inside a transaction](steps/63-stale-in-tx.md) | Runtime | 20 | todo |
+| 64 | [The stale-session simulation](steps/64-stale-simulation.md) | Runtime | 63 | todo |
+| 65 | [Rolling deploys: tests](steps/65-rolling-tests.md) | Migrations | 41 | todo |
+| 66 | [Stale functions and standbys: tests](steps/66-enum-stale-tests.md) | Migrations | 59 | todo |
+| 67 | [README: the guide, its tables and the settings notices](steps/67-readme-start.md) | Finish | 48, 49, 44, 46, 43 | todo |
+| 68 | [README: notices on sessions, SQL, transactions and enums](steps/68-readme-notices.md) | Finish | 67 | todo |
 
 Status is one of `todo`, `in progress`, `in review` or `done`. Only the coordinator changes it.
 
@@ -92,25 +100,29 @@ Each wave below needs only earlier waves. Each step file's "Can run beside" line
 7. 07, 12, 13, 28
 8. 08, 29, 56
 9. 14, 30
-10. 15, 17, 31
-11. 16, 32
-12. 18, 23, 33
-13. 19, 20, 34
-14. 21, 35
-15. 22, 36
-16. 24, 57
-17. 25, 37
-18. 26, 27, 38, 47
-19. 39, 42, 51
-20. 43, 44, 45, 58
-21. 46, 48, 53
-22. 54, 59
-23. 52
-24. 60
-25. 40
-26. 41
-27. 49
-28. 50
+10. 31, 61
+11. 32, 62
+12. 15, 17, 33
+13. 16, 34
+14. 18, 23, 35
+15. 19, 20, 36
+16. 57, 63
+17. 37, 64
+18. 21, 38
+19. 22, 39, 51
+20. 24, 58
+21. 25, 53
+22. 26, 27, 47, 54, 59
+23. 42, 66
+24. 43, 44, 45, 52
+25. 46, 48, 60
+26. 40
+27. 41
+28. 65
+29. 49
+30. 67
+31. 68
+32. 50
 
 Steps run in parallel only when `contracts.md` covers what they share. Each gets its own worktree and branch. When a parallel step needs something shared that isn't in `contracts.md`, it stops, and the contract is updated first.
 

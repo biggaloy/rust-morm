@@ -31,7 +31,7 @@ from budget import decisions, reads  # noqa: E402
 
 # Old step -> the sub-steps its requirements went to, so a Decision naming the
 # old number reaches every part.
-SPLIT = {}
+SPLIT = {"14": ["61", "62"], "20": ["63", "64"], "41": ["65"], "59": ["66"], "50": ["67", "68"]}
 
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 SPANS = {   # spans of Decisions that aren't in the plan text, and why that's right
