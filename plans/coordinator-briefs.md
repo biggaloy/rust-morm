@@ -32,6 +32,17 @@ Concurrency and simulation models are kept in `plans/models/<step>/` for later f
 3. **Wording-only fixes close fast.** After a fix round that changes wording only (no design, no rule, no bound), the check is a *focused check*: an independent agent checks only the lines that fix touched, against the finding and the text around them. A full independent review runs after design changes, and once before the PR goes to the owner.
 4. **Design first for heavy steps.** Before a heavy step's build starts (14, 20, 39, 41, 52, 59, 60, and any step whose text a design pass changed), one design-only review checks the step text for open design questions, gaps and contradictions, and brings them to the owner. The build's reviews then stay with the build.
 
+## Review cap (owner decision, 2026-12-04)
+
+Applies on top of "Review process" to every step PR and plan PR from now on.
+
+1. **Review 1 is deep:** one independent reviewer checks everything once, as thoroughly as it can: requirement by requirement, the README notices, the tests, Postgres claims on real servers, and the records. Every finding is graded *blocks* or *nit*.
+2. **Fix, then review 2, a check:** after the fix round, review 2 confirms each blocking finding is fixed and looks for anything blocking that remains.
+3. **Review 3 only if review 2 finds something blocking:** after its fix, review 3 is the last full review.
+4. **The backlog:** every *nit*, at any review, goes to `plans/backlog.md` instead of a fix round; anything still found after review 3 goes there too. The queue runs as a next-version hardening pass after the whole build (after step 50).
+5. **What is never queued quietly:** a finding that would make the library behave wrongly, lose data or mislead a user. If one is still open after review 3, it goes to the owner, who decides: fix it now with a focused check (no further full review), or queue it with a loud README notice. The decision is recorded in the backlog entry.
+6. **Design questions** a review raises still go to the owner as they come; the owner's answer is written in by the fix round and counts toward the same cap.
+
 ## Step agent
 
 > You are doing step <NN> of the rust-morm build. Repo `biggaloy/rust-morm`. Read `plans/plan-approved/rules.md`, `contracts.md`, `proofs.md` and `steps/<NN-name>.md`, and INDEX's "Decisions since the split" (owner decisions override older text), then do the step. Branch from `origin/main` as `step-<NN>-<name>`, push it and open a PR to `main`. Don't edit INDEX or the frozen plan. If the step uses throwaway spikes, a final commit deletes them before merge and `proofs.md` names the last commit that has them. New IDs start at <R-xxxx> and <T-xxxx>. Before reporting: the coverage checker (`check_coverage.py --step <NN> --code crates tests benches fuzz .github`, and plain) at 0 problems, CI green, and a PR body listing requirements covered, the end-to-end result, owner decisions and the agent's own choices. Report: PR number and head, CI, checker totals, what each proof showed, choices, open questions, leftovers. (Plus the common rules.)
