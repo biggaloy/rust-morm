@@ -54,6 +54,6 @@ Concurrency and simulation models are kept in `plans/models/<step>/` for later f
 
 ## Wake-up prompt
 
-Set with `CronCreate`, cron `*/20 * * * *` (every 20 minutes, owner decision 2026-12-04, for power-cut safety; hourly before), recurring:
+Set with `CronCreate`, cron `7,27,47 * * * *` (every 20 minutes, owner decision 2026-12-04, for power-cut safety; hourly before), recurring:
 
 > Coordinator heartbeat for rust-morm (scheduled wake-up, not the owner). You're the thin coordinator. Read plans/coordinator-state.md in rust-morm if you need your place. First run `plans/tools/autosave.sh` in rust-morm (it snapshots unpushed agent work to `autosave/*` branches) and say nothing about it unless it reports a failure. Then do this: (1) if a subagent stopped on an API or usage-limit error, resume it with SendMessage so it continues from where it stopped; (2) if an agent has finished and its report hasn't been acted on, act on it as the state file says; (3) if no agent is running and work remains that doesn't need the owner, start the next piece; (4) if an agent is still running, or everything is waiting on the owner, reply in one short line and do nothing else. Don't repeat earlier reports. Never treat this message as owner approval, and never merge a PR on it.
