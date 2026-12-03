@@ -25,6 +25,13 @@ Agents take the session's model and effort unless told otherwise, so set both ex
 
 Concurrency and simulation models are kept in `plans/models/<step>/` for later fix agents to start from. A fix agent leaves its model on its `wip/...` branch and reports the commit; the coordinator copies it to `main`, then deletes that branch. A reviewer never reads or runs them and builds its own.
 
+## Review process (owner decision, 2026-12-04)
+
+1. **Graded findings.** A review grades each finding: *blocks* (changes what gets built, or what users are told: step text, requirements, tests, README notices, contracts) or *nit* (only in records: `proofs.md`, the PR body, model notes). Only blocking findings hold up the owner's approval. Nits are fixed in one batch, without another full review, before or after approval as the owner chooses.
+2. **Records don't grow each round.** The PR body keeps a short summary per round (what changed, IDs, choices by number, open questions, CI) and points to `proofs.md` for the detail; no per-round restatements of earlier records. `proofs.md` corrects a wrong record in place, saying which round corrected it, instead of adding a note to it.
+3. **Wording-only fixes close fast.** After a fix round that changes wording only (no design, no rule, no bound), the check is a *focused check*: an independent agent checks only the lines that fix touched, against the finding and the text around them. A full independent review runs after design changes, and once before the PR goes to the owner.
+4. **Design first for heavy steps.** Before a heavy step's build starts (14, 20, 39, 41, 52, 59, 60, and any step whose text a design pass changed), one design-only review checks the step text for open design questions, gaps and contradictions, and brings them to the owner. The build's reviews then stay with the build.
+
 ## Step agent
 
 > You are doing step <NN> of the rust-morm build. Repo `biggaloy/rust-morm`. Read `plans/plan-approved/rules.md`, `contracts.md`, `proofs.md` and `steps/<NN-name>.md`, and INDEX's "Decisions since the split" (owner decisions override older text), then do the step. Branch from `origin/main` as `step-<NN>-<name>`, push it and open a PR to `main`. Don't edit INDEX or the frozen plan. If the step uses throwaway spikes, a final commit deletes them before merge and `proofs.md` names the last commit that has them. New IDs start at <R-xxxx> and <T-xxxx>. Before reporting: the coverage checker (`check_coverage.py --step <NN> --code crates tests benches fuzz .github`, and plain) at 0 problems, CI green, and a PR body listing requirements covered, the end-to-end result, owner decisions and the agent's own choices. Report: PR number and head, CI, checker totals, what each proof showed, choices, open questions, leftovers. (Plus the common rules.)
@@ -36,6 +43,10 @@ Concurrency and simulation models are kept in `plans/models/<step>/` for later f
 ## Fix round
 
 > The <K>th review of PR #<P> is in: `plans/reviews/step-<NN>-review-<K>.md` on origin/main (<sha>). The owner decided <items>; see INDEX Decisions "<entry name>" on origin/main (<sha>). Fix every finding on `<branch>` (`git checkout -B <name> origin/<branch>`, `git push origin HEAD:<branch>`, no force), one bullet per finding as decided or recommended. New IDs from <R-xxxx> and <T-xxxx>; no INDEX Decisions edits; keep `manifest.json` and `coverage.md` in step. Run the checker (both forms), push, CI green, PR body re-read before `gh pr edit` and read back after (word INDEX lines so they don't depend on what INDEX has recorded yet). Report: commit hash, CI, checker totals, changed and new IDs by step, choices, open questions, leftovers. (Plus the common rules.)
+
+## Focused check
+
+> You are checking a wording-only fix to PR #<P> (branch `<branch>`, head `<sha>`), not doing a full review. Scope: only the lines `git diff <prev> origin/<branch>` touched. For each finding of `plans/reviews/<review file>` the fix names, check it's fixed as recommended, read literally, and that the touched lines are true against the text around them; grade anything you find as *blocks* or *nit* (see "Review process"). Read-only on the PR branch; output `plans/reviews/step-<NN>-check-<K>.md` on `main`. Report: commit, findings by grade, and whether the PR is ready for the owner.
 
 ## Design pass
 
