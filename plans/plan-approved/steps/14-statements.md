@@ -6,7 +6,24 @@
 - **Crates:** `morm`, `morm-core`
 - **PR approval:** CI and an independent review
 
-Read `../rules.md`, `../contracts.md` and, once it exists, `../proofs.md` first. Everything needed for this step is in those files and this one.
+Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" first, and nothing else. Everything needed for this step is in those.
+
+## Reads
+
+Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these sections, each from the heading that starts as named to the next heading, or for an INDEX Decisions entry, that entry:
+
+- `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
+- `../proofs.md` › Step 55: proofs 13 to 18
+- `../proofs.md` › 13. Enum and composite binding with no OID: pass, with an owner-approved change (EA)
+- `../proofs.md` › 14. Stale statements after a type swap: recorded, with an owner-approved change (SA, SC)
+- `../proofs.md` › 15. Compiled plpgsql after a swap: recorded, with an owner-approved change (SA, SB)
+- `../proofs.md` › 16. Stale state behind PgBouncer in transaction mode
+- `../proofs.md` › 17. Stale state on a hot standby: recorded, with an owner-approved change (SG)
+- `../proofs.md` › Owner decisions on step 55
+- `../proofs.md` › The stale-session state machine: evidence
+- `../proofs.md` › The xid wraparound probe step 14's stale-session test cites
+
+Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
 ## Goal
 

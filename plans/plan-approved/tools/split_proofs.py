@@ -58,18 +58,18 @@ ADD_KEEP = {
         "",
     ],
     1105: [
-        "### The model's switch counts that T-0319 cites",
+        "### The model's switch counts the stale-session simulation cites",
         "",
         "From step 55's round on the owner's answer to the two answers' open question; the rest of "
-        "that round is in `proofs-history.md`. T-0319's named settings rest on these counts.",
+        "that round is in `proofs-history.md`. The simulation's named settings, step 20's, rest on these counts.",
         "",
     ],
     1421: [
-        "### The xid wraparound probe that T-0311 cites",
+        "### The xid wraparound probe step 14's stale-session test cites",
         "",
         "From step 55's rounds on the `<n>`-returns case and on xid wraparound; the rest of them is "
-        "in `proofs-history.md`. T-0311 moves the xid counter round with `pg_resetwal` the way "
-        "these probes did.",
+        "in `proofs-history.md`. Step 14's test of stale sessions straight to Postgres moves the xid "
+        "counter round with `pg_resetwal` the way these probes did.",
         "",
     ],
 }

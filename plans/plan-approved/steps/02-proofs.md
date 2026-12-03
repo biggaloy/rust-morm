@@ -6,7 +6,28 @@
 - **Crates:** throwaway `spikes/` directory, deleted when the step ends
 - **PR approval:** the owner approves the PR
 
-Read `../rules.md`, `../contracts.md` and, once it exists, `../proofs.md` first. Everything needed for this step is in those files and this one.
+Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" first, and nothing else. Everything needed for this step is in those.
+
+## Reads
+
+Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these sections, each from the heading that starts as named to the next heading, or for an INDEX Decisions entry, that entry:
+
+- `../proofs.md` › Step 02: proofs 1 to 12
+- `../proofs.md` › 1. `#[view]`: pass
+- `../proofs.md` › 2. `#[morm::base]`: pass
+- `../proofs.md` › 3. `Bits<N>`: pass, with two refinements
+- `../proofs.md` › 4. `async |tx|` closures and `.retry(n)`: pass in the owner's shape (DA, DF2)
+- `../proofs.md` › 5. Hooks: pass, with `#[model(hooks)]` (DB) and two rules (DF3)
+- `../proofs.md` › 6. Borrowed `ProductRef<'r>`: pass
+- `../proofs.md` › 7. `NestedConnection`: pass, with two refinements
+- `../proofs.md` › 8. Upsert conflict targets: pass, with a refinement
+- `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
+- `../proofs.md` › 10. Registration: pass, with two refinements
+- `../proofs.md` › 11. The loop detector: detection and cost pass, exclusions in step 45 (DD)
+- `../proofs.md` › 12. `deadpool` with our own manager: pass
+- `../proofs.md` › Owner decisions on step 02
+
+Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
 ## Goal
 

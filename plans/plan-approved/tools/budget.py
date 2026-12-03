@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Measures each step's reading set against the context budget.
+
+  budget.py                 the table, today's files; exit 1 if a step is over
+                            or its "Reads" list names a section that isn't there
+  budget.py --before REV    adds the reading set each step had at REV, when a
+                            session read rules.md, contracts.md, the whole of
+                            proofs.md, INDEX's "Decisions since the split" and
+                            its step file
+  budget.py --step NN       one step's reading set, section by section
+
+A step's reading set is `rules.md`, `contracts.md`, its step file and the
+sections its "## Reads" list names, each from its heading to the next heading
+of any level, or for an INDEX Decisions entry, that entry's bullet. A review
+reads the same plus the diff.
+
+Tokens are estimated, not counted: UTF-8 bytes / BYTES_PER_TOKEN, rounded up.
+No tokenizer runs offline here; Claude's tokenizers give about 3.3 to 4 bytes
+a token on this kind of text (English with code spans, IDs and tables), so 3.3
+errs on the high side. The budget is SHARE of WINDOW; the reading set may use
+all of it but MARGIN, which is left for the code, tests, command output and,
+in a review, the diff.
+"""
+import math
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WINDOW = 200_000          # tokens; no file in the repo states the window (open question in the PR)
+SHARE = 0.30              # rules.md: "under about 30% of the context window"
+MARGIN = 0.40             # of the budget, kept for code, tests, output and diffs
+BYTES_PER_TOKEN = 3.3
+BUDGET = int(WINDOW * SHARE)
+CAP = int(BUDGET * (1 - MARGIN))
+ITEM = re.compile(r"^- `\.\./(proofs\.md|INDEX\.md)`( Decisions)? › (.+)$")
+
+
+def tokens(text):
+    return math.ceil(len(text.encode("utf-8")) / BYTES_PER_TOKEN)
+
+
+def section(text, heading):
+    """The text under the one heading that starts with `heading`, to the next heading of any level.
+
+    A list names a heading by its start, so no requirement or test ID in a heading
+    lands in a step file, where the coverage checker would count it as placed."""
+    lines = text.split("\n")
+    hits = [i for i, line in enumerate(lines) if line.startswith("#") and line.lstrip("#").strip().startswith(heading)]
+    if len(hits) != 1:
+        return None
+    i = hits[0]
+    j = i + 1
+    while j < len(lines) and not lines[j].startswith("#"):
+        j += 1
+    return "\n".join(lines[i:j])
+
+
+def decisions(index):
+    part = index.split("## Decisions since the split\n", 1)[1].split("\n## ", 1)[0]
+    out, cur = {}, None
+    for line in part.split("\n"):
+        m = re.match(r"^- \*\*(.+?)[:,]?\*\*", line)
+        if m:
+            cur = m.group(1)
+            out[cur] = line
+        elif cur and line.strip():
+            out[cur] += "\n" + line
+    return out
+
+
+def reads(step_text):
+    """The (file, kind, name) items of a step's "Reads" list."""
+    part = step_text.split("\n## Reads\n", 1)
+    if len(part) < 2:
+        return None
+    body = part[1].split("\n## ", 1)[0]
+    return [(m[1], "decision" if m[2] else "section", m[3]) for m in map(ITEM.match, body.split("\n")) if m]
+
+
+def measure(root):
+    rules = (root / "rules.md").read_text(encoding="utf-8")
+    contracts = (root / "contracts.md").read_text(encoding="utf-8")
+    proofs = (root / "proofs.md").read_text(encoding="utf-8")
+    index = (root / "INDEX.md").read_text(encoding="utf-8")
+    dec = decisions(index)
+    out, errs = {}, []
+    for f in sorted((root / "steps").glob("*.md")):
+        t = f.read_text(encoding="utf-8")
+        items = reads(t)
+        parts = [("rules.md", tokens(rules)), ("contracts.md", tokens(contracts)), (f.name, tokens(t))]
+        if items is None:
+            errs.append(f"{f.name}: no \"## Reads\" section")
+            items = []
+        for file, kind, name in items:
+            src = proofs if file == "proofs.md" else index
+            body = dec.get(name) if kind == "decision" else section(src, name)
+            if body is None:
+                errs.append(f"{f.name}: {file}{' Decisions' if kind == 'decision' else ''} has no {name!r}")
+                continue
+            parts.append((f"{file}{' Decisions' if kind == 'decision' else ''} › {name}", tokens(body)))
+        out[f.name[:2]] = (f.name, parts)
+    return out, errs
+
+
+def before(rev):
+    def show(path):
+        return subprocess.run(["git", "show", f"{rev}:plans/plan-approved/{path}"], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout
+    names = subprocess.run(["git", "ls-tree", "--full-tree", "--name-only", f"{rev}:plans/plan-approved/steps"], cwd=ROOT,
+                           capture_output=True, text=True, check=True).stdout.split()
+    index = show("INDEX.md")
+    fixed = tokens(show("rules.md")) + tokens(show("contracts.md")) + tokens(show("proofs.md")) \
+        + tokens(index.split("## Decisions since the split\n", 1)[1].split("\n## ", 1)[0])
+    return {n[:2]: fixed + tokens(show(f"steps/{n}")) for n in names}
+
+
+def main():
+    argv = sys.argv[1:]
+    old = before(argv[argv.index("--before") + 1]) if "--before" in argv else None
+    only = argv[argv.index("--step") + 1] if "--step" in argv else None
+    now, errs = measure(ROOT)
+    print(f"Window {WINDOW:,} tokens (assumed); budget {SHARE:.0%} = {BUDGET:,}; margin {MARGIN:.0%} = "
+          f"{BUDGET - CAP:,} for code, tests and output; reading cap {CAP:,}; tokens = bytes / {BYTES_PER_TOKEN}, rounded up.")
+    print()
+    if only:
+        name, parts = now[only]
+        for p, n in parts:
+            print(f"{n:7,}  {p}")
+        print(f"{sum(n for _, n in parts):7,}  total, cap {CAP:,}")
+    else:
+        print("| Step | Before | Step file | Reads | Total | Of cap | |")
+        print("|---|---:|---:|---:|---:|---:|---|")
+        for num, (name, parts) in sorted(now.items()):
+            total = sum(n for _, n in parts)
+            reads_n = sum(n for _, n in parts[3:])
+            b = f"{old[num]:,}" if old and num in old else "new"
+            print(f"| {name[:-3]} | {b if old else ''} | {parts[2][1]:,} | {reads_n:,} | {total:,} | "
+                  f"{total / CAP:.0%} | {'over' if total > CAP else ''} |")
+        over = [num for num, (_, parts) in now.items() if sum(n for _, n in parts) > CAP]
+        print()
+        print(f"{len(now)} steps, {len(over)} over the cap{': ' + ', '.join(sorted(over)) if over else ''}.")
+        if old:
+            print(f"Before: {len(old)} steps, {sum(1 for v in old.values() if v > CAP)} over the cap, "
+                  f"{sum(1 for v in old.values() if v > BUDGET)} over the whole budget.")
+        errs += [f"step {n} is over the cap" for n in over]
+    for e in errs:
+        print(e)
+    sys.exit(1 if errs else 0)
+
+
+if __name__ == "__main__":
+    main()
