@@ -3,22 +3,33 @@
 
   decisions_by_step.py      writes decisions_by_step.md; exit 1 on a gap
 
-A Decision binds a step when it names the step ("step 14", "steps 13 and 56";
-a step split since names its sub-steps too) or names a requirement or test
-obligation the step holds. `rules.md` ("Changing the plan") has every approved
-change edited into the step file it affects, in the same PR, with its IDs in
-the manifest, and every review checks each changed ID against a Decisions entry.
-So a Decision reaches a step either through that step's text or through its
-"Reads" list. This script checks it two ways:
+A Decision binds a step when it names the step ("step 14", "steps 13 and 56")
+or names a requirement or test obligation the step holds. `rules.md`
+("Changing the plan") has every approved change edited into the step file it
+affects, in the same PR, with its IDs in the manifest, and every review checks
+each changed ID against a Decisions entry. So a Decision reaches a step either
+through that step's text or through its "Reads" list. A step's reading set is
+what `budget.py` measures: `rules.md`, `contracts.md`, its step file and the
+sections its "Reads" list names. This script checks, step by step:
 
-1. Every code span (`...`) of a Decision binding a step is in the plan text
-   (any step file, `contracts.md` or `rules.md`), unless SPANS below says why
-   it needn't be: a commit, a review file, a spelling a later decision replaced,
-   or a record of how something was tested. A span in neither is a gap.
-2. A Decision that names no step and no ID is placed by hand in UNNAMED, with
-   the step text that holds it, or the step whose "Reads" list names it.
+1. A Decision the step's "Reads" list names is "read"; nothing more to check.
+2. Otherwise ("in text") each code span (`...`) of the Decision must be in the
+   step's own reading set; or in the reading set of another step the same
+   Decision binds, since one Decision often binds several steps for different
+   parts of it, and each such span is listed under the step with the steps
+   that hold it; or SPANS or ELSEWHERE below says why it needn't be in any (a
+   commit, a review file, a spelling a later decision replaced, a record of how
+   something was tested or built). A span in none of these is a gap.
+3. A step bound by a Decision with code spans that SPANS and ELSEWHERE don't
+   explain must hold at least one of them in its own reading set, or UNHELD
+   below says why the binding needs none.
+4. A Decision that names no step and no ID is placed by hand in UNNAMED, with
+   the step text that holds it, or the step whose "Reads" list names it; its
+   spans must be in some step file, `contracts.md` or `rules.md`, or in SPANS.
 
-Decisions a step's "Reads" list names are marked "read"; the rest "in text".
+What it doesn't prove: that a span in a step's reading set carries the whole
+rule. Step text that cites a decision code (`SA`, `DK1`, ...) states the rule
+in its own words, and a review reads it.
 """
 import json
 import re
@@ -27,11 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from budget import decisions, reads  # noqa: E402
-
-# Old step -> the sub-steps its requirements went to, so a Decision naming the
-# old number reaches every part.
-SPLIT = {"14": ["61", "62"], "20": ["63", "64"], "41": ["65"], "59": ["66"], "50": ["67", "68"]}
+from budget import decisions, reads, section  # noqa: E402
 
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 SPANS = {   # spans of Decisions that aren't in the plan text, and why that's right
@@ -119,6 +126,34 @@ UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "Pinned commands and the failure-hiding check": "step 01's text; step 01 is done",
     "`TextEnum` labels keep the Rust spelling": "step 56's text",
 }
+_PROBE = "a probe's record, which says \"the step text needs nothing\""
+_CD = "CD's fallback, built in CI at `f45bb28` (step 01's workflows); step 48 runs `bench.yml` as it is"
+ELSEWHERE = {   # (Decision, span): a span no step the Decision binds holds, and why that's right
+    ("BZ and CA, and the pooler install", "libevent"):
+        "a record of why the `pooler` job's fallback skips apt.postgresql.org; the job is CI's, which step 01 built",
+    ("CB to CD, retiring children, inherited objects and the bench install", "bench.yml"): _CD,
+    ("CB to CD, retiring children, inherited objects and the bench install", "apt-get"): _CD,
+    ("Step 02 review, DF1 to DF10", "varchar(n)"): "a column type in proof 9's matrix, which step 02 ran; it's done",
+    ("Twenty-second review fixed (EZ1 to EZ6)", "_morm_retired_a"):
+        "an example of what Postgres answers without the reset; the rule is R-1294's, in step 50",
+    ("The thirty-ninth review's fix (2026-12-03)", "ANALYZE"): _PROBE,
+    ("The thirty-ninth review's fix (2026-12-03)", "CLUSTER"): _PROBE,
+    ("The thirty-ninth review's fix (2026-12-03)", "wal_level"): _PROBE,
+    ("Widening a referenced key is online in 0.1", "later-defo-build.plan"):
+        "the file the work moved from; step 60 holds the design",
+    **{("Managed type declarations", s):
+       "the Decision names step 36 only as relying on them; step 35 declares them (R-0963 and its neighbours)"
+       for s in ("#[pg_domain]", "#[pg_composite]", "#[pg_enum]", "morm::pg_sequence!", "OWNED BY", "lossy",
+                 "#[pg_type(name = \"...\")]")},
+}
+UNHELD = {   # (step, Decision): a binding step that holds none of the Decision's spans, and why that's right
+    ("01", "Step 02 sixth review, DM1 to DM5"): "step 01 is done; the CI rules DM fixed are in its workflows",
+    ("02", "Step 02 seventh review, DN1 to DN4"): "step 02 is done; DN's CI rules are in step 01's workflows",
+    ("32", "Stale function search, wider"):
+        "step 32 holds T-0209, a refusal and an open decision together, not the search's rules",
+    ("37", "Fifth review corrections"):
+        "step 37 holds R-1060 and T-0186, whose carried objects keep their owner, comment and grants",
+}
 
 
 def main():
@@ -128,26 +163,35 @@ def main():
     title = {f.name[:2]: re.match(r"# Step \d+: (.+)", steps[f.name[:2]]).group(1) for f in files}
     by_name = {f.name[3:-3]: f.name[:2] for f in files}
     idstep = {x["id"]: by_name.get(x["step"]) for x in man["reqs"] + man["tests"]}
-    plan = "\n".join(steps.values()) + (ROOT / "contracts.md").read_text(encoding="utf-8") \
-        + (ROOT / "rules.md").read_text(encoding="utf-8")
-    dec = decisions((ROOT / "INDEX.md").read_text(encoding="utf-8"))
+    common = (ROOT / "contracts.md").read_text(encoding="utf-8") + (ROOT / "rules.md").read_text(encoding="utf-8")
+    plan = "\n".join(steps.values()) + common
+    proofs = (ROOT / "proofs.md").read_text(encoding="utf-8")
+    index = (ROOT / "INDEX.md").read_text(encoding="utf-8")
+    dec = decisions(index)
     listed = {n: {name for _, kind, name in (reads(t) or []) if kind == "decision"} for n, t in steps.items()}
-    gaps, per = [], {n: [] for n in steps}
+
+    def reading_set(n):
+        out = [steps[n], common]
+        for file, kind, name in reads(steps[n]) or []:
+            src = proofs if file == "proofs.md" else index
+            out.append((dec.get(name) if kind == "decision" else section(src, name)) or "")
+        return "\n".join(out)
+
+    hay = {n: reading_set(n) for n in steps}
+    gaps, per, used = [], {n: [] for n in steps}, set()
     for name, text in dec.items():
         named = set()
         for x in re.findall(r"\b[RT]-\d{4}\b", text):
             if idstep.get(x):
                 named.add(idstep[x])
         for m in re.finditer(r"\b[Ss]teps? ((?:\d{2}(?:,? (?:and |or |to )?)?)+)", text):
-            for n in re.findall(r"\d{2}", m.group(1)):
-                named.update([n] + SPLIT.get(n, []))
+            named.update(re.findall(r"\d{2}", m.group(1)))
         named &= set(steps)
-        spans = set(re.findall(r"`([^`\n]+)`", text))
-        missing = [s for s in spans if s not in plan and not HASH.match(s) and not s.startswith("reviews/")]
-        for s in missing:
-            if not SPANS.get(s):
-                gaps.append(f"{name}: `{s}` is in no step file, `contracts.md` or `rules.md`")
+        spans = {s for s in re.findall(r"`([^`\n]+)`", text) if not HASH.match(s) and not s.startswith("reviews/")}
         if not named:
+            for s in sorted(spans):
+                if s not in plan and not SPANS.get(s):
+                    gaps.append(f"{name}: `{s}` is in no step file, `contracts.md` or `rules.md`")
             if name not in UNNAMED:
                 gaps.append(f"{name}: names no step and no ID, and isn't placed in UNNAMED")
             for n in sorted(steps):
@@ -156,13 +200,43 @@ def main():
             continue
         for n in sorted(named | {k for k in steps if name in listed[k]}):
             ids = sorted(x for x in set(re.findall(r"\b[RT]-\d{4}\b", text)) if idstep.get(x) == n)
-            how = "read" if name in listed[n] else "in text"
             note = f"IDs here: {', '.join(ids)}" if ids else "names the step"
-            per[n].append(f"- {how}: {name} ({note})")
+            if name in listed[n]:
+                per[n].append(f"- read: {name} ({note})")
+                continue
+            here = sorted(s for s in spans if s in hay[n])
+            others, explained = {}, 0
+            for s in sorted(spans - set(here)):
+                by = sorted(m for m in named if m != n and s in hay[m])
+                if by:
+                    others[s] = by
+                elif (name, s) in ELSEWHERE:
+                    used.add((name, s))
+                    explained += 1
+                elif SPANS.get(s):
+                    explained += 1
+                else:
+                    gaps.append(f"step {n}, {name}: `{s}` is in the reading set of no step the Decision binds")
+            if not here and any(not SPANS.get(s) and (name, s) not in ELSEWHERE for s in spans):
+                if (n, name) in UNHELD:
+                    used.add((n, name))
+                    note += f"; holds none of its spans: {UNHELD[(n, name)]}"
+                else:
+                    gaps.append(f"step {n}, {name}: holds none of the Decision's {len(spans)} code spans")
+            line = f"- in text: {name} ({note}"
+            if spans:
+                line += f"; spans: {len(here)} here"
+                if others:
+                    line += "; " + "; ".join(f"`{s}` in {', '.join(by)}" for s, by in others.items())
+                if explained:
+                    line += f"; {explained} explained below"
+            per[n].append(line + ")")
     out = ["# INDEX Decisions, step by step", "",
            "Made by `tools/decisions_by_step.py`, which says how it checks. For each step: every Decision that "
            "names it or one of its IDs, and whether the step reads it through its \"Reads\" list (\"read\") or "
-           "holds it in its own text (\"in text\"). Decisions that name no step or ID are placed at the end.", ""]
+           "holds it in its own text (\"in text\"). For \"in text\": how many of the Decision's code spans are in "
+           "this step's reading set (\"here\"), and each other span with the steps the Decision also binds that "
+           "hold it. Decisions that name no step or ID are placed at the end.", ""]
     for n in sorted(steps):
         rows = per[n]
         r = sum(1 for x in rows if x.startswith("- read"))
@@ -172,9 +246,16 @@ def main():
     out += [f"- {k}: {v}" for k, v in UNNAMED.items()] + [""]
     out += ["## Code spans in no step file, and why", ""]
     out += [f"- `{k}`: {v}" for k, v in SPANS.items()] + [""]
+    out += ["## Code spans in no step the Decision binds, and why", ""]
+    out += [f"- {d}, `{s}`: {v}" for (d, s), v in ELSEWHERE.items()] + [""]
+    out += ["## Bindings that hold none of the Decision's code spans, and why", ""]
+    out += [f"- step {n}, {d}: {v}" for (n, d), v in UNHELD.items()] + [""]
     for n, names in listed.items():
         for name in names - set(dec):
             gaps.append(f"step {n} reads Decision {name!r}, which isn't in INDEX")
+    for k in sorted(set(ELSEWHERE) | set(UNHELD)):
+        if k not in used:
+            gaps.append(f"{k} is explained, but the check no longer needs it")
     (ROOT / "tools/decisions_by_step.md").write_text("\n".join(out), encoding="utf-8")
     for g in gaps:
         print(g)
