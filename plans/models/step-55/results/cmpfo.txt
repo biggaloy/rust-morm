@@ -1,0 +1,93 @@
+### all256.txt
+--- 
++++ 
+@@ -697,0 +698 @@
++   FAIL    3/256 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
+@@ -757,0 +759,5 @@
++== (o) the alias held [straight] fault 0 seeds 0..256 
++   FAIL  256/256 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL  256/256 lit FO2 the crossing counts a connection changed at its first read
++== (o) the crossing, first read unchanged [straight] fault 0 seeds 0..256 
++   FAIL  256/256 lit FO2 the crossing counts a connection changed at its first read
+@@ -768,0 +775,2 @@
++   FAIL    1/256 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL    1/256 lit FO2 the crossing counts a connection changed at its first read
+### all256.txt -q
+same 1145 lines
+### all2048.txt
+--- 
++++ 
+@@ -742,0 +743,2 @@
++   FAIL   28/2048 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL    1/2048 lit FO2 the crossing counts a connection changed at its first read
+@@ -760,0 +763 @@
++   FAIL    3/2048 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
+@@ -809,0 +813,5 @@
++== (o) the alias held [straight] fault 0 seeds 1000..3048 
++   FAIL 2048/2048 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL 2048/2048 lit FO2 the crossing counts a connection changed at its first read
++== (o) the crossing, first read unchanged [straight] fault 0 seeds 1000..3048 
++   FAIL 2048/2048 lit FO2 the crossing counts a connection changed at its first read
+@@ -820,0 +829,2 @@
++   FAIL    4/2048 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL    1/2048 lit FO2 the crossing counts a connection changed at its first read
+### all2048.txt -q
+same 1222 lines
+### all20000-straight.txt
+--- 
++++ 
+@@ -779,0 +780,2 @@
++   FAIL  334/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL   10/20000 lit FO2 the crossing counts a connection changed at its first read
+@@ -797,0 +800,2 @@
++   FAIL   35/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL   13/20000 lit FO2 the crossing counts a connection changed at its first read
+@@ -849,0 +854,5 @@
++== (o) the alias held [straight] fault 0 seeds 10000..30000 
++   FAIL 20000/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL 19995/20000 lit FO2 the crossing counts a connection changed at its first read
++== (o) the crossing, first read unchanged [straight] fault 0 seeds 10000..30000 
++   FAIL 19995/20000 lit FO2 the crossing counts a connection changed at its first read
+@@ -860,0 +870,2 @@
++   FAIL   53/20000 lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits
++   FAIL   23/20000 lit FO2 the crossing counts a connection changed at its first read
+### all20000-straight.txt -q
+same 867 lines
+### all20000-pooled.txt
+same 417 lines
+### all20000-pooled.txt -q
+same 417 lines
+### faults256.txt
+same 64 lines
+### faults256.txt -q
+same 64 lines
+### faults2048.txt
+same 64 lines
+### faults2048.txt -q
+same 64 lines
+### breaks.txt
+--- 
++++ 
+@@ -169,0 +170,7 @@
++-- break 130 [straight] (o) the alias held
++   FAIL  256/256 (o) spare (i) with C below the open's next xid
++   FAIL  249/256 I4 (h) spare (i) past max + 1 per server and crossing of C
++-- break 130 [straight] (o) the crossing, first read unchanged
++-- break 130 [straight] (h) several, one server, wraparound and long transactions
++   FAIL    3/256 (o) spare (i) with C below the open's next xid
++   FAIL    1/256 I4 (h) spare (i) past max + 1 per server and crossing of C
+### breaks.txt -q
+--- 
++++ 
+@@ -169,0 +170,3 @@
++   FAIL  249/256 I4 (h) spare (i) past max + 1 per server and crossing of C
++-- break 130 [straight] (h) several, one server, wraparound and long transactions
++   FAIL    1/256 I4 (h) spare (i) past max + 1 per server and crossing of C
+### all256.txt against fo-off-all256.txt (FO_OFF=1)
+--- 
++++ 
+@@ -757,0 +758,2 @@
++== (o) the alias held [straight] fault 0 seeds 0..256 
++== (o) the crossing, first read unchanged [straight] fault 0 seeds 0..256 
+### faults256.txt against fo-off-faults256.txt (FO_OFF=1)
+same 64 lines

@@ -32,6 +32,11 @@ RUNS += [("straight", 128, s) for s in ("defaults", "stored text only, no schema
 # text for a number, taken for a confirmation, straight to Postgres, against "FH1 a run ending in another 22P02
 # brought a replace"
 RUNS += [("straight", 129, s) for s in ("defaults", "stored text only, no schema change", "transactions without retry")]
+# the thirty-seventh review's FO1: 130, the crossing's condition as worded before the fix ("before" the last xid with
+# the comment row's 32 bits), so a connection opened while a transaction holding that xid itself runs is in no class,
+# against "(o) spare (i) with C below the open's next xid"
+# (the second script's crossing is held by a transaction before the alias too, so it stays in its class)
+RUNS += [("straight", 130, s) for s in ("(o) the alias held", "(o) the crossing, first read unchanged", "(h) several, one server, wraparound and long transactions")]
 for mode, b, s in RUNS:
     out = subprocess.run([M, f"set{b}" if s == "set" else s, str(b), "0", "256", mode], capture_output=True, text=True).stdout
     print(f"-- break {b} [{mode}] {s}")

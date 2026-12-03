@@ -435,6 +435,9 @@ pub async fn fj2c_driver() {
     if w().c.fj2c == 5 || w().c.fj2c == 6 {
         return fk1_removal(w().c.fj2c == 6).await;
     }
+    if w().c.fj2c == 7 || w().c.fj2c == 8 {
+        return fo_alias(w().c.fj2c == 8).await;
+    }
     // 2: a lowering and a migration that bring B's <n> back to the value a connection opened under
     let quick = |s: &mut Sim, d: Vec<u64>| s.db.force_d = Some(d);
     sleep(at(&mut t, 10 * MS)).await;
@@ -725,6 +728,95 @@ async fn fj2h_long() {
         }
         land(1);
         out(st);
+    }
+}
+// the thirty-seventh review's FO1 and FO2, its probes R1 and R2, two scripts at W = 1 s, max 1, a pool that reaches
+// two servers, A (0) and B (1), with a 32-bit xmin modelled modulo 16, every xid, end and write replayed on both at
+// once (1 ms).
+// 7, "(o) the alias held" (R1): at 0.01 s a migration writes the comment at xid X, xids are burnt up to X + 15, and a
+// transaction L takes X + 16, the alias, the last xid since with the write's 32 bits, and runs until 0.55 s. Stored
+// text holding _morm_retired_x fails a call on B every 0.1 s from 0.1 s to 1.0 s. At 0.1 s the connection opened
+// before the migration is replaced; its replacement opens while L runs, with H0 and next xid X + 16, so C is X + 16:
+// its reads at 0.2 s and 0.3 s find it unchanged (FO2); at 0.35 s an xid is burnt and ends, so from 0.4 s its read
+// counts it changed, the crossing held only by L, which holds the alias itself (FO1), and so is each replacement
+// opened while L runs; one opened after L ended isn't.
+// 8, "(o) the crossing, first read unchanged" (R2): the same, but xids are burnt up to X + 14 and two transactions
+// take X + 15 (L1) and the alias X + 16 (L2), L2 ending at 0.45 s and L1 at 0.55 s; the replacement opened at 0.1 s
+// has H0 and next xid X + 15 and C X + 16, unchanged at 0.2 s and 0.3 s, changed from 0.4 s, with L1 before the alias.
+// With FO_OFF=1 the model classes the first replacement's spare as spare (i), C at or above its open's next xid.
+async fn fo_alias(two: bool) {
+    let mut t = 0u64;
+    let at = |t: &mut u64, to: u64| { let d = to - *t; *t = to; d };
+    let f = Spec { stmt: F, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let st = Spec { stmt: ST, val: 0, label: Label::Shared, path: 0, shape: 0 };
+    let land = |srv: usize| {
+        let s = w();
+        s.land_q.clear();
+        s.land_q.push_back(srv);
+        s.land_q.push_back(srv);
+    };
+    let out = |sp: Spec| {
+        let s = w();
+        let now = s.now;
+        s.spawn(Box::pin(call_out(0, sp)), now);
+    };
+    land(1);
+    out(f);
+    sleep(at(&mut t, 10 * MS)).await;
+    let (l1, l2) = {
+        let s = w();
+        s.db.force_d = Some(vec![MS, MS]);
+        swap(s, TS::Retired);
+        s.db.resets += 1;
+        let n = s.db.n + 1;
+        bump(s, n);
+        s.db.force_d = None;
+        let q = s.c.xq;
+        let x = s.xs.cv[0].last().unwrap().2;
+        let upto = if two { x + q - 1 } else { x + q };
+        let burn = upto - s.xs.next;
+        s.xs.force = Some(vec![MS, MS]);
+        s.xtake(burn, false, false);
+        let l1 = s.xtake(1, true, true);
+        let l2 = if two { Some(s.xtake(1, true, true)) } else { None };
+        s.xs.force = None;
+        s.db.stored_bad = true;
+        let la = s.xs.recs[l2.unwrap_or(l1)].x0;
+        if la == x + q {
+            s.inc("(o) script: the alias taken by a running transaction");
+        }
+        (l1, l2)
+    };
+    for k in [100u64, 200, 300, 350, 400, 450, 500, 550, 600, 700, 800, 900, 1000] {
+        sleep(at(&mut t, k * MS)).await;
+        if ![350, 450, 550].contains(&k) {
+            land(1);
+            out(st);
+            continue;
+        }
+        let s = w();
+        match k {
+            350 => {
+                s.xs.force = Some(vec![MS, MS]);
+                s.xtake(1, false, false);
+                s.xs.force = None;
+                s.inc("(o) script: an xid after the alias burnt and ended");
+            }
+            450 => {
+                if let Some(i) = l2 {
+                    s.xs.force = Some(vec![MS, MS]);
+                    s.xend(i, 0);
+                    s.xs.force = None;
+                }
+            }
+            550 => {
+                s.xs.force = Some(vec![MS, MS]);
+                s.xend(l1, 0);
+                s.xs.force = None;
+                s.inc("(o) script: the transaction before the alias ends");
+            }
+            _ => {}
+        }
     }
 }
 pub async fn driver() {

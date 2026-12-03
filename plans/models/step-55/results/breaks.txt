@@ -87,13 +87,13 @@
    256 I7 outside a transaction e.g. seed 1: t=5451326 stmt=9 P22 { named: Kept(16), ret: false, lab: Newest, stored: true } Stmt(4733262) Out tested=None ptest=false
    256 new I9 loud half e.g. seed 1: t=5316198 stmt=9 P22 { named: Kept(16), ret: false, lab: Newest, stored: true } Stmt(4733262) Tx { retry: 1 } tested=None ptest=false
 -- break 120 [pooled] set
-   256 I7 in a transaction, as it is e.g. seed 7: t=266872 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(253960) Tx { retry: 2 } tested=None ptest=false
-   256 I7 outside a transaction e.g. seed 7: t=267663 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(253960) Out tested=None ptest=false
-   256 new I9 loud half e.g. seed 7: t=266872 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(253960) Tx { retry: 2 } tested=None ptest=false
+   256 I7 in a transaction, as it is e.g. seed 5: t=1079656 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(158282) Tx { retry: 1 } tested=None ptest=false
+   256 I7 outside a transaction e.g. seed 5: t=1131261 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(158282) Out tested=None ptest=false
+   256 new I9 loud half e.g. seed 5: t=1079656 stmt=9 P22 { named: Kept(1), ret: false, lab: Newest, stored: true } Stmt(158282) Tx { retry: 1 } tested=None ptest=false
 -- break 123 [straight] set
-   256 I7 in a transaction, as it is e.g. seed 6: t=1617366 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(1545245) Tx { retry: 1 } tested=None ptest=false
+   256 I7 in a transaction, as it is e.g. seed 0: t=2034412 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(1992912) Sp { retry: 1 } tested=None ptest=false
 -- break 123 [pooled] set
-   256 I7 in a transaction, as it is e.g. seed 6: t=2001088 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(1987660) Tx { retry: 0 } tested=None ptest=false
+   256 I7 in a transaction, as it is e.g. seed 4: t=3747774 stmt=10 P22 { named: Cur, ret: false, lab: Newest, stored: false } Stmt(3523703) Sp { retry: 2 } tested=None ptest=false
 -- break 120 [straight] defaults
    FAIL   16/256 I7 held, a stale copy failing twice
    FAIL  114/256 I7 in a transaction, as it is
@@ -167,3 +167,10 @@
    FAIL  213/256 FH1 a run ending in another 22P02 brought a replace
 -- break 129 [straight] transactions without retry
    FAIL   22/256 FH1 a run ending in another 22P02 brought a replace
+-- break 130 [straight] (o) the alias held
+   FAIL  256/256 (o) spare (i) with C below the open's next xid
+   FAIL  249/256 I4 (h) spare (i) past max + 1 per server and crossing of C
+-- break 130 [straight] (o) the crossing, first read unchanged
+-- break 130 [straight] (h) several, one server, wraparound and long transactions
+   FAIL    3/256 (o) spare (i) with C below the open's next xid
+   FAIL    1/256 I4 (h) spare (i) past max + 1 per server and crossing of C

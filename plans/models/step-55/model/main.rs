@@ -114,6 +114,10 @@ fn settings(pooled: bool) -> Vec<Cfg> {
         v.push(Cfg { name: "(k) two servers, the function, no comment, removals", servers: 2, several: true, only: Some(F), world: 0.1, mix: [4., 0., 0., 0., 0., 0., 0., 0., 0.], nocom: true, xrm: 0.03, xburn: 2, xslow: 0.3, ..b() });
         v.push(Cfg { name: "(k) two servers, stored text, no comment, removals", servers: 2, several: true, only: Some(ST), world: 0.3, mix: [1., 2., 0., 0., 0., 0., 2., 0., 0.], nocom: true, xrm: 0.02, xburn: 1, ..b() });
         v.push(Cfg { name: "(k) several, one server, no comment, removals", several: true, nocom: true, xrm: 0.03, xburn: 2, xslow: 0.3, ..b() });
+        // the thirty-seventh review's FO1 and FO2: its probes R1 and R2 scripted (world::fo_alias), a transaction
+        // holding the alias xid itself, and a crossing whose connections' first reads find them unchanged
+        v.push(Cfg { name: "(o) the alias held", max: 1, budget: 2, servers: 2, several: true, only: Some(ST), fj2c: 7, xq: 16, read_hi: 2 * MS, readfail: 0.0, ..b() });
+        v.push(Cfg { name: "(o) the crossing, first read unchanged", max: 1, budget: 2, servers: 2, several: true, only: Some(ST), fj2c: 8, xq: 16, read_hi: 2 * MS, readfail: 0.0, ..b() });
         v.push(Cfg { name: "(k) three servers, savepoints, no comment, everything", servers: 3, several: true, sp: 0.9, tx: 0.6, two: 0.9, world: 0.2, mix: [2., 1., 0., 0., 0., 0., 2., 0., 0.], nocom: true, xrm: 0.03, xq: 64, xburn: 3, xwrap: 0.005, xltx: 0.01, xback: 0.03, xsame: 0.02, xslow: 0.3, xlag: 300 * MS, ..b() });
     }
     v

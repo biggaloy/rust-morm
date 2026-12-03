@@ -38,11 +38,20 @@ pub struct OpenRd {
     pub n0: u64,
     pub vid: u64,
     pub xfull: u64,
-    // the model's own record, not the procedure's: a transaction older than this version's write ran on the
-    // connection's server at the open
+    // the model's own record, not the procedure's: since the thirty-seventh review's FO1, a transaction that took its
+    // xid before this version's write, or at or before the last xid seen on the connection's server with the
+    // version's 32 bits, ran there at the open, the text's condition for spare (ii) and the crossing; with FO_OFF=1
+    // the earlier record, at or before the last such xid below the open's next xid
     pub older: bool,
     // FK1: the open found no row
     pub norow: bool,
+    // FO1 and FO2, the model's own record: the last xid seen on the server at the open with the version's 32 bits
+    // (the version's write itself until the counter goes round past it); whether a transaction that took its xid
+    // before that xid ran there (FO1's "before", the wording before the fix); and whether one that took its xid
+    // before the version's write did (the comment's last write, not the crossing)
+    pub last: u64,
+    pub strict: bool,
+    pub pre: bool,
 }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Rd {
@@ -94,6 +103,11 @@ impl XState {
             sp2: vec![],
         }
     }
+}
+// the thirty-seventh review's FO1 and FO2: FO_OFF=1 keeps the earlier classing of spare (ii) and the crossing
+pub fn fo_off() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("FO_OFF").is_ok_and(|v| !v.is_empty()))
 }
 pub fn horizon(xmin: u64, h0: u64, q: u64) -> u64 {
     h0 + ((xmin + q - h0 % q) % q)
@@ -224,20 +238,52 @@ impl Sim {
         } else {
             r.h0
         };
-        // the model's own record: a transaction still running there that took its xid at or before the last xid below
-        // the open's next xid with the version's 32 bits, the version's write itself unless the counter went round
-        let older = !norow && {
-            let last = r.next - 1 - ((r.next - 1 + q - r.xmin) % q);
-            self.xs.live.iter().any(|i| {
+        // the model's own record: a transaction still running there that took its xid at or before the last xid with
+        // the version's 32 bits, the version's write itself unless the counter went round. FO1: that last xid is the
+        // last one the server has seen (its first record replayed), so a transaction holding it, or one before it
+        // while it and every later xid still run, counts; the earlier record (FO_OFF=1) took the last one below the
+        // open's next xid, which leaves those out
+        let (mut older, mut strict, mut pre, mut last) = (false, false, false, 0);
+        if !norow {
+            let hi = self.xs.recs.iter().rev().find(|x| x.seen[k] <= now || x.seen[k] == 0).map_or(r.next, |x| x.x0 + x.len);
+            let hi = hi.max(r.next);
+            last = hi - 1 - ((hi - 1 + q - r.xmin) % q);
+            let last_lit = r.next - 1 - ((r.next - 1 + q - r.xmin) % q);
+            for i in self.xs.live.iter() {
                 let x = &self.xs.recs[*i];
-                x.older && x.x0 <= last && x.done[k] > now
-            })
-        };
+                if !(x.older && x.done[k] > now) {
+                    continue;
+                }
+                if fo_off() {
+                    older |= x.x0 <= last_lit;
+                }
+                // running on this server: it has seen the transaction's xid and not yet its end
+                if x.seen[k] > now {
+                    continue;
+                }
+                // break 130: FO1's gap, the crossing's condition as worded before the fix, a transaction that took
+                // its xid before the last xid with the 32 bits, so one holding that xid itself counts in no class
+                if !fo_off() {
+                    older |= if self.c.fault == 130 { x.x0 < last } else { x.x0 <= last };
+                }
+                strict |= x.x0 < last;
+                pre |= x.x0 < r.xfull;
+            }
+        }
         self.inc("(h) reads at open");
         if norow {
             self.inc("(k) reads at open that found no row");
         }
-        OpenRd { n: r.n, xmin: r.xmin, c, n0: r.next, vid: r.vid, xfull: r.xfull, older, norow }
+        if !norow && !fo_off() && older && !pre {
+            self.inc("(o) opens in the crossing: a transaction no newer than the last xid with the 32 bits ran");
+            if c >= r.next {
+                self.inc("(o) opens in the crossing with C at or above the open's next xid (FO2)");
+            }
+            if !strict {
+                self.inc("(o) opens in the crossing held only by a transaction holding that last xid itself (FO1)");
+            }
+        }
+        OpenRd { n: r.n, xmin: r.xmin, c, n0: r.next, vid: r.vid, xfull: r.xfull, older, norow, last, strict, pre }
     }
     // a later read's verdict against the open's: 0 unchanged; 1 changed by a write (<n> or xmin, or with mode b'c'
     // <n> alone); 2 spare (i), the next xid past C with C at or above the open's next xid; 3 spare (ii), C below it,
@@ -249,7 +295,9 @@ impl Sim {
         } else if mode != b'c' && r.xmin != o.xmin {
             1
         } else if mode == b'h' && r.next > o.c {
-            if o.norow { 4 } else if o.c >= o.n0 { 2 } else { 3 }
+            // FO1 and FO2: spare (ii), the comment's last write or the crossing, by the text's condition at the open
+            // (the model's record o.older); FO_OFF=1 the earlier classing, by C against the open's next xid
+            if o.norow { 4 } else if fo_off() { if o.c >= o.n0 { 2 } else { 3 } } else if o.older { 3 } else { 2 }
         } else {
             0
         }
@@ -272,27 +320,82 @@ impl Sim {
             let m = format!("t={} n={} xmin={} next={} opened under vid {} (full xid {}, C {}, N0 {}) read vid {} (full xid {})", self.now, r.n, r.xmin, r.next, o.vid, o.xfull, o.c, o.n0, r.vid, r.xfull);
             self.fail("I8 (h) a connection whose server's comment was written since it opened judged unchanged", m);
         }
+        let at = || format!("C={} N0={} last={} next={}", o.c, o.n0, o.last, r.next);
         if v == 2 {
             self.inc("(h) spare (i): next xid past C");
+            // FO1: a connection counted changed by a C below its open's next xid is spare (ii) or the crossing; one
+            // with neither condition at its open is a spare no stated condition covers
+            if !fo_off() && o.c < o.n0 {
+                self.fail("(o) spare (i) with C below the open's next xid", format!("t={} {}", self.now, at()));
+            }
         }
         if v == 4 {
             self.inc("(k) spare (iii): no row at the open, next xid past its H0");
         }
         if v == 3 {
-            self.inc("(h) spare (ii): C below the open's next xid");
-            if !o.older {
-                self.fail("(h) spare (ii) with no transaction older than the comment's last write running at the open", format!("t={} C={} N0={}", self.now, o.c, o.n0));
+            if o.c < o.n0 {
+                self.inc("(h) spare (ii): C below the open's next xid");
+            } else {
+                self.inc("(o) spare (ii): the crossing, C at or above the open's next xid (FO2)");
+            }
+            if fo_off() {
+                if !o.older {
+                    self.fail("(h) spare (ii) with no transaction older than the comment's last write running at the open", format!("t={} C={} N0={}", self.now, o.c, o.n0));
+                }
+            } else if o.pre {
+                // R-0981: for the comment's last write C is that write's xid, below the open's next xid (an earlier
+                // xid with its 32 bits only where the model's small modulus lets a transaction outlive a whole round)
+                self.inc("(o) spare (ii): the comment's last write");
+                if o.c >= o.n0 {
+                    self.fail("(o) spare (ii) by the comment's last write with C at or above the open's next xid", format!("t={} {} write={}", self.now, at(), o.xfull));
+                }
+                if o.c != o.xfull {
+                    self.inc("(o) spare (ii): the comment's last write, C an earlier xid with its 32 bits (small modulus)");
+                }
+            } else {
+                // R-0981: for the crossing C is that last xid itself (an earlier one only where the model's small
+                // modulus lets a transaction outlive a whole round)
+                self.inc("(o) spare (ii): the crossing");
+                if o.c > o.last {
+                    self.fail("(o) the crossing with C above the last xid with the 32 bits", format!("t={} {}", self.now, at()));
+                }
+                if o.c != o.last {
+                    self.inc("(o) spare (ii): the crossing, C an earlier xid with the 32 bits (small modulus)");
+                }
+                if !o.strict {
+                    self.inc("(o) spare (ii): the crossing held only by a transaction holding the last xid itself (FO1)");
+                    self.fail("lit FO1 the crossing counts only a transaction that took its xid before the last xid with the 32 bits", format!("t={} {}", self.now, at()));
+                }
+            }
+        }
+        if v == 0 && mode == b'h' && !fo_off() && r.vid == o.vid && !o.norow && o.older {
+            if o.pre {
+                // R-0981: its first read counts it changed
+                self.fail("(o) spare (ii) by the comment's last write judged unchanged", format!("t={} {}", self.now, at()));
+            } else {
+                // FO2: in the crossing, unchanged until a transaction with an xid at or after C has ended there
+                self.inc("(o) reads in the crossing that found the connection unchanged, nothing at or after C ended (FO2)");
+                self.fail("lit FO2 the crossing counts a connection changed at its first read", format!("t={} {}", self.now, at()));
             }
         }
         v
     }
-    // whether a transaction older than the server's current comment version still runs there now
+    // whether a transaction older than the server's current comment version, or, since FO1, no newer than the last
+    // xid the server has seen with its 32 bits, still runs there now (FO_OFF=1: the first only)
     pub fn xolder_now(&self, k: usize) -> bool {
         let now = self.now;
         let e = self.xs.cv[k].iter().rev().find(|e| e.0 <= now || e.0 == 0).unwrap();
+        let lim = if fo_off() || e.4 {
+            e.2
+        } else {
+            let q = self.c.xq;
+            let xmin = e.2 % q;
+            let hi = self.xs.recs.iter().rev().find(|x| x.seen[k] <= now).map_or(e.2 + 1, |x| x.x0 + x.len).max(e.2 + 1);
+            hi - 1 - ((hi - 1 + q - xmin) % q)
+        };
         self.xs.live.iter().any(|i| {
             let x = &self.xs.recs[*i];
-            x.older && x.x0 <= e.2 && x.done[k] > now
+            x.older && x.x0 <= lim && x.done[k] > now
         })
     }
     // the model's own check of spare (ii)'s cause, kept for xverdict
