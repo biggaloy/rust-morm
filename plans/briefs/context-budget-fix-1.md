@@ -1,6 +1,6 @@
 # Brief: PR #5, undo the step splits and fix the review
 
-Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/plan-context-budget` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: fixed at `5d7b7f3`, 2026-12-04. Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/plan-context-budget` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
