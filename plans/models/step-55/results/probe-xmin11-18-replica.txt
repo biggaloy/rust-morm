@@ -1,0 +1,25 @@
+# postgres (PostgreSQL) 18.6, wal_level = replica
+setup                                        command                                  before -> after (took)
+NOTICE:  table "t" does not exist, skipping
+middle                                       VACUUM t                                 754 -> 754 (0)  pages 5 -> 5
+clean                                        VACUUM t                                 756 -> 756 (0)  pages 5 -> 5
+end                                          VACUUM t                                 758 -> 759 (1)  pages 5 -> 1
+all                                          VACUUM t                                 761 -> 762 (1)  pages 5 -> 0
+end                                          VACUUM (FREEZE) t                        764 -> 765 (1)  pages 5 -> 1
+end-truncated                                VACUUM (FREEZE) t                        768 -> 768 (0)  pages 1 -> 1
+middle                                       VACUUM (FREEZE) t                        770 -> 770 (0)  pages 5 -> 5
+end                                          VACUUM (FREEZE, TRUNCATE true) t         772 -> 773 (1)  pages 5 -> 1
+end                                          VACUUM (TRUNCATE false) t                775 -> 775 (0)  pages 5 -> 5
+end                                          VACUUM (FREEZE, TRUNCATE false) t        777 -> 777 (0)  pages 5 -> 5
+empty                                        ANALYZE t                                779 -> 779 (0)  pages 0 -> 0
+rows                                         ANALYZE t                                781 -> 782 (1)  pages 5 -> 5
+analyzed                                     ANALYZE t                                785 -> 786 (1)  pages 5 -> 5
+all                                          ANALYZE t                                788 -> 788 (0)  pages 5 -> 5
+empty                                        VACUUM (ANALYZE) t                       790 -> 790 (0)  pages 0 -> 0
+middle                                       VACUUM (ANALYZE) t                       792 -> 793 (1)  pages 5 -> 5
+end                                          VACUUM (ANALYZE, TRUNCATE false) t       795 -> 796 (1)  pages 5 -> 5
+rows                                         VACUUM (FULL) t                          798 -> 799 (1)  pages 5 -> 5
+empty                                        VACUUM (FULL) t                          801 -> 802 (1)  pages 0 -> 0
+rows                                         VACUUM (FULL, FREEZE) t                  804 -> 805 (1)  pages 5 -> 5
+indexed                                      CLUSTER t USING t_i                      807 -> 808 (1)  pages 5 -> 1
+# 21 cases
