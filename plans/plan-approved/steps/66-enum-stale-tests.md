@@ -20,8 +20,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Split from step 59 for the context budget; the requirements these tests name are built by step 59, whose code this step tests. A mention of step 59 in another step's text means steps 59 and 66 together.
-
 ## Goal
 
 The test obligations of step 59's walk, refresh, real call, `plpgsql_check` and recovery behind PgBouncer and on a standby.

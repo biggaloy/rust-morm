@@ -17,8 +17,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Step 65 was split from this step for the context budget, and holds all but three of its test obligations; a mention of step 41 in another step's text means steps 41 and 65 together.
-
 ## Goal
 
 Keep old and new binaries working through a deploy.

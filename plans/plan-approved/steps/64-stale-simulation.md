@@ -17,8 +17,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Split from step 20 for the context budget; the requirements this test names are built by steps 20, 61 and 63, whose code it drives.
-
 ## Goal
 
 The randomised simulation of the stale-session machine.

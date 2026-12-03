@@ -18,8 +18,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Steps 67 and 68 were split from this step for the context budget, and write the README's earlier parts before it; a mention of step 50 in another step's text means steps 67, 68 and 50 together.
-
 ## Goal
 
 The README's last notices, then the release.

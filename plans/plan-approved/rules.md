@@ -1,6 +1,6 @@
 # Rules for every step
 
-These apply to every step. A step session reads this file, `contracts.md`, `proofs.md` once it exists, and its own step file, and nothing else unless the step file says so.
+These apply to every step. A step session reads this file, `contracts.md`, its own step file and the sections of `proofs.md` and of INDEX's Decisions that the step file's "Reads" list names, and nothing else: not the rest of `proofs.md` or of INDEX's Decisions, and never `proofs-history.md`. A step file's mention of step 14, 20, 41, 50 or 59 means that step together with the steps split from it for the context budget: 14 with 61 and 62, 20 with 63 and 64, 41 with 65, 59 with 66, and 50 with 67 and 68.
 
 ## Starting a step
 
@@ -44,7 +44,7 @@ All of these must be true:
 
 ## Independent review
 
-The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md`, `proofs.md`, the step file and the diff, and checks, requirement by requirement:
+The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md`, the step file, the sections its "Reads" list names and the diff, and checks, requirement by requirement:
 
 - Is it built as written?
 - Does each tagged test really prove it?
@@ -56,14 +56,14 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## PRs
 
-- The owner approves the PRs of steps 01, 02, 55, 03 and 50.
+- The owner approves the PRs of steps 01, 02, 55, 03 and 50, and of 67 and 68, which write the README's first parts for step 50.
 - Other PRs merge once CI and the independent review both pass.
 - The PR body lists the requirements covered, the end-to-end result, and any owner decisions.
 - Never publish crates, force-push or change repository settings without the owner's go-ahead.
 
 ## Changing the plan
 
-`plan-approved/` is the source of truth, and `plans/rust-morm-plan.md` is frozen as the record. An owner-approved change is edited into the step file it affects, in the same PR, with a note in `INDEX.md` under Decisions. A new or edited requirement is updated in `coverage.md` and `tools/manifest.json` in the same PR, and a new one gets the next free ID. A change to a shared signature also updates `contracts.md`, and every in-progress step is told.
+`plan-approved/` is the source of truth, and `plans/rust-morm-plan.md` is frozen as the record. An owner-approved change is edited into the step file it affects, in the same PR, with a note in `INDEX.md` under Decisions. A new or edited requirement is updated in `coverage.md` and `tools/manifest.json` in the same PR, and a new one gets the next free ID. A change to a shared signature also updates `contracts.md`, and every in-progress step is told. A decision or a `proofs.md` section that binds a step without changing its text goes into that step's "Reads" list in the same PR, and `tools/budget.py` and `tools/decisions_by_step.py` are run again.
 
 ## Public repo
 
@@ -74,6 +74,6 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## Keeping sessions small
 
-One step is one fresh session, sized to stay under about 30% of the context window. If a step can't fit, stop at a clean commit and ask the coordinator to split it. Don't read the frozen plan or other step files to fill in gaps. If a gap exists, that's a plan problem: stop and ask.
+One step is one fresh session, sized to stay under about 30% of the context window: `tools/budget.py` measures each step's reading set against that, leaving room for the code and tests. If a step can't fit, stop at a clean commit and ask the coordinator to split it. Don't read the frozen plan or other step files to fill in gaps. If a gap exists, that's a plan problem: stop and ask.
 
 Keep working files on disk, in the repo's `.claude/scratch/` or your worktree, never in `/tmp`: a power cut must not lose them. Commit and push in small steps during long work.

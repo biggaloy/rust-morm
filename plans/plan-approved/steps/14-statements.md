@@ -16,8 +16,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Steps 61 and 62 were split from this step for the context budget; a mention of step 14 in another step's text means steps 14, 61 and 62 together.
-
 ## Goal
 
 The two bounded caches, shape tracking, `query_typed` fallback, fragment renumbering and the error mapping every query uses.

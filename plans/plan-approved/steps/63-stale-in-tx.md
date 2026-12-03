@@ -18,8 +18,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Split from step 20 for the context budget; a mention of step 20 in another step's text means steps 20, 63 and 64 together.
-
 ## Goal
 
 The stale-session machine's rows inside a transaction, and the bounds the machine keeps per pool.

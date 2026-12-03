@@ -18,8 +18,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Steps 63 and 64 were split from this step for the context budget; a mention of step 20 in another step's text means steps 20, 63 and 64 together.
-
 ## Goal
 
 Transactions whose commit is confirmed, never assumed.

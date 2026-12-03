@@ -16,8 +16,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Split from step 50 for the context budget; steps 67, 68 and 50 write one README in that order, and a mention of step 50 in another step's text means all three.
-
 ## Goal
 
 The first part of the README: what morm is, the quick start, every table, and the notices beside the settings and `pooler`.

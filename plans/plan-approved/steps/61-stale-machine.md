@@ -16,8 +16,6 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
-Split from step 14 for the context budget; a mention of step 14 in another step's text means steps 14, 61 and 62 together. R-1245's text names two of step 62's test obligations, which that step writes.
-
 ## Goal
 
 Recovery from stale statements and stale sessions outside a transaction, built as one pure state machine.

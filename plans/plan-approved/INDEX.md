@@ -6,6 +6,8 @@ This folder is the source of truth for building rust-morm. `../rust-morm-plan.md
 |---|---|
 | `rules.md` | How every step works, and when it's done |
 | `contracts.md` | Shared types and conventions, plus the key decisions |
+| `proofs.md` | What the proof steps found that steps follow, by section; each step's "Reads" list names the sections it reads |
+| `proofs-history.md` | The proof steps' round-by-round records, moved out of `proofs.md`; steps don't read it |
 | `coverage.md` | Every requirement and test obligation, with its step |
 | `steps/` | One self-contained file per step |
 | `tools/` | The coverage checker, and the scripts that made this split |
@@ -87,6 +89,8 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 
 Status is one of `todo`, `in progress`, `in review` or `done`. Only the coordinator changes it.
 
+Steps 61 to 68 were split from steps 14, 20, 41, 59 and 50 so each step's reading set fits the context budget (`tools/budget.py`). A step file's mention of step 14, 20, 41, 50 or 59 means that step together with the steps split from it for the context budget: 14 with 61 and 62, 20 with 63 and 64, 41 with 65, 59 with 66, and 50 with 67 and 68. Each step that depended on 14, 20, 41 or 59 now depends on the last step split from it, so nothing starts before the whole of the old step is done, and 67 and 68 run before 50.
+
 ## Order
 
 Each wave below needs only earlier waves. Each step file's "Can run beside" line says which steps it can run with: no dependency path between them, and no shared area of the code. Steps that aren't listed there run one after another, even in the same wave.
@@ -131,7 +135,7 @@ Steps run in parallel only when `contracts.md` covers what they share. Each gets
 The coordinator stays thin: it reads this file and never reads code.
 
 1. Pick steps whose dependencies are all `done`, and mark them `in progress`.
-2. Start a fresh agent for each one, with this prompt: read `plans/plan-approved/rules.md`, `contracts.md`, `proofs.md` and `steps/NN-name.md`, then do the step.
+2. Start a fresh agent for each one, with this prompt: read `plans/plan-approved/rules.md`, `contracts.md`, `steps/NN-name.md` and the sections its "Reads" list names, then do the step.
 3. When it opens a PR, mark it `in review` and start a fresh review agent as `rules.md` describes.
 4. Relay findings until the review is clean, then merge or ask the owner, as `rules.md` says.
 5. Mark the step `done`. Take any design question straight to the owner.

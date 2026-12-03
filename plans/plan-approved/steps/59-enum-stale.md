@@ -12,14 +12,11 @@ Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" 
 
 Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these sections, each from the heading that starts as named to the next heading, or for an INDEX Decisions entry, that entry:
 
-- `../proofs.md` › Step 55: proofs 13 to 18
 - `../proofs.md` › 15. Compiled plpgsql after a swap: recorded, with an owner-approved change (SA, SB)
 - `../proofs.md` › 18. `plpgsql_check`: pass, with an owner-approved change (SH)
 - `../proofs.md` › Owner decisions on step 55
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
-
-Step 66 was split from this step for the context budget, and holds its test obligations; a mention of step 59 in another step's text means steps 59 and 66 together.
 
 ## Goal
 

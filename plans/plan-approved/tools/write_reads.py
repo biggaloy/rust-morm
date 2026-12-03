@@ -69,7 +69,7 @@ READS = {
     "13": ["S02", "P9", "D02", "P13"],          # R-1207 to R-1214 cite proof 9; enum carriers
     "14": ["P9"],                               # every parameter's carrier and cast
     "61": ["D55"],                              # over the cap even so: its requirements alone are about 39k tokens
-    "62": ["S55", "P14", "P16", "P17", "SM", "XID"],  # its tests cite proofs 14 and 16, the design's evidence and the xid probe
+    "62": ["P14", "P16", "P17", "SM", "XID"],  # its tests cite proofs 14 and 16, the design's evidence and the xid probe
     "15": ["P6", "P9"],
     "16": ["P6", "P9", "P13"],                  # fetch_ref; carriers; enum reads in raw SQL
     "17": ["P9"],
@@ -104,7 +104,7 @@ READS = {
     "55": ["S55", "P13", "P14", "P15", "P16", "P17", "P18", "D55", "SM", "EF9"],  # done
     "56": ["P9", "P13"],
     "57": [], "58": [],
-    "59": ["S55", "P15", "P18", "D55"],         # the refresh and the no-op ALTER; plpgsql_check's rules
+    "59": ["P15", "P18", "D55"],                  # the refresh and the no-op ALTER; plpgsql_check's rules
     "66": ["P15", "P16", "P17", "P18", "EF9"],  # its tests: "the way proof 16 / 17 recorded", proof 18
     "67": [], "68": [],
     "60": [],
