@@ -1,0 +1,12 @@
+# postgres (PostgreSQL) 17.11, wal_level = logical
+setup  lock   command                        before -> after (took)
+end    none   VACUUM t                       741 -> 742 (1)  pages 59 -> 12, last page live rows 0
+end    held   VACUUM t                       745 -> 746 (1)  pages 59 -> 59, last page live rows 0  lock still held after: 1
+end    held   VACUUM (VERBOSE) t             749 -> 750 (1)  pages 59 -> 59, last page live rows 0  lock still held after: 1  [stopping truncate due to conflicting lock request]
+end    none   VACUUM (FREEZE) t              753 -> 754 (1)  pages 59 -> 12, last page live rows 0
+end    held   VACUUM (FREEZE) t              757 -> 758 (1)  pages 59 -> 59, last page live rows 0  lock still held after: 1
+end    held   VACUUM (FREEZE, VERBOSE) t     761 -> 762 (1)  pages 59 -> 59, last page live rows 0  lock still held after: 1  [stopping truncate due to conflicting lock request]
+end    held   VACUUM (TRUNCATE false) t      765 -> 765 (0)  pages 59 -> 59, last page live rows 0  lock still held after: 1
+end1   none   VACUUM t                       768 -> 768 (0)  pages 59 -> 59, last page live rows 0
+end1   none   VACUUM (FREEZE) t              771 -> 771 (0)  pages 59 -> 59, last page live rows 0
+# 9 cases
