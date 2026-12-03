@@ -1,6 +1,6 @@
 # Brief: PR #5, cross-step reads
 
-Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/plan-context-budget` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: at `1f338e9`, 2026-12-04, step 14 over the cap. Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/plan-context-budget` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
