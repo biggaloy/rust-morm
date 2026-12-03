@@ -8,13 +8,17 @@ split) with today's: every ID must be there with the same kind, plan line and a
 text and block whose SHA-256 is unchanged, and the frozen plan's hash must be
 the same. The manifest's `frame`, the lines each step file has among its
 requirements besides the requirement blocks, must be the same step by step,
-unless a step moved: then each frame line must still be in some step's frame,
-and every line a step's frame gained is listed. What may differ is the step an
-ID sits in; each move is listed by the step it left and the step it joined.
-Exit 0 when nothing but moves changed.
+apart from headings added, which are listed (a step gaining subheadings that
+group its requirements); unless a step moved: then each frame line must still
+be in some step's frame, and every line a step's frame gained is listed. Each
+step file that exists at REV and now must have the IDs that start its blocks
+and rows, those in both, in the same order. What may differ is the step an ID
+sits in; each move is listed by the step it left and the step it joined.
+Exit 0 when nothing but moves and added headings changed.
 """
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -25,6 +29,25 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def sha(x):
     return hashlib.sha256((x or "").encode("utf-8")).hexdigest()
+
+
+BLOCK_ID = re.compile(r"^(?:- )?\*\*([RT]-\d{4})\*\*|^\| ([RT]-\d{4}) \|", re.M)
+
+
+def step_files(rev):
+    """For each step file at REV and now, the IDs whose blocks start a line, in file order."""
+    def ids(text):
+        return [m.group(1) or m.group(2) for m in BLOCK_ID.finditer(text)]
+    names = subprocess.run(["git", "ls-tree", "--full-tree", "--name-only", f"{rev}:plans/plan-approved/steps"],
+                           cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    out = {}
+    for n in names:
+        f = ROOT / "steps" / n
+        if f.is_file():
+            old = subprocess.run(["git", "show", f"{rev}:plans/plan-approved/steps/{n}"], cwd=ROOT,
+                                 capture_output=True, text=True, check=True).stdout
+            out[n[:2]] = (ids(old), ids(f.read_text(encoding="utf-8")))
+    return out
 
 
 def main():
@@ -60,7 +83,14 @@ def main():
             errs.append(f"frame: steps added {sorted(set(fb) - set(fa))}, removed {sorted(set(fa) - set(fb))}")
         for s in sorted(set(fa) & set(fb)):
             if fa[s] != fb[s]:
-                errs.append(f"frame of {s} changed")
+                lost, gained = Counter(fa[s]) - Counter(fb[s]), Counter(fb[s]) - Counter(fa[s])
+                for x in sorted(lost):
+                    errs.append(f"frame of {s}: line lost: {x[:100]}")
+                for x in sorted(gained):
+                    if x.startswith("#"):
+                        print(f"frame of {s}: heading added: {x}")
+                    else:
+                        errs.append(f"frame of {s}: line added that isn't a heading: {x[:100]}")
         same_frame = sum(1 for s in set(fa) & set(fb) if fa[s] == fb[s])
         print(f"frame: {len(fb)} steps, {same_frame} with the same lines as at {rev}")
     else:
@@ -71,6 +101,14 @@ def main():
         for x in sorted(lb - la):
             print(f"frame line added: {x[:100]}")
         print(f"frame: {sum(la.values())} lines at {rev}, {sum(lb.values())} now, {sum((la - lb).values())} lost")
+    order_same = 0
+    for s, (a_ids, b_ids) in sorted(step_files(rev).items()):
+        common = set(a_ids) & set(b_ids)
+        if [i for i in a_ids if i in common] != [i for i in b_ids if i in common]:
+            errs.append(f"step {s}: its IDs are in another order than at {rev}")
+        else:
+            order_same += 1
+    print(f"order: {order_same} step files with their IDs in the same order as at {rev}")
     for (s, t), ids in sorted(moves.items()):
         print(f"moved {s} -> {t}: {len(ids)}: {', '.join(ids)}")
     for e in errs:
