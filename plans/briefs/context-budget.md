@@ -1,6 +1,6 @@
 # Brief: the context budget (a plan PR before step 03)
 
-Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its branch `plan-context-budget` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #5 at `43cfcad`, 2026-12-04, six open questions. Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its branch `plan-context-budget` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

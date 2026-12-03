@@ -2,12 +2,12 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); the owner chose (a), (b) and (c) on the context budget; its plan PR started.
+**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); the context-budget PR #5 is open (head `43cfcad`); its review is running and its open questions are with the owner.
 
 ## Where things stand
 
 - **Steps done:** 01 (PR #1, merged `ccd4413`), 02 (PR #2, merged `34c81aa`) and 55 (PR #3, merged `0bcad8d` on 2026-12-04, after forty-one review rounds), all approved by the owner.
-- **Next: step 03** (freeze the contracts; owner-approved). **First, the context budget:** the owner chose (a) split `proofs.md`, (b) reading lists per step, (c) split steps that still don't fit (INDEX Decisions "The context budget (2026-12-04)"). **Running:** the plan PR, `briefs/context-budget.md`, branch `plan-context-budget`. Then one full review, fixes, the owner's approval, then step 03. Step 55's history: INDEX Decisions, `reviews/step-55-review*.md`, `reviews/step-55-pr-history.md`, `plans/models/step-55/`.
+- **Next: step 03** (freeze the contracts; owner-approved). **First, the context budget:** the owner chose (a) split `proofs.md`, (b) reading lists per step, (c) split steps that still don't fit (INDEX Decisions "The context budget (2026-12-04)"). PR #5 (`plan-context-budget`, head `43cfcad`, CI green) does it: `proofs.md` 677 KB to 103 KB (the rest in `proofs-history.md`), a Reads list per step, steps 14, 20, 41, 50 and 59 split into new steps 61 to 68; 67 of 68 steps fit a 36k-token reading cap, step 61 is over (50.9k). **Running:** its review, `briefs/context-budget-review-1.md`. **Waiting on the owner:** PR #5's six open questions (window size, margin, token estimate, step 61, the checker placement change, owner approval of 67 and 68). Then fixes, then PR #5 to the owner, then step 03. Step 55's history: INDEX Decisions, `reviews/step-55-review*.md`, `reviews/step-55-pr-history.md`, `plans/models/step-55/`.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.
 - **Token use, owner decisions (2026-11-25):** keep models in `plans/models/` (the EZ round's is in `plans/models/step-55/`), a fresh session at milestones, an hourly wake-up, and the models and efforts in `coordinator-briefs.md` (Opus 5.5 medium for the coordinator, high for every agent). Full review rounds stay, after wording-only fixes too.
 - **Next free IDs:** R-1295, T-0330.
@@ -31,7 +31,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 ## What comes next
 
-1. The context-budget plan PR (running), its review and the owner's approval, then step 03; repeat until clean, then PR #3 to the owner.
+1. PR #5: its review (running), the owner's six answers, fixes, approval; then step 03; repeat until clean, then PR #3 to the owner.
 2. Step 03 (freeze the contracts) depends on 55. Then follow the order in `INDEX.md`.
 
 ## Rules that hold for every agent
