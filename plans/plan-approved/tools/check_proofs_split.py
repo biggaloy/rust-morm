@@ -11,6 +11,9 @@ question or exclamation mark followed by a space and a capital, a backtick, a
 bold mark or a bracket, outside code spans. Sentences the split added (the
 history file's headings and the pointers between the files) are listed in full,
 so a reader can see each one is new and says nothing a step must follow.
+REWORDED below lists the sentences corrected in place since the split, each
+with the review that corrected it; each old sentence counts as kept when its
+new wording is there, and both are printed.
 Exit 0 when nothing is lost or doubled.
 """
 import re
@@ -20,6 +23,12 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+REWORDED = {   # old sentence -> (new sentence, the review that corrected it)
+    "A later round that changes or adds such a statement or record updates its row here.":
+        ("The table is frozen as it stood when step 55 merged (`0bcad8d`): the step text is the source, and no "
+         "later round updates it (corrected in place by the context-budget PR's first review, CB10, which found "
+         "the rule that one did in a file no step or review reads).", "CB10"),
+}
 LEAD = re.compile(r"^\s*(?:#+\s+|[-*]\s+|\d+\.\s+)?")
 CODE = re.compile(r"(`+)(.+?)\1")
 CUT = re.compile(r"(?<=[.?!])\s+(?=[A-Z`*(\[\"_\x00])")
@@ -58,6 +67,10 @@ def main():
     hist = (ROOT / "proofs-history.md").read_text(encoding="utf-8")
     before, k, h = count(old), count(keep), count(hist)
     after = k + h
+    for o, (n, why) in REWORDED.items():
+        if after[n]:
+            print(f"REWORDED by {why} x{after[n]}: {o}\n  now: {n}")
+            after[o] += after.pop(n)
     lost = before - after
     doubled = Counter({s: after[s] - before[s] for s in before if after[s] > before[s]})
     added = Counter({s: n for s, n in after.items() if s not in before})
