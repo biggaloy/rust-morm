@@ -16,8 +16,8 @@ Read this first when resuming. It's what the coordinating session needs that isn
 ## How to resume after a restart
 
 1. The owner starts `claude` in the parent folder, `neurobin`, which isn't a git repo: `cd` into `rust-morm` first, so that agents' worktrees are made in this repo. Read `plan-approved/INDEX.md` ("The coordinating session" and "Decisions since the split") and this file. Stay thin: don't read code or the frozen plan.
-2. Set the wake-up again with `CronCreate`: cron `43 * * * *` (hourly), recurring, prompt as in `coordinator-briefs.md`. Check `CronList` first: reopening the same session brings it back, a fresh session doesn't. It expires after 30 days anyway. Last set: `7339d554`, 2026-11-25, expires 2026-12-25 or when that session exits. Record the new ID and expiry here.
-3. Check what landed: `gh pr view 3`, `git log origin/step-55-enum-proofs`, and `git log origin/main -- plans/reviews/`. Commits are the truth; unpushed agent work is lost in a crash.
+2. Set the wake-up again with `CronCreate`: cron `*/20 * * * *` (every 20 minutes), recurring, prompt as in `coordinator-briefs.md`. Check `CronList` first: reopening the same session brings it back, a fresh session doesn't. It expires after 30 days anyway. Last set: `7339d554`, 2026-11-25, expires 2026-12-25 or when that session exits. Record the new ID and expiry here.
+3. Check what landed, including the newest snapshot of each agent's unpushed work on `autosave/<worktree>` branches (`git ls-remote origin 'refs/heads/autosave/*'`; a restarted agent can start from one, then the branch is deleted). Also: `gh pr view 3`, `git log origin/step-55-enum-proofs`, and `git log origin/main -- plans/reviews/`. Commits are the truth; unpushed agent work is lost in a crash.
 4. Background agents don't survive a restart. Restart whatever the "Where things stand" line names as running, from its brief in `briefs/` (or the matching template in `coordinator-briefs.md`), after checking its old worktree for uncommitted work.
 5. Remove stale agent worktrees under `.claude/worktrees/` only after checking each has no uncommitted or unpushed work.
 
@@ -35,6 +35,8 @@ Read this first when resuming. It's what the coordinating session needs that isn
 2. Step 03 (freeze the contracts) depends on 55. Then follow the order in `INDEX.md`.
 
 ## Rules that hold for every agent
+
+- **Power-cut safety (owner decision, 2026-12-04):** agents push at least every 15 minutes and before long runs; the heartbeat runs every 20 minutes and first runs `plans/tools/autosave.sh`, which pushes a snapshot of any unpushed agent work to `autosave/<worktree>` without touching the worktree; the repo has `core.fsync=all` so commits survive a power cut on disk; the coordinator pushes this file after every milestone. Delete an `autosave/` branch once its agent's work has landed.
 
 - Commit and push as `Biggo Dev <biggodev@gmail.com>`, never neurobin, with the session's attribution lines.
 - Never use `/tmp`; keep working files in `.claude/scratch/` with `TMPDIR` set there. Clean up when done, and report what's left.
