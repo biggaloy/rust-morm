@@ -1,0 +1,10 @@
+start            ||755|755
+VACUUM m         ||755|755
+VACUUM t         ||756|756
+VACUUM (FREEZE) t ||756|756
+VACUUM (ANALYZE) t ||757|757
+ANALYZE t        ||758|758
+VACUUM (FULL) t  ||759|759
+after index      ||760|760
+CLUSTER t USING t_i ||761|761
+VACUUM (FULL, FREEZE) t ||762|762
