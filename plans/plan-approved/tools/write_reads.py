@@ -67,17 +67,13 @@ READS = {
     "11": ["P12"],                              # deadpool manager
     "12": ["D02", "P16", "P17"],                # the pooler job (DK2, DL, DM); proofs 16 and 17's jobs
     "13": ["S02", "P9", "D02", "P13"],          # R-1207 to R-1214 cite proof 9; enum carriers
-    "14": ["P9"],                               # every parameter's carrier and cast
-    "61": ["D55"],                              # over the cap even so: its requirements alone are about 39k tokens
-    "62": ["P14", "P16", "P17", "SM", "XID"],  # its tests cite proofs 14 and 16, the design's evidence and the xid probe
+    "14": ["P9", "P14", "P16", "P17", "D55", "XID", "SM"],  # carriers and casts; the stale-session machine (D55, SM); its tests cite proofs 14, 16 and 17 and the xid probe
     "15": ["P6", "P9"],
     "16": ["P6", "P9", "P13"],                  # fetch_ref; carriers; enum reads in raw SQL
     "17": ["P9"],
     "18": ["P9", "D02"],                        # DH4's parameter matrix
     "19": ["P8"],
-    "20": ["P4", "D02", "P17"],                 # retry shape (DA, DF2, DH5); a standby's recovery conflict (SG)
-    "63": ["D55", "P14", "SM"],                 # rows inside a transaction, the design's evidence
-    "64": ["SW", "SM"],                         # the simulation's named settings rest on the switch counts
+    "20": ["P4", "D02", "P14", "P17", "D55", "SW", "SM"],  # retry shape (DA, DF2, DH5); SG; the stale rows inside a transaction; T-0319 cites SW
     "21": ["P7"],                               # T-0... cites proof 7's numbers
     "22": ["P4"],                               # per-transaction settings
     "23": ["P6"],
@@ -92,7 +88,6 @@ READS = {
     "38": ["P15"],                              # the refresh and the no-op ALTER
     "39": [], "40": [],
     "41": ["P9", "D02"],                        # R-1234 cites proof 9; DI1, DI3, DI4
-    "65": ["P9", "D02"],                        # the zone test at startup (DI1, DI3, DI4, DJ2)
     "42": ["TLS"],                              # init's sslmode and sockets
     "43": [], "44": [],
     "45": ["P9", "P11", "D02"],                 # check-sql (DH2, DH4), the loop detector (DD), `Sql` (DJ3)
@@ -104,9 +99,7 @@ READS = {
     "55": ["S55", "P13", "P14", "P15", "P16", "P17", "P18", "D55", "SM", "EF9"],  # done
     "56": ["P9", "P13"],
     "57": [], "58": [],
-    "59": ["P15", "P18", "D55"],                  # the refresh and the no-op ALTER; plpgsql_check's rules
-    "66": ["P15", "P16", "P17", "P18", "EF9"],  # its tests: "the way proof 16 / 17 recorded", proof 18
-    "67": [], "68": [],
+    "59": ["P15", "P16", "P17", "P18", "D55", "EF9"],  # the refresh and the no-op ALTER; plpgsql_check's rules; its tests: "the way proof 16 / 17 recorded"
     "60": [],
 }
 

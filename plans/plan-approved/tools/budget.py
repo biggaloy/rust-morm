@@ -17,9 +17,21 @@ reads the same plus the diff.
 Tokens are estimated, not counted: UTF-8 bytes / BYTES_PER_TOKEN, rounded up.
 No tokenizer runs offline here; Claude's tokenizers give about 3.3 to 4 bytes
 a token on this kind of text (English with code spans, IDs and tables), so 3.3
-errs on the high side. The budget is SHARE of WINDOW; the reading set may use
-all of it but MARGIN, which is left for the code, tests, command output and,
-in a review, the diff.
+errs on the high side. Step 03's session, the first to run under this budget,
+calibrates it: the coordinator compares the tokens that session really used
+with `budget.py --step 03` and the size of its brief, and sets BYTES_PER_TOKEN
+from that in the next plan PR.
+
+The budget is SHARE of WINDOW; the reading set may use all of it but MARGIN.
+The margin is left for the code, tests, command output and, in a review, the
+diff, and for what a session spends before it reads the plan: the system
+prompt, the tool definitions, CLAUDE.md and memory, and the agent's brief.
+That overhead isn't measured here (it isn't in the repo); the margin covers it.
+
+WINDOW is 1M tokens: the owner withdrew the step splits after PR #5's first
+review (INDEX Decisions, "The context budget, after PR #5's review"), which
+the coordinator takes to mean agent sessions have a 1M-token window, pending
+the owner's confirmation. At 200k no unsplit step would fit.
 """
 import math
 import re
@@ -28,7 +40,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WINDOW = 200_000          # tokens; no file in the repo states the window (open question in the PR)
+WINDOW = 1_000_000        # tokens; assumed until the owner confirms it (see above)
 SHARE = 0.30              # rules.md: "under about 30% of the context window"
 MARGIN = 0.40             # of the budget, kept for code, tests, output and diffs
 BYTES_PER_TOKEN = 3.3

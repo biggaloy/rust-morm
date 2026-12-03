@@ -2,7 +2,7 @@
 
 - **Phase:** Migrations
 - **Depends on:** 33
-- **Can run beside:** 08, 09, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 47, 61, 62, 63, 64
+- **Can run beside:** 08, 09, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 47
 - **Crates:** `morm-migrate`, `morm-admin`
 - **PR approval:** CI and an independent review
 

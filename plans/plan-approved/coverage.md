@@ -727,7 +727,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0715 | code | 14 | 1516 | - Built SQL text is kept in a small bounded map keyed by model and column bitmask, so a re… |
 | R-0716 | code | 14 | 1517 | - Other dynamic SQL and overflow go through `query_typed`, which needs no prepare round tr… |
 | R-0717 | code | 48 | 1518 | - The first benchmark run measures this split against a single cache, and a patch through … |
-| R-0718 | code | 61 | 1519 | **Stale statements: the statement class.** A cached statement can go stale when a schema c… |
+| R-0718 | code | 14 | 1519 | **Stale statements: the statement class.** A cached statement can go stale when a schema c… |
 | R-0719 | code | 20 | 1519 | - `cached plan must not change result type` (0A000) inside a transaction returns a typed e… |
 | R-0720 | code | 14 | 1523 | - SQL for `get` and `delete` by primary key is a compile-time `&'static str`, as are a mod… |
 | R-0721 | code | 18 | 1524 | - `= ANY($1)` instead of `IN` lists, so list length doesn't create statement variants. |
@@ -773,7 +773,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0761 | code | 16 | 1586 | \| Paging with `OFFSET` \| No helper exists; `keyset` is the documented path \| |
 | R-0762 | code | 40 | 1587 | \| Rolling back a production database \| Refused, exit code `2`, unless marked `developmen… |
 | R-0763 | code | 05 | 1588 | \| A Rust type wider than its column, or `usize` on a column \| Compile error \| |
-| R-0764 | code | 61 | 1589 | \| A stale cached statement after a migration or an enum swap \| Re-prepared or replaced a… |
+| R-0764 | code | 14 | 1589 | \| A stale cached statement after a migration or an enum swap \| Re-prepared or replaced a… |
 | R-0765 | code | 20 | 1590 | \| Swallowing an error, then committing \| `TransactionAborted` at runtime \| |
 | R-0766 | code | 18 | 1591 | \| Updating or deleting a missing id \| `NotFound` at runtime \| |
 | R-0767 | code | 20 | 1592 | \| `.retry()` on a closure that changes captured rows \| Compile error. A `move` closure t… |
@@ -807,112 +807,112 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0795 | code | 01 | 1656 | \| `release.yml` \| On tag \| Tests, publish crates, build `morm-admin` binaries \| |
 | R-0796 | code | 01 | 1658 | Every merge to `main` requires `ci.yml` to pass. |
 | R-0797 | code | 01 | 1658 | The repo is public, so Actions is free on standard runners, and the full Postgres matrix r… |
-| R-0798 | doc | 67 | 1664 | One compact, complete file at the repo root. It must be enough to use morm efficiently wit… |
-| R-0799 | doc | 67 | 1666 | 1. What it is and why: a few lines, plus benchmark numbers. |
-| R-0800 | doc | 67 | 1667 | 2. Quick start: install, `morm-admin init`, first model, first query. |
-| R-0801 | doc | 67 | 1668 | 3. **Pick the right call**, near the top: |
-| R-0802 | doc | 67 | 1672 | \| Send the data on unchanged \| `fetch_json`, `stream_json` \| `fetch`, then serialize \| |
-| R-0803 | doc | 67 | 1673 | \| Read a few columns \| `fetch_raw` \| `fetch` \| |
-| R-0804 | doc | 67 | 1674 | \| Read and compute, no changes \| `fetch_ref` \| `fetch` \| |
-| R-0805 | doc | 67 | 1675 | \| Keep or pass data around \| `fetch` \| \| |
-| R-0806 | doc | 67 | 1676 | \| Change known fields \| `update` \| Fetching the row first \| |
-| R-0807 | doc | 67 | 1677 | \| Set one value on many rows \| `update_q` \| A loop of `update` \| |
-| R-0808 | doc | 67 | 1678 | \| Set different values on many rows \| `update_each` \| A loop of `update` \| |
-| R-0809 | doc | 67 | 1679 | \| Do math on a value \| `set_expr` \| Read, compute, write \| |
-| R-0810 | doc | 67 | 1680 | \| Fetch related rows \| `= ANY` or a JOIN \| A query per row \| |
-| R-0811 | doc | 67 | 1681 | \| Add many rows \| `insert_many` \| A loop of `insert` \| |
-| R-0812 | doc | 67 | 1682 | \| Handle huge results \| `stream` \| `.all()` \| |
-| R-0813 | doc | 67 | 1684 | 4. **Performance rules:** never query in a loop, always limit lists, select through the na… |
-| R-0814 | doc | 67 | 1685 | 5. **Extra calls, one line each.** Every opt-in call, escape hatch and override gets one l… |
-| R-0815 | doc | 67 | 1689 | \| `.allow_missing()` \| You will not handle a 0-row error \| |
-| R-0816 | doc | 67 | 1690 | \| `#[col(json_string)]` \| JavaScript clients read this integer, and it can pass 2^53 \| |
-| R-0817 | doc | 67 | 1691 | \| `schema = "..."` \| A model's table lives outside the default schema \| |
-| R-0818 | doc | 67 | 1692 | \| `mgr mode development` \| This is a local or staging database, and you want `rollback` … |
-| R-0819 | doc | 67 | 1693 | \| `mgr revert ID` \| You must undo a migration in production \| |
-| R-0820 | doc | 67 | 1694 | \| `rollback --production` \| `revert` can't work and you accept the risk; a reason is req… |
-| R-0821 | doc | 67 | 1695 | \| `mgr squash --to ID` \| The chain has grown long, and every database has passed `ID` \| |
-| R-0822 | doc | 67 | 1696 | \| `tx.emit` \| An event must not be lost if the app crashes; use `after_commit` when losi… |
-| R-0823 | doc | 67 | 1697 | \| `tx.emit_keyed` \| Events about the same thing must arrive in order \| |
-| R-0824 | doc | 67 | 1698 | \| `fields = "..."` \| A view is public, and new columns must stay out until you add them … |
-| R-0825 | doc | 67 | 1699 | \| `input = "..."` \| A view takes a request body that creates a row \| |
-| R-0826 | doc | 67 | 1700 | \| `patch = "..."` \| A view takes a partial update, such as a PATCH body \| |
-| R-0827 | doc | 67 | 1701 | \| `.allow_empty()` \| An empty update is fine, and you will not handle `EmptyPatch` \| |
-| R-0828 | doc | 67 | 1702 | \| `span_sample` \| You want more or fewer query spans in your tracing platform \| |
-| R-0829 | doc | 67 | 1703 | \| `morm::sample_scope` \| A traced request must keep all of its query spans \| |
-| R-0830 | doc | 67 | 1704 | \| `slow_query` \| You want slow queries reported from the app, including time waiting for… |
-| R-0831 | doc | 67 | 1705 | \| `metrics_interval` \| Your graphs need finer detail, or your platform bill needs to com… |
-| R-0832 | doc | 67 | 1706 | \| `.explicit_ids()` \| You insert, stream or upsert rows with ids you already have, such … |
-| R-0833 | doc | 67 | 1707 | \| `morm::OrDefault` \| A nullable column has a default, and you sometimes need a real NUL… |
-| R-0834 | doc | 67 | 1708 | \| `.for_key_change()` \| You will delete locked rows or change their keys, and other requ… |
-| R-0835 | doc | 67 | 1709 | \| `blocking` \| A `clean` function is slow, such as password hashing \| |
-| R-0836 | doc | 67 | 1710 | \| `morm::allow_repeats` \| Your code is meant to repeat one query, and the loop detector … |
-| R-0837 | doc | 67 | 1711 | \| `pooler = "transaction"` \| You connect through PgBouncer in transaction mode \| |
-| R-0838 | doc | 67 | 1712 | \| `.tag()` \| You need to trace a query in the server logs back to the code that ran it \… |
-| R-0839 | doc | 67 | 1713 | \| `morm-admin size` \| You change pool or Postgres memory settings and want to check they… |
-| R-0840 | doc | 67 | 1714 | \| `size --here` \| You need a starting config for the machine you're on \| |
-| R-0841 | doc | 67 | 1715 | \| `size --measure` \| You want estimates based on your app's real statements \| |
-| R-0842 | doc | 67 | 1716 | \| `[server]` \| The database runs on another machine, so morm can't read its size \| |
-| R-0843 | doc | 67 | 1717 | \| `shape_cache` \| Logs show churn in runtime-built queries, or your app has many builder… |
-| R-0844 | doc | 67 | 1718 | \| `#[col(secret)]` \| A column must never reach JSON or logs, such as a password hash \| |
-| R-0845 | doc | 67 | 1719 | \| `#[model(deserialize)]` \| You load a full model from trusted data, such as a cache; ne… |
-| R-0846 | doc | 67 | 1720 | \| `keep_case` \| You're matching an existing mixed-case table or column \| |
-| R-0847 | doc | 67 | 1721 | \| `tx.get_for_update` \| Your logic must see the current row before changing it, and `set… |
-| R-0848 | doc | 67 | 1722 | \| `#[col(version)]` \| Users edit a row over time, and a stale save must fail, not overwr… |
-| R-0849 | doc | 67 | 1723 | \| `.in_batches(n)` \| You change so many rows that one transaction would hold locks too l… |
-| R-0850 | doc | 67 | 1724 | \| `.version(v)` \| You update a `version` column and hold the value the client read \| |
-| R-0851 | doc | 67 | 1725 | \| `.ignore_version()` \| A server-side update may overwrite whatever version is there \| |
-| R-0852 | doc | 67 | 1726 | \| `tx.set_local(name, &value)` \| A setting must last one transaction, such as the tenant… |
-| R-0853 | doc | 67 | 1727 | \| `db.insert_stream` \| Your rows are too many to hold in memory, such as an import from … |
-| R-0854 | doc | 67 | 1728 | \| `db.load_related` \| You need the child rows of a whole list \| |
-| R-0855 | doc | 67 | 1729 | \| `.keyset(...)` \| You page through a list that can go deep \| |
-| R-0856 | doc | 67 | 1730 | \| `.order_by_allowed(...)` \| A client chooses the sort column \| |
-| R-0857 | doc | 67 | 1731 | \| `morm::quote_ident` \| You use a dynamic table or column name in `q_unchecked` or `sql_… |
-| R-0858 | doc | 67 | 1732 | \| `.custom_plan()` \| A query is slow only for some values, because your data is skewed \… |
-| R-0859 | doc | 67 | 1733 | \| `nulls_not_distinct` \| A unique column may hold only one NULL \| |
-| R-0860 | doc | 67 | 1734 | \| `#[derive(PgEnum)]` \| You're matching a Postgres enum that morm must never change; use… |
-| R-0861 | doc | 67 | 1735 | \| `storage = "fillfactor=90"` \| A table gets many updates to columns with no index \| |
-| R-0862 | doc | 67 | 1736 | \| `.returning()` \| You need the changed rows back \| |
-| R-0863 | doc | 67 | 1737 | \| `.all()` \| You want every row, and you know the result is small \| |
-| R-0864 | doc | 67 | 1738 | \| `set_expr` \| The new value depends on the current one, such as `stock - 1` \| |
-| R-0865 | doc | 67 | 1739 | \| `.retry(n)` \| You want the transaction to run again after a deadlock, and you build it… |
-| R-0866 | doc | 67 | 1740 | \| `.isolation(...)` \| You read rows and write based on them, and nothing may change them… |
-| R-0867 | doc | 67 | 1741 | \| `.lock_timeout(...)` \| A transaction will wait on locks for longer than 5s, such as a … |
-| R-0868 | doc | 67 | 1742 | \| `.transaction_timeout(...)` \| A transaction will run for longer than 30s, such as a la… |
-| R-0869 | doc | 67 | 1743 | \| `tx.lock(&ids)` \| You will change several rows that other requests also change, such a… |
-| R-0870 | doc | 67 | 1744 | \| `.lock_ordered()` \| You run bulk updates or deletes that can touch the same rows at th… |
-| R-0871 | doc | 67 | 1745 | \| `.skip_locked()` \| Your workers take jobs from a queue and shouldn't wait for each oth… |
-| R-0872 | doc | 67 | 1746 | \| `tx.advisory_lock(&keys)` \| Only one process may do this work at a time, such as a bil… |
-| R-0873 | doc | 67 | 1747 | \| `db.extra_conn()` \| You need a write to survive a rollback, such as an audit row, or a… |
-| R-0874 | doc | 67 | 1748 | \| `.update_only(...)` \| An upsert must change only certain columns on conflict \| |
-| R-0875 | doc | 67 | 1749 | \| `db_set` \| Postgres always fills a column on insert, and your field's value should be … |
-| R-0876 | doc | 67 | 1750 | \| `deferrable` \| Rows in one transaction may break a constraint until commit, such as sw… |
-| R-0877 | doc | 67 | 1751 | \| `#[morm::hooks]` \| You write `impl Hooks` for a model \| |
-| R-0878 | doc | 67 | 1752 | \| `db.tx()` \| A hook needs `tx.emit` or another `tx`-only call \| |
-| R-0879 | doc | 67 | 1753 | \| `.pause_ms(n)` \| Batches must leave room for other work, such as replicas catching up … |
-| R-0880 | doc | 67 | 1754 | \| `.limit_each(n)` \| You load related rows and each parent needs only a few \| |
-| R-0881 | doc | 67 | 1755 | \| `db.check_schema()` \| You want the startup check's answer again later, such as in a re… |
-| R-0882 | doc | 67 | 1756 | \| `#[col(deprecated)]` \| You're removing a column, and old binaries still run \| |
+| R-0798 | doc | 50 | 1664 | One compact, complete file at the repo root. It must be enough to use morm efficiently wit… |
+| R-0799 | doc | 50 | 1666 | 1. What it is and why: a few lines, plus benchmark numbers. |
+| R-0800 | doc | 50 | 1667 | 2. Quick start: install, `morm-admin init`, first model, first query. |
+| R-0801 | doc | 50 | 1668 | 3. **Pick the right call**, near the top: |
+| R-0802 | doc | 50 | 1672 | \| Send the data on unchanged \| `fetch_json`, `stream_json` \| `fetch`, then serialize \| |
+| R-0803 | doc | 50 | 1673 | \| Read a few columns \| `fetch_raw` \| `fetch` \| |
+| R-0804 | doc | 50 | 1674 | \| Read and compute, no changes \| `fetch_ref` \| `fetch` \| |
+| R-0805 | doc | 50 | 1675 | \| Keep or pass data around \| `fetch` \| \| |
+| R-0806 | doc | 50 | 1676 | \| Change known fields \| `update` \| Fetching the row first \| |
+| R-0807 | doc | 50 | 1677 | \| Set one value on many rows \| `update_q` \| A loop of `update` \| |
+| R-0808 | doc | 50 | 1678 | \| Set different values on many rows \| `update_each` \| A loop of `update` \| |
+| R-0809 | doc | 50 | 1679 | \| Do math on a value \| `set_expr` \| Read, compute, write \| |
+| R-0810 | doc | 50 | 1680 | \| Fetch related rows \| `= ANY` or a JOIN \| A query per row \| |
+| R-0811 | doc | 50 | 1681 | \| Add many rows \| `insert_many` \| A loop of `insert` \| |
+| R-0812 | doc | 50 | 1682 | \| Handle huge results \| `stream` \| `.all()` \| |
+| R-0813 | doc | 50 | 1684 | 4. **Performance rules:** never query in a loop, always limit lists, select through the na… |
+| R-0814 | doc | 50 | 1685 | 5. **Extra calls, one line each.** Every opt-in call, escape hatch and override gets one l… |
+| R-0815 | doc | 50 | 1689 | \| `.allow_missing()` \| You will not handle a 0-row error \| |
+| R-0816 | doc | 50 | 1690 | \| `#[col(json_string)]` \| JavaScript clients read this integer, and it can pass 2^53 \| |
+| R-0817 | doc | 50 | 1691 | \| `schema = "..."` \| A model's table lives outside the default schema \| |
+| R-0818 | doc | 50 | 1692 | \| `mgr mode development` \| This is a local or staging database, and you want `rollback` … |
+| R-0819 | doc | 50 | 1693 | \| `mgr revert ID` \| You must undo a migration in production \| |
+| R-0820 | doc | 50 | 1694 | \| `rollback --production` \| `revert` can't work and you accept the risk; a reason is req… |
+| R-0821 | doc | 50 | 1695 | \| `mgr squash --to ID` \| The chain has grown long, and every database has passed `ID` \| |
+| R-0822 | doc | 50 | 1696 | \| `tx.emit` \| An event must not be lost if the app crashes; use `after_commit` when losi… |
+| R-0823 | doc | 50 | 1697 | \| `tx.emit_keyed` \| Events about the same thing must arrive in order \| |
+| R-0824 | doc | 50 | 1698 | \| `fields = "..."` \| A view is public, and new columns must stay out until you add them … |
+| R-0825 | doc | 50 | 1699 | \| `input = "..."` \| A view takes a request body that creates a row \| |
+| R-0826 | doc | 50 | 1700 | \| `patch = "..."` \| A view takes a partial update, such as a PATCH body \| |
+| R-0827 | doc | 50 | 1701 | \| `.allow_empty()` \| An empty update is fine, and you will not handle `EmptyPatch` \| |
+| R-0828 | doc | 50 | 1702 | \| `span_sample` \| You want more or fewer query spans in your tracing platform \| |
+| R-0829 | doc | 50 | 1703 | \| `morm::sample_scope` \| A traced request must keep all of its query spans \| |
+| R-0830 | doc | 50 | 1704 | \| `slow_query` \| You want slow queries reported from the app, including time waiting for… |
+| R-0831 | doc | 50 | 1705 | \| `metrics_interval` \| Your graphs need finer detail, or your platform bill needs to com… |
+| R-0832 | doc | 50 | 1706 | \| `.explicit_ids()` \| You insert, stream or upsert rows with ids you already have, such … |
+| R-0833 | doc | 50 | 1707 | \| `morm::OrDefault` \| A nullable column has a default, and you sometimes need a real NUL… |
+| R-0834 | doc | 50 | 1708 | \| `.for_key_change()` \| You will delete locked rows or change their keys, and other requ… |
+| R-0835 | doc | 50 | 1709 | \| `blocking` \| A `clean` function is slow, such as password hashing \| |
+| R-0836 | doc | 50 | 1710 | \| `morm::allow_repeats` \| Your code is meant to repeat one query, and the loop detector … |
+| R-0837 | doc | 50 | 1711 | \| `pooler = "transaction"` \| You connect through PgBouncer in transaction mode \| |
+| R-0838 | doc | 50 | 1712 | \| `.tag()` \| You need to trace a query in the server logs back to the code that ran it \… |
+| R-0839 | doc | 50 | 1713 | \| `morm-admin size` \| You change pool or Postgres memory settings and want to check they… |
+| R-0840 | doc | 50 | 1714 | \| `size --here` \| You need a starting config for the machine you're on \| |
+| R-0841 | doc | 50 | 1715 | \| `size --measure` \| You want estimates based on your app's real statements \| |
+| R-0842 | doc | 50 | 1716 | \| `[server]` \| The database runs on another machine, so morm can't read its size \| |
+| R-0843 | doc | 50 | 1717 | \| `shape_cache` \| Logs show churn in runtime-built queries, or your app has many builder… |
+| R-0844 | doc | 50 | 1718 | \| `#[col(secret)]` \| A column must never reach JSON or logs, such as a password hash \| |
+| R-0845 | doc | 50 | 1719 | \| `#[model(deserialize)]` \| You load a full model from trusted data, such as a cache; ne… |
+| R-0846 | doc | 50 | 1720 | \| `keep_case` \| You're matching an existing mixed-case table or column \| |
+| R-0847 | doc | 50 | 1721 | \| `tx.get_for_update` \| Your logic must see the current row before changing it, and `set… |
+| R-0848 | doc | 50 | 1722 | \| `#[col(version)]` \| Users edit a row over time, and a stale save must fail, not overwr… |
+| R-0849 | doc | 50 | 1723 | \| `.in_batches(n)` \| You change so many rows that one transaction would hold locks too l… |
+| R-0850 | doc | 50 | 1724 | \| `.version(v)` \| You update a `version` column and hold the value the client read \| |
+| R-0851 | doc | 50 | 1725 | \| `.ignore_version()` \| A server-side update may overwrite whatever version is there \| |
+| R-0852 | doc | 50 | 1726 | \| `tx.set_local(name, &value)` \| A setting must last one transaction, such as the tenant… |
+| R-0853 | doc | 50 | 1727 | \| `db.insert_stream` \| Your rows are too many to hold in memory, such as an import from … |
+| R-0854 | doc | 50 | 1728 | \| `db.load_related` \| You need the child rows of a whole list \| |
+| R-0855 | doc | 50 | 1729 | \| `.keyset(...)` \| You page through a list that can go deep \| |
+| R-0856 | doc | 50 | 1730 | \| `.order_by_allowed(...)` \| A client chooses the sort column \| |
+| R-0857 | doc | 50 | 1731 | \| `morm::quote_ident` \| You use a dynamic table or column name in `q_unchecked` or `sql_… |
+| R-0858 | doc | 50 | 1732 | \| `.custom_plan()` \| A query is slow only for some values, because your data is skewed \… |
+| R-0859 | doc | 50 | 1733 | \| `nulls_not_distinct` \| A unique column may hold only one NULL \| |
+| R-0860 | doc | 50 | 1734 | \| `#[derive(PgEnum)]` \| You're matching a Postgres enum that morm must never change; use… |
+| R-0861 | doc | 50 | 1735 | \| `storage = "fillfactor=90"` \| A table gets many updates to columns with no index \| |
+| R-0862 | doc | 50 | 1736 | \| `.returning()` \| You need the changed rows back \| |
+| R-0863 | doc | 50 | 1737 | \| `.all()` \| You want every row, and you know the result is small \| |
+| R-0864 | doc | 50 | 1738 | \| `set_expr` \| The new value depends on the current one, such as `stock - 1` \| |
+| R-0865 | doc | 50 | 1739 | \| `.retry(n)` \| You want the transaction to run again after a deadlock, and you build it… |
+| R-0866 | doc | 50 | 1740 | \| `.isolation(...)` \| You read rows and write based on them, and nothing may change them… |
+| R-0867 | doc | 50 | 1741 | \| `.lock_timeout(...)` \| A transaction will wait on locks for longer than 5s, such as a … |
+| R-0868 | doc | 50 | 1742 | \| `.transaction_timeout(...)` \| A transaction will run for longer than 30s, such as a la… |
+| R-0869 | doc | 50 | 1743 | \| `tx.lock(&ids)` \| You will change several rows that other requests also change, such a… |
+| R-0870 | doc | 50 | 1744 | \| `.lock_ordered()` \| You run bulk updates or deletes that can touch the same rows at th… |
+| R-0871 | doc | 50 | 1745 | \| `.skip_locked()` \| Your workers take jobs from a queue and shouldn't wait for each oth… |
+| R-0872 | doc | 50 | 1746 | \| `tx.advisory_lock(&keys)` \| Only one process may do this work at a time, such as a bil… |
+| R-0873 | doc | 50 | 1747 | \| `db.extra_conn()` \| You need a write to survive a rollback, such as an audit row, or a… |
+| R-0874 | doc | 50 | 1748 | \| `.update_only(...)` \| An upsert must change only certain columns on conflict \| |
+| R-0875 | doc | 50 | 1749 | \| `db_set` \| Postgres always fills a column on insert, and your field's value should be … |
+| R-0876 | doc | 50 | 1750 | \| `deferrable` \| Rows in one transaction may break a constraint until commit, such as sw… |
+| R-0877 | doc | 50 | 1751 | \| `#[morm::hooks]` \| You write `impl Hooks` for a model \| |
+| R-0878 | doc | 50 | 1752 | \| `db.tx()` \| A hook needs `tx.emit` or another `tx`-only call \| |
+| R-0879 | doc | 50 | 1753 | \| `.pause_ms(n)` \| Batches must leave room for other work, such as replicas catching up … |
+| R-0880 | doc | 50 | 1754 | \| `.limit_each(n)` \| You load related rows and each parent needs only a few \| |
+| R-0881 | doc | 50 | 1755 | \| `db.check_schema()` \| You want the startup check's answer again later, such as in a re… |
+| R-0882 | doc | 50 | 1756 | \| `#[col(deprecated)]` \| You're removing a column, and old binaries still run \| |
 | R-0883 | doc | 19 | 1757 | \| `insert_only` \| A column is set once on insert and must never change afterwards \| |
-| R-0884 | doc | 67 | 1758 | \| `Product::UK.<name>` \| An upsert targets an expression unique index, or two partial in… |
-| R-0885 | doc | 67 | 1759 | \| `db.hold()` \| You need `LISTEN`, temp tables, session advisory locks or `SET` \| |
-| R-0886 | doc | 67 | 1760 | \| `db.pool("replica")` \| You run heavy reads, such as reports, that can be slightly out … |
-| R-0887 | doc | 67 | 1761 | \| `db.pool("jobs")` \| You run heavy jobs in the web app's process, and they must not tak… |
-| R-0888 | doc | 67 | 1762 | \| `db.groups(mask)`, `db.sudo()` \| Your callers may see or change different fields \| |
-| R-0889 | doc | 67 | 1763 | \| `Numeric` \| Your values can exceed 28 digits, or be `NaN` or `Infinity` \| |
-| R-0890 | doc | 67 | 1764 | \| `q_unchecked`, `sql_unchecked` \| You must build SQL at runtime, and you will handle in… |
-| R-0891 | doc | 67 | 1765 | \| `recycle_when` \| You need your own rule for replacing connections \| |
-| R-0892 | doc | 67 | 1766 | \| `no_default` \| You want a compile error when a required field is missed \| |
-| R-0893 | doc | 67 | 1767 | \| `--fast` \| The table is small, or you're in a maintenance window; for a narrowing Postgr… |
-| R-0894 | doc | 67 | 1768 | \| `--accept-data-loss` \| You've read the plan, and you accept losing that data \| |
-| R-0895 | doc | 67 | 1769 | \| `--skip-fingerprint` \| Your role can't create a temporary database, and you accept a w… |
-| R-0896 | doc | 67 | 1771 | 6. Models: bases, every `#[model]` and `#[col]` option in tables. |
-| R-0897 | doc | 67 | 1772 | 7. `get`, `insert`, `update`, `delete`, lists, `filter_cols`, related rows, pagination, ba… |
-| R-0898 | doc | 67 | 1773 | 8. Views, including public input and output with `fields`, `input` and `secret`, groups, v… |
-| R-0899 | doc | 67 | 1774 | 9. Hooks, with a table of what each receives and this line: "update and delete hooks never… |
-| R-0900 | doc | 67 | 1775 | 10. JSON output and schemas. |
-| R-0901 | doc | 67 | 1776 | 11. Pool and `morm.toml`: every setting, sizing, and the rule for long-running work: "use … |
-| R-0902 | doc | 67 | 1777 | 12. Migrations: workflow, every command in one table, safety rules, production being forwa… |
-| R-0903 | doc | 67 | 1778 | 13. Security: TLS settings, encrypting disks and backups (outside morm's job, but expected… |
+| R-0884 | doc | 50 | 1758 | \| `Product::UK.<name>` \| An upsert targets an expression unique index, or two partial in… |
+| R-0885 | doc | 50 | 1759 | \| `db.hold()` \| You need `LISTEN`, temp tables, session advisory locks or `SET` \| |
+| R-0886 | doc | 50 | 1760 | \| `db.pool("replica")` \| You run heavy reads, such as reports, that can be slightly out … |
+| R-0887 | doc | 50 | 1761 | \| `db.pool("jobs")` \| You run heavy jobs in the web app's process, and they must not tak… |
+| R-0888 | doc | 50 | 1762 | \| `db.groups(mask)`, `db.sudo()` \| Your callers may see or change different fields \| |
+| R-0889 | doc | 50 | 1763 | \| `Numeric` \| Your values can exceed 28 digits, or be `NaN` or `Infinity` \| |
+| R-0890 | doc | 50 | 1764 | \| `q_unchecked`, `sql_unchecked` \| You must build SQL at runtime, and you will handle in… |
+| R-0891 | doc | 50 | 1765 | \| `recycle_when` \| You need your own rule for replacing connections \| |
+| R-0892 | doc | 50 | 1766 | \| `no_default` \| You want a compile error when a required field is missed \| |
+| R-0893 | doc | 50 | 1767 | \| `--fast` \| The table is small, or you're in a maintenance window; for a narrowing Postgr… |
+| R-0894 | doc | 50 | 1768 | \| `--accept-data-loss` \| You've read the plan, and you accept losing that data \| |
+| R-0895 | doc | 50 | 1769 | \| `--skip-fingerprint` \| Your role can't create a temporary database, and you accept a w… |
+| R-0896 | doc | 50 | 1771 | 6. Models: bases, every `#[model]` and `#[col]` option in tables. |
+| R-0897 | doc | 50 | 1772 | 7. `get`, `insert`, `update`, `delete`, lists, `filter_cols`, related rows, pagination, ba… |
+| R-0898 | doc | 50 | 1773 | 8. Views, including public input and output with `fields`, `input` and `secret`, groups, v… |
+| R-0899 | doc | 50 | 1774 | 9. Hooks, with a table of what each receives and this line: "update and delete hooks never… |
+| R-0900 | doc | 50 | 1775 | 10. JSON output and schemas. |
+| R-0901 | doc | 50 | 1776 | 11. Pool and `morm.toml`: every setting, sizing, and the rule for long-running work: "use … |
+| R-0902 | doc | 50 | 1777 | 12. Migrations: workflow, every command in one table, safety rules, production being forwa… |
+| R-0903 | doc | 50 | 1778 | 13. Security: TLS settings, encrypting disks and backups (outside morm's job, but expected… |
 | R-0904 | info | index | 1784 | 0. **Repo bootstrap:** workspace in `biggaloy/rust-morm`, CI workflows, README skeleton. |
 | R-0905 | info | index | 1785 | 1. **Core models:** macro, `schema`, every integer type with range CHECKs, bases including… |
 | R-0906 | info | index | 1786 | 2. **Runtime:** `morm.toml` and environment variables, `morm::Pool` on the `deadpool` core… |
@@ -978,22 +978,22 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0966 | code | 57 | 0 | - **Sequences:** a sequence's catalog comparison uses its definition only (type, start, in… |
 | R-0967 | code | 57 | 0 | - Dropping a sequence loses its position, because the inverse recreates it from its defini… |
 | R-0968 | code | 37 | 0 | - Sequences count as types in this fixed order, so they apply before tables and a column d… |
-| R-0969 | doc | 67 | 0 | \| `#[derive(PgDomain)]` \| A column uses a Postgres domain that already exists \| |
-| R-0970 | doc | 67 | 0 | \| `#[derive(PgComposite)]` \| A column uses a Postgres composite type that already exists… |
-| R-0971 | doc | 67 | 0 | \| `#[pg_domain(...)]` \| You want migrations to create and track a domain, so one rule on… |
-| R-0972 | doc | 67 | 0 | \| `#[pg_composite(...)]` \| You want migrations to create and track a composite type, for… |
-| R-0973 | doc | 67 | 0 | \| `#[pg_enum(...)]` \| You need a real Postgres enum and want migrations to manage it, in… |
-| R-0974 | doc | 67 | 0 | \| `morm::pg_sequence!` \| You need numbers from a sequence that no identity column owns, … |
+| R-0969 | doc | 50 | 0 | \| `#[derive(PgDomain)]` \| A column uses a Postgres domain that already exists \| |
+| R-0970 | doc | 50 | 0 | \| `#[derive(PgComposite)]` \| A column uses a Postgres composite type that already exists… |
+| R-0971 | doc | 50 | 0 | \| `#[pg_domain(...)]` \| You want migrations to create and track a domain, so one rule on… |
+| R-0972 | doc | 50 | 0 | \| `#[pg_composite(...)]` \| You want migrations to create and track a composite type, for… |
+| R-0973 | doc | 50 | 0 | \| `#[pg_enum(...)]` \| You need a real Postgres enum and want migrations to manage it, in… |
+| R-0974 | doc | 50 | 0 | \| `morm::pg_sequence!` \| You need numbers from a sequence that no identity column owns, … |
 | R-0975 | code | 11 | 0 | - **Stale generation.** The pool holds a generation counter for connections, in one atomic… |
 | R-0976 | code | 56 | 0 | - **Type names.** A bare `#[derive(PgEnum)]`, `#[derive(PgDomain)]` or `#[derive(PgComposi… |
 | R-0977 | code | 56 | 0 | - **Labels.** A variant's Postgres label is the snake_case of its name, so `AwaitingPaymen… |
 | R-0978 | code | 56 | 0 | - **Enum binding needs no OID.** morm writes `ToSql` and `FromSql` for `PgEnum` itself and… |
 | R-0979 | code | 56 | 0 | - **A label the binary doesn't know** returns `Error::UnknownEnumValue`, with the type and… |
 | R-0980 | code | 56 | 0 | - **Renamed labels.** `#[pg_enum(was = "old")]` on a variant decodes both labels to it and… |
-| R-0981 | code | 61 | 0 | **Stale sessions straight to Postgres: the session class and the epoch.** R-1245's session… |
-| R-0982 | code | 61 | 0 | **The one gate for pool-wide actions.** Three actions reach the whole pool: *clear*, which… |
-| R-0983 | code | 61 | 0 | - **Retrying is safe.** Postgres rolls back a failed statement outside a transaction, so a… |
-| R-0984 | code | 63 | 0 | - **Stale statements and sessions inside a transaction.** Postgres has already failed the… |
+| R-0981 | code | 14 | 0 | **Stale sessions straight to Postgres: the session class and the epoch.** R-1245's session… |
+| R-0982 | code | 14 | 0 | **The one gate for pool-wide actions.** Three actions reach the whole pool: *clear*, which… |
+| R-0983 | code | 14 | 0 | - **Retrying is safe.** Postgres rolls back a failed statement outside a transaction, so a… |
+| R-0984 | code | 20 | 0 | - **Stale statements and sessions inside a transaction.** Postgres has already failed the… |
 | R-0985 | code | 20 | 0 | - `.retry(n)` also retries `Error::SchemaChanged`, because the next attempt runs on fresh … |
 | R-0986 | code | 29 | 0 | - **Enum catalog reads.** Labels come from `pg_enum` directly, ordered by `enumsortorder`.… |
 | R-0987 | code | 30 | 0 | - **Step boundaries.** An op can declare that its step ends after it, so the planner puts … |
@@ -1011,13 +1011,13 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0999 | code | 41 | 0 | - **Removing a value in a rolling deploy.** `#[pg_enum(deprecated)]` on a variant says tha… |
 | R-1000 | code | 41 | 0 | - **Renaming a value in a rolling deploy.** A rename runs instantly by default, so old bin… |
 | R-1001 | code | 44 | 0 | - `import` writes bare `#[derive(PgEnum)]`, `#[derive(PgDomain)]` and `#[derive(PgComposit… |
-| R-1002 | doc | 67 | 0 | \| `#[pg_type(name = "...")]` \| A bare derive must bind to a type whose name isn't the sn… |
-| R-1003 | doc | 67 | 0 | \| `#[pg_enum(value = "...")]` \| A variant's Postgres label isn't the snake_case of its n… |
-| R-1004 | doc | 67 | 0 | \| `#[pg_enum(was = "...")]` \| You renamed a value, and the migration must rename it and … |
-| R-1005 | doc | 67 | 0 | \| `#[pg_enum(unknown)]` \| Old binaries must keep reading rows during a rollout that adds… |
-| R-1006 | doc | 67 | 0 | \| `#[pg_enum(deprecated)]` \| You're removing a value in a rolling deploy, and `contract`… |
-| R-1007 | doc | 67 | 0 | \| `max_rewrite_mb` \| You want a different size limit on rewriting a table under a full l… |
-| R-1008 | doc | 68 | 0 | The README shows this notice loudly, beside the enum rows: > **Use `TextEnum` unless you h… |
+| R-1002 | doc | 50 | 0 | \| `#[pg_type(name = "...")]` \| A bare derive must bind to a type whose name isn't the sn… |
+| R-1003 | doc | 50 | 0 | \| `#[pg_enum(value = "...")]` \| A variant's Postgres label isn't the snake_case of its n… |
+| R-1004 | doc | 50 | 0 | \| `#[pg_enum(was = "...")]` \| You renamed a value, and the migration must rename it and … |
+| R-1005 | doc | 50 | 0 | \| `#[pg_enum(unknown)]` \| Old binaries must keep reading rows during a rollout that adds… |
+| R-1006 | doc | 50 | 0 | \| `#[pg_enum(deprecated)]` \| You're removing a value in a rolling deploy, and `contract`… |
+| R-1007 | doc | 50 | 0 | \| `max_rewrite_mb` \| You want a different size limit on rewriting a table under a full l… |
+| R-1008 | doc | 50 | 0 | The README shows this notice loudly, beside the enum rows: > **Use `TextEnum` unless you h… |
 | R-1009 | code | 51 | 0 | - **Reading the change.** The diff compares the chain's labels with the declared labels, i… |
 | R-1010 | code | 51 | 0 | - **Adding a value.** Each new label becomes `ALTER TYPE ... ADD VALUE` with `BEFORE` or `… |
 | R-1011 | code | 51 | 0 | - **Adds and renames run before a swap,** so a swap never introduces a label, and a label … |
@@ -1066,8 +1066,8 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1054 | code | 52 | 0 | - **Column position.** The real column moves to the end of the table. Position isn't compa… |
 | R-1055 | code | 56 | 0 | - **`TextEnum` labels.** `#[derive(TextEnum)]` stores each variant's Rust spelling, so `Pe… |
 | R-1056 | code | 56 | 0 | - **`TextEnum` fallback.** `#[text_enum(unknown)]` on one unit variant works like `#[pg_en… |
-| R-1057 | doc | 67 | 0 | \| `#[text_enum(unknown)]` \| Old binaries must keep reading a `TextEnum` column during a … |
-| R-1058 | doc | 67 | 0 | \| `#[derive(TextEnum)]` \| A column holds one of a fixed set of values; prefer this to a … |
+| R-1057 | doc | 50 | 0 | \| `#[text_enum(unknown)]` \| Old binaries must keep reading a `TextEnum` column during a … |
+| R-1058 | doc | 50 | 0 | \| `#[derive(TextEnum)]` \| A column holds one of a fixed set of values; prefer this to a … |
 | R-1059 | code | 57 | 0 | - **Changing a domain or composite type.** A changed domain `check` drops and adds the con… |
 | R-1060 | code | 37 | 0 | **Composite types with dependents.** Step 57 refuses a composite type change that needs a … |
 | R-1061 | code | 39 | 0 | **A view above an online column swap.** R-0566's swap carries a managed view above the c… |
@@ -1077,13 +1077,13 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1065 | code | 35 | 0 | - **`proof`.** `pg_function!` and `pg_procedure!` take an optional `proof`, one SQL statem… |
 | R-1066 | code | 59 | 0 | - **Managed functions are proven by a real call.** Every managed function or procedure R-1… |
 | R-1067 | code | 59 | 0 | - **What a call may touch.** A rollback undoes what a call does in the database, including… |
-| R-1068 | doc | 67 | 0 | \| `proof = "..."` \| A managed function or procedure takes arguments, or a migration can … |
-| R-1069 | doc | 68 | 0 | The README says this plainly, beside the managed function rows. A migration can stop and a… |
+| R-1068 | doc | 50 | 0 | \| `proof = "..."` \| A managed function or procedure takes arguments, or a migration can … |
+| R-1069 | doc | 50 | 0 | The README says this plainly, beside the managed function rows. A migration can stop and a… |
 | R-1070 | code | 39 | 0 | **Same meaning when the text differs.** Postgres keeps an alias once it has one, so after … |
 | R-1071 | code | 39 | 0 | **Column positions.** A `USING` view's text holds a column list, such as `t t(id, _morm_re… |
 | R-1072 | code | 39 | 0 | **A cutover gives way.** A cutover can deadlock with an app transaction: one that touched … |
-| R-1073 | doc | 67 | 0 | \| `--terminate-blockers` \| A cutover keeps giving way, and you'd rather end the transact… |
-| R-1074 | doc | 67 | 0 | \| `cutover_lock_timeout`, `cutover_attempts`, `cutover_pause` \| A cutover gives up on a… |
+| R-1073 | doc | 50 | 0 | \| `--terminate-blockers` \| A cutover keeps giving way, and you'd rather end the transact… |
+| R-1074 | doc | 50 | 0 | \| `cutover_lock_timeout`, `cutover_attempts`, `cutover_pause` \| A cutover gives up on a… |
 | R-1075 | doc | 50 | 0 | The README says this plainly, beside the online swap. During a cutover, a client that is… |
 | R-1076 | code | 59 | 0 | - **Every path is checked statically.** A real call proves only the path it takes, and Pos… |
 | R-1077 | code | 59 | 0 | **The check has its own database.** It runs in a database of its own on the scratch server… |
@@ -1093,35 +1093,35 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1081 | code | 59 | 0 | - **`EXECUTE` needs a `proof`.** The check can't read a query built at run time, and it gi… |
 | R-1082 | code | 59 | 0 | - **morm won't run a disabled check.** With `plpgsql_check.mode` set to `disabled`, the ch… |
 | R-1083 | code | 59 | 0 | **The extension in CI.** Every job whose tests run `makemigrations` over a managed plpgsql… |
-| R-1084 | doc | 68 | 0 | The README shows this notice loudly, beside the managed function rows: > **Silencing a che… |
+| R-1084 | doc | 50 | 0 | The README shows this notice loudly, beside the managed function rows: > **Silencing a che… |
 | R-1085 | doc | 50 | 0 | The README says this plainly, beside that notice. A call proves only the path it takes, so… |
-| R-1086 | doc | 67 | 0 | \| `PERFORM 'PRAGMA:TABLE: ...'`, `PERFORM 'PRAGMA:TYPE: ...'` \| `plpgsql_check` reports … |
-| R-1087 | doc | 67 | 0 | \| `PERFORM 'PRAGMA:DISABLE:CHECK'` \| A false error can't be described with `TABLE` or `T… |
-| R-1088 | doc | 67 | 0 | \| Accepting a `plpgsql_check` finding \| A finding is false on this one migration and you… |
-| R-1089 | doc | 67 | 0 | \| Accepting a narrowing \| A variable is narrower than what it reads, and you know the va… |
-| R-1090 | doc | 67 | 0 | \| Accepting a missing `plpgsql_check` \| Your scratch server can't have the extension, an… |
-| R-1091 | doc | 67 | 0 | \| `morm_plpgsql_check` template \| Your scratch user isn't a superuser, so a superuser ma… |
+| R-1086 | doc | 50 | 0 | \| `PERFORM 'PRAGMA:TABLE: ...'`, `PERFORM 'PRAGMA:TYPE: ...'` \| `plpgsql_check` reports … |
+| R-1087 | doc | 50 | 0 | \| `PERFORM 'PRAGMA:DISABLE:CHECK'` \| A false error can't be described with `TABLE` or `T… |
+| R-1088 | doc | 50 | 0 | \| Accepting a `plpgsql_check` finding \| A finding is false on this one migration and you… |
+| R-1089 | doc | 50 | 0 | \| Accepting a narrowing \| A variable is narrower than what it reads, and you know the va… |
+| R-1090 | doc | 50 | 0 | \| Accepting a missing `plpgsql_check` \| Your scratch server can't have the extension, an… |
+| R-1091 | doc | 50 | 0 | \| `morm_plpgsql_check` template \| Your scratch user isn't a superuser, so a superuser ma… |
 | R-1092 | code | 59 | 0 | - **A changed column is one decision, in either direction.** `plpgsql_check` can't see a l… |
 | R-1093 | code | 59 | 0 | - **In-comment options are refused.** `plpgsql_check` can read options from a comment, in … |
-| R-1094 | doc | 67 | 0 | \| Accepting a changed column \| A column's type, length or precision changes, and you've re… |
+| R-1094 | doc | 50 | 0 | \| Accepting a changed column \| A column's type, length or precision changes, and you've re… |
 | R-1095 | code | 32 | 0 | **A decision about a database object keeps its ID across a rerun.** A decision about a dat… |
 | R-1096 | code | 33 | 0 | - `_morm.decisions`: each answer given to `migrate` or `rollback`, one row per migration i… |
 | R-1097 | code | 33 | 0 | - **Answering a decision at `migrate`.** Some decisions only appear against the live datab… |
 | R-1098 | code | 34 | 0 | - **Answering a decision at `rollback`.** `rollback` runs step 33's preflight, with each o… |
 | R-1099 | code | 59 | 0 | - **The walk's unmanaged part only works in preflight.** Scratch can't see an unmanaged ob… |
-| R-1100 | doc | 67 | 0 | \| `--decide ID=OPT` on `migrate`, `rollback` and `rehearse` \| A run stopped with exit code… |
+| R-1100 | doc | 50 | 0 | \| `--decide ID=OPT` on `migrate`, `rollback` and `rehearse` \| A run stopped with exit code… |
 | R-1101 | code | 40 | 0 | - **Answering a decision at `rehearse`.** `rehearse` runs step 33's preflight, with each o… |
 | R-1102 | code | 59 | 0 | - **What the walk lists.** R-1038's walk can find anything, and it keeps only what carries… |
 | R-1103 | code | 13 | 0 | - **Reading a column whose type changed.** A migration can change a column's type under a … |
-| R-1104 | code | 61 | 0 | - **Decoding follows the column's real type.** When a statement is prepared, morm reads ea… |
+| R-1104 | code | 14 | 0 | - **Decoding follows the column's real type.** When a statement is prepared, morm reads ea… |
 | R-1105 | code | 48 | 0 | - Reading a column whose type changed: `from_row_as` with a narrower field's per-value ran… |
 | R-1106 | doc | 50 | 0 | The README says this plainly, beside the `Decimal` and `Numeric` rows. `Decimal` holds up … |
 | R-1107 | doc | 50 | 0 | The README says this plainly, beside the rolling deploy rows. A type change never stops a … |
 | R-1108 | code | 41 | 0 | **A narrowing Postgres would change silently waits for `contract`.** Postgres rounds or cu… |
-| R-1109 | doc | 67 | 0 | \| `migrate --phase expand`, then `--phase contract` \| You deploy without stopping apps, an… |
+| R-1109 | doc | 50 | 0 | \| `migrate --phase expand`, then `--phase contract` \| You deploy without stopping apps, an… |
 | R-1110 | code | 41 | 0 | **`rollback` holds a silent narrowing too.** A migration's down can be one of R-1108's sil… |
 | R-1111 | code | 41 | 0 | **A silent narrowing of stored data is `lossy`.** A type change that's one of R-1108's sil… |
-| R-1112 | doc | 67 | 0 | \| `rollback --phase contract`, `rollback --fast` \| You roll back a migration that widene… |
+| R-1112 | doc | 50 | 0 | \| `rollback --phase contract`, `rollback --fast` \| You roll back a migration that widene… |
 | R-1113 | code | 41 | 0 | **Counting the rows a silent narrowing would change.** Before `rollback` undoes, or `migra… |
 | R-1114 | code | 41 | 0 | **`rollback` asks before it changes stored rows.** When R-1113's count for a step `rollbac… |
 | R-1115 | code | 41 | 0 | **`migrate` shows the rows a silent narrowing changes.** R-1111's `lossy` decision is answ… |
@@ -1129,7 +1129,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1117 | code | 41 | 0 | **Turning the startup check off.** The pool setting `check_schema` is `"on"` by default, a… |
 | R-1118 | code | 10 | 0 | \| `MORM_POOL_CHECK_SCHEMA` \| `check_schema` \| |
 | R-1119 | doc | 50 | 0 | The README shows this notice loudly, beside the rolling deploy rows: > **Turning off the s… |
-| R-1120 | doc | 67 | 0 | \| `check_schema = "off"` \| A pool's database isn't meant to hold this binary's models, s… |
+| R-1120 | doc | 50 | 0 | \| `check_schema = "off"` \| A pool's database isn't meant to hold this binary's models, s… |
 | R-1121 | code | 60 | 0 | **What changes together.** A type change on a column that a foreign key references, where … |
 | R-1122 | code | 60 | 0 | **The steps,** each with its own boundary, and each brief lock taken under `lock_timeout` … |
 | R-1123 | code | 60 | 0 | **The cutover** is one short transaction across every table in the group, and it gives way… |
@@ -1155,7 +1155,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1143 | doc | 50 | 0 | The README shows this notice loudly, beside the notice on changing a key other tables refe… |
 | R-1144 | doc | 50 | 0 | The README shows this notice loudly, beside the rolling deploy rows: > **A change between … |
 | R-1145 | doc | 50 | 0 | The README shows this notice loudly, beside the notice on changing a key other tables refe… |
-| R-1146 | doc | 67 | 0 | \| `makemigrations --decide ID=<zone>` \| A column changes between `timestamp` and `timest… |
+| R-1146 | doc | 50 | 0 | \| `makemigrations --decide ID=<zone>` \| A column changes between `timestamp` and `timest… |
 | R-1147 | code | 52 | 0 | - **The copy's key.** Each table's copy walks by its primary key. A table with none is wal… |
 | R-1148 | code | 60 | 0 | **The copy's key.** Each table's copy walks by its primary key. A table with none is walke… |
 | R-1149 | code | 60 | 0 | **Key values that change.** A key change that's one of step 41's silent narrowings, a lowe… |
@@ -1202,7 +1202,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1190 | code | 41 | 0 | **A partition's model that sends its parent's identity.** A partition's column that holds … |
 | R-1191 | code | 34 | 0 | **`rollback --fast` runs the down's one-transaction forms.** `--fast` means one thing on b… |
 | R-1192 | code | 39 | 0 | **The safe forms in a down, under `rollback --fast`.** Wherever a down runs one of this st… |
-| R-1193 | doc | 67 | 0 | \| `rollback --fast` \| You roll back with apps stopped and want each step in its one-tran… |
+| R-1193 | doc | 50 | 0 | \| `rollback --fast` \| You roll back with apps stopped and want each step in its one-tran… |
 | R-1194 | code | 41 | 0 | **A model that sends a `GENERATED ALWAYS` identity column.** A model's inserts send every … |
 | R-1195 | code | 41 | 0 | **Adding identity in a rolling deploy.** A build made before a migration that adds identit… |
 | R-1196 | doc | 50 | 0 | The README shows this notice loudly, beside the rolling deploy rows: > **A build whose ins… |
@@ -1219,16 +1219,16 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1207 | code | 13 | 0 | - **A parameter bound through a field is cast to its column's type.** Where a parameter is… |
 | R-1208 | code | 13 | 0 | - **A field's column type is checked through `SqlType`.** `#[model]` accepts a field's col… |
 | R-1209 | code | 13 | 0 | - **Free parameters.** A value that isn't bound through a field, a `${v: T}` in `sql!`, a… |
-| R-1210 | doc | 67 | 0 | The README shows this notice loudly, beside the `morm.toml` settings: > **morm's sessions… |
-| R-1211 | doc | 68 | 0 | The README shows this notice loudly, beside raw SQL with `db.sql()`: > **Bind a value thro… |
+| R-1210 | doc | 50 | 0 | The README shows this notice loudly, beside the `morm.toml` settings: > **morm's sessions… |
+| R-1211 | doc | 50 | 0 | The README shows this notice loudly, beside raw SQL with `db.sql()`: > **Bind a value thro… |
 | R-1212 | code | 13 | 0 | - **The cast-name function.** `morm-core` turns a column type into the cast morm writes, w… |
 | R-1213 | code | 13 | 0 | - **`SqlType` for every type morm maps.** Each gives its cast and carrier as `const`s, and… |
 | R-1214 | code | 13 | 0 | - **A value bound through a field must fit it.** `Fits<T>` says a value fits a field of ty… |
-| R-1215 | doc | 68 | 0 | The README shows this notice loudly, beside `sql_unchecked`: > **`sql_unchecked` skips eve… |
-| R-1216 | doc | 68 | 0 | The README shows this notice loudly, beside transactions: > **Inside a transaction, a sett… |
-| R-1217 | doc | 67 | 0 | \| `.statement_timeout(...)` \| A statement in this transaction must be stopped if it runs t… |
-| R-1218 | doc | 67 | 0 | \| `impl morm::SqlType` \| A field or a free parameter has a Rust type morm doesn't map, and… |
-| R-1219 | doc | 67 | 0 | \| `tx.transaction(..)` \| Part of a transaction may fail and the rest must go on, such as a… |
+| R-1215 | doc | 50 | 0 | The README shows this notice loudly, beside `sql_unchecked`: > **`sql_unchecked` skips eve… |
+| R-1216 | doc | 50 | 0 | The README shows this notice loudly, beside transactions: > **Inside a transaction, a sett… |
+| R-1217 | doc | 50 | 0 | \| `.statement_timeout(...)` \| A statement in this transaction must be stopped if it runs t… |
+| R-1218 | doc | 50 | 0 | \| `impl morm::SqlType` \| A field or a free parameter has a Rust type morm doesn't map, and… |
+| R-1219 | doc | 50 | 0 | \| `tx.transaction(..)` \| Part of a transaction may fail and the rest must go on, such as a… |
 | R-1221 | code | 14 | 0 | - **The scanner places the casts.** It follows Postgres's `scan.l` for everything that can… |
 | R-1220 | code | 14 | 0 | - **Every parameter has a built-in carrier and a cast.** Every statement morm sends declar… |
 | R-1222 | code | 15 | 0 | - **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` an… |
@@ -1245,65 +1245,65 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1233 | code | 56 | 0 | - **`SqlType` for these types.** `TextEnum` is cast as `text`, with a `text` carrier, as a… |
 | R-1234 | code | 41 | 0 | **The startup check also checks the session's zone.** morm's sessions always run in UTC, b… |
 | R-1235 | code | 10 | 0 | **A `timezone` key is refused.** A `timezone` key in any table of `morm.toml`, `[database]… |
-| R-1236 | doc | 68 | 0 | The README says this plainly, beside `sql!` and the field types, each with how to go on: -… |
-| R-1237 | doc | 67 | 0 | The README shows this notice loudly, beside `pooler = "transaction"`: > **Behind PgBouncer… |
+| R-1236 | doc | 50 | 0 | The README says this plainly, beside `sql!` and the field types, each with how to go on: -… |
+| R-1237 | doc | 50 | 0 | The README shows this notice loudly, beside `pooler = "transaction"`: > **Behind PgBouncer… |
 | R-1238 | code | 12 | 0 | **CI's `pooler` job runs every supported PgBouncer against every supported Postgres.** Thi… |
-| R-1239 | doc | 67 | 0 | \| `-> Sql<'a, impl morm::Params>` \| A function builds a query that its caller runs, such… |
-| R-1240 | doc | 68 | 0 | The README ends with a "Contributing" section, which step 12 starts and this step keeps, s… |
+| R-1239 | doc | 50 | 0 | \| `-> Sql<'a, impl morm::Params>` \| A function builds a query that its caller runs, such… |
+| R-1240 | doc | 50 | 0 | The README ends with a "Contributing" section, which step 12 starts and this step keeps, s… |
 | R-1241 | code | 56 | 0 | - **Enum and composite result columns are read as text.** `tokio-postgres` looks up any re… |
 | R-1242 | code | 16 | 0 | - **Raw SQL reads enum and composite columns as text.** morm can't add a cast to SQL you w… |
 | R-1243 | code | 45 | 0 | - **T5, result columns read as text.** The typing pass also reads each query's result colu… |
 | R-1244 | code | 12 | 0 | **CI's `standby` job.** This step adds a job to `ci.yml` that runs on every push and pull … |
-| R-1245 | code | 61 | 0 | **The stale-session signals, recognised in any language.** `lc_messages` translates every… |
-| R-1246 | code | 61 | 0 | **Behind PgBouncer, a statement generation every process shares.** PgBouncer keeps one ser… |
+| R-1245 | code | 14 | 0 | **The stale-session signals, recognised in any language.** `lc_messages` translates every… |
+| R-1246 | code | 14 | 0 | **Behind PgBouncer, a statement generation every process shares.** PgBouncer keeps one ser… |
 | R-1247 | code | 20 | 0 | - **A hot standby ends a connection inside a transaction.** Replaying DDL on a hot standby… |
 | R-1248 | code | 33 | 0 | - **Every `tx` step ends with a reset.** Postgres marks a cached plan invalid when an obje… |
-| R-1249 | doc | 68 | 0 | The README shows this notice loudly, beside the enum rows: > **After an online enum swap, … |
-| R-1250 | doc | 68 | 0 | The README shows this notice loudly, beside the managed function rows: > **Functions morm … |
+| R-1249 | doc | 50 | 0 | The README shows this notice loudly, beside the enum rows: > **After an online enum swap, … |
+| R-1250 | doc | 50 | 0 | The README shows this notice loudly, beside the managed function rows: > **Functions morm … |
 | R-1251 | doc | 50 | 0 | The README shows this notice loudly, beside the online swap: > **A transaction open across… |
-| R-1252 | doc | 68 | 0 | The README shows this notice loudly, beside transactions: > **On a hot standby, a migratio… |
-| R-1253 | doc | 67 | 0 | The README shows this notice loudly, beside `pooler = "transaction"`, and it covers both m… |
-| R-1254 | doc | 68 | 0 | The README shows this notice loudly, beside raw SQL with `db.sql()`: > **In raw SQL, read … |
-| R-1255 | doc | 68 | 0 | The README shows this notice loudly, beside the migration commands: > **The migrating role… |
+| R-1252 | doc | 50 | 0 | The README shows this notice loudly, beside transactions: > **On a hot standby, a migratio… |
+| R-1253 | doc | 50 | 0 | The README shows this notice loudly, beside `pooler = "transaction"`, and it covers both m… |
+| R-1254 | doc | 50 | 0 | The README shows this notice loudly, beside raw SQL with `db.sql()`: > **In raw SQL, read … |
+| R-1255 | doc | 50 | 0 | The README shows this notice loudly, beside the migration commands: > **The migrating role… |
 | R-1256 | code | 59 | 0 | - **Healing server sessions behind PgBouncer.** A function the migration couldn't refresh … |
-| R-1257 | doc | 67 | 0 | \| `[migrations] pgbouncer_admin_urls` \| Your apps reach Postgres through PgBouncer and y… |
-| R-1258 | doc | 67 | 0 | The README shows this notice loudly, beside `pooler = "transaction"`: > **Behind PgBouncer… |
+| R-1257 | doc | 50 | 0 | \| `[migrations] pgbouncer_admin_urls` \| Your apps reach Postgres through PgBouncer and y… |
+| R-1258 | doc | 50 | 0 | The README shows this notice loudly, beside `pooler = "transaction"`: > **Behind PgBouncer… |
 | R-1259 | code | 10 | 0 | \| `MORM_POOL_STALE_COOLDOWN`, `MORM_POOL_STALE_COOLDOWN_MAX` \| `stale_cooldown`, `stale_… |
 | R-1260 | code | 10 | 0 | \| `MORM_POOL_STALE_PENDING_EXPIRY`, `MORM_POOL_STALE_PENDING_MAX` \| `stale_pending_expir… |
 | R-1261 | info | 10 | 0 | There's no `stale_first_failure_max` setting and no `MORM_POOL_STALE_FIRST_FAILURE_MAX`: s… |
-| R-1262 | code | 62 | 0 | **The stale-session settings.** Every tunable of the stale-session machine, these four, is… |
-| R-1263 | doc | 67 | 0 | \| `stale_cooldown` \| You want stale-session handling, and the clearing of every connecti… |
-| R-1264 | doc | 67 | 0 | \| `stale_cooldown_max` \| Behind PgBouncer, more than 64 statements can be hitting stale … |
-| R-1265 | doc | 67 | 0 | \| `stale_pending_expiry` \| Your transactions without `.retry(n)`, or your own retry loop… |
-| R-1266 | doc | 67 | 0 | \| `stale_pending_max` \| More than 64 statements in one pool can be waiting for a confirm… |
-| R-1267 | info | 67 | 0 | The Extra calls table has no `stale_first_failure_max` line: the setting is gone, because … |
-| R-1268 | doc | 67 | 0 | The README shows this notice loudly, beside the pool settings: > **The stale-session setti… |
+| R-1262 | code | 14 | 0 | **The stale-session settings.** Every tunable of the stale-session machine, these four, is… |
+| R-1263 | doc | 50 | 0 | \| `stale_cooldown` \| You want stale-session handling, and the clearing of every connecti… |
+| R-1264 | doc | 50 | 0 | \| `stale_cooldown_max` \| Behind PgBouncer, more than 64 statements can be hitting stale … |
+| R-1265 | doc | 50 | 0 | \| `stale_pending_expiry` \| Your transactions without `.retry(n)`, or your own retry loop… |
+| R-1266 | doc | 50 | 0 | \| `stale_pending_max` \| More than 64 statements in one pool can be waiting for a confirm… |
+| R-1267 | info | 50 | 0 | The Extra calls table has no `stale_first_failure_max` line: the setting is gone, because … |
+| R-1268 | doc | 50 | 0 | The README shows this notice loudly, beside the pool settings: > **The stale-session setti… |
 | R-1269 | code | 48 | 0 | - **The stale-session checks on the cached-statement path.** A cached statement's run with… |
-| R-1270 | code | 61 | 0 | **The stale-session machine is one pure module.** Every stale-statement and stale-session… |
-| R-1271 | code | 63 | 0 | - **What the stale-session machine guarantees, per pool.** Step 14's machine, with this st… |
-| R-1272 | doc | 68 | 0 | The README shows this notice loudly, beside `tx.set_local`: > **A `search_path` set per tr… |
+| R-1270 | code | 14 | 0 | **The stale-session machine is one pure module.** Every stale-statement and stale-session… |
+| R-1271 | code | 20 | 0 | - **What the stale-session machine guarantees, per pool.** Step 14's machine, with this st… |
+| R-1272 | doc | 50 | 0 | The README shows this notice loudly, beside `tx.set_local`: > **A `search_path` set per tr… |
 | R-1273 | code | 10 | 0 | **morm ships a real `morm.toml`, with every setting at its default.** `crates/morm-core/mo… |
-| R-1274 | doc | 67 | 0 | \| morm's shipped `morm.toml` \| You're starting or reviewing your app's `morm.toml` and w… |
+| R-1274 | doc | 50 | 0 | \| morm's shipped `morm.toml` \| You're starting or reviewing your app's `morm.toml` and w… |
 | R-1275 | code | 10 | 0 | **Every key morm doesn't read is refused.** Config loading refuses any key the config stru… |
-| R-1276 | doc | 67 | 0 | The README shows this notice loudly, beside the `morm.toml` settings: > **A key morm doesn… |
+| R-1276 | doc | 50 | 0 | The README shows this notice loudly, beside the `morm.toml` settings: > **A key morm doesn… |
 | R-1277 | code | 10 | 0 | **`sslmode` defaults to `require`, and applies to TCP connections only.** With `sslmode` s… |
-| R-1278 | doc | 67 | 0 | The README shows this notice loudly, beside the TLS settings and `sslmode`: > **Over TCP m… |
-| R-1279 | doc | 67 | 0 | \| `sslmode = "disable"` \| Your app reaches a Postgres or PgBouncer that has no TLS over… |
+| R-1278 | doc | 50 | 0 | The README shows this notice loudly, beside the TLS settings and `sslmode`: > **Over TCP m… |
+| R-1279 | doc | 50 | 0 | \| `sslmode = "disable"` \| Your app reaches a Postgres or PgBouncer that has no TLS over… |
 | R-1280 | code | 42 | 0 | **The `morm.toml` and `.env.example` `init` writes, with a found socket written loudly.**… |
 | R-1281 | code | 42 | 0 | **`init`'s CI workflow connects without TLS, on purpose and loudly.** The CI workflow `ini… |
 | R-1282 | code | 10 | 0 | **A `[database]` value written in `morm.toml` that overrides `DATABASE_URL` is warned abou… |
-| R-1283 | doc | 67 | 0 | The README shows this notice loudly, beside the `morm.toml` settings and `[database]`'s fi… |
-| R-1284 | doc | 67 | 0 | \| `host` and `port` written in `morm.toml` \| Every deployment of your app reaches Postgr… |
+| R-1283 | doc | 50 | 0 | The README shows this notice loudly, beside the `morm.toml` settings and `[database]`'s fi… |
+| R-1284 | doc | 50 | 0 | \| `host` and `port` written in `morm.toml` \| Every deployment of your app reaches Postgr… |
 | R-1285 | code | 33 | 0 | **`morm-admin` always carries TLS.** `morm-admin` always builds with rustls: its TLS depen… |
 | R-1286 | code | 29 | 0 | **`morm-migrate` always carries TLS.** `morm-migrate` always builds with rustls, from this… |
 | R-1287 | code | 42 | 0 | **The `morm-mgr` package `init` creates turns on `morm`'s `tls`.** `init` creates the `mor… |
-| R-1288 | doc | 68 | 0 | The README shows this notice loudly, beside `read_only`, host lists and `servers`: > **A p… |
-| R-1289 | code | 61 | 0 | **The `servers` pool setting.** Each pool says whether it can reach more than one Postgres… |
+| R-1288 | doc | 50 | 0 | The README shows this notice loudly, beside `read_only`, host lists and `servers`: > **A p… |
+| R-1289 | code | 14 | 0 | **The `servers` pool setting.** Each pool says whether it can reach more than one Postgres… |
 | R-1290 | code | 10 | 0 | \| `MORM_POOL_SERVERS` \| `servers` \| |
-| R-1291 | doc | 67 | 0 | \| `servers = "several"`, `servers = "one"` \| `"several"`: your pool's one host reaches s… |
-| R-1292 | doc | 68 | 0 | The README shows this notice loudly, beside transactions and `tx.transaction(..)`: > **`Er… |
-| R-1293 | doc | 68 | 0 | The README shows this notice loudly, beside `db.hold()` and `sql_unchecked`: > **On a held… |
-| R-1294 | doc | 67 | 0 | The README shows this notice loudly, beside the notice on schema changes made outside morm… |
+| R-1291 | doc | 50 | 0 | \| `servers = "several"`, `servers = "one"` \| `"several"`: your pool's one host reaches s… |
+| R-1292 | doc | 50 | 0 | The README shows this notice loudly, beside transactions and `tx.transaction(..)`: > **`Er… |
+| R-1293 | doc | 50 | 0 | The README shows this notice loudly, beside `db.hold()` and `sql_unchecked`: > **On a held… |
+| R-1294 | doc | 50 | 0 | The README shows this notice loudly, beside the notice on schema changes made outside morm… |
 
 ## Test obligations
 
@@ -1459,9 +1459,9 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0148 | integration | 56 | **Enum binding survives type changes:** on an open connection and on one opened afterwards… |
 | T-0149 | integration | 56 | **Names and labels:** a bare derive binds to the snake_case name, `#[pg_type(name = "...")… |
 | T-0150 | trybuild | 56 | a `PgEnum` with duplicate labels, an empty label, a label over 63 bytes, a label starting … |
-| T-0151 | integration | 62 | **Stale statements on Postgres 15–18:** each case, a statement in one context, outside a t… |
-| T-0152 | integration | 62 | **Stale sessions:** a plpgsql trigger compiled before a hand-run swap fails with `XX000`, … |
-| T-0153 | integration | 62 | **No false recovery:** each case, a statement in one context and with one set of values, r… |
+| T-0151 | integration | 14 | **Stale statements on Postgres 15–18:** each case, a statement in one context, outside a t… |
+| T-0152 | integration | 14 | **Stale sessions:** a plpgsql trigger compiled before a hand-run swap fails with `XX000`, … |
+| T-0153 | integration | 14 | **No false recovery:** each case, a statement in one context and with one set of values, r… |
 | T-0154 | trybuild | 35 | `#[pg_type]` on a type that also has `#[pg_enum(name = "...")]`, `#[pg_domain]` or `#[pg_c… |
 | T-0155 | integration | 57 | **Enum renames:** `was` and a decision each rename a value with rows holding it, the inver… |
 | T-0156 | integration | 37 | **Refresh:** a function compiled in an open session before a hand-run type swap fails, and… |
@@ -1476,11 +1476,11 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0165 | integration | 51 | **`max_rewrite_mb`:** a swap over the limit is refused with exit code `2` naming the table… |
 | T-0166 | suite | 53 | **Every dependent kind:** one test per kind in the rebuilt, recreated, foreign key, genera… |
 | T-0167 | integration | 53 | **Proof, the dependency list on Postgres 15–18:** the walk on one schema holding every kin… |
-| T-0168 | integration | 66 | **Stale plpgsql on Postgres 15–18:** a session that compiled `DECLARE v the_enum`, `SELECT… |
+| T-0168 | integration | 59 | **Stale plpgsql on Postgres 15–18:** a session that compiled `DECLARE v the_enum`, `SELECT… |
 | T-0169 | suite | 53 | **Live refusals:** an unmanaged column in another schema, an unmanaged view and a new depe… |
 | T-0170 | suite | 53 | **Fault injection:** kill the process during a swap with recreated dependents, and every d… |
-| T-0171 | integration | 66 | **Proof, PgBouncer:** in a `pooler` test, in transaction mode, through 1.20.1, 1.22 and 1.… |
-| T-0172 | integration | 66 | **Proof, hot standby:** in the `standby` job step 12 adds, a `read_only` pool on a standby… |
+| T-0171 | integration | 59 | **Proof, PgBouncer:** in a `pooler` test, in transaction mode, through 1.20.1, 1.22 and 1.… |
+| T-0172 | integration | 59 | **Proof, hot standby:** in the `standby` job step 12 adds, a `read_only` pool on a standby… |
 | T-0173 | suite | 54 | **Domains and composites:** with rows, on Postgres 15–18: a domain, a composite with and w… |
 | T-0174 | suite | 54 | **Fault injection:** kill the process during a swap through a domain and a composite, and … |
 | T-0175 | suite | 52 | **Live traffic:** with writers on an old binary, including writes of the removed value unt… |
@@ -1492,7 +1492,7 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0181 | integration | 56 | **`TextEnum` fallback:** `#[text_enum(unknown)]` decodes a stored value the binary doesn't… |
 | T-0182 | trybuild | 56 | a `TextEnum` with two `#[text_enum(unknown)]` variants, or a variant that isn't a unit var… |
 | T-0183 | integration | 30 | **`TextEnum` CHECK:** the migration creates the named CHECK, adding or removing a variant … |
-| T-0184 | suite | 66 | **Unmanaged functions:** a function that only names the type in its body stops `migrate` w… |
+| T-0184 | suite | 59 | **Unmanaged functions:** a function that only names the type in its body stops `migrate` w… |
 | T-0185 | integration | 57 | **Domain and composite changes:** with rows, a changed domain `check` replaces the constra… |
 | T-0186 | integration | 37 | **Composite dependents:** on a composite no column uses, a middle attribute, a new order a… |
 | T-0187 | suite | 39 | **View above an online column swap:** on Postgres 15–18, with readers on the view and writ… |
@@ -1500,44 +1500,44 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0189 | suite | 39 | **Materialized view above an online column swap:** on Postgres 15–18, with readers on it, … |
 | T-0190 | suite | 39 | **Proof, rewritten query:** on Postgres 15–18, an output column keeps its name, as a bare … |
 | T-0191 | suite | 35 | **`proof`:** on `pg_function!` and `pg_procedure!`, with `file` or inline, each `proof` re… |
-| T-0192 | suite | 66 | **Proof by a real call, on Postgres 15–18:** after a column type change, a plpgsql `RETURN… |
-| T-0193 | suite | 66 | **What a call may touch:** on Postgres 15–18, an automatic call that reaches `dblink` dire… |
+| T-0192 | suite | 59 | **Proof by a real call, on Postgres 15–18:** after a column type change, a plpgsql `RETURN… |
+| T-0193 | suite | 59 | **What a call may touch:** on Postgres 15–18, an automatic call that reaches `dblink` dire… |
 | T-0194 | suite | 39 | **Same meaning:** on Postgres 15–18, every `USING` and `NATURAL JOIN` shape in T-0190, as … |
 | T-0195 | suite | 39 | **Column positions:** on Postgres 15–18, with a `USING` materialized view above the column… |
 | T-0196 | suite | 39 | **A cutover gives way:** on Postgres 15–18, under nonstop transactions that touch the ta… |
 | T-0197 | suite | 52 | **The cutover gives way:** on Postgres 15–18, a swap across two tables with a view above… |
-| T-0198 | integration | 66 | **`plpgsql_check` on Postgres 15–18:** after a retire, a rename and a column type change, … |
-| T-0199 | integration | 66 | **Its own database, on Postgres 15–18:** a scratch user with `CREATEDB` that isn't superus… |
-| T-0200 | integration | 66 | **No extension, on Postgres 15–18, in the `no-plpgsql-check` job:** a function in scope wi… |
-| T-0201 | integration | 66 | **Findings, on Postgres 15–18:** an `error` finding stops `makemigrations` with exit code … |
-| T-0202 | integration | 66 | **Narrowing, on Postgres 15–18:** an `int` variable reading a column changed to `bigint` t… |
-| T-0203 | integration | 66 | **`EXECUTE`, on Postgres 15–18:** a function that takes no arguments and uses `EXECUTE`, `… |
-| T-0204 | integration | 66 | **A disabled check, on Postgres 15–18:** with `plpgsql_check.mode` set to `disabled` on th… |
-| T-0205 | suite | 66 | **The extension in CI:** `tests/tests/repo_policy.rs` fails unless each job R-1083 names r… |
-| T-0206 | integration | 66 | **A changed column, on Postgres 15–18:** a column changed from `numeric(6,2)` to `numeric(… |
-| T-0207 | integration | 66 | **In-comment options, on Postgres 15–18:** a managed plpgsql function with `@plpgsql_check… |
-| T-0208 | integration | 66 | **The walk, on Postgres 15–18:** a column changes from `numeric(6,2)` to `numeric(20,4)`,… |
+| T-0198 | integration | 59 | **`plpgsql_check` on Postgres 15–18:** after a retire, a rename and a column type change, … |
+| T-0199 | integration | 59 | **Its own database, on Postgres 15–18:** a scratch user with `CREATEDB` that isn't superus… |
+| T-0200 | integration | 59 | **No extension, on Postgres 15–18, in the `no-plpgsql-check` job:** a function in scope wi… |
+| T-0201 | integration | 59 | **Findings, on Postgres 15–18:** an `error` finding stops `makemigrations` with exit code … |
+| T-0202 | integration | 59 | **Narrowing, on Postgres 15–18:** an `int` variable reading a column changed to `bigint` t… |
+| T-0203 | integration | 59 | **`EXECUTE`, on Postgres 15–18:** a function that takes no arguments and uses `EXECUTE`, `… |
+| T-0204 | integration | 59 | **A disabled check, on Postgres 15–18:** with `plpgsql_check.mode` set to `disabled` on th… |
+| T-0205 | suite | 59 | **The extension in CI:** `tests/tests/repo_policy.rs` fails unless each job R-1083 names r… |
+| T-0206 | integration | 59 | **A changed column, on Postgres 15–18:** a column changed from `numeric(6,2)` to `numeric(… |
+| T-0207 | integration | 59 | **In-comment options, on Postgres 15–18:** a managed plpgsql function with `@plpgsql_check… |
+| T-0208 | integration | 59 | **The walk, on Postgres 15–18:** a column changes from `numeric(6,2)` to `numeric(20,4)`,… |
 | T-0209 | suite | 32 | **A refusal and an open decision together:** a `makemigrations` run with both a hard refus… |
 | T-0210 | suite | 32 | **Decision IDs:** on Postgres 15–18, through a test-only op that declares a decision about… |
 | T-0211 | suite | 33 | **`--decide` on `migrate`:** on a real database, through a test-only op whose preflight op… |
 | T-0212 | suite | 34 | **`--decide` on `rollback`:** through step 33's test-only op, after `migrate --decide` wit… |
 | T-0213 | suite | 38 | **Answering a hit at `migrate` and `rollback`:** on Postgres 15–18, an unmanaged function … |
-| T-0214 | integration | 66 | **The walk on the live database, on Postgres 15–18:** on a live database holding unmanaged… |
-| T-0215 | integration | 66 | **One list per migration, on Postgres 15–18:** a migration that changes two columns on two… |
-| T-0216 | integration | 66 | **A live decision's ID against `meta.json`, on Postgres 15–18:** an unmanaged function tha… |
+| T-0214 | integration | 59 | **The walk on the live database, on Postgres 15–18:** on a live database holding unmanaged… |
+| T-0215 | integration | 59 | **One list per migration, on Postgres 15–18:** a migration that changes two columns on two… |
+| T-0216 | integration | 59 | **A live decision's ID against `meta.json`, on Postgres 15–18:** an unmanaged function tha… |
 | T-0217 | suite | 40 | **`--decide` on `rehearse`:** on a restored backup marked `development`, with no row in `_… |
-| T-0218 | integration | 66 | **What the walk lists, on Postgres 15–18:** a column changes from `numeric(6,2)` to `numer… |
-| T-0219 | integration | 66 | **A widening's fixed line, on Postgres 15–18:** the decision for `numeric(6,2)` to `numeri… |
-| T-0220 | integration | 65 | **`check_schema`'s type families, on Postgres 15–18:** each of these passes: an `i32` fiel… |
-| T-0221 | integration | 65 | **An old binary through a type change, on Postgres 15–18:** a binary built against `intege… |
-| T-0222 | integration | 61 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |
+| T-0218 | integration | 59 | **What the walk lists, on Postgres 15–18:** a column changes from `numeric(6,2)` to `numer… |
+| T-0219 | integration | 59 | **A widening's fixed line, on Postgres 15–18:** the decision for `numeric(6,2)` to `numeri… |
+| T-0220 | integration | 41 | **`check_schema`'s type families, on Postgres 15–18:** each of these passes: an `i32` fiel… |
+| T-0221 | integration | 41 | **An old binary through a type change, on Postgres 15–18:** a binary built against `intege… |
+| T-0222 | integration | 14 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |
 | T-0223 | integration | 13 | **Reading across a type change, on Postgres 15–18:** every integer field reads `smallint`,… |
-| T-0224 | integration | 65 | **A silent narrowing waits for `contract`, on Postgres 15–18:** the test first confirms on… |
-| T-0225 | integration | 65 | **`rollback` holds a silent narrowing, on Postgres 15–18:** on a database marked `developm… |
-| T-0226 | integration | 65 | **A silent narrowing of stored data is `lossy`, on Postgres 15–18:** the test first confir… |
-| T-0227 | integration | 65 | **Counting the rows a silent narrowing would change, on Postgres 15–18:** for each of thes… |
-| T-0228 | integration | 65 | **Rows a narrowing would change, at `rollback` and `migrate`, on Postgres 15–18:** on a da… |
-| T-0229 | integration | 65 | **`check_schema` when a pool starts, on Postgres 15–18:** a binary whose model names a col… |
+| T-0224 | integration | 41 | **A silent narrowing waits for `contract`, on Postgres 15–18:** the test first confirms on… |
+| T-0225 | integration | 41 | **`rollback` holds a silent narrowing, on Postgres 15–18:** on a database marked `developm… |
+| T-0226 | integration | 41 | **A silent narrowing of stored data is `lossy`, on Postgres 15–18:** the test first confir… |
+| T-0227 | integration | 41 | **Counting the rows a silent narrowing would change, on Postgres 15–18:** for each of thes… |
+| T-0228 | integration | 41 | **Rows a narrowing would change, at `rollback` and `migrate`, on Postgres 15–18:** on a da… |
+| T-0229 | integration | 41 | **`check_schema` when a pool starts, on Postgres 15–18:** a binary whose model names a col… |
 | T-0230 | suite | 60 | **Live traffic, on Postgres 15–18:** an `integer` identity primary key on 1,000,000 rows, … |
 | T-0231 | suite | 60 | **Fault injection, on Postgres 15–18:** under the same traffic, kill the backend at every … |
 | T-0232 | suite | 60 | **Refusals, on Postgres 15–18:** each of R-1125's layouts stops `makemigrations`, `migrate… |
@@ -1576,12 +1576,12 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0265 | integration | 29 | **A partition's identity, on Postgres 15–18:** on a partitioned table whose key column is … |
 | T-0266 | integration | 34 | **`verify` on a partition's key and identity, on Postgres 15–18:** on a partitioned table … |
 | T-0267 | integration | 44 | **`import` on a partition's key and identity, on Postgres 15–18:** on a partitioned table … |
-| T-0268 | integration | 65 | **A partition's model that sends its parent's identity, on Postgres 15–18:** on a partitio… |
+| T-0268 | integration | 41 | **A partition's model that sends its parent's identity, on Postgres 15–18:** on a partitio… |
 | T-0269 | suite | 34 | **`rollback --fast` runs the down's one-transaction forms:** through step 33's test-only o… |
 | T-0270 | suite | 39 | **The safe forms under `rollback --fast`, on Postgres 15–18:** for migrations whose downs … |
-| T-0271 | integration | 65 | **A model that sends a `GENERATED ALWAYS` identity column, on Postgres 15–18:** on a plain… |
-| T-0272 | integration | 65 | **Adding identity in a rolling deploy, on Postgres 15–18:** on a plain table whose `NOT NU… |
-| T-0273 | integration | 65 | **A model that sends a `BY DEFAULT` identity column, on Postgres 15–18:** on a plain table… |
+| T-0271 | integration | 41 | **A model that sends a `GENERATED ALWAYS` identity column, on Postgres 15–18:** on a plain… |
+| T-0272 | integration | 41 | **Adding identity in a rolling deploy, on Postgres 15–18:** on a plain table whose `NOT NU… |
+| T-0273 | integration | 41 | **A model that sends a `BY DEFAULT` identity column, on Postgres 15–18:** on a plain table… |
 | T-0274 | integration | 30 | **Adding identity to a column that has a default, on Postgres 15–18:** on a `serial` key h… |
 | T-0275 | integration | 17 | **Chosen keys through `insert_stream`, on Postgres 15–18:** under each identity kind, on a… |
 | T-0276 | integration | 17 | **The sequence under concurrent writes, on Postgres 15–18:** with normal inserts running b… |
@@ -1601,11 +1601,11 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0290 | integration | 21 | **The stream check with streams open:** with 1, 100 and 1,000 streams open on other tasks,… |
 | T-0291 | trybuild | 24 | **`#[morm::hooks]` refuses a macro call** among the impl's items, with the message that ho… |
 | T-0292 | trybuild | 24 | **`Overrides` can't be written by hand:** an `impl Hooks` without `#[morm::hooks]` fails w… |
-| T-0293 | integration | 65 | **Casts checked at startup, on Postgres 15–18:** a model whose enum cast resolves to nothi… |
+| T-0293 | integration | 41 | **Casts checked at startup, on Postgres 15–18:** a model whose enum cast resolves to nothi… |
 | T-0294 | integration | 45 | **The typing pass, on Postgres 15–18:** at least 57 queries, as morm writes them with thei… |
 | T-0295 | integration | 45 | **`#[morm::test]`'s check:** a test that runs `.q("email = $1")` with a free `String` agai… |
 | T-0296 | integration | 45 | **The parameter matrix's free values are reported, on Postgres 15–18:** each free value fr… |
-| T-0297 | integration | 65 | **The session's zone at startup, on Postgres 15–18:** a pool with `pooler = "transaction"`… |
+| T-0297 | integration | 41 | **The session's zone at startup, on Postgres 15–18:** a pool with `pooler = "transaction"`… |
 | T-0298 | integration | 10 | **A `timezone` key is refused:** `timezone` in `[database]`, in `[database.migration]`, in… |
 | T-0299 | integration | 16 | **A stored query, on Postgres 15–18:** `let q = sql!(..)` holding a field-bound value, a f… |
 | T-0300 | integration | 12 | **Old PgBouncers and the two startup parameters, in the `pooler` job:** through PgBouncer… |
@@ -1614,20 +1614,20 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0303 | integration | 45 | **T5, on Postgres 15–18:** `check-sql` reports a registered `sql!` query returning an enum… |
 | T-0304 | integration | 15 | **Enum and composite reads behind PgBouncer with no prepared statements, in the `pooler` j… |
 | T-0305 | integration | 12 | **A held connection ended by a recovery conflict, in the `standby` job, on Postgres 15–18:… |
-| T-0306 | integration | 62 | **Stale statements behind PgBouncer, rows C1 and C2, in the `pooler` job:** through 1.22 a… |
+| T-0306 | integration | 14 | **Stale statements behind PgBouncer, rows C1 and C2, in the `pooler` job:** through 1.22 a… |
 | T-0307 | integration | 20 | **A recovery conflict inside a transaction, in the `standby` job step 12 adds, on Postgres… |
 | T-0308 | suite | 33 | **The reset, on Postgres 15–18:** after a `tx` step that, through a test-only op, swaps an… |
 | T-0309 | suite | 38 | **Retired enum labels, on Postgres 15–18:** retiring an enum type with its column renames … |
-| T-0310 | integration | 66 | **Hidden narrowings, on Postgres 15–18:** with `plpgsql_check` 2.10.16, a managed function… |
-| T-0311 | integration | 62 | **Stale sessions straight to Postgres, rows A2 to A4, on Postgres 15–18:** after a hand-ru… |
-| T-0312 | integration | 63 | **Stale statements and sessions inside a transaction, rows B1 to B5 and D1 to D3, on Postg… |
-| T-0313 | integration | 65 | **The statement generation at a pool's start, in the `pooler` job:** behind 1.22 and 1.26.… |
-| T-0314 | integration | 62 | **The epoch and the cool-down, on Postgres 15–18 and in the `pooler` job:** straight to Po… |
+| T-0310 | integration | 59 | **Hidden narrowings, on Postgres 15–18:** with `plpgsql_check` 2.10.16, a managed function… |
+| T-0311 | integration | 14 | **Stale sessions straight to Postgres, rows A2 to A4, on Postgres 15–18:** after a hand-ru… |
+| T-0312 | integration | 20 | **Stale statements and sessions inside a transaction, rows B1 to B5 and D1 to D3, on Postg… |
+| T-0313 | integration | 41 | **The statement generation at a pool's start, in the `pooler` job:** behind 1.22 and 1.26.… |
+| T-0314 | integration | 14 | **The epoch and the cool-down, on Postgres 15–18 and in the `pooler` job:** straight to Po… |
 | T-0315 | suite | 52 | **Unit: mapping retired names:** with `_morm_retired_m2_s` mapped to `_morm_retired_m2_s_7… |
-| T-0316 | integration | 66 | **`RECONNECT` after a migration, in the `pooler` job:** behind the `RECONNECT` test's own … |
-| T-0317 | integration | 62 | **The stale-session settings:** with nothing set, a pool uses `stale_cooldown = "60s"`, `s… |
-| T-0318 | suite | 62 | **Unit: the stale-session machine, rows A, C and E:** a unit test in `crates/morm`, with n… |
-| T-0319 | suite | 64 | **The stale-session simulation:** a unit test in `crates/morm`, with no Postgres, generate… |
+| T-0316 | integration | 59 | **`RECONNECT` after a migration, in the `pooler` job:** behind the `RECONNECT` test's own … |
+| T-0317 | integration | 14 | **The stale-session settings:** with nothing set, a pool uses `stale_cooldown = "60s"`, `s… |
+| T-0318 | suite | 14 | **Unit: the stale-session machine, rows A, C and E:** a unit test in `crates/morm`, with n… |
+| T-0319 | suite | 20 | **The stale-session simulation:** a unit test in `crates/morm`, with no Postgres, generate… |
 | T-0320 | suite | 10 | **The shipped `morm.toml` stays in step with the plan and loads as no file does:** a unit… |
 | T-0321 | suite | 50 | **The README and the shipped `morm.toml` agree:** a check in `ci` reads the README's `morm… |
 | T-0322 | integration | 10 | **Unknown keys are refused:** a misspelt key in each table, `[database]`, `[database.migra… |
@@ -1637,4 +1637,4 @@ Totals: 1294 requirements, 329 test obligations.
 | T-0326 | integration | 33 | **`morm-admin` always carries TLS, on Postgres 15–18:** `morm-admin` built with its defaul… |
 | T-0327 | integration | 29 | **`morm-migrate` always carries TLS, on Postgres 15–18:** `morm-migrate` built on its own,… |
 | T-0328 | suite | 42 | **The `morm-mgr` package `init` creates turns on `tls`:** a test in `morm-admin` runs `ini… |
-| T-0329 | suite | 62 | **The `servers` setting:** a unit test in `crates/morm`, with no Postgres, loads `morm.tom… |
+| T-0329 | suite | 14 | **The `servers` setting:** a unit test in `crates/morm`, with no Postgres, loads `morm.tom… |

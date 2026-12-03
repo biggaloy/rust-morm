@@ -2,7 +2,7 @@
 
 - **Phase:** Migrations
 - **Depends on:** 35, 18
-- **Can run beside:** 19, 20, 21, 22, 23, 24, 25, 27, 47, 63, 64
+- **Can run beside:** 19, 20, 21, 22, 23, 24, 25, 27, 47
 - **Crates:** `morm-migrate`, `morm-macros`, `morm`
 - **PR approval:** CI and an independent review
 

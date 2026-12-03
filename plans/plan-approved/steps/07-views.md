@@ -2,7 +2,7 @@
 
 - **Phase:** Models
 - **Depends on:** 06, 05
-- **Can run beside:** 10, 11, 12, 14, 29, 30, 61, 62
+- **Can run beside:** 10, 11, 12, 14, 29, 30
 - **Crates:** `morm-macros`, `morm`
 - **PR approval:** CI and an independent review
 

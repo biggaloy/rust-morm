@@ -45,20 +45,14 @@ master = (ROOT.parent / "rust-morm-plan.md").read_bytes()
 if hashlib.sha256(master).hexdigest() != man["master_sha256"]:
     errs.append("rust-morm-plan.md has changed, but it's frozen")
 
-# An item is placed where it's defined: a line that starts with its bold ID, as a
-# requirement block does, or a table row that starts with its ID. Any other
-# mention, such as a requirement naming one that a sub-step split from the same
-# step holds, is a reference, and only has to be a known ID.
-defined = re.compile(r"^(?:- )?\*\*([RT]-\d{4})\*\*|^\| ([RT]-\d{4}) \|", re.M)
 texts, placed = {}, defaultdict(list)
 for f in sorted((ROOT / "steps").glob("*.md")):
     t = f.read_text(encoding="utf-8")
     texts[f.name] = t
     for i in set(ids.findall(t)):
+        placed[i].append(f.name)
         if i not in known:
             errs.append(f"{i}: in {f.name} but not in the manifest")
-    for i in {a or b for a, b in defined.findall(t)}:
-        placed[i].append(f.name)
 contracts = (ROOT / "contracts.md").read_text(encoding="utf-8")
 index = (ROOT / "INDEX.md").read_text(encoding="utf-8")
 coverage = (ROOT / "coverage.md").read_text(encoding="utf-8")

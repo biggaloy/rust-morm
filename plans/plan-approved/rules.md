@@ -1,6 +1,6 @@
 # Rules for every step
 
-These apply to every step. A step session reads this file, `contracts.md`, its own step file and the sections of `proofs.md` and of INDEX's Decisions that the step file's "Reads" list names, and nothing else: not the rest of `proofs.md` or of INDEX's Decisions, and never `proofs-history.md`. A step file's mention of step 14, 20, 41, 50 or 59 means that step together with the steps split from it for the context budget: 14 with 61 and 62, 20 with 63 and 64, 41 with 65, 59 with 66, and 50 with 67 and 68.
+These apply to every step. A step session reads this file, `contracts.md`, its own step file and the sections of `proofs.md` and `INDEX.md` that the step file's "Reads" list names, and nothing else: not the rest of `proofs.md` or of INDEX's Decisions, and never `proofs-history.md`.
 
 ## Starting a step
 
@@ -56,7 +56,7 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## PRs
 
-- The owner approves the PRs of steps 01, 02, 55, 03 and 50, and of 67 and 68, which write the README's first parts for step 50.
+- The owner approves the PRs of steps 01, 02, 55, 03 and 50.
 - Other PRs merge once CI and the independent review both pass.
 - The PR body lists the requirements covered, the end-to-end result, and any owner decisions.
 - Never publish crates, force-push or change repository settings without the owner's go-ahead.
@@ -74,6 +74,6 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## Keeping sessions small
 
-One step is one fresh session, sized to stay under about 30% of the context window: `tools/budget.py` measures each step's reading set against that, leaving room for the code and tests. If a step can't fit, stop at a clean commit and ask the coordinator to split it. Don't read the frozen plan or other step files to fill in gaps. If a gap exists, that's a plan problem: stop and ask.
+One step is one fresh session, sized to stay under about 30% of the context window: `tools/budget.py` measures each step's reading set against that. Its margin leaves room for the code, tests and command output, and for what a session spends before it reads the plan (the system prompt, tool definitions, CLAUDE.md and memory, and the agent's brief), which no file here measures. Its tokens are estimated from bytes until step 03's session, the first to run under this budget, calibrates the estimate, as `budget.py` says. If a step can't fit, stop at a clean commit and ask the coordinator to split it. Don't read the frozen plan or other step files to fill in gaps. If a gap exists, that's a plan problem: stop and ask.
 
 Keep working files on disk, in the repo's `.claude/scratch/` or your worktree, never in `/tmp`: a power cut must not lose them. Commit and push in small steps during long work.

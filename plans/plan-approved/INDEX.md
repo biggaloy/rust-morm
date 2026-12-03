@@ -32,13 +32,13 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 12 | [`db.hold()`, jobs and PgBouncer](steps/12-hold-pooler.md) | Runtime | 11 | todo |
 | 13 | [Numbers and special types](steps/13-types.md) | Runtime | 05 | todo |
 | 14 | [Statement caches and fragments](steps/14-statements.md) | Runtime | 11, 12, 13, 56 | todo |
-| 15 | [Reads](steps/15-reads.md) | Runtime | 62, 07 | todo |
+| 15 | [Reads](steps/15-reads.md) | Runtime | 14, 07 | todo |
 | 16 | [Raw SQL, related rows and keyset pages](steps/16-reads-more.md) | Runtime | 15 | todo |
-| 17 | [Inserts](steps/17-inserts.md) | Runtime | 62, 07 | todo |
+| 17 | [Inserts](steps/17-inserts.md) | Runtime | 14, 07 | todo |
 | 18 | [Updates and deletes](steps/18-updates.md) | Runtime | 16, 17 | todo |
 | 19 | [Upsert](steps/19-upsert.md) | Runtime | 18 | todo |
 | 20 | [Transactions](steps/20-transactions.md) | Runtime | 18 | todo |
-| 21 | [Pool deadlocks](steps/21-pool-deadlocks.md) | Runtime | 64, 12 | todo |
+| 21 | [Pool deadlocks](steps/21-pool-deadlocks.md) | Runtime | 20, 12 | todo |
 | 22 | [Locks, timeouts and cancellation](steps/22-locks-timeouts.md) | Runtime | 21, 19 | todo |
 | 23 | [JSON output and schemas](steps/23-json.md) | Runtime | 16, 17 | todo |
 | 24 | [Hooks and write ordering](steps/24-hooks.md) | Runtime | 22, 09 | todo |
@@ -64,12 +64,12 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 44 | [`morm-admin import`](steps/44-import.md) | Tools | 42 | todo |
 | 45 | [`sql!`, `check-sql`, test support and the loop detector](steps/45-query-tooling.md) | Tools | 42 | todo |
 | 46 | [`morm-admin size`](steps/46-size.md) | Tools | 11, 43, 45 | todo |
-| 47 | [Telemetry](steps/47-telemetry.md) | Tools | 62, 25 | todo |
+| 47 | [Telemetry](steps/47-telemetry.md) | Tools | 14, 25 | todo |
 | 48 | [Benchmarks](steps/48-benchmarks.md) | Finish | 26, 27, 47, 45 | todo |
-| 49 | [Lock-order detector and hardening](steps/49-hardening.md) | Finish | 26, 27, 65, 45, 47 | todo |
-| 50 | [README notices on migrations, and 0.1.0](steps/50-readme-release.md) | Finish | 68 | todo |
+| 49 | [Lock-order detector and hardening](steps/49-hardening.md) | Finish | 26, 27, 41, 45, 47 | todo |
+| 50 | [README and 0.1.0](steps/50-readme-release.md) | Finish | 48, 49, 44, 46, 43 | todo |
 | 51 | [Managed enums: add and reorder](steps/51-enum-swap.md) | Migrations | 38 | todo |
-| 52 | [Managed enums: online swap](steps/52-enum-online.md) | Migrations | 39, 54, 66 | todo |
+| 52 | [Managed enums: online swap](steps/52-enum-online.md) | Migrations | 39, 54, 59 | todo |
 | 53 | [Managed enums: dependents](steps/53-enum-deps.md) | Migrations | 58 | todo |
 | 54 | [Managed enums: domains and composite types](steps/54-enum-wrappers.md) | Migrations | 53 | todo |
 | 55 | [Proofs of the managed enum design](steps/55-enum-proofs.md) | Foundation | 02 | done |
@@ -78,18 +78,8 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 58 | [Managed enums: removing values and inverses](steps/58-enum-remove.md) | Migrations | 51 | todo |
 | 59 | [Managed enums: stale functions and standbys](steps/59-enum-stale.md) | Migrations | 53, 12, 39 | todo |
 | 60 | [Online widening of a referenced key](steps/60-key-widening.md) | Migrations | 52 | todo |
-| 61 | [The stale-session machine](steps/61-stale-machine.md) | Runtime | 14 | todo |
-| 62 | [Stale-session settings and tests](steps/62-stale-tests.md) | Runtime | 61 | todo |
-| 63 | [Stale state inside a transaction](steps/63-stale-in-tx.md) | Runtime | 20 | todo |
-| 64 | [The stale-session simulation](steps/64-stale-simulation.md) | Runtime | 63 | todo |
-| 65 | [Rolling deploys: tests](steps/65-rolling-tests.md) | Migrations | 41 | todo |
-| 66 | [Stale functions and standbys: tests](steps/66-enum-stale-tests.md) | Migrations | 59 | todo |
-| 67 | [README: the guide, its tables and the settings notices](steps/67-readme-start.md) | Finish | 48, 49, 44, 46, 43 | todo |
-| 68 | [README: notices on sessions, SQL, transactions and enums](steps/68-readme-notices.md) | Finish | 67 | todo |
 
 Status is one of `todo`, `in progress`, `in review` or `done`. Only the coordinator changes it.
-
-Steps 61 to 68 were split from steps 14, 20, 41, 59 and 50 so each step's reading set fits the context budget (`tools/budget.py`). A step file's mention of step 14, 20, 41, 50 or 59 means that step together with the steps split from it for the context budget: 14 with 61 and 62, 20 with 63 and 64, 41 with 65, 59 with 66, and 50 with 67 and 68. Each step that depended on 14, 20, 41 or 59 now depends on the last step split from it, so nothing starts before the whole of the old step is done, and 67 and 68 run before 50.
 
 ## Order
 
@@ -104,29 +94,25 @@ Each wave below needs only earlier waves. Each step file's "Can run beside" line
 7. 07, 12, 13, 28
 8. 08, 29, 56
 9. 14, 30
-10. 31, 61
-11. 32, 62
-12. 15, 17, 33
-13. 16, 34
-14. 18, 23, 35
-15. 19, 20, 36
-16. 57, 63
-17. 37, 64
-18. 21, 38
-19. 22, 39, 51
-20. 24, 58
-21. 25, 53
-22. 26, 27, 47, 54, 59
-23. 42, 66
-24. 43, 44, 45, 52
-25. 46, 48, 60
-26. 40
-27. 41
-28. 65
-29. 49
-30. 67
-31. 68
-32. 50
+10. 15, 17, 31
+11. 16, 32
+12. 18, 23, 33
+13. 19, 20, 34
+14. 21, 35
+15. 22, 36
+16. 24, 57
+17. 25, 37
+18. 26, 27, 38, 47
+19. 39, 42, 51
+20. 43, 44, 45, 58
+21. 46, 48, 53
+22. 54, 59
+23. 52
+24. 60
+25. 40
+26. 41
+27. 49
+28. 50
 
 Steps run in parallel only when `contracts.md` covers what they share. Each gets its own worktree and branch. When a parallel step needs something shared that isn't in `contracts.md`, it stops, and the contract is updated first.
 
@@ -286,6 +272,7 @@ The coordinator stays thin: it reads this file and never reads code.
 - **The forty-first review's nits (2026-12-04):** the forty-first review (`reviews/step-55-review-41.md`) found FS1 to FS3, nits in the records; the owner asked for them fixed before approving. Fixed at `2d68f16`, `proofs.md` and the PR body only, no IDs changed. FS1: a vacuum that truncates or tries to truncate a table's end takes an xid at `wal_level` replica or logical, even when its lock is refused (probe 12 on 17.11 and 18.6, kept in `plans/models/step-55/`). FS2: the FO1 notes match the FO model record, and choice 349's words are quoted rightly. FS3: rows 60, 91 and 125 cover the records left out. Corrected in place, per the review process. Own choices 380 to 385 the owner approves through PR #3.
 - **Step 55 approved and merged (2026-12-04):** the owner approved PR #3 at `2d68f16` after forty-one review rounds; merged with a merge commit as `0bcad8d`. Step 55 is done; step 03 (freeze the contracts) is next.
 - **The context budget (2026-12-04):** `rules.md` has a step session read `rules.md`, `contracts.md`, `proofs.md` and its step file and stay under about 30% of the context window, but after step 55 `proofs.md` is 677 KB, INDEX (with its Decisions, which step agents read) 166 KB, and steps 14, 50 and 20 are 183, 167 and 120 KB. The owner chose the coordinator's recommendation: (a) split `proofs.md` into the results steps must follow and a history file steps don't read; (b) give each step a reading list of the proof sections and Decisions it needs, and have step and review sessions read only those; (c) split any step that still doesn't fit. No requirement or test obligation changes meaning. Done as a plan PR, one full review, then the owner's approval, before step 03.
+- **The context budget, after PR #5's review (2026-12-04):** the review (`reviews/context-budget-review-1.md`) found the step splits left parts needing requirement text in their sibling steps (CB1, CB3 to CB5). The owner chose to undo the step splits: steps 14, 20, 41, 50 and 59 stay whole, steps 61 to 68 go, and choice (c) is withdrawn. The `proofs.md` split (a) and the per-step Reads lists (b) stay. The owner confirmed agent sessions have a 1M-token window, so a step's 30% is about 300k tokens.
 - **Widening a referenced key is online in 0.1:** widening a key that foreign keys reference, such as a primary key from `integer` to `bigint`, runs online with apps up, changing every referencing column and the identity sequence together, in place of R-0567's refusal on a live table. It moves from `later-defo-build.plan` into the plan, and its design comes to the owner before it's written in. Owner decision.
 - **Cutover defaults and pushing through:** 50 ms lock timeout, 250 ms pause, 600 attempts, about 3 minutes, then it stops and `migrate --resume` carries on. `--terminate-blockers` on `migrate` and `rollback` ends what's blocking the cutover, opt-in, because waiting longer didn't help. The transient `BEGIN ATOMIC` error is retried on the same connection. R-0981, R-0983, R-1049, R-1061, R-1072 to R-1075, T-0152, T-0196, T-0197. Owner decisions.
 - **A cutover gives way to live transactions:** it uses a short lock timeout and retries with a pause, and if it can't get in, it stops with nothing changed and can be run again. A migration never kills a live app transaction by default. An opt-in flag lets someone push it through. Owner decision.

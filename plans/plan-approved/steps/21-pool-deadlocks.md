@@ -1,8 +1,8 @@
 # Step 21: Pool deadlocks
 
 - **Phase:** Runtime
-- **Depends on:** 64, 12
-- **Can run beside:** 08, 09, 19, 23, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 51, 52, 53, 54, 57, 58, 59, 60, 65, 66
+- **Depends on:** 20, 12
+- **Can run beside:** 08, 09, 19, 23, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 51, 52, 53, 54, 57, 58, 59, 60
 - **Crates:** `morm`
 - **PR approval:** CI and an independent review
 

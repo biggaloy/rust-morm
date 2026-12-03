@@ -1,7 +1,7 @@
 # Step 49: Lock-order detector and hardening
 
 - **Phase:** Finish
-- **Depends on:** 26, 27, 65, 45, 47
+- **Depends on:** 26, 27, 41, 45, 47
 - **Can run beside:** 43, 44, 46, 48
 - **Crates:** all
 - **PR approval:** CI and an independent review
