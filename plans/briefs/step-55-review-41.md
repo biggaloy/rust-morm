@@ -1,6 +1,6 @@
 # Brief: step 55, the forty-first review
 
-Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-55-review-41.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `plans/reviews/step-55-review-41.md` at `257c532`, FS1 to FS3 nits, ready for the owner, 2026-12-04. Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-55-review-41.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 
