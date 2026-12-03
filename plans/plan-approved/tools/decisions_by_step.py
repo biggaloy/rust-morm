@@ -92,6 +92,11 @@ SPANS = {   # spans of Decisions that aren't in the plan text, and why that's ri
     "actionlint": "moved to later work by the same Decision",
     "coordinator-briefs.md": "the review process binds reviews and the coordinator, not a step's build",
     "archive.ubuntu.com": "a record of where the pooler install failed",
+    "plans/backlog.md": "the review cap binds reviews and the coordinator, not a step's build",
+    "plans/tools/autosave.sh": "power-cut safety binds agents and the coordinator, not a step's build",
+    "autosave/": "power-cut safety binds agents and the coordinator, not a step's build",
+    "autosave/<worktree>": "power-cut safety binds agents and the coordinator, not a step's build",
+    "core.fsync=all": "power-cut safety: a setting of the owner's local repo, not a step's build",
 }
 UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "`morm-core` added": "`contracts.md` lists `morm-core` and what it holds; step 01 built the crate",
@@ -125,6 +130,8 @@ UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "Repo tooling moved to later work": "`later-defo-build.plan`; nothing for a step to build",
     "Pinned commands and the failure-hiding check": "step 01's text; step 01 is done",
     "`TextEnum` labels keep the Rust spelling": "step 56's text",
+    "Power-cut safety (2026-12-04)": "`coordinator-briefs.md`'s common rules and `rules.md`'s \"Commit and push in small "
+                                     "steps\"; it binds how agents work, not what a step builds",
 }
 _PROBE = "a probe's record, which says \"the step text needs nothing\""
 _CD = "CD's fallback, built in CI at `f45bb28` (step 01's workflows); step 48 runs `bench.yml` as it is"

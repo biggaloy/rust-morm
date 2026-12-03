@@ -29,9 +29,8 @@ prompt, the tool definitions, CLAUDE.md and memory, and the agent's brief.
 That overhead isn't measured here (it isn't in the repo); the margin covers it.
 
 WINDOW is 1M tokens: the owner withdrew the step splits after PR #5's first
-review (INDEX Decisions, "The context budget, after PR #5's review"), which
-the coordinator takes to mean agent sessions have a 1M-token window, pending
-the owner's confirmation. At 200k no unsplit step would fit.
+review and confirmed that agent sessions have a 1M-token window (INDEX
+Decisions, "The context budget, after PR #5's review").
 """
 import math
 import re
@@ -40,7 +39,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WINDOW = 1_000_000        # tokens; assumed until the owner confirms it (see above)
+WINDOW = 1_000_000        # tokens; the owner confirmed it (see above)
 SHARE = 0.30              # rules.md: "under about 30% of the context window"
 MARGIN = 0.40             # of the budget, kept for code, tests, output and diffs
 BYTES_PER_TOKEN = 3.3
@@ -133,7 +132,7 @@ def main():
     old = before(argv[argv.index("--before") + 1]) if "--before" in argv else None
     only = argv[argv.index("--step") + 1] if "--step" in argv else None
     now, errs = measure(ROOT)
-    print(f"Window {WINDOW:,} tokens (assumed); budget {SHARE:.0%} = {BUDGET:,}; margin {MARGIN:.0%} = "
+    print(f"Window {WINDOW:,} tokens; budget {SHARE:.0%} = {BUDGET:,}; margin {MARGIN:.0%} = "
           f"{BUDGET - CAP:,} for code, tests and output; reading cap {CAP:,}; tokens = bytes / {BYTES_PER_TOKEN}, rounded up.")
     print()
     if only:

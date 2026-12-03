@@ -720,7 +720,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 55: Proofs of the managed enum design
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Fourth review corrections (names the step; spans: 1 here; `down_map` in 51, 58)
@@ -740,6 +740,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The review process (2026-12-04) (names the step; spans: 1 here; 1 explained below)
 - in text: Step 55 approved and merged (2026-12-04) (names the step)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
+- in text: The review cap (2026-12-04) (names the step; spans: 0 here; 2 explained below)
 
 ## Step 56: Enums, domains and composite types in Rust
 
@@ -863,6 +864,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Repo tooling moved to later work: `later-defo-build.plan`; nothing for a step to build
 - Pinned commands and the failure-hiding check: step 01's text; step 01 is done
 - `TextEnum` labels keep the Rust spelling: step 56's text
+- Power-cut safety (2026-12-04): `coordinator-briefs.md`'s common rules and `rules.md`'s "Commit and push in small steps"; it binds how agents work, not what a step builds
 
 ## Code spans in no step file, and why
 
@@ -916,6 +918,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - `actionlint`: moved to later work by the same Decision
 - `coordinator-briefs.md`: the review process binds reviews and the coordinator, not a step's build
 - `archive.ubuntu.com`: a record of where the pooler install failed
+- `plans/backlog.md`: the review cap binds reviews and the coordinator, not a step's build
+- `plans/tools/autosave.sh`: power-cut safety binds agents and the coordinator, not a step's build
+- `autosave/`: power-cut safety binds agents and the coordinator, not a step's build
+- `autosave/<worktree>`: power-cut safety binds agents and the coordinator, not a step's build
+- `core.fsync=all`: power-cut safety: a setting of the owner's local repo, not a step's build
 
 ## Code spans in no step the Decision binds, and why
 
