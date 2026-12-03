@@ -121,7 +121,7 @@ Steps run in parallel only when `contracts.md` covers what they share. Each gets
 The coordinator stays thin: it reads this file and never reads code.
 
 1. Pick steps whose dependencies are all `done`, and mark them `in progress`.
-2. Start a fresh agent for each one, with this prompt: read `plans/plan-approved/rules.md`, `contracts.md`, `steps/NN-name.md` and the sections its "Reads" list names, then do the step.
+2. Start a fresh agent for each one, with this prompt: read `plans/plan-approved/rules.md`, `contracts.md`, `steps/NN-name.md` and the sections and step files its "Reads" list names, then do the step.
 3. When it opens a PR, mark it `in review` and start a fresh review agent as `rules.md` describes.
 4. Relay findings until the review is clean, then merge or ask the owner, as `rules.md` says.
 5. Mark the step `done`. Take any design question straight to the owner.

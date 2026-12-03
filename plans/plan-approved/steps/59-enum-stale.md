@@ -10,14 +10,20 @@ Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" 
 
 ## Reads
 
-Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these sections, each from the heading that starts as named to the next heading, or for an INDEX Decisions entry, that entry:
+Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these: each section from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
 
+- `../proofs.md` › Step 55: proofs 13 to 18
 - `../proofs.md` › 15. Compiled plpgsql after a swap: recorded, with an owner-approved change (SA, SB)
 - `../proofs.md` › 16. Stale state behind PgBouncer in transaction mode
 - `../proofs.md` › 17. Stale state on a hot standby: recorded, with an owner-approved change (SG)
 - `../proofs.md` › 18. `plpgsql_check`: pass, with an owner-approved change (SH)
 - `../proofs.md` › Owner decisions on step 55
 - `../proofs.md` › Re-run in CI for the second review (EF9)
+- `10-config.md`
+- `12-hold-pooler.md`
+- `14-statements.md` › Managed enums
+- `20-transactions.md` › Managed enums
+- `38-retire.md`
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 

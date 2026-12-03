@@ -9,10 +9,14 @@
                             its step file
   budget.py --step NN       one step's reading set, section by section
 
-A step's reading set is `rules.md`, `contracts.md`, its step file and the
-sections its "## Reads" list names, each from its heading to the next heading
-of any level, or for an INDEX Decisions entry, that entry's bullet. A review
-reads the same plus the diff.
+A step's reading set is `rules.md`, `contracts.md`, its step file and what its
+"## Reads" list names: sections of `proofs.md` and `INDEX.md`, each from its
+heading to the next heading of any level, or for an INDEX Decisions entry, that
+entry's bullet; and other step files, whole (- `20-transactions.md`) or one
+part, from its heading to the next (- `41-rolling.md` › Migrations / Rolling
+deploys), which a step names where its text relies on that step's text (INDEX
+Decisions, "Cross-step reads (2026-12-04)"; `check_step_refs.py` checks it).
+A review reads the same plus the diff.
 
 Tokens are estimated, not counted: UTF-8 bytes / BYTES_PER_TOKEN, rounded up.
 No tokenizer runs offline here; Claude's tokenizers give about 3.3 to 4 bytes
@@ -46,6 +50,7 @@ BYTES_PER_TOKEN = 3.3
 BUDGET = int(WINDOW * SHARE)
 CAP = int(BUDGET * (1 - MARGIN))
 ITEM = re.compile(r"^- `\.\./(proofs\.md|INDEX\.md)`( Decisions)? › (.+)$")
+STEP_ITEM = re.compile(r"^- `(\d{2}-[a-z0-9-]+\.md)`(?: › (.+))?$")
 
 
 def tokens(text):
@@ -82,12 +87,45 @@ def decisions(index):
 
 
 def reads(step_text):
-    """The (file, kind, name) items of a step's "Reads" list."""
+    """The (file, kind, name) items of a step's "Reads" list.
+
+    kind is "section" or "decision" for `proofs.md` and `INDEX.md`, "step" for
+    another step's whole file (name None) and "part" for one part of it."""
     part = step_text.split("\n## Reads\n", 1)
     if len(part) < 2:
         return None
     body = part[1].split("\n## ", 1)[0]
-    return [(m[1], "decision" if m[2] else "section", m[3]) for m in map(ITEM.match, body.split("\n")) if m]
+    out = []
+    for line in body.split("\n"):
+        m = ITEM.match(line)
+        if m:
+            out.append((m[1], "decision" if m[2] else "section", m[3]))
+            continue
+        m = STEP_ITEM.match(line)
+        if m:
+            out.append((m[1], "part" if m[2] else "step", m[2]))
+    return out
+
+
+def item_text(item, proofs, index, steps_dir, dec):
+    """The text a "Reads" item names, or None when it isn't there."""
+    file, kind, name = item
+    if kind == "decision":
+        return dec.get(name)
+    if kind == "section":
+        return section(proofs if file == "proofs.md" else index, name)
+    f = steps_dir / file
+    if not f.is_file():
+        return None
+    text = f.read_text(encoding="utf-8")
+    return text if kind == "step" else section(text, name)
+
+
+def item_label(item):
+    file, kind, name = item
+    if kind in ("step", "part"):
+        return file + (f" › {name}" if name else "")
+    return f"{file}{' Decisions' if kind == 'decision' else ''} › {name}"
 
 
 def measure(root):
@@ -104,13 +142,15 @@ def measure(root):
         if items is None:
             errs.append(f"{f.name}: no \"## Reads\" section")
             items = []
-        for file, kind, name in items:
-            src = proofs if file == "proofs.md" else index
-            body = dec.get(name) if kind == "decision" else section(src, name)
-            if body is None:
-                errs.append(f"{f.name}: {file}{' Decisions' if kind == 'decision' else ''} has no {name!r}")
+        for item in items:
+            if item[0] == f.name:
+                errs.append(f"{f.name}: its \"Reads\" list names its own file")
                 continue
-            parts.append((f"{file}{' Decisions' if kind == 'decision' else ''} › {name}", tokens(body)))
+            body = item_text(item, proofs, index, root / "steps", dec)
+            if body is None:
+                errs.append(f"{f.name}: no {item_label(item)!r}")
+                continue
+            parts.append((item_label(item), tokens(body)))
         out[f.name[:2]] = (f.name, parts)
     return out, errs
 
@@ -141,13 +181,14 @@ def main():
             print(f"{n:7,}  {p}")
         print(f"{sum(n for _, n in parts):7,}  total, cap {CAP:,}")
     else:
-        print("| Step | Before | Step file | Reads | Total | Of cap | |")
-        print("|---|---:|---:|---:|---:|---:|---|")
+        print("| Step | Before | Step file | Reads: proofs, INDEX | Reads: other steps | Total | Of cap | |")
+        print("|---|---:|---:|---:|---:|---:|---:|---|")
         for num, (name, parts) in sorted(now.items()):
             total = sum(n for _, n in parts)
-            reads_n = sum(n for _, n in parts[3:])
+            steps_n = sum(n for p, n in parts[3:] if re.match(r"\d{2}-", p))   # another step's file or part
+            reads_n = sum(n for _, n in parts[3:]) - steps_n
             b = f"{old[num]:,}" if old and num in old else "new"
-            print(f"| {name[:-3]} | {b if old else ''} | {parts[2][1]:,} | {reads_n:,} | {total:,} | "
+            print(f"| {name[:-3]} | {b if old else ''} | {parts[2][1]:,} | {reads_n:,} | {steps_n:,} | {total:,} | "
                   f"{total / CAP:.0%} | {'over' if total > CAP else ''} |")
         over = [num for num, (_, parts) in now.items() if sum(n for _, n in parts) > CAP]
         print()

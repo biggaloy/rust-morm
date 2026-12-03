@@ -10,7 +10,7 @@ Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" 
 
 ## Reads
 
-Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these sections, each from the heading that starts as named to the next heading, or for an INDEX Decisions entry, that entry:
+Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these: each section from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
 
 - `../proofs.md` › 4. `async |tx|` closures and `.retry(n)`: pass in the owner's shape (DA, DF2)
 - `../proofs.md` › Owner decisions on step 02
@@ -19,6 +19,9 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `../proofs.md` › Owner decisions on step 55
 - `../proofs.md` › The model's switch counts the stale-session simulation cites
 - `../proofs.md` › The stale-session state machine: evidence
+- `12-hold-pooler.md`
+- `14-statements.md`
+- `50-readme-release.md`
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 

@@ -10,7 +10,8 @@ affects, in the same PR, with its IDs in the manifest, and every review checks
 each changed ID against a Decisions entry. So a Decision reaches a step either
 through that step's text or through its "Reads" list. A step's reading set is
 what `budget.py` measures: `rules.md`, `contracts.md`, its step file and the
-sections its "Reads" list names. This script checks, step by step:
+sections and other steps' files (or parts) its "Reads" list names. This script
+checks, step by step:
 
 1. A Decision the step's "Reads" list names is "read"; nothing more to check.
 2. Otherwise ("in text") each code span (`...`) of the Decision must be in the
@@ -38,7 +39,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from budget import decisions, reads, section  # noqa: E402
+from budget import decisions, item_text, reads  # noqa: E402
 
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 SPANS = {   # spans of Decisions that aren't in the plan text, and why that's right
@@ -136,14 +137,10 @@ UNNAMED = {   # Decisions naming no step and no ID: where each is held
 _PROBE = "a probe's record, which says \"the step text needs nothing\""
 _CD = "CD's fallback, built in CI at `f45bb28` (step 01's workflows); step 48 runs `bench.yml` as it is"
 ELSEWHERE = {   # (Decision, span): a span no step the Decision binds holds, and why that's right
-    ("BZ and CA, and the pooler install", "libevent"):
-        "a record of why the `pooler` job's fallback skips apt.postgresql.org; the job is CI's, which step 01 built",
     ("CB to CD, retiring children, inherited objects and the bench install", "bench.yml"): _CD,
-    ("CB to CD, retiring children, inherited objects and the bench install", "apt-get"): _CD,
     ("Step 02 review, DF1 to DF10", "varchar(n)"): "a column type in proof 9's matrix, which step 02 ran; it's done",
     ("Twenty-second review fixed (EZ1 to EZ6)", "_morm_retired_a"):
         "an example of what Postgres answers without the reset; the rule is R-1294's, in step 50",
-    ("The thirty-ninth review's fix (2026-12-03)", "ANALYZE"): _PROBE,
     ("The thirty-ninth review's fix (2026-12-03)", "CLUSTER"): _PROBE,
     ("The thirty-ninth review's fix (2026-12-03)", "wal_level"): _PROBE,
     ("Widening a referenced key is online in 0.1", "later-defo-build.plan"):
@@ -158,8 +155,6 @@ UNHELD = {   # (step, Decision): a binding step that holds none of the Decision'
     ("02", "Step 02 seventh review, DN1 to DN4"): "step 02 is done; DN's CI rules are in step 01's workflows",
     ("32", "Stale function search, wider"):
         "step 32 holds T-0209, a refusal and an open decision together, not the search's rules",
-    ("37", "Fifth review corrections"):
-        "step 37 holds R-1060 and T-0186, whose carried objects keep their owner, comment and grants",
 }
 
 
@@ -179,9 +174,8 @@ def main():
 
     def reading_set(n):
         out = [steps[n], common]
-        for file, kind, name in reads(steps[n]) or []:
-            src = proofs if file == "proofs.md" else index
-            out.append((dec.get(name) if kind == "decision" else section(src, name)) or "")
+        for item in reads(steps[n]) or []:
+            out.append(item_text(item, proofs, index, ROOT / "steps", dec) or "")
         return "\n".join(out)
 
     hay = {n: reading_set(n) for n in steps}

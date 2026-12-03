@@ -3,8 +3,9 @@
 
   write_reads.py
 
-A step reads `rules.md`, `contracts.md`, its step file and the sections named
-here, and nothing else. Why each step gets what it gets is beside it. The
+A step reads `rules.md`, `contracts.md`, its step file and the sections and
+other steps' files (or parts) named here, and nothing else. Why each step gets
+what it gets is beside it. The
 INDEX Decisions a step doesn't list are already written into its text: see
 `decisions_by_step.md`, which `decisions_by_step.py` makes.
 Run it again after changing READS; it replaces the lists it wrote.
@@ -67,7 +68,7 @@ READS = {
     "11": ["P12"],                              # deadpool manager
     "12": ["D02", "P16", "P17"],                # the pooler job (DK2, DL, DM); proofs 16 and 17's jobs
     "13": ["S02", "P9", "D02", "P13"],          # R-1207 to R-1214 cite proof 9; enum carriers
-    "14": ["P9", "P14", "P16", "P17", "D55", "XID", "SM"],  # carriers and casts; the stale-session machine (D55, SM); its tests cite proofs 14, 16 and 17 and the xid probe
+    "14": ["P9", "S55", "P13", "P14", "P15", "P16", "P17", "D55", "XID", "SM"],  # carriers and casts; S55, P13 and P15 restored (cut only to fit the old 200k window); the stale-session machine (D55, SM); its tests cite proofs 14, 16 and 17 and the xid probe
     "15": ["P6", "P9"],
     "16": ["P6", "P9", "P13"],                  # fetch_ref; carriers; enum reads in raw SQL
     "17": ["P9"],
@@ -99,8 +100,109 @@ READS = {
     "55": ["S55", "P13", "P14", "P15", "P16", "P17", "P18", "D55", "SM", "EF9"],  # done
     "56": ["P9", "P13"],
     "57": [], "58": [],
-    "59": ["P15", "P16", "P17", "P18", "D55", "EF9"],  # the refresh and the no-op ALTER; plpgsql_check's rules; its tests: "the way proof 16 / 17 recorded"
+    "59": ["S55", "P15", "P16", "P17", "P18", "D55", "EF9"],  # S55 restored (cut only to fit the old window); the refresh and the no-op ALTER; plpgsql_check's rules; its tests: "the way proof 16 / 17 recorded"
     "60": [],
+}
+
+# step number -> other steps' files it reads, (step, None) for the whole file or (step, part) for the part
+# from that heading to the next (INDEX Decisions, "Cross-step reads (2026-12-04)"). A step reads another's
+# text where its own text relies on it: "as step N says", "under step N's rule", or a rule, list, setting,
+# test or job of that step that this step builds on, uses or tests. `check_step_refs.py` checks every
+# mention of another step against these lists, and says why each step it names but doesn't read needs
+# none of its text. A part is named where everything relied on sits in it.
+STEPS = {
+    "10": [("29", None), ("33", None), ("42", None),  # morm-migrate, morm-admin and init's morm-mgr carry TLS "as step N says"
+           ("50", None)],                             # the refusal of servers = "one" names step 50's README notice
+    "12": [("01", None)],                             # changes step 01's ci.yml, scripts and repo_policy tests, tagged with its CI requirement
+    "13": [("05", None),                              # "as step 05 lets it widen", step 05's fit check
+           ("41", None),                              # step 41's check_schema and its hold on narrowings, which the scale check relies on
+           ("56", None)],                             # step 56's READ_AS and READ_AS_LIST; CARRIES "as step 56 says"
+    "14": [("10", None),                              # host lists merged and config loading "as step 10 says"
+           ("11", None),                              # step 11's connection generation, which *replace* raises
+           ("12", None),                              # errors on a held connection "as steps 12 and 20 say"; the standby job
+           ("20", None),                              # the rows inside a transaction; 14 and 20 read each other (owner, option a)
+           ("21", None),                              # step 21's nested-connection check
+           ("41", "Migrations / Rolling deploys"),    # the start read "as step 41's check does", folded into its startup statement
+           ("50", None),                              # README notices "as step 50 says"; a test runs a swap as step 50's notice says
+           ("59", "Migrations / Managed enums / Dependents")],  # RECONNECT and server_lifetime "as step 59 says" (R-1256)
+    "20": [("12", None),                              # the connection task's kept error "as step 12 says"; the standby job
+           ("14", None),                              # the stale-session machine; 14 and 20 read each other (owner, option a)
+           ("50", None)],                             # README notices "as step 50's README notice says", in R-0984's bullets and T-0319
+    "22": [("12", None)],                             # the pooler job "as step 12 sets the job up"
+    "29": [("10", None),                              # sslmode's default and refusals "as step 10 says"
+           ("33", None)],                             # morm-admin carries morm-migrate "as step 33 has morm-admin do"
+    "30": [("29", None),                              # "under step 29's rule" for a partition's key and identity
+           ("39", None)],                             # "under step 39's rule" for statements Postgres carries to children
+    "33": [("10", None),                              # sslmode "as step 10 says"
+           ("29", None),                              # "under step 29's rule" for a partition's key and identity
+           ("32", None),                              # a decision's ID "as step 32 says of a deparsed body"
+           ("39", None),                              # "under step 39's rule for a partition's pk"
+           ("41", None)],                             # db_set "as step 41's check at pool start requires"
+    "34": [("29", None),                              # "under step 29's rule" for a partition's key and identity
+           ("33", None),                              # step 33's preflight, --decide rules and test-only op
+           ("41", None)],                             # --phase contract lets through "the silent narrowings step 41 holds"
+    "36": [("29", None)],                             # reads a partition's trigger as step 29 reads its constraints and indexes
+    "37": [("33", None),                              # the reset every migration tx step ends with (step 33)
+           ("53", None),                              # "as step 53 does for enums"
+           ("57", None)],                             # replaces step 57's refusal of a composite change with dependents
+    "38": [("39", None),                              # step 39's rule for retiring a table with children; the matview copy
+           ("52", None)],                             # retired names mapped "as step 52 says"
+    "39": [("10", None),                              # its settings go into step 10's table of settings
+           ("29", None),                              # "under step 29's rule" for a partition's key and identity
+           ("30", None), ("36", None),                # step 30's ops and step 36's triggers fall under R-1157's rule
+           ("33", None),                              # preflight stops the run "as step 33 says"
+           ("34", None),                              # step 34's rollback --fast and pg_major replay
+           ("38", None),                              # retire "as step 38 says"; step 38's rollback of a retire
+           ("41", None)],                             # the type families step 41's check_schema accepts
+    "40": [("33", None),                              # "under step 33's rules for --decide"; its test-only op
+           ("52", None),                              # retired names mapped "as step 52 says"
+           ("59", None),                              # T-0217: step 59's one list of a type change's walk
+           ("60", None)],                             # T-0236: revert runs online in step 60's form
+    "41": [("12", None),                              # T-0297: the pooler job "as step 12 sets it up"
+           ("14", "Managed enums"),                   # step 14's read of <n> at open, its last-read <n> and its catalog query
+           ("29", None),                              # "under step 29's rule for a partition's identity"
+           ("30", None),                              # step 30's op that adds identity
+           ("32", None),                              # "as step 32 does", step 32's exit codes, with-data proof and decision IDs
+           ("33", None),                              # "as step 33's preflight says"
+           ("34", None),                              # rollback --fast "as step 34 says"; "under step 34's rules"
+           ("39", None),                              # "step 39's rule for statements Postgres carries"
+           ("40", None),                              # rehearse runs preflight "as step 40 says"
+           ("59", "Test obligations"),                # updates step 59's test of a widening's fixed line
+           ("60", None)],                             # step 60's key widening, its cutover and its online form in T-0221
+    "42": [("10", None)],                             # step 10's shipped morm.toml and config loading
+    "44": [("29", None),                              # "under step 29's rule" for a partition's key and identity
+           ("41", None)],                             # db_set, "which step 41's check at pool start requires"
+    "45": [("18", None),                              # T-0296: step 18's parameter matrix
+           ("56", None)],                             # the cast step 56 writes as the fix for a domain array
+    "49": [("34", None)],                             # extends the full-chain job step 34 set up (T-0127)
+    "50": [("03", None)],                             # checks no unimplemented! from step 03 remains
+    "51": [("10", None)],                             # max_rewrite_mb goes into step 10's table of settings
+    "52": [("10", None),                              # settings go into step 10's table of settings
+           ("38", None),                              # retires "as step 38 retires an enum type", step 38's random part
+           ("39", None),                              # step 39's index check, route, cutover rule and refusals
+           ("41", None),                              # the type families step 41's check_schema accepts
+           ("51", None),                              # step 51's max_rewrite_mb
+           ("53", None),                              # step 53's dependents, dropped and restored
+           ("60", None)],                             # tables in order "as step 60's cutover takes the key table first"
+    "57": [("30", None)],                             # step 30's op that drops or rebuilds an owned sequence for identity
+    "58": [("38", None),                              # step 38's retired state tracks the kept column
+           ("52", None)],                             # labels mapped "as step 52 says"
+    "59": [("10", None),                              # pgbouncer_admin_urls in step 10's table; suites' sslmode "as step 10 says"
+           ("12", None),                              # the standby job step 12 adds
+           ("14", "Managed enums"),                   # a confirmation "as step 14 defines", its no-confirm list, "as step 14 says"
+           ("20", "Managed enums"),                   # "as step 20's Churn counts them"
+           ("38", None)],                             # step 38's source search before a retire or a rename
+    "60": [("06", None),                              # step 06's typed foreign keys
+           ("10", None),                              # settings go into step 10's table of settings
+           ("33", None),                              # step kinds and lock_timeout "as step 33 says"
+           ("34", None),                              # rollback --fast "as step 34 says"
+           ("37", None),                              # refresh functions "as step 37 does"
+           ("38", None),                              # retire "as step 38 does"
+           ("39", None),                              # the online swap "as step 39 does", its rules, check and refusals
+           ("41", None),                              # step 41's families, narrowings, lossy decision and row count
+           ("51", None),                              # step 51's max_rewrite_mb
+           ("52", None),                              # step 52's copy, refusals and route
+           ("59", "Migrations / Managed enums / Dependents")],  # T-0234: step 59's walk opens one decision
 }
 
 OLD_LINE = ("Read `../rules.md`, `../contracts.md` and, once it exists, `../proofs.md` first. "
@@ -109,11 +211,16 @@ NEW_LINE = ("Read `../rules.md`, `../contracts.md`, this file and the sections u
             "and nothing else. Everything needed for this step is in those.")
 
 
-def block(names):
-    lines = ["## Reads", "",
-             "Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its "
+def block(names, steps=()):
+    intro = ("Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its "
              "review, reads only these sections, each from the heading that starts as named to the next heading, or for an "
-             "INDEX Decisions entry, that entry:", ""]
+             "INDEX Decisions entry, that entry:")
+    if steps:   # only these lists name other steps' files, so only they say how one is read
+        intro = ("Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its "
+                 "review, reads only these: each section from the heading that starts as named to the next heading; "
+                 "an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is "
+                 "named, that part, from its heading to the next heading:")
+    lines = ["## Reads", "", intro, ""]
     items = []
     for n in names:
         if n in P:
@@ -121,6 +228,9 @@ def block(names):
         else:
             kind, name = I[n]
             items.append(f"- `../INDEX.md`{' Decisions' if kind == 'decision' else ''} › {name}")
+    files = {f.name[:2]: f.name for f in (ROOT / "steps").glob("*.md")}
+    for n, part in sorted(steps):
+        items.append(f"- `{files[n]}`" + (f" › {part}" if part else ""))
     if not items:
         items = ["- nothing else"]
     lines += items
@@ -136,7 +246,7 @@ def main():
         t = re.sub(r"\n## Reads\n.*?(?=\n## )", "\n", t, flags=re.S)
         if NEW_LINE not in t:
             raise SystemExit(f"{f.name}: no reading line")
-        t = t.replace(NEW_LINE + "\n", NEW_LINE + "\n\n" + block(READS[f.name[:2]]), 1)
+        t = t.replace(NEW_LINE + "\n", NEW_LINE + "\n\n" + block(READS[f.name[:2]], STEPS.get(f.name[:2], ())), 1)
         t = re.sub(r"\n{3,}", "\n\n", t)
         f.write_text(t, encoding="utf-8")
 

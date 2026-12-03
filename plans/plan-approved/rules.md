@@ -1,6 +1,6 @@
 # Rules for every step
 
-These apply to every step. A step session reads this file, `contracts.md`, its own step file and the sections of `proofs.md` and `INDEX.md` that the step file's "Reads" list names, and nothing else: not the rest of `proofs.md` or of INDEX's Decisions, and never `proofs-history.md`.
+These apply to every step. A step session reads this file, `contracts.md`, its own step file and what the step file's "Reads" list names: sections of `proofs.md` and `INDEX.md`, and other step files, whole or one part, where its text relies on theirs. Nothing else: not the rest of `proofs.md` or of INDEX's Decisions, no other step file, and never `proofs-history.md`.
 
 ## Starting a step
 
@@ -44,7 +44,7 @@ All of these must be true:
 
 ## Independent review
 
-The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md`, the step file, the sections its "Reads" list names and the diff, and checks, requirement by requirement:
+The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md`, the step file, the sections and step files its "Reads" list names and the diff, and checks, requirement by requirement:
 
 - Is it built as written?
 - Does each tagged test really prove it?
@@ -63,7 +63,7 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## Changing the plan
 
-`plan-approved/` is the source of truth, and `plans/rust-morm-plan.md` is frozen as the record. An owner-approved change is edited into the step file it affects, in the same PR, with a note in `INDEX.md` under Decisions. A new or edited requirement is updated in `coverage.md` and `tools/manifest.json` in the same PR, and a new one gets the next free ID. A change to a shared signature also updates `contracts.md`, and every in-progress step is told. A decision or a `proofs.md` section that binds a step without changing its text goes into that step's "Reads" list in the same PR, and `tools/budget.py` and `tools/decisions_by_step.py` are run again.
+`plan-approved/` is the source of truth, and `plans/rust-morm-plan.md` is frozen as the record. An owner-approved change is edited into the step file it affects, in the same PR, with a note in `INDEX.md` under Decisions. A new or edited requirement is updated in `coverage.md` and `tools/manifest.json` in the same PR, and a new one gets the next free ID. A change to a shared signature also updates `contracts.md`, and every in-progress step is told. A decision or a `proofs.md` section that binds a step without changing its text goes into that step's "Reads" list in the same PR, and so does another step's file, or the part of it, when a change makes a step rely on that step's text; `tools/budget.py`, `tools/decisions_by_step.py` and `tools/check_step_refs.py` are run again.
 
 ## Public repo
 
@@ -74,6 +74,6 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## Keeping sessions small
 
-One step is one fresh session, sized to stay under about 30% of the context window: `tools/budget.py` measures each step's reading set against that. Its margin leaves room for the code, tests and command output, and for what a session spends before it reads the plan (the system prompt, tool definitions, CLAUDE.md and memory, and the agent's brief), which no file here measures. Its tokens are estimated from bytes until step 03's session, the first to run under this budget, calibrates the estimate, as `budget.py` says. If a step can't fit, stop at a clean commit and ask the coordinator to split it. Don't read the frozen plan or other step files to fill in gaps. If a gap exists, that's a plan problem: stop and ask.
+One step is one fresh session, sized to stay under about 30% of the context window: `tools/budget.py` measures each step's reading set against that. Where a step's text relies on another step's text, such as "as step 14 says", "under step 29's rule" or a setting, list or test of that step it builds on, its "Reads" list names that step's file, or the part that holds it, and the session reads it; `budget.py` counts it, and `tools/check_step_refs.py` checks that every mention of another step is read or says why it needn't be. Its margin leaves room for the code, tests and command output, and for what a session spends before it reads the plan (the system prompt, tool definitions, CLAUDE.md and memory, and the agent's brief), which no file here measures. Its tokens are estimated from bytes until step 03's session, the first to run under this budget, calibrates the estimate, as `budget.py` says. If a step can't fit, stop at a clean commit and ask the coordinator to split it. Don't read the frozen plan, or a step file your "Reads" list doesn't name, to fill in gaps. If a gap exists, that's a plan problem: stop and ask.
 
 Keep working files on disk, in the repo's `.claude/scratch/` or your worktree, never in `/tmp`: a power cut must not lose them. Commit and push in small steps during long work.
