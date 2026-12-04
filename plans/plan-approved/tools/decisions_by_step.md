@@ -141,7 +141,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-65 Decisions; 0 read, 65 in text.
+67 Decisions; 0 read, 67 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -206,6 +206,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The thirty-ninth review's fix (2026-12-03) (IDs here: T-0311; spans: 4 here; 4 explained below)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
+- in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
+- in text: Step 14's budget (2026-12-04) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 3 here)
 
@@ -247,7 +249,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-55 Decisions; 0 read, 55 in text.
+57 Decisions; 0 read, 57 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -304,6 +306,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The thirty-eighth review's fix (2026-12-03) (IDs here: R-1271, T-0319; spans: 2 here)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
+- in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
+- in text: Step 14's budget (2026-12-04) (names the step)
 
 ## Step 21: Pool deadlocks
 
@@ -582,7 +586,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-89 Decisions; 3 read, 86 in text.
+90 Decisions; 3 read, 87 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -672,6 +676,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The thirty-eighth review's fix (2026-12-03) (IDs here: R-1288; spans: 1 here; `max + 1` in 14, 20)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
+- in text: Step 14's budget (2026-12-04) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
@@ -777,7 +782,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 59: Managed enums: stale functions and standbys
 
-38 Decisions; 0 read, 38 in text.
+39 Decisions; 0 read, 39 in text.
 
 - in text: Third review corrections (IDs here: T-0172; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (names the step; spans: 1 here; `down_map` in 51, 58)
@@ -816,6 +821,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The read at open's leftovers, written in (2026-12-02) (IDs here: R-1040; spans: 6 here)
 - in text: xid wraparound, written in (2026-12-02) (IDs here: R-1040; spans: 4 here; 1 explained below)
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
+- in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
 - in text: Same-meaning checks and `USING` views (IDs here: T-0184; spans: 2 here; `USING` in 14, 39, 52)
 
 ## Step 60: Online widening of a referenced key
