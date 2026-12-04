@@ -6,7 +6,26 @@
 - **Crates:** `morm`
 - **PR approval:** CI and an independent review
 
-Read `../rules.md`, `../contracts.md` and, once it exists, `../proofs.md` first. Everything needed for this step is in those files and this one.
+Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" first, and nothing else. Everything needed for this step is in those.
+
+## Reads
+
+Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these: each section from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
+
+- `../proofs.md` › 4. `async |tx|` closures and `.retry(n)`: pass in the owner's shape (DA, DF2)
+- `../proofs.md` › Owner decisions on step 02
+- `../proofs.md` › 14. Stale statements after a type swap: recorded, with an owner-approved change (SA, SC)
+- `../proofs.md` › 17. Stale state on a hot standby: recorded, with an owner-approved change (SG)
+- `../proofs.md` › Owner decisions on step 55
+- `../proofs.md` › The model's switch counts the stale-session simulation cites
+- `../proofs.md` › The stale-session state machine: evidence
+- `12-hold-pooler.md`
+- `14-statements.md`
+- `50-readme-release.md` › Notices on PgBouncer and schema changes made outside morm
+- `50-readme-release.md` › Notices on raw SQL and held connections
+- `50-readme-release.md` › Notices on the stale-session settings, several servers and `tx.set_local`
+
+Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
 ## Goal
 
