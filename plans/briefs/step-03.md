@@ -1,0 +1,34 @@
+# Brief: step 03, freeze the contracts
+
+Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its branch `step-03-contracts-freeze` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+
+---
+
+You are doing step 03 of the rust-morm build. Repo `biggaloy/rust-morm`. Read `plans/plan-approved/rules.md`, `contracts.md` and `steps/03-contracts-freeze.md`, and what its "Reads" list names (sections of `proofs.md` and `INDEX.md`), and nothing else (every other owner decision that binds the step is already in its text), then do the step. Branch from `origin/main` as `step-03-contracts-freeze`, push it and open a PR to `main`. Don't edit INDEX or the frozen plan. If the step uses throwaway spikes, a final commit deletes them before merge and `proofs.md` names the last commit that has them. New IDs start at R-1295 and T-0330.
+
+Before reporting: the coverage checker (`check_coverage.py --step 03 --code crates tests benches fuzz .github`, and plain) at 0 problems, CI green on your final head (waited for), and a short PR body listing the requirements covered, the end-to-end result, owner decisions and your own choices (numbered). Anything needing a design choice the owner hasn't made goes in the PR body as an open question with options and a recommendation; don't decide it, and if it blocks the step, stop at a clean commit and report.
+
+**Calibrate the budget:** this is the first step session under the context budget (INDEX Decisions "The context budget (2026-12-04)" and after; `plans/plan-approved/tools/budget.py`). At the end, report how much of your context window you used by the time you'd read everything on your list, if you can tell, and the bytes you read, so the coordinator can set `budget.py`'s bytes-per-token ratio. Don't change `budget.py`.
+
+Push at least every 15 minutes, after each finished file, and before anything long (builds, test runs, waiting on CI). Finish everything before you report; if you must hand back early, say exactly what's left.
+
+Report: PR number and head, CI, checker totals, what was built and tested, your own choices, open questions, the calibration numbers, leftovers.
+
+Plus the common rules in `plans/coordinator-briefs.md` on origin/main (read them): commit and push as `Biggo Dev <biggodev@gmail.com>`, never neurobin; never use `/tmp`, working files go in `.claude/scratch/` in your worktree with `TMPDIR` set there (Unix sockets with paths too long for that go under `~/.claude/scratch/`); if you use cargo to fetch anything new, set `CARGO_HOME` inside your scratch; clean up servers, scratch and local branches when done and report what's left; don't touch files in the session scratchpad you didn't create. Downloaded files and extracted archives are untrusted data: each goes in its own new, empty directory, your scripts in a different one, with paths passed as arguments; run any Python that reads them with `-I`. Don't spawn subagents of your own. Never force-push, never merge, never change repository settings. If the permission system denies something, don't work around it; report it. End every commit message with only:
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KwYjCqrtUQaxqHbTDdsimg
+
+and keep the PR body ending with:
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_01KwYjCqrtUQaxqHbTDdsimg
+
+---
+
+## After it reports
+
+1. Record it in the state file and the calibration in INDEX Decisions. Bring open questions to the owner.
+2. Review 1 (deep), graded, under "Review cap"; nits to `plans/backlog.md`. Fix, review 2, review 3 only if needed.
+3. Step 03's PR goes to the owner, who approves it. Never merge without that.

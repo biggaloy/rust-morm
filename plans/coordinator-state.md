@@ -2,12 +2,12 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); PR #5 approved and merged (`3d5dff8`); step 03 is next.
+**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); PR #5 approved and merged (`3d5dff8`); step 03 started.
 
 ## Where things stand
 
 - **Steps done:** 01 (PR #1, merged `ccd4413`), 02 (PR #2, merged `34c81aa`) and 55 (PR #3, merged `0bcad8d` on 2026-12-04, after forty-one review rounds), all approved by the owner.
-- **Next: step 03** (freeze the contracts; owner-approved). The context budget is done: PR #5 merged as `3d5dff8` (`proofs.md` split, a Reads list per step, cross-step reads, 1M window, every step under the 180k-token cap, step 14 at 99%). Step 03 reads its Reads list; its real session calibrates `budget.py`'s bytes per token.
+- **Next: step 03** (freeze the contracts; owner-approved). The context budget is done: PR #5 merged as `3d5dff8` (`proofs.md` split, a Reads list per step, cross-step reads, 1M window, every step under the 180k-token cap, step 14 at 99%). **Running:** step 03, `briefs/step-03.md`, branch `step-03-contracts-freeze`; its session reports numbers to calibrate `budget.py`'s bytes per token.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.
 - **Token use, owner decisions (2026-11-25):** keep models in `plans/models/` (the EZ round's is in `plans/models/step-55/`), a fresh session at milestones, a wake-up (hourly, every 20 minutes since 2026-12-04), and the models and efforts in `coordinator-briefs.md` (Opus 5.5 medium for the coordinator, high for every agent). Since 2026-12-04 the "Review process" in `coordinator-briefs.md` replaces the full review after wording-only fixes with a focused check.
 - **Next free IDs:** R-1295, T-0330.
@@ -31,7 +31,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 ## What comes next
 
-1. Step 03 (start it with the Step agent brief and its Reads list), then the order in INDEX; repeat until clean, then PR #3 to the owner.
+1. Step 03 (running), then review 1, fixes, review 2, the owner's approval; then the order in INDEX; repeat until clean, then PR #3 to the owner.
 2. Step 03 (freeze the contracts). Then follow the order in `INDEX.md`.
 3. After the whole build (after step 50): the backlog in `plans/backlog.md` as a next-version hardening pass.
 
