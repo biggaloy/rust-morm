@@ -1650,24 +1650,32 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         }
     }
 
-    // Debug and Serialize, by the struct's fields.
-    let field_names: Vec<(Ident, bool)> = def
+    // Debug and Serialize, by the struct's fields. A `WriteOnly` value is
+    // never shown or written out (R-0230): it has no `Debug` or `Serialize`.
+    let field_names: Vec<(Ident, bool, bool)> = def
         .items
         .iter()
         .map(|item| match *item {
-            ItemDef::Col(i) => (def.cols[i].field.clone(), def.cols[i].deprecated),
-            ItemDef::Flat(j) => (def.flats[j].field.clone(), false),
+            ItemDef::Col(i) => {
+                let c = &def.cols[i];
+                let secret = c.wrapper == Wrapper::WriteOnly;
+                (c.field.clone(), c.deprecated, secret)
+            }
+            ItemDef::Flat(j) => (def.flats[j].field.clone(), false, false),
         })
         .collect();
-    let debug_fields = field_names.iter().map(|(f, _)| {
-        let name = bare(f);
-        quote!(.field(#name, &self.#f))
-    });
+    let debug_fields = field_names
+        .iter()
+        .filter(|(_, _, secret)| !secret)
+        .map(|(f, _, _)| {
+            let name = bare(f);
+            quote!(.field(#name, &self.#f))
+        });
     let rust_name = ident.to_string();
     let serialized: Vec<&Ident> = field_names
         .iter()
-        .filter(|(_, deprecated)| !deprecated)
-        .map(|(f, _)| f)
+        .filter(|(_, deprecated, secret)| !deprecated && !secret)
+        .map(|(f, _, _)| f)
         .collect();
     let n_serialized = serialized.len();
     let serialize_fields = serialized.iter().map(|f| {

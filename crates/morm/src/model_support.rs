@@ -47,6 +47,13 @@ impl Digits {
 /// [`decimal`](Self::decimal), checked against [`DECIMAL`](Self::DECIMAL).
 /// morm implements it for Rust's integer and float types; step 13 adds
 /// `Decimal` and `morm::Numeric`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't take a numeric literal `default`",
+    label = "this field's type has no way to read the number",
+    note = "Rust's integers and floats take one, and so do `Decimal` and `morm::Numeric`; for \
+            another type, write the column's default without a literal, as `Option<T>` with \
+            `not_null` or as `morm::OrDefault<T>`, so the database fills it"
+)]
 pub trait DefaultLiteral: Sized {
     /// The largest magnitude of a negative integer it holds exactly.
     const BELOW_ZERO: u128;

@@ -114,3 +114,49 @@ pub struct Slot {
 pub struct EventLog {
     pub at: Int8,
 }
+
+// A number type morm doesn't own takes a numeric literal default through
+// the hidden `DefaultLiteral`, as step 13's `Decimal` and `Numeric` do
+// (S4-1).
+impl morm::__private::DefaultLiteral for Int8 {
+    const BELOW_ZERO: u128 = <i64 as morm::__private::DefaultLiteral>::BELOW_ZERO;
+    const ABOVE_ZERO: u128 = <i64 as morm::__private::DefaultLiteral>::ABOVE_ZERO;
+    const DECIMAL: morm::__private::Digits = morm::__private::Digits::NONE;
+
+    fn int(negative: bool, magnitude: u128) -> Self {
+        Int8(<i64 as morm::__private::DefaultLiteral>::int(
+            negative, magnitude,
+        ))
+    }
+
+    fn decimal(text: &'static str) -> Self {
+        Int8(<i64 as morm::__private::DefaultLiteral>::decimal(text))
+    }
+}
+
+/// A reusable set of columns.
+// covers: R-0169
+#[morm::columns]
+pub struct Address {
+    /// The city.
+    pub city: Text,
+    #[col(name = "zip", sql = "varchar(10)", was = "postcode")]
+    pub code: Option<Text>,
+    #[col(default = "1")]
+    pub floor: Int8,
+}
+
+/// One set flattened twice, beside a column of the model's own, with a
+/// numeric default on a type that isn't Rust's own.
+// covers: R-0169, R-0367
+#[model(table = "parcel")]
+pub struct Parcel {
+    #[col(pk, identity)]
+    pub id: Int8,
+    #[col(flatten)]
+    pub shipping: Address,
+    #[col(flatten)]
+    pub billing: Address,
+    #[col(default = "-5")]
+    pub weight: Int8,
+}
