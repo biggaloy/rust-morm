@@ -15,3 +15,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **CC4** (every step's reading line; the step-agent brief): "the sections under Reads" and "whole or one part" should say "the files and sections under Reads" and "whole or by part".
 - **CC5** (step 50's `####` headings): say they're grouping headings for reads, not README headings.
 - **CC6** (CI, the fix-round brief): the new tools (`check_proofs_split.py`, `check_moves.py`, `decisions_by_step.py`, `check_step_refs.py`, `budget.py`) aren't run in CI, and the fix-round brief names only `check_coverage.py`.
+
+### From step 03's review 1 (`reviews/step-03-review-1.md`, 2026-12-09), nits
+
+- **S3-7** (`tools/manifest.json`, `coverage.md`): R-0116's text still shows the old `db.pool("replica").select::<Order>()` shape. Fix: copy the step file's current text.
+- **S3-8** (PR #7's body, `tests/tests/contracts.rs`, `tests/tests/no_alloc.rs`, README): stale records (the stub list, "Parallel groups", "Db has no constructor until step 11"); some public calls lack a "use this when" line, chiefly the `morm::convert` constructors and the `Decoders` accessors. Fix: update the records; add the lines.

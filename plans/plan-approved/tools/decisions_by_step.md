@@ -32,16 +32,26 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 03: Freeze the contracts
 
-3 Decisions; 0 read, 3 in text.
+12 Decisions; 0 read, 12 in text.
 
 - in text: Step 55 approved and merged (2026-12-04) (names the step)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
 - in text: The context budget, merged (2026-12-04) (names the step; spans: 1 here; 1 explained below)
+- in text: Budget calibration (2026-12-09) (names the step; spans: 1 here)
+- in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03's API questions (2026-12-09) (names the step; spans: 16 here)
+- in text: Step 03's fix round 2 landed (2026-12-09) (names the step; spans: 3 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (names the step; spans: 11 here; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (names the step; spans: 12 here)
+- in text: Step 03's question 13 (2026-12-09) (names the step; spans: 14 here)
+- in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
+- in text: Step 03's S3-2 (2026-12-09) (names the step; spans: 8 here)
 
 ## Step 04: `#[model]`, names and types
 
-0 Decisions; 0 read, 0 in text.
+1 Decisions; 0 read, 1 in text.
 
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 
 ## Step 05: Type inference and decoding
 
@@ -74,7 +84,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-18 Decisions; 0 read, 18 in text.
+22 Decisions; 0 read, 22 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -94,19 +104,26 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: `morm-mgr` is a member of the app's workspace (IDs here: R-0111; spans: 11 here; 1 explained below)
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-1277, R-1282, T-0325; spans: 8 here; 1 explained below)
 - in text: A `servers` pool setting (IDs here: R-0060, R-1273, R-1290, T-0320; spans: 14 here; 2 explained below)
+- in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0114, R-0333, R-0334; spans: 9 here; `F.price` in 03, 15, 17, 18; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0333, R-0334; spans: 12 here)
+- in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
 
 ## Step 11: `morm::Pool`
 
-4 Decisions; 0 read, 4 in text.
+7 Decisions; 0 read, 7 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: A `servers` pool setting (names the step; spans: 11 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; 2 explained below)
 - in text: The thirtieth review's fix (2026-11-27) (IDs here: R-0975; spans: 3 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0640; spans: 9 here; `F.price` in 03, 15, 17, 18; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0640; spans: 12 here)
+- in text: Step 03's review 1 (2026-12-09) (IDs here: R-0647; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-17 Decisions; 0 read, 17 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -125,6 +142,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 ninth review, EM1 to EM6 (IDs here: R-1238; spans: 2 here; `cache lookup failed for type` in 14, 20, 50, 55)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-1238; spans: 9 here; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
+- in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0689, R-0699; spans: 10 here; `F.price` in 03, 15, 17, 18; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0699; spans: 12 here)
+- in text: Step 03's review 1 (2026-12-09) (IDs here: R-0700; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
 ## Step 13: Numbers and special types
 
@@ -142,7 +163,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-68 Decisions; 0 read, 68 in text.
+71 Decisions; 0 read, 71 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -210,48 +231,63 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
 - in text: Step 14's budget (2026-12-04) (names the step)
 - in text: The context budget, merged (2026-12-04) (names the step; spans: 1 here; 1 explained below)
+- in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03's fix round 2 landed (2026-12-09) (names the step; spans: 3 here)
+- in text: Step 03's fix round 3 landed (2026-12-09) (names the step; spans: 12 here)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 3 here)
 
 ## Step 15: Reads
 
-3 Decisions; 0 read, 3 in text.
+7 Decisions; 0 read, 7 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: T-0304; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
+- in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0116, R-0335; spans: 3 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-1222, T-0283; spans: 10 here; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-1222, T-0283; spans: 11 here; `Db::connect()` in 03, 10, 11, 12, 14)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
-3 Decisions; 0 read, 3 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
 - in text: Step 02 fourth review, DK5 (IDs here: R-1223, R-1224, T-0284, T-0299; spans: 4 here; `::warning::` in 02, 10, 12, 22, 41, 50; `application_name` in 02, 10, 12, 22, 41, 50)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0403; spans: 3 here)
 
 ## Step 17: Inserts
 
-3 Decisions; 0 read, 3 in text.
+6 Decisions; 0 read, 6 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0350; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0340; spans: 3 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0340; spans: 10 here; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0340; spans: 11 here; `Db::connect()` in 03, 10, 11, 12, 14)
 
 ## Step 18: Updates and deletes
 
-1 Decisions; 0 read, 1 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: Step 02 third review, DJ3 (IDs here: T-0286; spans: 15 here)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0381, R-0384; spans: 3 here)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-1227; spans: 10 here; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-1227; spans: 11 here; `Db::connect()` in 03, 10, 11, 12, 14)
 
 ## Step 19: Upsert
 
-1 Decisions; 0 read, 1 in text.
+2 Decisions; 0 read, 2 in text.
 
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-1203, T-0277; spans: 10 here; `LOCK TABLE ... IN SHARE MODE` in 50)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0378; spans: 3 here)
 
 ## Step 20: Transactions
 
-57 Decisions; 0 read, 57 in text.
+58 Decisions; 0 read, 58 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -310,6 +346,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
 - in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
 - in text: Step 14's budget (2026-12-04) (names the step)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0435; spans: 3 here)
 
 ## Step 21: Pool deadlocks
 
@@ -319,7 +356,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 22: Locks, timeouts and cancellation
 
-6 Decisions; 0 read, 6 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0453; spans: 12 here; `42P18` in 02; `Type::UNKNOWN` in 02, 20; `UNKNOWN` in 02, 20; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0471; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -327,6 +364,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 02 fourth review, DK5 (IDs here: R-0677, T-0104; spans: 6 here)
 - in text: Step 02 fifth review, DL1 to DL7 (IDs here: T-0104; spans: 4 here; 1 explained below)
 - in text: Stale-statement design, SA to SH (IDs here: T-0104; spans: 17 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0453, R-0472; spans: 3 here)
+- in text: Step 03's review 1 (2026-12-09) (IDs here: R-0474; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
 ## Step 23: JSON output and schemas
 
@@ -350,9 +389,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 27: Transactional outbox
 
-1 Decisions; 0 read, 1 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
+- in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0511; spans: 3 here)
+- in text: Step 03's review 1 (2026-12-09) (IDs here: R-0515; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
 ## Step 28: Registration and `morm-mgr`
 
@@ -588,7 +630,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-90 Decisions; 3 read, 87 in text.
+92 Decisions; 3 read, 89 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -679,6 +721,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
 - in text: Step 14's budget (2026-12-04) (names the step)
+- in text: Step 03's API questions (2026-12-09) (names the step; spans: 16 here)
+- in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-1295; spans: 3 here)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder

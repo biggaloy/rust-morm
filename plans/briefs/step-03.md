@@ -1,6 +1,6 @@
 # Brief: step 03, freeze the contracts
 
-Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its branch `step-03-contracts-freeze` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #7 at `303682c`, 2026-12-09, three open questions. Started 2026-12-04 (`isolation: worktree`, background, Opus, high effort). If its branch `step-03-contracts-freeze` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
