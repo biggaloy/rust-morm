@@ -154,7 +154,7 @@ impl<K: SqlType + PkValue, V: IntoField<K> + Clone> IntoKey<K> for V {
 /// - `&str` and `&[T]`, for whatever they convert into with `Into`, such as a
 ///   `String` or a `Vec<T>`.
 ///
-/// morm registers its own types: today Rust's integers, their `NonZero`
+/// morm registers its own types: today `i8` to `i128`, `u8` to `u128`, their `NonZero`
 /// forms, `f32`, `f64`, `bool`, `char`, `String`, `Box<str>`, `Cow<str>`,
 /// `Vec<T>`, `IpAddr`, [`Uuid`](crate::Uuid), [`Timestamp`](crate::Timestamp),
 /// [`Range<T>`](crate::Range), [`OrDefault<T>`](crate::OrDefault) and

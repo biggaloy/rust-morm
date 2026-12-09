@@ -308,7 +308,7 @@ pub trait Conn: Send + Sync {
 // an Option field; and &str and &[T] for whatever they convert into, such as String and Vec<T>.
 // A type that isn't registered, a List among them, isn't IntoField, and the error names the
 // macro. Who registers:
-//   step 03: Rust's integers and their NonZero forms, f32, f64, bool, char, String, Box<str>,
+//   step 03: i8 to i128, u8 to u128 and their NonZero forms, f32, f64, bool, char, String, Box<str>,
 //     Cow<str>, Vec<T>, IpAddr, Uuid, Timestamp, Range<T>, OrDefault<T> and WriteOnly<T>
 //   step 13: each type it adds (Decimal, Numeric, DateTime<Utc>, NaiveDateTime, NaiveDate,
 //     NaiveTime, serde_json::Value), tested by T-0334
