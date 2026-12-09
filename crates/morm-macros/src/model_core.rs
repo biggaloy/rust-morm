@@ -1925,7 +1925,7 @@ pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
             /// Builds the set from its columns' values, in field order, as a
             /// model that flattens it reads them. Not public API.
             #[doc(hidden)]
-            #[allow(clippy::too_many_arguments)]
+            #[allow(clippy::too_many_arguments, dead_code)]
             pub fn __morm_new(#(#params),*) -> Self {
                 #ident { #(#field_names),* }
             }
@@ -1965,6 +1965,7 @@ pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
         }
 
         #[doc(hidden)]
+        #[allow(unused_imports)]
         #vis use #macro_name as #ident;
     ))
 }

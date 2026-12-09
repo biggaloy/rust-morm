@@ -19,6 +19,13 @@ mod parts {
         /// The height.
         pub height: Option<Text>,
     }
+
+    /// A set no model flattens: nothing it generates goes unused.
+    #[morm::columns]
+    pub struct Spare {
+        /// A note.
+        pub note: Text,
+    }
 }
 
 /// An order with two addresses.
@@ -84,6 +91,7 @@ fn main() {
         },
     );
     let _ = format!("{o:?}");
+    let _ = parts::Spare { note: "x".into() }.note;
     let json = serde_json::to_string(&o).unwrap();
     assert!(json.contains("\"billing\":{\"city\":\"Bergen\""), "{json}");
 }
