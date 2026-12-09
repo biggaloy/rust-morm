@@ -191,8 +191,9 @@ fn certificates() -> &'static (String, String, String) {
     })
 }
 
-/// Writes `pem` into the server's data directory as `name`, through COPY, so
-/// the server owns it with the mode it gives its own files.
+/// Writes `pem` into the server's data directory as `name`, through COPY TO
+/// PROGRAM, so the server's own user owns it, readable by that user alone, as
+/// Postgres requires of a key file. The server may be in a container.
 async fn write_server_file(admin: &Client, name: &str, pem: &str) {
     let dir = one(admin, "show data_directory").await;
     let rows: Vec<String> = pem
@@ -200,7 +201,7 @@ async fn write_server_file(admin: &Client, name: &str, pem: &str) {
         .map(|l| format!("'{}'", l.replace('\'', "''")))
         .collect();
     let sql = format!(
-        "copy (select unnest(array[{}])) to '{dir}/{name}'",
+        "copy (select unnest(array[{}])) to program 'umask 077 && cat > \"{dir}/{name}\"'",
         rows.join(",")
     );
     simple_rows(admin, &sql).await;
@@ -242,23 +243,30 @@ async fn system(server: Server, name: &str, value: &str) {
     reload(server, name, |now| now.eq_ignore_ascii_case(value)).await;
 }
 
-/// Resets a server setting ALTER SYSTEM set to `was`, and waits until a new
-/// session sees another value.
-async fn reset(server: Server, name: &str, was: &str) {
+/// Resets a server setting ALTER SYSTEM set, and waits until a new session
+/// sees the value the server's own files give it, or its built-in default.
+async fn reset(server: Server, name: &str) {
     let admin = server.session().await;
     simple_rows(&admin, &format!("alter system reset {name}")).await;
-    reload(server, name, |now| !now.eq_ignore_ascii_case(was)).await;
+    let expected = one(
+        &admin,
+        &format!(
+            "select coalesce(
+               (select setting from pg_file_settings
+                 where lower(name) = lower('{name}') and applied
+                 order by seqno desc limit 1),
+               (select boot_val from pg_settings where lower(name) = lower('{name}')))"
+        ),
+    )
+    .await;
+    reload(server, name, |now| now.eq_ignore_ascii_case(&expected)).await;
 }
 
 async fn reload(server: Server, name: &str, done: impl Fn(&str) -> bool) {
     simple_rows(&server.session().await, "select pg_reload_conf()").await;
     for _ in 0..200 {
         let fresh = server.session().await;
-        let now = one(
-            &fresh,
-            &format!("select setting from pg_settings where name = '{name}'"),
-        )
-        .await;
+        let now = one(&fresh, &format!("select current_setting('{name}')")).await;
         if done(&now) {
             return;
         }
@@ -472,9 +480,15 @@ async fn a_timezone_key_is_refused_before_any_connection_opens() {
 async fn sessions_run_in_utc_whatever_the_server_and_the_role_say() {
     let mut s = scene().await;
     let e = endpoints();
-    system(Server::Target, "timezone", "Asia/Dhaka").await;
+    // A zone other than the one the server's files give it, and not UTC.
+    let zone = if one(&connect().await, "show timezone").await == "Asia/Dhaka" {
+        "America/New_York"
+    } else {
+        "Asia/Dhaka"
+    };
+    system(Server::Target, "timezone", zone).await;
     let plain = connect().await;
-    assert_eq!(one(&plain, "show timezone").await, "Asia/Dhaka");
+    assert_eq!(one(&plain, "show timezone").await, zone);
     let role = shadowed_role().await;
     for file in [socket(e, ""), tcp(e, "sslmode = \"disable\"\n")] {
         s.file(&file);
@@ -496,7 +510,7 @@ async fn sessions_run_in_utc_whatever_the_server_and_the_role_say() {
             "2026-01-01 00:00:00"
         );
     }
-    reset(Server::Target, "timezone", "Asia/Dhaka").await;
+    reset(Server::Target, "timezone").await;
 }
 
 // ---------------------------------------------------------------------------
@@ -885,7 +899,7 @@ async fn a_mixed_host_list_gives_each_host_its_own_mode() {
     assert!(!ssl(&db).await);
     system(Server::Second, "default_transaction_read_only", "on").await;
     let db = Db::connect().await;
-    reset(Server::Second, "default_transaction_read_only", "on").await;
+    reset(Server::Second, "default_transaction_read_only").await;
     let db = db.unwrap();
     assert!(
         !on_socket(&db).await,
