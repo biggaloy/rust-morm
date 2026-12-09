@@ -28,3 +28,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 04's review 1 (`reviews/step-04-review-1.md`, 2026-12-10), nit
 
 - **S4-10** (PR #8's body): says 10 model tests (there are 11); question 2's premise is wrong (R-0326 already names checks). Fix: correct the body.
+
+### From step 10's review 1 (`reviews/step-10-review-1.md`, 2026-12-10), nits
+
+- **S10-13** (PR #9's body): update for the test additions and choice 9's `prefer` wording.
+- **S10-14** (`morm-admin`'s `main.rs`): the "Step 31 adds the commands" comment.
