@@ -17,6 +17,7 @@ pub(crate) enum Kind {
     /// `#[model]`: a table's row type.
     Model,
     /// `#[view]`: a view of a model.
+    #[cfg_attr(not(test), expect(dead_code, reason = "step 07 adds #[view]"))]
     View,
 }
 
@@ -51,6 +52,7 @@ pub(crate) struct StructIr {
 /// One field.
 pub(crate) struct FieldIr {
     /// Its position among the struct's fields.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no feature reads it yet"))]
     pub(crate) index: usize,
     /// The arguments of its `#[col(..)]` attributes, in order.
     pub(crate) col: Vec<Meta>,
@@ -111,6 +113,24 @@ impl StructIr {
             generics: item.generics,
             fields,
         })
+    }
+}
+
+impl StructIr {
+    /// The struct as written, but for its fields' `#[col]` attributes.
+    pub(crate) fn struct_tokens(&self) -> TokenStream {
+        let (attrs, vis, ident, generics) = (&self.attrs, &self.vis, &self.ident, &self.generics);
+        let where_clause = &generics.where_clause;
+        let fields = self.fields.iter().map(|f| {
+            let (attrs, vis, ident, ty) = (&f.attrs, &f.vis, &f.ident, &f.ty);
+            quote::quote!(#(#attrs)* #vis #ident: #ty)
+        });
+        quote::quote!(
+            #(#attrs)*
+            #vis struct #ident #generics #where_clause {
+                #(#fields,)*
+            }
+        )
     }
 }
 
