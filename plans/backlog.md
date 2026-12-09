@@ -24,3 +24,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 03's focused check (`reviews/step-03-check-1.md`, 2026-12-09), nit
 
 - **S3-12** (PR #7's body, "Fix round 8"): says all three new pass cases cover `update`, `delete`, `delete_ids` and `.set`; `registering_lifetimes_types_and_consts_together` only calls `Changes::set`. Fix: correct the sentence, or add the write-by-key calls to that case.
+
+### From step 04's review 1 (`reviews/step-04-review-1.md`, 2026-12-10), nit
+
+- **S4-10** (PR #8's body): says 10 model tests (there are 11); question 2's premise is wrong (R-0326 already names checks). Fix: correct the body.
