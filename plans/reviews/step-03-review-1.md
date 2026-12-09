@@ -1,6 +1,6 @@
 # Step 03, review 1 (deep)
 
-PR #7, branch `step-03-contracts-freeze`, head `6a2f400`, against `origin/main` at `1f3038c` (the owner answered question 13 at `d140708` while this was being written; see "Question 13"). The whole PR (`git diff origin/main...origin/step-03-contracts-freeze`), read as `rules.md` "Independent review" and the brief `plans/briefs/step-03-review-1.md` say: `rules.md`, `contracts.md`, step 03's file and its Reads on the PR branch; INDEX Decisions "Step 03's questions" to "Step 03's fix round 3 landed" on main; the PR body. Grades as `coordinator-briefs.md` "Review process" defines them. I didn't read or run `plans/models/`. Question 13 is left to the owner; what bears on it is under "Question 13" below.
+PR #7, branch `step-03-contracts-freeze`, head `6a2f400`, against `origin/main` at `1f3038c` (the owner answered question 13 at `d140708` while this was being written; see "Question 13"). The whole PR (`git diff origin/main...origin/step-03-contracts-freeze`), read as `rules.md` "Independent review" and the brief `plans/briefs/step-03-review-1.md` say: `rules.md`, `contracts.md`, step 03's file and its Reads on the PR branch; INDEX Decisions "Step 03's questions" to "Step 03's fix round 3 landed" on main; the PR body. Grades as `coordinator-briefs.md` "Review process" defines them. I didn't read or run `plans/models/`. What bears on question 13 is under "Question 13" below.
 
 ## Verdict
 
