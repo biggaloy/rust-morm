@@ -32,7 +32,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 03: Freeze the contracts
 
-26 Decisions; 0 read, 26 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Step 55 approved and merged (2026-12-04) (names the step)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
@@ -60,12 +60,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's question 17 (2026-12-09) (names the step; spans: 2 here)
 - in text: Step 03's fix round 9 landed (2026-12-09) (names the step; spans: 1 here)
 - in text: Step 03's focused check (2026-12-09) (names the step; spans: 0 here; 1 explained below)
+- in text: Step 03 approved and merged (2026-12-09) (names the step)
 
 ## Step 04: `#[model]`, names and types
 
-1 Decisions; 0 read, 1 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
+- in text: Step 03 approved and merged (2026-12-09) (names the step)
+- in text: Step 04 built (2026-12-10) (IDs here: R-0127, R-0169, R-0170; spans: 3 here)
 
 ## Step 05: Type inference and decoding
 
@@ -98,7 +101,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -123,6 +126,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0333, R-0334; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
 - in text: Step 03's fix round 4 landed (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03 approved and merged (2026-12-09) (names the step)
 
 ## Step 11: `morm::Pool`
 
@@ -165,7 +169,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-11 Decisions; 0 read, 11 in text.
+12 Decisions; 0 read, 12 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -178,6 +182,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1213; spans: 3 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 - in text: Step 03's question 16 (2026-12-09) (names the step; spans: 6 here)
 - in text: Step 03's fix round 7 landed (2026-12-09) (IDs here: T-0334; spans: 4 here)
+- in text: Step 04 built (2026-12-10) (names the step; spans: 2 here; `flatten` in 04)
 
 ## Step 14: Statement caches and fragments
 
