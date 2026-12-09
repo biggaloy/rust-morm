@@ -5,7 +5,7 @@ use quote::quote;
 
 use crate::attribute;
 use crate::ir::{Kind, StructIr};
-use crate::model_core::{Literal, literal, parse, quote_ident, snake_case};
+use crate::model_core::{Literal, Number, literal, parse, quote_ident, snake_case};
 
 fn expand(args: TokenStream, item: TokenStream) -> String {
     attribute(Kind::Model, args, item).to_string()
@@ -304,15 +304,28 @@ fn a_non_literal_default_needs_a_way_out() {
 // covers: R-0367, R-0161
 #[test]
 fn literal_defaults_are_read() {
+    let num = |negative: bool, whole: &str, fraction: &str| {
+        Some(Literal::Number(Number {
+            negative,
+            whole: whole.into(),
+            fraction: fraction.into(),
+        }))
+    };
     for (sql, lit) in [
-        ("0", Some(Literal::Int("0".into()))),
-        ("-12", Some(Literal::Int("-12".into()))),
-        ("+3", Some(Literal::Int("3".into()))),
-        ("1.5", Some(Literal::Float("1.5".into()))),
-        (".5", Some(Literal::Float("0.5".into()))),
-        ("5.", Some(Literal::Float("5.0".into()))),
-        ("1e3", Some(Literal::Float("1.0e3".into()))),
-        ("-2.5E-2", Some(Literal::Float("-2.5e-2".into()))),
+        ("0", num(false, "", "")),
+        ("-0.0", num(false, "", "")),
+        ("-12", num(true, "12", "")),
+        ("+3", num(false, "3", "")),
+        ("007", num(false, "7", "")),
+        ("1.5", num(false, "1", "5")),
+        (".5", num(false, "", "5")),
+        ("5.", num(false, "5", "")),
+        ("1.50", num(false, "1", "5")),
+        ("1e3", num(false, "1000", "")),
+        ("1.5e2", num(false, "150", "")),
+        ("-2.5E-2", num(true, "", "025")),
+        ("12.5e-1", num(false, "1", "25")),
+        ("1e1001", None),
         ("true", Some(Literal::Bool(true))),
         ("FALSE", Some(Literal::Bool(false))),
         ("'it''s'", Some(Literal::Str("it's".into()))),
@@ -346,8 +359,8 @@ fn literal_defaults_are_read() {
         ),
     );
     for v in [
-        "f : 0.0",
-        "i : 7",
+        "f : < f64 as :: morm :: __private :: DefaultLiteral > :: int (false , 0u128)",
+        "i : < u8 as :: morm :: __private :: DefaultLiteral > :: int (false , 7u128)",
         "s : :: core :: convert :: From :: from (\"x\")",
         "b : true",
         "o : :: core :: option :: Option :: None",
@@ -469,7 +482,7 @@ fn contradictory_options_are_refused() {
                     b: i64,
                 }
             ),
-            "two fields use column `a`",
+            "two columns are named `a`: `a` and `b`",
         ),
         (
             quote!(

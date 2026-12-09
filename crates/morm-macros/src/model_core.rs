@@ -1,24 +1,46 @@
 //! Step 04, `#[model]`'s core: table and column names, the struct and field
 //! options this step assigns, `F`, the SQL constants, `Default`, `new`,
-//! `Debug`, `Serialize`, `Model`, `HasPk` and the schema metadata.
+//! `Debug`, `Serialize`, `Model`, `HasPk` and the schema metadata; and
+//! `#[morm::columns]`, the reusable column sets `#[col(flatten)]` embeds.
 //!
 //! [`parse`] reads the options into a [`ModelDef`], refusing what can't work
 //! at compile time; [`expand`] writes the items. Later model steps read the
 //! same [`ModelDef`] through [`parse`] rather than re-reading these keys.
+//!
+//! **Flattening.** A macro can't read another struct's fields, so
+//! `#[morm::columns]` writes a `macro_rules!` macro holding its fields as
+//! tokens, at the set's own path (as `#[morm::base]` does, proof 2). A model
+//! with a `#[col(flatten)] shipping: Address` field first expands to a call of
+//! `Address!`, which calls `#[model]` back with the fields in a hidden
+//! `__flatten(shipping, { .. })` argument; once every flattened field has its
+//! fields, the model expands with the set's columns inline, each named
+//! `<field>_<column>`. The set's field types are reached through
+//! `morm::__private::FlatColumn<I>`, so they resolve where the set is
+//! written, not where the model is.
+
+use std::collections::HashMap;
 
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
+use syn::parse::{ParseStream, Parser};
 use syn::spanned::Spanned;
-use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Type};
+use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Token, Type};
 
 use crate::expand::Feature;
-use crate::ir::{FieldIr, Kind, StructIr, key};
+use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
     name: "model core",
     kinds: &[Kind::Model],
-    args: &["table", "keep_case", "ordering", "was", "no_default"],
+    args: &[
+        "table",
+        "keep_case",
+        "ordering",
+        "was",
+        "no_default",
+        FLATTENED,
+    ],
     col: &[
         "sql",
         "default",
@@ -34,15 +56,28 @@ pub(crate) const FEATURE: Feature = Feature {
         "name",
         "keep_case",
         "was",
+        "flatten",
     ],
     expand,
 };
+
+/// The hidden argument a column set's macro calls `#[model]` back with.
+const FLATTENED: &str = "__flatten";
+
+/// The `#[col]` keys a `#[morm::columns]` set's fields take. The others
+/// either need the model (`pk`, `identity`), or hold SQL that names columns,
+/// which flattening renames (`expr`, `generated`), or belong on a base.
+pub(crate) const SET_KEYS: &[&str] = &["sql", "default", "not_null", "name", "keep_case", "help", "was"];
 
 /// Postgres's limit on a name, in bytes: a longer one is silently cut.
 const MAX_NAME_BYTES: usize = morm_core::names::MAX_NAME_BYTES;
 
 /// Primary keys are a value or a tuple of up to 12 (`PkValue`).
 const MAX_PK_COLUMNS: usize = 12;
+
+/// The largest exponent a numeric literal default may have: past it, the
+/// number would be written out with thousands of digits.
+const MAX_EXPONENT: i64 = 1000;
 
 /// One model, its options read.
 pub(crate) struct ModelDef {
@@ -54,18 +89,66 @@ pub(crate) struct ModelDef {
     pub(crate) ordering: Vec<(String, bool)>,
     /// Whether `Default` is left out.
     pub(crate) no_default: bool,
-    /// The columns, one per field, in field order.
+    /// The columns, in field order, a flattened field's columns in its place.
     pub(crate) cols: Vec<ColDef>,
+    /// The struct's fields, in order: each a column or a flattened set.
+    pub(crate) items: Vec<ItemDef>,
+    /// The flattened fields.
+    pub(crate) flats: Vec<FlatDef>,
 }
 
-/// One field's column, its options read.
-pub(crate) struct ColDef {
+/// One field of the model's struct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ItemDef {
+    /// A column: an index into [`ModelDef::cols`].
+    Col(usize),
+    /// A flattened set: an index into [`ModelDef::flats`].
+    Flat(usize),
+}
+
+/// One `#[col(flatten)]` field.
+pub(crate) struct FlatDef {
     /// The field's name.
     pub(crate) field: Ident,
-    /// The field's type.
+    /// The set's type, a path.
+    pub(crate) path: syn::Path,
+    /// Its columns, as indexes into [`ModelDef::cols`].
+    pub(crate) cols: std::ops::Range<usize>,
+}
+
+/// What wraps a field's type, if anything: morm's wrappers take their inner
+/// type's nullability and defaults (S4-5, R-1208).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wrapper {
+    None,
+    /// `morm::OrDefault<T>`: its `Default` state sends nothing.
+    OrDefault,
+    /// `morm::WriteOnly<T>`.
+    WriteOnly,
+}
+
+/// One column, its options read.
+pub(crate) struct ColDef {
+    /// The field's name: for a flattened column, the set's field.
+    pub(crate) field: Ident,
+    /// The field's name in its own struct: the model's, or the set's.
+    pub(crate) member: Ident,
+    /// The field's type, as written: only read for its shape.
     pub(crate) ty: Type,
-    /// Whether the type is `Option<T>`.
+    /// The type generated code names: the field's own, or for a flattened
+    /// column `<Set as morm::__private::FlatColumn<I>>::Ty`.
+    pub(crate) emit_ty: Type,
+    /// Where the field's type is written.
+    pub(crate) ty_span: Span,
+    /// `OrDefault<..>` or `WriteOnly<..>` around the type.
+    pub(crate) wrapper: Wrapper,
+    /// Whether the type is `Option<T>`, inside a wrapper or not.
     pub(crate) option: bool,
+    /// The Rust path to the value: the field's name, or `shipping.city`.
+    pub(crate) path: String,
+    /// The flattened field it belongs to, as an index into
+    /// [`ModelDef::flats`].
+    pub(crate) flat: Option<usize>,
     /// The column's name, unquoted.
     pub(crate) name: String,
     /// An explicit SQL type.
@@ -93,13 +176,61 @@ pub(crate) struct ColDef {
 /// A SQL default the macro reads into `Default` and `new` (R-0367).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Literal {
-    /// An integer, such as `0` or `-5`.
-    Int(String),
-    /// A number with a point or an exponent, such as `1.5`.
-    Float(String),
+    /// A number, written out in full.
+    Number(Number),
     Bool(bool),
     /// A quoted string, its quotes undone.
     Str(String),
+}
+
+/// A numeric literal written out in full, with no exponent: `-1.5e2` is
+/// `-150`, `0.050` is `0.05`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Number {
+    /// Below zero; never for zero itself.
+    pub(crate) negative: bool,
+    /// The digits before the point, with no leading zeros: empty for zero.
+    pub(crate) whole: String,
+    /// The digits after the point, with no trailing zeros.
+    pub(crate) fraction: String,
+}
+
+impl Number {
+    /// The value as an integer's magnitude, when it's an integer that fits a
+    /// `u128`.
+    pub(crate) fn magnitude(&self) -> Option<u128> {
+        if !self.fraction.is_empty() {
+            return None;
+        }
+        if self.whole.is_empty() {
+            return Some(0);
+        }
+        self.whole.parse().ok()
+    }
+
+    /// The number as text: `-150`, `0.05`.
+    pub(crate) fn text(&self) -> String {
+        let sign = if self.negative { "-" } else { "" };
+        let whole = if self.whole.is_empty() { "0" } else { &self.whole };
+        if self.fraction.is_empty() {
+            format!("{sign}{whole}")
+        } else {
+            format!("{sign}{whole}.{}", self.fraction)
+        }
+    }
+
+    /// Digits before the point, after it, and significant ones in all.
+    pub(crate) fn digits(&self) -> (u32, u32, u32) {
+        let count = |s: &str| u32::try_from(s.len()).unwrap_or(u32::MAX);
+        let whole = count(&self.whole);
+        let scale = count(&self.fraction);
+        let total = if self.whole.is_empty() {
+            count(self.fraction.trim_start_matches('0'))
+        } else {
+            whole.saturating_add(scale)
+        };
+        (whole, scale, total)
+    }
 }
 
 impl ColDef {
@@ -138,6 +269,7 @@ impl ColDef {
     /// the database.
     pub(crate) fn required(&self) -> bool {
         !self.option
+            && self.wrapper != Wrapper::OrDefault
             && self.literal.is_none()
             && !self.db_set
             && !self.identity
@@ -282,17 +414,39 @@ fn text(metas: &[Meta], k: &str) -> syn::Result<Option<(String, Span)>> {
     }
 }
 
+/// `ty`'s one type argument, if its last segment is `name<..>`.
+fn wrapped<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
+    let segment = last_segment(ty)?;
+    if segment.ident != name {
+        return None;
+    }
+    match &segment.arguments {
+        syn::PathArguments::AngleBracketed(args) if args.args.len() == 1 => {
+            match args.args.first() {
+                Some(syn::GenericArgument::Type(inner)) => Some(inner),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The wrapper around `ty`, and the type inside it.
+fn unwrap(ty: &Type) -> (Wrapper, &Type) {
+    if let Some(inner) = wrapped(ty, "OrDefault") {
+        (Wrapper::OrDefault, inner)
+    } else if let Some(inner) = wrapped(ty, "WriteOnly") {
+        (Wrapper::WriteOnly, inner)
+    } else {
+        (Wrapper::None, ty)
+    }
+}
+
 /// Whether `ty` is `Option<T>`.
 fn is_option(ty: &Type) -> bool {
     last_segment(ty).is_some_and(|s| {
         s.ident == "Option" && matches!(s.arguments, syn::PathArguments::AngleBracketed(_))
     })
-}
-
-/// Whether `ty` is `f32` or `f64`, so an integer default is written as a float.
-fn is_float(ty: &Type) -> bool {
-    last_segment(ty)
-        .is_some_and(|s| s.arguments.is_none() && (s.ident == "f32" || s.ident == "f64"))
 }
 
 fn last_segment(ty: &Type) -> Option<&syn::PathSegment> {
@@ -329,54 +483,66 @@ pub(crate) fn literal(sql: &str) -> Option<Literal> {
         }
         return Some(Literal::Str(out));
     }
-    let (sign, digits) = match s.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", s.strip_prefix('+').unwrap_or(s)),
+    number(s).map(Literal::Number)
+}
+
+/// A numeric literal, `-1.5e2` or `.5`, written out in full.
+fn number(s: &str) -> Option<Number> {
+    let (negative, digits) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
     };
     let (mantissa, exponent) = match digits.find(['e', 'E']) {
         Some(at) => (&digits[..at], Some(&digits[at + 1..])),
         None => (digits, None),
     };
-    let (whole, fraction) = match mantissa.split_once('.') {
-        Some((w, f)) => (w, Some(f)),
-        None => (mantissa, None),
-    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let all_digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
-    if !all_digits(whole) || !fraction.is_none_or(all_digits) {
+    if !all_digits(whole) || !all_digits(fraction) || (whole.is_empty() && fraction.is_empty()) {
         return None;
     }
-    if whole.is_empty() && fraction.is_none_or(str::is_empty) {
-        return None;
-    }
-    let exponent = match exponent {
-        None => None,
+    let exponent: i64 = match exponent {
+        None => 0,
         Some(e) => {
             let unsigned = e.strip_prefix(['+', '-']).unwrap_or(e);
             if unsigned.is_empty() || !all_digits(unsigned) {
                 return None;
             }
-            Some(e)
+            let value: i64 = e.parse().ok()?;
+            if value.abs() > MAX_EXPONENT {
+                return None;
+            }
+            value
         }
     };
-    if fraction.is_none() && exponent.is_none() {
-        return Some(Literal::Int(format!("{sign}{whole}")));
-    }
-    // As a Rust float literal: digits on both sides of the point.
-    let whole = if whole.is_empty() { "0" } else { whole };
-    let fraction = match fraction {
-        Some(f) if !f.is_empty() => f,
-        _ => "0",
+    // Every digit, and where the point falls among them.
+    let all = format!("{whole}{fraction}");
+    let point = i64::try_from(whole.len()).ok()? + exponent;
+    let (whole, fraction) = if point <= 0 {
+        let zeros = usize::try_from(-point).ok()?;
+        (String::new(), format!("{}{all}", "0".repeat(zeros)))
+    } else {
+        let at = usize::try_from(point).ok()?;
+        if at >= all.len() {
+            (format!("{all}{}", "0".repeat(at - all.len())), String::new())
+        } else {
+            (all[..at].to_owned(), all[at..].to_owned())
+        }
     };
-    let exponent = exponent.map(|e| format!("e{e}")).unwrap_or_default();
-    Some(Literal::Float(format!(
-        "{sign}{whole}.{fraction}{exponent}"
-    )))
+    let whole = whole.trim_start_matches('0').to_owned();
+    let fraction = fraction.trim_end_matches('0').to_owned();
+    let zero = whole.is_empty() && fraction.is_empty();
+    Some(Number {
+        negative: negative && !zero,
+        whole,
+        fraction,
+    })
 }
 
-/// The field's doc comment, joined, or `None`.
-fn doc_comment(field: &FieldIr) -> Option<String> {
+/// The doc comment in `attrs`, joined, or `None`.
+fn doc_comment(attrs: &[syn::Attribute]) -> Option<String> {
     let mut lines = Vec::new();
-    for attr in &field.attrs {
+    for attr in attrs {
         if !attr.path().is_ident("doc") {
             continue;
         }
@@ -419,11 +585,54 @@ impl Errors {
     }
 }
 
+/// Where a column's field is written.
+enum Site<'a> {
+    /// A model's own field.
+    Model,
+    /// A `#[morm::columns]` set's field, checked where the set is written:
+    /// names unprefixed, and nothing that needs the model.
+    Set,
+    /// A set's field, flattened into a model by `flat`.
+    Flat {
+        /// The flattened field.
+        field: &'a Ident,
+        /// The set's type.
+        path: &'a syn::Path,
+        /// Which of the model's flattened fields it is.
+        index: usize,
+        /// The field's position in the set.
+        position: usize,
+    },
+}
+
 /// Reads one field's `#[col]` options.
-fn parse_col(field: &FieldIr, no_default: bool, errors: &mut Errors) -> Option<ColDef> {
+fn parse_col(
+    field: &FieldIr,
+    site: &Site<'_>,
+    no_default: bool,
+    errors: &mut Errors,
+) -> Option<ColDef> {
     let metas = &field.col;
     let span = field.ident.span();
     let mut e = Errors::default();
+    if !matches!(site, Site::Model) {
+        for meta in metas {
+            if !key(meta).is_some_and(|k| SET_KEYS.iter().any(|s| k == s)) {
+                e.push(syn::Error::new_spanned(
+                    meta,
+                    format!(
+                        "a `#[morm::columns]` set's field takes only {}: the others need the \
+                         model, or hold SQL that names columns, which flattening renames",
+                        SET_KEYS
+                            .iter()
+                            .map(|k| format!("`{k}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                ));
+            }
+        }
+    }
     let keep_case = e.check(flag(metas, "keep_case")).unwrap_or(false);
     let name_opt = e.check(text(metas, "name")).flatten();
     let field_name = field.ident.to_string();
@@ -431,8 +640,28 @@ fn parse_col(field: &FieldIr, no_default: bool, errors: &mut Errors) -> Option<C
         .strip_prefix("r#")
         .unwrap_or(&field_name)
         .to_owned();
-    let (name, name_span) = name_opt.unwrap_or((field_name.clone(), span));
-    e.check(check_name(&name, keep_case, "column", name_span));
+    let (own, name_span) = name_opt.unwrap_or((field_name.clone(), span));
+    let (name, path, name_span) = match site {
+        Site::Flat { field: flat, .. } => {
+            let prefix = flat.to_string();
+            let prefix = prefix.strip_prefix("r#").unwrap_or(&prefix).to_owned();
+            (
+                format!("{prefix}_{own}"),
+                format!("{prefix}.{field_name}"),
+                flat.span(),
+            )
+        }
+        _ => (own.clone(), field_name.clone(), name_span),
+    };
+    if let Err(err) = check_name(&name, keep_case, "column", name_span) {
+        match site {
+            Site::Flat { field: flat, .. } => e.push(syn::Error::new(
+                name_span,
+                format!("{err} (`{flat}` flattens the set's column `{own}` as `{name}`)"),
+            )),
+            _ => e.push(err),
+        }
+    }
     let sql = e.check(text(metas, "sql")).flatten().map(|(s, _)| s);
     let default = e.check(text(metas, "default")).flatten();
     let pk = e.check(flag(metas, "pk")).unwrap_or(false);
@@ -444,12 +673,20 @@ fn parse_col(field: &FieldIr, no_default: bool, errors: &mut Errors) -> Option<C
     let help = e.check(text(metas, "help")).flatten().map(|(s, _)| s);
     let auto_now = e.check(flag(metas, "auto_now")).unwrap_or(false);
     let db_set = e.check(flag(metas, "db_set")).unwrap_or(false);
-    let was = e.check(text(metas, "was")).flatten();
+    let was = e.check(text(metas, "was")).flatten().map(|(old, old_span)| match site {
+        Site::Flat { field: flat, .. } => {
+            let prefix = flat.to_string();
+            let prefix = prefix.strip_prefix("r#").unwrap_or(&prefix).to_owned();
+            (format!("{prefix}_{old}"), flat.span())
+        }
+        _ => (old, old_span),
+    });
     if let Some((old, old_span)) = &was {
         // An old name may have uppercase letters: it's what the table has.
         e.check(check_name(old, true, "column", *old_span));
     }
-    let option = is_option(&field.ty);
+    let (wrapper, inner) = unwrap(&field.ty);
+    let option = is_option(inner);
     let where_ = |k: &str| {
         metas
             .iter()
@@ -530,33 +767,60 @@ fn parse_col(field: &FieldIr, no_default: bool, errors: &mut Errors) -> Option<C
         .as_ref()
         .and_then(|(d, s)| literal(d).map(|l| (l, *s)));
     // R-0367, R-0775: a non-Option field is always sent, so a default
-    // `Default` and `new` can't reproduce must be refused.
+    // `Default` and `new` can't reproduce must be refused. An `OrDefault`
+    // field's `Default` state sends nothing. A set leaves this to the model,
+    // which knows whether it has `no_default`.
     if let Some((d, d_span)) = &default
         && literal.is_none()
         && !option
+        && wrapper != Wrapper::OrDefault
         && !db_set
         && !no_default
+        && !matches!(site, Site::Set)
     {
         e.push(syn::Error::new(
             *d_span,
             format!(
-                "`default = \"{d}\"` on `{field_name}` isn't a literal (a number, `true`, \
+                "`default = \"{d}\"` on `{path}` isn't a literal (a number, `true`, \
                  `false` or a quoted string), so the generated `Default` and `new` can't \
                  agree with it, and a non-`Option` field is always sent. Mark the field \
                  `db_set` if Postgres always sets it, write it as `Option<T>` with \
-                 `not_null`, or add `no_default` to the model, so `new` takes it"
+                 `not_null` or as `morm::OrDefault<T>`, or add `no_default` to the model, \
+                 so `new` takes it"
             ),
         ));
     }
-    let comment = help.or_else(|| doc_comment(field));
+    let comment = help.or_else(|| doc_comment(&field.attrs));
+    let (emit_ty, flat) = match site {
+        Site::Flat {
+            path,
+            index,
+            position,
+            ..
+        } => (
+            syn::parse_quote!(<#path as ::morm::__private::FlatColumn<#position>>::Ty),
+            Some(*index),
+        ),
+        _ => (field.ty.clone(), None),
+    };
+    let field_ident = match site {
+        Site::Flat { field: flat, .. } => (*flat).clone(),
+        _ => field.ident.clone(),
+    };
     let failed = e.0.is_some();
     if let Err(err) = e.finish() {
         errors.push(err);
     }
     (!failed).then(|| ColDef {
-        field: field.ident.clone(),
+        field: field_ident,
+        member: field.ident.clone(),
         ty: field.ty.clone(),
+        emit_ty,
+        ty_span: field.ty.span(),
+        wrapper,
         option,
+        path,
+        flat,
         name,
         sql,
         default: default.map(|(d, _)| d),
@@ -572,6 +836,83 @@ fn parse_col(field: &FieldIr, no_default: bool, errors: &mut Errors) -> Option<C
         db_set,
         was: was.map(|(w, _)| w),
     })
+}
+
+/// Whether `field` is `#[col(flatten)]`.
+fn is_flatten(field: &FieldIr) -> bool {
+    field.col.iter().any(|m| key(m).is_some_and(|k| k == "flatten"))
+}
+
+/// A flattened field's set type: a plain path, such as `Address` or
+/// `crate::shop::Address`.
+fn flatten_path(field: &FieldIr) -> syn::Result<&syn::Path> {
+    let refuse = || {
+        syn::Error::new_spanned(
+            &field.ty,
+            format!(
+                "`flatten` takes a `#[morm::columns]` struct, by its name or path, as in \
+                 `{}: Address`; this type isn't one",
+                field.ident
+            ),
+        )
+    };
+    match &field.ty {
+        Type::Path(p)
+            if p.qself.is_none()
+                && p.path
+                    .segments
+                    .iter()
+                    .all(|s| matches!(s.arguments, syn::PathArguments::None)) =>
+        {
+            Ok(&p.path)
+        }
+        _ => Err(refuse()),
+    }
+}
+
+/// The fields a column set's macro handed back, by flattened field name.
+fn flattened_args(ir: &StructIr) -> syn::Result<HashMap<String, Vec<FieldIr>>> {
+    let mut out = HashMap::new();
+    for meta in &ir.args {
+        if !key(meta).is_some_and(|k| k == FLATTENED) {
+            continue;
+        }
+        let Meta::List(list) = meta else {
+            return Err(syn::Error::new_spanned(meta, "`__flatten` is morm's own"));
+        };
+        let (field, fields) = (|input: ParseStream<'_>| {
+            let field: Ident = input.parse()?;
+            input.parse::<Token![,]>()?;
+            let named: syn::FieldsNamed = input.parse()?;
+            let _ = input.parse::<Option<Token![,]>>()?;
+            Ok((field, named))
+        })
+        .parse2(list.tokens.clone())?;
+        out.insert(field.to_string(), fields_ir(fields)?);
+    }
+    Ok(out)
+}
+
+/// For a model with a flattened field whose set hasn't handed back its
+/// fields yet, the call to the set's macro that does; `None` once every one
+/// has, or when a flattened field's type isn't a path (which `parse`
+/// refuses).
+pub(crate) fn flatten_callback(
+    ir: &StructIr,
+    args: &TokenStream,
+    item: &TokenStream,
+) -> Option<TokenStream> {
+    if ir.kind != Kind::Model {
+        return None;
+    }
+    let done = flattened_args(ir).ok()?;
+    let field = ir
+        .fields
+        .iter()
+        .find(|f| is_flatten(f) && !done.contains_key(&f.ident.to_string()))?;
+    let path = flatten_path(field).ok()?;
+    let name = &field.ident;
+    Some(quote!(#path! { @morm_flatten #name [#args] #item }))
 }
 
 /// Reads the model's options and its fields' (step 04's keys only).
@@ -614,21 +955,95 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
             ordering.push((name.to_owned(), desc));
         }
     }
+    let mut flattened = errors.check(flattened_args(ir)).unwrap_or_default();
     let mut cols = Vec::with_capacity(ir.fields.len());
+    let mut items = Vec::with_capacity(ir.fields.len());
+    let mut flats = Vec::new();
     for field in &ir.fields {
-        if let Some(col) = parse_col(field, no_default, &mut errors) {
-            cols.push(col);
+        if !is_flatten(field) {
+            if let Some(col) = parse_col(field, &Site::Model, no_default, &mut errors) {
+                items.push(ItemDef::Col(cols.len()));
+                cols.push(col);
+            }
+            continue;
+        }
+        let mut ok = true;
+        for meta in &field.col {
+            if !key(meta).is_some_and(|k| k == "flatten") {
+                ok = false;
+                errors.push(syn::Error::new_spanned(
+                    meta,
+                    "`flatten` stands alone: the set's columns take their options on the \
+                     `#[morm::columns]` struct's fields",
+                ));
+            } else if !matches!(meta, Meta::Path(_)) {
+                ok = false;
+                errors.push(syn::Error::new_spanned(
+                    meta,
+                    "`flatten` takes no value: write `flatten` on its own",
+                ));
+            }
+        }
+        let Some(path) = errors.check(flatten_path(field)) else {
+            continue;
+        };
+        let Some(set) = flattened.remove(&field.ident.to_string()) else {
+            errors.push(syn::Error::new_spanned(
+                &field.ty,
+                format!(
+                    "`{}`'s set didn't hand back its columns: is `{}` a `#[morm::columns]` \
+                     struct?",
+                    field.ident,
+                    path.to_token_stream()
+                ),
+            ));
+            continue;
+        };
+        if set.is_empty() {
+            ok = false;
+            errors.push(syn::Error::new_spanned(
+                &field.ty,
+                "a flattened set needs at least one column",
+            ));
+        }
+        let start = cols.len();
+        let index = flats.len();
+        for (position, inner) in set.iter().enumerate() {
+            let site = Site::Flat {
+                field: &field.ident,
+                path,
+                index,
+                position,
+            };
+            if let Some(col) = parse_col(inner, &site, no_default, &mut errors) {
+                cols.push(col);
+            } else {
+                ok = false;
+            }
+        }
+        if ok {
+            items.push(ItemDef::Flat(index));
+            flats.push(FlatDef {
+                field: field.ident.clone(),
+                path: path.clone(),
+                cols: start..cols.len(),
+            });
+        } else {
+            cols.truncate(start);
         }
     }
+    // R-0120, R-0183: every result column has its own name, or a read by
+    // name would take the first column of that name for both.
     for (i, col) in cols.iter().enumerate() {
-        if col.stored()
-            && cols[..i]
-                .iter()
-                .any(|other| other.stored() && other.name == col.name)
-        {
+        if let Some(other) = cols[..i].iter().find(|o| o.name == col.name) {
             errors.push(syn::Error::new(
                 col.field.span(),
-                format!("two fields use column `{}`", col.name),
+                format!(
+                    "two columns are named `{}`: `{}` and `{}`. Every column a model reads, \
+                     `expr` and `deprecated` ones included, needs its own name, or a read by \
+                     name would give both fields one column's value",
+                    col.name, other.path, col.path
+                ),
             ));
         }
     }
@@ -646,6 +1061,8 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
         ordering,
         no_default,
         cols,
+        items,
+        flats,
     })
 }
 
@@ -711,13 +1128,23 @@ impl Sql {
     }
 }
 
-fn sql_type(ty: &Type) -> TokenStream {
+fn sql_type(col: &ColDef) -> TokenStream {
+    let ty = &col.emit_ty;
     quote!(<#ty as ::morm::SqlType>)
+}
+
+/// The type a field's value has inside its wrapper.
+fn value_ty(col: &ColDef) -> TokenStream {
+    let ty = &col.emit_ty;
+    match col.wrapper {
+        Wrapper::None => ty.to_token_stream(),
+        _ => quote!(<#ty as ::morm::__private::Wrapper>::Inner),
+    }
 }
 
 /// A parameter bound through `col`'s field: `($n::cast)`.
 fn param(sql: &mut Sql, n: usize, col: &ColDef) {
-    let t = sql_type(&col.ty);
+    let t = sql_type(col);
     sql.text(&format!("(${n}::"))
         .constant(quote!(#t::CAST))
         .text(")");
@@ -725,7 +1152,7 @@ fn param(sql: &mut Sql, n: usize, col: &ColDef) {
 
 /// One result column with its read cast, as `SELECT` and `RETURNING` list it.
 fn result_column(sql: &mut Sql, col: &ColDef) {
-    let t = sql_type(&col.ty);
+    let t = sql_type(col);
     match &col.expr {
         Some(expr) => {
             sql.text(&format!("({expr})"));
@@ -847,23 +1274,69 @@ fn statements(def: &ModelDef) -> Statements {
     }
 }
 
-/// A literal default as a Rust expression of the field's type, spanned at
-/// the `default` so a type that can't take it points there.
+/// A literal default as a Rust expression of the field's value type,
+/// spanned at the `default` so a type that can't take it points there. A
+/// number goes through `DefaultLiteral` (S4-1), so it reaches any type that
+/// implements it, not only Rust's own numbers.
 fn literal_tokens(col: &ColDef) -> Option<TokenStream> {
     let (lit, span) = col.literal.as_ref()?;
     let tokens = match lit {
-        Literal::Int(n) if is_float(&col.ty) => {
-            let e: Expr = syn::parse_str(&format!("{n}.0")).expect("a float literal");
-            e.into_token_stream()
-        }
-        Literal::Int(n) | Literal::Float(n) => {
-            let e: Expr = syn::parse_str(n).expect("a number literal");
-            e.into_token_stream()
+        Literal::Number(n) => {
+            let ty = value_ty(col);
+            match n.magnitude() {
+                Some(m) => {
+                    let negative = n.negative;
+                    quote!(<#ty as ::morm::__private::DefaultLiteral>::int(#negative, #m))
+                }
+                None => {
+                    let text = n.text();
+                    quote!(<#ty as ::morm::__private::DefaultLiteral>::decimal(#text))
+                }
+            }
         }
         Literal::Bool(b) => quote!(#b),
         Literal::Str(s) => quote!(::core::convert::From::from(#s)),
     };
     Some(respan(tokens, *span))
+}
+
+/// For a numeric literal default, the compile-time check that the field's
+/// type holds it exactly (R-0367, R-0775).
+fn literal_check(col: &ColDef) -> Option<TokenStream> {
+    let (Literal::Number(n), span) = col.literal.as_ref()? else {
+        return None;
+    };
+    // Only where the literal is written into the field.
+    if col.option || col.db_set || col.wrapper == Wrapper::OrDefault {
+        return None;
+    }
+    let ty = value_ty(col);
+    let written = col.default.as_deref().unwrap_or_default().trim();
+    let field = &col.path;
+    let check = match n.magnitude() {
+        Some(m) => {
+            let negative = n.negative;
+            let message = format!(
+                "`default = \"{written}\"` doesn't fit `{field}`'s type: it holds no such integer"
+            );
+            quote!(::core::assert!(
+                ::morm::__private::takes_int::<#ty>(#negative, #m),
+                #message
+            ))
+        }
+        None => {
+            let (whole, scale, total) = n.digits();
+            let message = format!(
+                "`default = \"{written}\"` isn't held exactly by `{field}`'s type: it has \
+                 {whole} digits before the point and {scale} after"
+            );
+            quote!(::core::assert!(
+                ::morm::__private::takes_decimal::<#ty>(#whole, #scale, #total),
+                #message
+            ))
+        }
+    };
+    Some(respan(quote!(const _: () = #check;), *span))
 }
 
 /// `tokens` with every span set to `span`.
@@ -883,17 +1356,31 @@ fn respan(tokens: TokenStream, span: Span) -> TokenStream {
         .collect()
 }
 
-/// The value `Default` and `new` give a field that isn't an argument: `None`
-/// for an `Option`, the literal default, or the type's own `Default`. A
-/// `db_set` field's value is never sent, so it takes the type's `Default`.
+/// The value `Default` and `new` give a field that isn't an argument, and
+/// reads give a `deprecated` one: `OrDefault::Default`, `None` for an
+/// `Option`, the literal default, or the type's own `Default`. A `db_set`
+/// field's value is never sent, so it takes the type's `Default`. The call
+/// to `Default` is spanned at the field's type, so a type without one is
+/// refused there, with why (S4-2).
 fn default_value(col: &ColDef) -> TokenStream {
-    if col.option {
-        return quote!(::core::option::Option::None);
+    let inner = if col.option {
+        quote!(::core::option::Option::None)
+    } else if let Some(lit) = (!col.db_set).then(|| literal_tokens(col)).flatten() {
+        lit
+    } else {
+        let ty = value_ty(col);
+        let call = if col.required() {
+            quote!(<#ty as ::morm::__private::DefaultForModel>::model_default())
+        } else {
+            quote!(<#ty as ::morm::__private::DefaultForUnsent>::unsent())
+        };
+        respan(call, col.ty_span)
+    };
+    match col.wrapper {
+        Wrapper::None => inner,
+        Wrapper::OrDefault => quote!(::morm::OrDefault::Default),
+        Wrapper::WriteOnly => quote!(::morm::WriteOnly::new(#inner)),
     }
-    if col.db_set {
-        return quote!(::core::default::Default::default());
-    }
-    literal_tokens(col).unwrap_or_else(|| quote!(::core::default::Default::default()))
 }
 
 fn opt_str(s: Option<&String>) -> TokenStream {
@@ -918,12 +1405,13 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     let meta = quote!(::morm::__private::meta);
     let columns = def.cols.iter().filter(|c| c.stored()).map(|c| {
         let name = &c.name;
-        let field = c.field.to_string();
-        let field = field.strip_prefix("r#").unwrap_or(&field).to_owned();
-        let ty = &c.ty;
+        let field = &c.path;
         let sql_type = match &c.sql {
             Some(s) => quote!(#s),
-            None => quote!(<#ty as ::morm::SqlType>::CAST),
+            None => {
+                let t = sql_type(c);
+                quote!(#t::CAST)
+            }
         };
         let nullable = c.nullable();
         let default = opt_str(c.default.as_ref());
@@ -964,6 +1452,34 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     })
 }
 
+/// `field: value` for each of the struct's fields, a flattened set built
+/// through its hidden constructor from its columns' values.
+fn fields_of(def: &ModelDef, value: &dyn Fn(usize, &ColDef) -> TokenStream) -> Vec<TokenStream> {
+    def.items
+        .iter()
+        .map(|item| match *item {
+            ItemDef::Col(i) => {
+                let col = &def.cols[i];
+                let f = &col.field;
+                let v = value(i, col);
+                quote!(#f: #v)
+            }
+            ItemDef::Flat(j) => {
+                let flat = &def.flats[j];
+                let (f, path) = (&flat.field, &flat.path);
+                let values = flat.cols.clone().map(|i| value(i, &def.cols[i]));
+                quote!(#f: #path::__morm_new(#(#values),*))
+            }
+        })
+        .collect()
+}
+
+/// The Rust name of a field, without `r#`.
+fn bare(ident: &Ident) -> String {
+    let s = ident.to_string();
+    s.strip_prefix("r#").unwrap_or(&s).to_owned()
+}
+
 /// Appends the core items for `ir`.
 fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let def = parse(ir)?;
@@ -971,40 +1487,102 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let vis = &ir.vis;
     let markers_mod = format_ident!("__morm_{}", ident);
     let columns_ty = format_ident!("__{}Columns", ident);
-    let read: Vec<&ColDef> = def.cols.iter().filter(|c| c.read()).collect();
 
     // F: one zero-sized marker per column, so each column is its own type
-    // (proof 8), with the capability traits on it.
-    let markers = read.iter().map(|c| &c.field);
-    let caps = read.iter().map(|c| {
-        let m = &c.field;
-        let by = c
-            .stored()
-            .then(|| quote!(impl ::morm::cap::By for #markers_mod::#m {}));
+    // (proof 8), with the capability traits on it. A flattened set's markers
+    // sit in a module named for its field.
+    let marker = |c: &ColDef| -> TokenStream {
+        let m = &c.member;
+        match c.flat {
+            None => quote!(#markers_mod::#m),
+            Some(j) => {
+                let set = &def.flats[j].field;
+                quote!(#markers_mod::#set::#m)
+            }
+        }
+    };
+    let own_markers = def
+        .cols
+        .iter()
+        .filter(|c| c.read() && c.flat.is_none())
+        .map(|c| &c.member);
+    let flat_markers = def.flats.iter().map(|flat| {
+        let set = &flat.field;
+        let ms = def.cols[flat.cols.clone()].iter().map(|c| &c.member);
+        quote!(
+            pub mod #set {
+                #(
+                    /// The marker type of one column in `F`.
+                    #[derive(Clone, Copy, Debug)]
+                    pub struct #ms;
+                )*
+            }
+        )
+    });
+    let caps = def.cols.iter().filter(|c| c.read()).map(|c| {
+        let m = marker(c);
+        let by = c.stored().then(|| quote!(impl ::morm::cap::By for #m {}));
         let set = c.writable().then(|| {
             quote!(
-                impl ::morm::cap::Set for #markers_mod::#m {}
-                impl ::morm::cap::SetExpr for #markers_mod::#m {}
+                impl ::morm::cap::Set for #m {}
+                impl ::morm::cap::SetExpr for #m {}
             )
         });
         quote!(#by #set)
     });
-    let column_fields = read.iter().map(|c| {
-        let (f, ty) = (&c.field, &c.ty);
-        quote!(pub #f: ::morm::Column<#ident, #ty, #markers_mod::#f>)
-    });
-    let column_values = read.iter().map(|c| {
-        let (f, name) = (&c.field, &c.name);
-        let t = sql_type(&c.ty);
+    let column_value = |c: &ColDef| {
+        let name = &c.name;
+        let t = sql_type(c);
         let ty = quote!(::morm::__private::tokio_postgres::types::Type);
         // A const's own `&` lives for 'static; one in a call's argument
         // wouldn't, since a Type has a destructor.
-        quote!(#f: {
+        quote!({
             const CARRIER: &#ty = &#t::CARRIER;
             const LIST_CARRIER: &#ty = &#t::LIST_CARRIER;
             ::morm::Column::new(#name, #t::CAST, #t::CAST_LIST, CARRIER, LIST_CARRIER)
         })
-    });
+    };
+    let column_type = |c: &ColDef| {
+        let ty = &c.emit_ty;
+        let m = marker(c);
+        quote!(::morm::Column<#ident, #ty, #m>)
+    };
+    let mut column_fields = Vec::new();
+    let mut column_values = Vec::new();
+    let mut flat_columns = Vec::new();
+    for item in &def.items {
+        match *item {
+            ItemDef::Col(i) => {
+                let c = &def.cols[i];
+                if !c.read() {
+                    continue;
+                }
+                let (f, t, v) = (&c.field, column_type(c), column_value(c));
+                column_fields.push(quote!(pub #f: #t));
+                column_values.push(quote!(#f: #v));
+            }
+            ItemDef::Flat(j) => {
+                let flat = &def.flats[j];
+                let f = &flat.field;
+                let set_ty = format_ident!("__{}Columns_{}", ident, bare(f));
+                let cols = &def.cols[flat.cols.clone()];
+                let names: Vec<&Ident> = cols.iter().map(|c| &c.member).collect();
+                let types = cols.iter().map(column_type);
+                let values = cols.iter().map(column_value);
+                flat_columns.push(quote!(
+                    /// One flattened field's columns, as `F` holds them.
+                    #[doc(hidden)]
+                    #[allow(non_camel_case_types)]
+                    #[derive(Clone, Copy, Debug)]
+                    #vis struct #set_ty {
+                        #(pub #names: #types,)*
+                    }
+                ));
+                column_fields.push(quote!(pub #f: #set_ty));
+                column_values.push(quote!(#f: #set_ty { #(#names: #values,)* }));
+            }
+        }
+    }
 
     let st = statements(&def);
     let select = st.select.tokens();
@@ -1029,11 +1607,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     });
 
     // Default and new (R-0218, R-0212, R-0367).
-    let defaults = def.cols.iter().map(|c| {
-        let f = &c.field;
-        let v = default_value(c);
-        quote!(#f: #v)
-    });
+    let literal_checks = def.cols.iter().filter_map(literal_check);
+    let defaults = fields_of(&def, &|_, c| default_value(c));
     let default_impl = (!def.no_default).then(|| {
         quote!(
             impl ::core::default::Default for #ident {
@@ -1043,34 +1618,60 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             }
         )
     });
-    let args = def.cols.iter().filter(|c| c.required()).map(|c| {
-        let (f, ty) = (&c.field, &c.ty);
-        quote!(#f: #ty)
-    });
-    let new_values = def.cols.iter().map(|c| {
-        let f = &c.field;
-        if c.required() {
-            quote!(#f)
-        } else {
-            let v = default_value(c);
-            quote!(#f: #v)
+    let mut args = Vec::new();
+    let mut new_values = Vec::new();
+    for item in &def.items {
+        match *item {
+            ItemDef::Col(i) => {
+                let c = &def.cols[i];
+                let (f, ty) = (&c.field, &c.ty);
+                if c.required() {
+                    args.push(quote!(#f: #ty));
+                    new_values.push(quote!(#f));
+                } else {
+                    let v = default_value(c);
+                    new_values.push(quote!(#f: #v));
+                }
+            }
+            ItemDef::Flat(j) => {
+                // A set with a column only `new` can fill is an argument
+                // whole; otherwise it's filled column by column.
+                let flat = &def.flats[j];
+                let (f, path) = (&flat.field, &flat.path);
+                let cols = &def.cols[flat.cols.clone()];
+                if cols.iter().any(ColDef::required) {
+                    args.push(quote!(#f: #path));
+                    new_values.push(quote!(#f));
+                } else {
+                    let values = cols.iter().map(default_value);
+                    new_values.push(quote!(#f: #path::__morm_new(#(#values),*)));
+                }
+            }
         }
-    });
+    }
 
-    // Debug and Serialize.
-    let debug_fields = def.cols.iter().map(|c| {
-        let f = &c.field;
-        let name = c.field.to_string();
-        let name = name.strip_prefix("r#").unwrap_or(&name).to_owned();
+    // Debug and Serialize, by the struct's fields.
+    let field_names: Vec<(Ident, bool)> = def
+        .items
+        .iter()
+        .map(|item| match *item {
+            ItemDef::Col(i) => (def.cols[i].field.clone(), def.cols[i].deprecated),
+            ItemDef::Flat(j) => (def.flats[j].field.clone(), false),
+        })
+        .collect();
+    let debug_fields = field_names.iter().map(|(f, _)| {
+        let name = bare(f);
         quote!(.field(#name, &self.#f))
     });
     let rust_name = ident.to_string();
-    let serialized: Vec<&ColDef> = def.cols.iter().filter(|c| !c.deprecated).collect();
+    let serialized: Vec<&Ident> = field_names
+        .iter()
+        .filter(|(_, deprecated)| !deprecated)
+        .map(|(f, _)| f)
+        .collect();
     let n_serialized = serialized.len();
-    let serialize_fields = serialized.iter().map(|c| {
-        let f = &c.field;
-        let name = c.field.to_string();
-        let name = name.strip_prefix("r#").unwrap_or(&name).to_owned();
+    let serialize_fields = serialized.iter().map(|f| {
+        let name = bare(f);
         quote!(::morm::__private::serde::ser::SerializeStruct::serialize_field(&mut s, #name, &self.#f)?;)
     });
 
@@ -1086,21 +1687,23 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     };
     let has_pk = (!pk.is_empty()).then(|| quote!(impl ::morm::HasPk for #ident {}));
     let table_quoted = quote_ident(&def.table);
+    // Each read column's position among the result columns.
+    let mut positions = vec![None; def.cols.len()];
+    let mut n = 0;
+    for (i, c) in def.cols.iter().enumerate() {
+        if c.read() {
+            positions[i] = Some(n);
+            n += 1;
+        }
+    }
     let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| {
-        let mut i = 0;
-        def.cols
-            .iter()
-            .map(|c| {
-                let f = &c.field;
-                if c.read() {
-                    let at = how(i, c);
-                    i += 1;
-                    quote!(#f: row.try_get(#at).map_err(::morm::__private::pg_error)?)
-                } else {
-                    quote!(#f: ::core::default::Default::default())
-                }
-            })
-            .collect::<Vec<_>>()
+        fields_of(&def, &|i, c| match positions[i] {
+            Some(at) => {
+                let at = how(at, c);
+                quote!(row.try_get(#at).map_err(::morm::__private::pg_error)?)
+            }
+            None => default_value(c),
+        })
     };
     let by_position = reads(&|i, _| quote!(#i));
     let by_name = reads(&|_, c| {
@@ -1118,8 +1721,9 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             #(
                 /// The marker type of one column in `F`.
                 #[derive(Clone, Copy, Debug)]
-                pub struct #markers;
+                pub struct #own_markers;
             )*
+            #(#flat_markers)*
         }
 
         #(#caps)*
@@ -1131,6 +1735,10 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         #vis struct #columns_ty {
             #(#column_fields,)*
         }
+
+        #(#flat_columns)*
+
+        #(#literal_checks)*
 
         impl #ident {
             /// The model's columns: typed, quoted column references.
@@ -1211,4 +1819,123 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         #meta
     ));
     Ok(())
+}
+
+/// `#[morm::columns]`: the struct, its hidden constructor and field types,
+/// `Debug`, `Serialize`, and the macro that hands its fields to a model that
+/// flattens it. `salt` keeps the macro's crate-root name apart from another
+/// set's of the same name (proof 2).
+pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
+    let mut errors = Errors::default();
+    if let Some(arg) = ir.args.first() {
+        errors.push(syn::Error::new_spanned(
+            arg,
+            "#[morm::columns] takes no arguments",
+        ));
+    }
+    if !ir.generics.params.is_empty() || ir.generics.where_clause.is_some() {
+        errors.push(syn::Error::new_spanned(
+            &ir.generics,
+            "a column set can't be generic",
+        ));
+    }
+    if ir.fields.is_empty() {
+        errors.push(syn::Error::new(
+            ir.ident.span(),
+            "a column set needs at least one column",
+        ));
+    }
+    let mut names: Vec<(String, Span)> = Vec::new();
+    for field in &ir.fields {
+        if let Some(col) = parse_col(field, &Site::Set, false, &mut errors) {
+            if names.iter().any(|(n, _)| *n == col.name) {
+                errors.push(syn::Error::new(
+                    field.ident.span(),
+                    format!("two columns of the set are named `{}`", col.name),
+                ));
+            }
+            names.push((col.name, field.ident.span()));
+        }
+    }
+    errors.finish()?;
+    let ident = &ir.ident;
+    let vis = &ir.vis;
+    let rust_name = ident.to_string();
+    let flat_types = ir.fields.iter().enumerate().map(|(i, f)| {
+        let ty = &f.ty;
+        quote!(
+            impl ::morm::__private::FlatColumn<#i> for #ident {
+                type Ty = #ty;
+            }
+        )
+    });
+    let params = ir.fields.iter().map(|f| {
+        let (name, ty) = (&f.ident, &f.ty);
+        quote!(#name: #ty)
+    });
+    let field_names: Vec<&Ident> = ir.fields.iter().map(|f| &f.ident).collect();
+    let debug_fields = field_names.iter().map(|f| {
+        let name = bare(f);
+        quote!(.field(#name, &self.#f))
+    });
+    let n = field_names.len();
+    let serialize_fields = field_names.iter().map(|f| {
+        let name = bare(f);
+        quote!(::morm::__private::serde::ser::SerializeStruct::serialize_field(&mut s, #name, &self.#f)?;)
+    });
+    let handed = ir.fields.iter().map(|f| {
+        let (attrs, name, ty, metas) = (&f.attrs, &f.ident, &f.ty, &f.col);
+        let col = (!metas.is_empty()).then(|| quote!(#[col(#(#metas),*)]));
+        quote!(#(#attrs)* #col #name: #ty,)
+    });
+    let macro_name = format_ident!("__morm_columns_{}_{}", ident, salt);
+    Ok(quote!(
+        #(#flat_types)*
+
+        impl #ident {
+            /// Builds the set from its columns' values, in field order, as a
+            /// model that flattens it reads them. Not public API.
+            #[doc(hidden)]
+            #[allow(clippy::too_many_arguments)]
+            pub fn __morm_new(#(#params),*) -> Self {
+                #ident { #(#field_names),* }
+            }
+        }
+
+        impl ::core::fmt::Debug for #ident {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct(#rust_name)
+                    #(#debug_fields)*
+                    .finish()
+            }
+        }
+
+        impl ::morm::__private::serde::Serialize for #ident {
+            fn serialize<S: ::morm::__private::serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                let mut s = ::morm::__private::serde::Serializer::serialize_struct(
+                    serializer,
+                    #rust_name,
+                    #n,
+                )?;
+                #(#serialize_fields)*
+                ::morm::__private::serde::ser::SerializeStruct::end(s)
+            }
+        }
+
+        /// Hands the set's fields to a model that flattens it. Not public API.
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! #macro_name {
+            (@morm_flatten $field:ident [$($args:tt)*] $($item:tt)*) => {
+                #[::morm::model(__flatten($field, { #(#handed)* }), $($args)*)]
+                $($item)*
+            };
+        }
+
+        #[doc(hidden)]
+        #vis use #macro_name as #ident;
+    ))
 }

@@ -19,6 +19,8 @@ pub(crate) enum Kind {
     /// `#[view]`: a view of a model.
     #[cfg_attr(not(test), expect(dead_code, reason = "step 07 adds #[view]"))]
     View,
+    /// `#[morm::columns]`: a reusable set of columns a model flattens.
+    Columns,
 }
 
 impl Kind {
@@ -27,6 +29,7 @@ impl Kind {
         match self {
             Kind::Model => "#[model]",
             Kind::View => "#[view]",
+            Kind::Columns => "#[morm::columns]",
         }
     }
 }
@@ -81,29 +84,6 @@ impl StructIr {
                 ));
             }
         };
-        let mut fields = Vec::with_capacity(named.named.len());
-        for (index, field) in named.named.into_iter().enumerate() {
-            let mut col = Vec::new();
-            let mut attrs = Vec::new();
-            for attr in field.attrs {
-                if attr.path().is_ident("col") {
-                    col.extend(
-                        attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?,
-                    );
-                } else {
-                    attrs.push(attr);
-                }
-            }
-            let ident = field.ident.expect("named fields have names");
-            fields.push(FieldIr {
-                index,
-                col,
-                attrs,
-                vis: field.vis,
-                ident,
-                ty: field.ty,
-            });
-        }
         Ok(StructIr {
             kind,
             args: args.into_iter().collect(),
@@ -111,9 +91,35 @@ impl StructIr {
             vis: item.vis,
             ident: item.ident,
             generics: item.generics,
-            fields,
+            fields: fields_ir(named)?,
         })
     }
+}
+
+/// Named fields, each with its `#[col(..)]` arguments taken out.
+pub(crate) fn fields_ir(named: syn::FieldsNamed) -> syn::Result<Vec<FieldIr>> {
+    let mut fields = Vec::with_capacity(named.named.len());
+    for (index, field) in named.named.into_iter().enumerate() {
+        let mut col = Vec::new();
+        let mut attrs = Vec::new();
+        for attr in field.attrs {
+            if attr.path().is_ident("col") {
+                col.extend(attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?);
+            } else {
+                attrs.push(attr);
+            }
+        }
+        let ident = field.ident.expect("named fields have names");
+        fields.push(FieldIr {
+            index,
+            col,
+            attrs,
+            vis: field.vis,
+            ident,
+            ty: field.ty,
+        });
+    }
+    Ok(fields)
 }
 
 impl StructIr {
