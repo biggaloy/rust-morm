@@ -334,6 +334,9 @@ name = "morm-macros"
 version = "0.1.0-alpha"
 dependencies = [
  "morm-core",
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]
