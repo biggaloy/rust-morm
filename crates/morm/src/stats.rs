@@ -1,6 +1,7 @@
 //! `PoolStats`: the pool's counters, read by the pool, `db.hold()` and
 //! PgBouncer, locks, the outbox and telemetry.
 
+use std::panic::Location;
 use std::time::Duration;
 
 /// A snapshot of the pool's counters, from `db.pool_stats()`. Each counts
@@ -99,13 +100,17 @@ pub struct PoolStats {
 }
 
 /// One connection held by `db.hold()`, in [`PoolStats::holds`] (R-0700, step
-/// 12). `#[non_exhaustive]`: where the hold was created is added once the
-/// owner settles how it's captured (step 03's question 14).
+/// 12): its age and where it was created. `#[non_exhaustive]`, as
+/// [`PoolStats`] is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HoldStat {
     /// How long it has been held.
     pub age: Duration,
+    /// Where it was created: the file, line and column of the `db.hold()` or
+    /// `db.hold_options()..hold()` call, which are `#[track_caller]`, so this
+    /// costs nothing at run time (owner decision, "Step 03's question 14").
+    pub created_at: &'static Location<'static>,
 }
 
 #[cfg(test)]
@@ -129,7 +134,10 @@ mod tests {
         );
         let hold = HoldStat {
             age: Duration::from_secs(1),
+            created_at: Location::caller(),
         };
-        assert_eq!(hold.clone().age, Duration::from_secs(1));
+        let copy = hold.clone();
+        assert_eq!(copy.age, Duration::from_secs(1));
+        assert_eq!(copy.created_at.file(), file!());
     }
 }

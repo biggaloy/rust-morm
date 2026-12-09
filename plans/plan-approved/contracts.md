@@ -314,13 +314,19 @@ pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
 // Each builder's step writes its endings and options: step 10 .connect(), .connect_as(name),
 // .connect_to(url), and .min(n) and .max(n), which set the pool's min and max as [pool] does
 // (R-0333, R-0334), on ConnectOptions; step 11 applies them and writes .recycle_when(..); and
-// step 12 .hold() and .on_connect(..) on HoldOptions
+// step 12 .on_connect(..) on HoldOptions, applied by its .hold()
+// Holding records where (owner decision, "Step 03's question 14"; R-0700): db.hold() and
+// HoldOptions::hold() are ordinary functions marked #[track_caller] that return the future,
+// unboxed and with no IntoFuture, since #[track_caller] does nothing on an async fn. Callers
+// still write db.hold().await?; each hold keeps Location::caller() as HoldStat::created_at,
+// at no run-time cost. This is decision 10's plain call in form, not a builder
 impl Db {
     pub async fn connect() -> Result<Db>;                          // [database] and [pool], or MORM_POOL; step 10
     pub async fn connect_as(name: &str) -> Result<Db>;             // [pools.<name>]; step 10
     pub async fn connect_to(url: &str) -> Result<Db>;              // step 10
     pub fn options() -> ConnectOptions;
-    pub async fn hold(&self) -> Result<Held>;                      // step 12
+    #[track_caller]
+    pub fn hold(&self) -> impl Future<Output = Result<Held>> + Send; // step 12
     pub fn hold_options(&self) -> HoldOptions<'_>;
     pub async fn transaction<F, T>(&self, f: F) -> Result<T> where F: AsyncFnOnce(&Tx) -> Result<T>;
     pub fn isolation(&self, i: Isolation) -> TxOptions<'_, Once>;
@@ -336,6 +342,10 @@ impl Db {
 }
 pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
 pub struct HoldOptions<'d> { /* db */ }       // fields from step 12
+impl HoldOptions<'_> {
+    #[track_caller]
+    pub fn hold(self) -> impl Future<Output = Result<Held>> + Send; // db.hold() until step 12 applies the options
+}
 pub struct Held { /* private */ }             // Conn; release and listen are step 12's
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures
@@ -480,7 +490,8 @@ pub enum Range<T> { Empty, Bounds { lower: std::ops::Bound<T>, upper: std::ops::
 //   force (R-1262): stale_cooldown: Duration, stale_cooldown_max: usize, stale_pending_expiry:
 //   Option<Duration> (None when off), stale_pending_max: usize
 pub struct PoolStats { .. }
-// #[non_exhaustive]: age: Duration; where it was created is step 03's question 14
+// #[non_exhaustive], Clone, Eq: age: Duration; created_at: &'static std::panic::Location<'static>,
+// the file, line and column of the db.hold() or HoldOptions::hold() call (question 14)
 pub struct HoldStat { .. }
 ```
 
@@ -505,7 +516,7 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 | The connection budget function, implemented in step 11 | `morm_core::budget`, fields from step 11 | Pool, `doctor`, `size` |
 | `Timestamp`, re-exported `Uuid`, `Range<T>` as types | `morm` | Bases and inference, before `types` adds their encoding |
 | The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `Db::confirmed_transaction` (hidden) | Inserts, updates, upsert, transactions |
-| `PoolStats`, with every counter the plan names, as listed above: the pool's wait time and busy, idle and waiting connections (R-0647), each hold with its age (R-0700), deadlocks, retries, lock timeouts and `NestedConnection` errors (R-0474), the outbox's pending, failed and oldest-pending age (R-0515), connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats`, `morm::HoldStat` | Pool, hold-pooler, locks, outbox, telemetry |
+| `PoolStats`, with every counter the plan names, as listed above: the pool's wait time and busy, idle and waiting connections (R-0647), each hold with its age and where it was created (R-0700), deadlocks, retries, lock timeouts and `NestedConnection` errors (R-0474), the outbox's pending, failed and oldest-pending age (R-0515), connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats`, `morm::HoldStat` | Pool, hold-pooler, locks, outbox, telemetry |
 | The internal warning sink: stderr now, `tracing` when enabled | `morm_core::warn` | Every step that warns |
 | Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function | `morm-macros`'s `expand` module | Model steps, `manifest`, `rolling` |
 | The config structs | `morm_core::config`, fields from step 10 | `morm`, `morm-migrate`, `morm-admin` |

@@ -3,6 +3,7 @@
 use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
+use std::panic::Location;
 use std::time::Duration;
 
 use futures_core::Stream;
@@ -471,10 +472,24 @@ impl Db {
     }
 
     /// Keeps one pool connection, for session state, until it's released:
-    /// `let held = db.hold().await?;`. A plain `async fn`: with options,
-    /// [`Db::hold_options`] starts a builder that ends in `.hold()`.
-    pub async fn hold(&self) -> Result<Held> {
-        unimplemented!("step 12")
+    /// `let held = db.hold().await?;`. With options, [`Db::hold_options`]
+    /// starts a builder that ends in `.hold()`.
+    ///
+    /// Not a builder, and nothing is boxed: an ordinary function returning
+    /// the future, marked `#[track_caller]`, so each hold records the file and
+    /// line that called it, for [`HoldStat::created_at`](crate::HoldStat) in
+    /// `pool_stats()` (R-0700), at no run-time cost. It isn't an `async fn`
+    /// because `#[track_caller]` does nothing on one (owner decision, "Step
+    /// 03's question 14").
+    #[track_caller]
+    pub fn hold(&self) -> impl Future<Output = Result<Held>> + Send {
+        let created_at = Location::caller();
+        #[cfg(test)]
+        tests::HOLD_CREATED_AT.set(Some(created_at));
+        async move {
+            let _ = (self, created_at);
+            unimplemented!("step 12")
+        }
     }
 
     /// Starts a held connection's options, such as `.on_connect(..)` (step
@@ -597,11 +612,23 @@ impl fmt::Debug for ConnectOptions {
 ///
 /// Not a future, and it has no `IntoFuture`: it ends in `.hold()`, returning
 /// `impl Future<Output = Result<Held>> + Send`, so nothing is boxed (owner
-/// decision, "Step 03's questions 10 to 12"). Step 12 writes `.hold()` and
-/// adds `.on_connect(..)`.
+/// decision, "Step 03's questions 10 to 12"). Step 12 adds `.on_connect(..)`
+/// and has `.hold()` apply it.
 pub struct HoldOptions<'d> {
-    #[expect(dead_code, reason = "step 12 implements it")]
     db: &'d Db,
+}
+
+impl HoldOptions<'_> {
+    /// Takes the held connection with these options:
+    /// `db.hold_options().on_connect(..).hold().await?`.
+    ///
+    /// `#[track_caller]`, as [`Db::hold`] is, so the hold records the file
+    /// and line that called `.hold()` (R-0700; owner decision, "Step 03's
+    /// question 14"). With no option to apply yet, it is `db.hold()`.
+    #[track_caller]
+    pub fn hold(self) -> impl Future<Output = Result<Held>> + Send {
+        self.db.hold()
+    }
 }
 
 impl fmt::Debug for HoldOptions<'_> {
@@ -922,5 +949,42 @@ impl Conn for Tx {
 impl fmt::Debug for Tx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Tx").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::panic::Location;
+
+    use super::*;
+
+    thread_local! {
+        /// The location the last `db.hold()` on this thread captured. Step 12
+        /// keeps it in the hold, for `HoldStat::created_at`, and removes this.
+        pub(super) static HOLD_CREATED_AT: Cell<Option<&'static Location<'static>>> =
+            const { Cell::new(None) };
+    }
+
+    /// The location the hold `make` creates captures, without running it.
+    fn created_at<F>(make: impl FnOnce() -> F) -> &'static Location<'static> {
+        HOLD_CREATED_AT.set(None);
+        drop(make());
+        HOLD_CREATED_AT
+            .take()
+            .expect("db.hold() captures its caller")
+    }
+
+    // R-0700, owner decision "Step 03's question 14": db.hold() and the
+    // options builder's .hold() are #[track_caller] functions returning the
+    // future, so the location each captures is its caller's line, here, and
+    // not a line in morm.
+    #[test]
+    fn a_hold_records_the_callers_file_and_line() {
+        let db = Db { _private: () };
+        let (plain, line) = (created_at(|| db.hold()), line!());
+        assert_eq!((plain.file(), plain.line()), (file!(), line));
+        let (options, line) = (created_at(|| db.hold_options().hold()), line!());
+        assert_eq!((options.file(), options.line()), (file!(), line));
     }
 }

@@ -501,6 +501,11 @@ fn errors_match_with_a_wildcard_and_the_small_types_hold() {
     assert_eq!(pool, (Duration::ZERO, 0, 0, 0, 0));
     let holds: &[HoldStat] = &stats.holds;
     assert!(holds.iter().map(|h| h.age).sum::<Duration>() == Duration::ZERO);
+    // Each hold says where it was created (owner decision, "Step 03's
+    // question 14"); morm's own unit test checks it's the caller's line.
+    let created: Vec<&'static std::panic::Location<'static>> =
+        holds.iter().map(|h| h.created_at).collect();
+    assert!(created.is_empty());
     let locks = (
         stats.deadlocks,
         stats.retries,
@@ -668,12 +673,15 @@ fn entry_points_on_tx_and_db(db: &'static Db) {
         // A named pool opens at the call, and its handle is kept.
         let replica: Db = send(db.pool("replica")).await?;
         let _ = send(replica.select::<Order>());
-        // A held connection: a plain async fn, and with options a builder
-        // ending in .hold(). Queries run on it as on db.
+        // A held connection: a plain call, a #[track_caller] function
+        // returning a Send future (owner decision, "Step 03's question 14"),
+        // and with options a builder ending in .hold(), the same. Queries run
+        // on it as on db.
         let held: Held = send(db.hold()).await?;
         let _ = send(held.select::<Order>());
         drop(send(held.get::<Order>(Id(1))));
         let _: HoldOptions<'_> = db.hold_options();
+        let _: Held = send(db.hold_options().hold()).await?;
         let stats: PoolStats = db.pool_stats();
         let _ = stats.stale_pending_expiry;
         db.close().await;

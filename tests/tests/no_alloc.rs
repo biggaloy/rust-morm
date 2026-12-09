@@ -8,9 +8,12 @@
 //! included, on a real connection, and the futures of `Db::connect`,
 //! `connect_as` and `connect_to` and the `Db::options()` builder (owner
 //! decision, "Step 03's questions 10 to 12"), counts no allocation on this
-//! thread. `db.hold()` and `db.hold_options()` need a `Db`, which has no
-//! constructor until step 11, so `tests/tests/contracts.rs` only type-checks
-//! them; step 12 measures them. Each builder's step writes
+//! thread. `db.hold()` and `db.hold_options().hold()` need a `Db`, which has
+//! no constructor until step 11, so `tests/tests/contracts.rs` only
+//! type-checks them; step 12 measures them. Both are `#[track_caller]`
+//! functions returning the future (owner decision, "Step 03's question 14"),
+//! whose caller's location is a `&'static`, so recording it allocates
+//! nothing. Each builder's step writes
 //! its ending method and shows what a repeated statement allocates once it
 //! runs (R-0338, R-0391).
 
