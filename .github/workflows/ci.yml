@@ -104,16 +104,38 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      # Step 10's host-list test: a second server, reached by its socket.
+      postgres-second:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        volumes:
+          - /tmp/morm-pg2:/var/run/postgresql
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     env:
       MORM_TEST_TRANSPORT: ${{ matrix.transport }}
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DSN: host=${{ matrix.host }} port=5432 user=postgres dbname=postgres
+      # Step 10's tests reach the server over TCP and its socket on either
+      # transport, and the second server by its socket.
+      MORM_TEST_TCP: 127.0.0.1:5432
+      MORM_TEST_SOCKET: /tmp/morm-pg:5432
+      MORM_TEST_SECOND_SOCKET: /tmp/morm-pg2:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - run: cargo test --locked -p morm-tests
+      # Step 10's checks that differ with morm's tls feature on: the tests
+      # above ran without it.
+      # covers: T-0323, R-0048
+      - name: Config tests with the tls feature
+        run: cargo test --locked -p morm-tests --features tls --test config
       - name: Migration suite
         run: cargo test --locked -p morm-migrate --all-features
 

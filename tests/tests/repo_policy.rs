@@ -322,6 +322,7 @@ fn ci_runs_every_check_the_plan_names() {
             "integration",
             &[
                 "cargo test --locked -p morm-tests",
+                "cargo test --locked -p morm-tests --features tls --test config",
                 "cargo test --locked -p morm-migrate --all-features",
             ],
         ),
@@ -356,6 +357,10 @@ fn integration_targets_each_version_and_transport() {
         "MORM_TEST_TRANSPORT: ${{ matrix.transport }}",
         "MORM_TEST_PG_MAJOR: ${{ matrix.pg }}",
         "MORM_TEST_DSN: host=${{ matrix.host }} port=5432 user=postgres dbname=postgres",
+        "/tmp/morm-pg2:/var/run/postgresql",
+        "MORM_TEST_TCP: 127.0.0.1:5432",
+        "MORM_TEST_SOCKET: /tmp/morm-pg:5432",
+        "MORM_TEST_SECOND_SOCKET: /tmp/morm-pg2:5432",
     ] {
         assert!(has_line(&integration, line), "integration lacks {line}");
     }
