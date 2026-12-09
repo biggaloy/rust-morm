@@ -10,7 +10,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: `github-release` stays (IDs here: R-0795; spans: 0 here; 2 explained below)
 - in text: Step 02 fifth review, DL1 to DL7 (IDs here: R-0792; spans: 1 here; `::warning::` in 02, 12, 22, 50; `max_prepared_statements = 200` in 12, 22; `tests/tests/repo_policy.rs` in 12, 22; 1 explained below)
 - in text: Step 02 sixth review, DM1 to DM5 (names the step; holds none of its spans: step 01 is done; the CI rules DM fixed are in its workflows; spans: 0 here; `$GITHUB_OUTPUT` in 12; `::warning::` in 02, 12, 50; `ALLOWED` in 12; `curl` in 12; `docker run --user` in 12; `exit 0` in 12; `if:` in 12; `no_file_under_github_hides_a_failure` in 12; `nothing_switches_a_job_or_step_off` in 12; `tests/tests/repo_policy.rs` in 12)
-- in text: `0A000` requests a repair once (names the step; spans: 8 here; `"1s"` in 10, 14, 20, 33; `"3s"` in 14, 20; `stale_cooldown` in 10, 14, 20, 33, 50; `stale_pending_expiry` in 10, 14, 20, 33, 50)
+- in text: `0A000` requests a repair once (names the step; spans: 10 here; `"1s"` in 10, 14, 20, 33; `"3s"` in 14, 20)
 - in text: Finishing step 01's review (names the step)
 
 ## Step 02: Proofs of the risky parts
@@ -50,7 +50,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 14, 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 14, 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0186; spans: 12 here; `42P18` in 02; `Type::UNKNOWN` in 02, 20; `UNKNOWN` in 02, 20; 1 explained below)
-- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0201; spans: 20 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `get_where` in 10, 12, 13, 14, 15, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0201; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
 
 ## Step 06: Bases, indexes and constraint names
 
@@ -217,7 +217,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 3 Decisions; 0 read, 3 in text.
 
-- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 23 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: T-0304; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
 
@@ -225,7 +225,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 3 Decisions; 0 read, 3 in text.
 
-- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 23 here; `($n::type)` in 14, 20; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `get_where` in 10, 12, 13, 14, 15, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
 - in text: Step 02 fourth review, DK5 (IDs here: R-1223, R-1224, T-0284, T-0299; spans: 4 here; `::warning::` in 02, 10, 12, 22, 41, 50; `application_name` in 02, 10, 12, 22, 41, 50)
 
@@ -235,7 +235,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
-- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0350; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `get_where` in 10, 12, 13, 14, 15, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0350; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 
 ## Step 18: Updates and deletes
 
@@ -247,7 +247,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 1 Decisions; 0 read, 1 in text.
 
-- in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-1203, T-0277; spans: 9 here; `LOCK TABLE ... IN SHARE MODE` in 50; `insert_stream` in 17, 41, 50)
+- in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-1203, T-0277; spans: 10 here; `LOCK TABLE ... IN SHARE MODE` in 50)
 
 ## Step 20: Transactions
 
@@ -322,7 +322,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 6 Decisions; 0 read, 6 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0453; spans: 12 here; `42P18` in 02; `Type::UNKNOWN` in 02, 20; `UNKNOWN` in 02, 20; 1 explained below)
-- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0471; spans: 20 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `get_where` in 10, 12, 13, 14, 15, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0471; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0104; spans: 14 here; `varchar` in 02, 10, 13, 15, 16, 18, 41, 50, 56)
 - in text: Step 02 fourth review, DK5 (IDs here: R-0677, T-0104; spans: 6 here)
 - in text: Step 02 fifth review, DL1 to DL7 (IDs here: T-0104; spans: 4 here; 1 explained below)
@@ -574,8 +574,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 5 Decisions; 0 read, 5 in text.
 
-- in text: Step 55 eleventh review, EO1 to EO10 (IDs here: R-1269; spans: 4 here; `"0s"` in 10, 14, 20, 50, 59; `"off"` in 10, 14, 20, 50, 55, 59; `stale_cooldown` in 10, 14, 20, 50, 55, 59; `stale_cooldown_max` in 10, 14, 20, 50, 59; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry` in 10, 14, 20, 50, 59; 1 explained below)
-- in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-1269; spans: 4 here; `"0s"` in 10, 11, 12, 14, 20, 50, 59; `"off"` in 10, 11, 12, 14, 20, 50, 59; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_cooldown` in 10, 11, 12, 14, 20, 50, 59; `stale_cooldown_max` in 10, 11, 12, 14, 20, 50, 59; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
+- in text: Step 55 eleventh review, EO1 to EO10 (IDs here: R-1269; spans: 7 here; `"0s"` in 10, 14, 20, 50, 59; `"off"` in 10, 14, 20, 50, 55, 59; `stale_first_failure_max` in 10, 14, 20, 50, 59; 1 explained below)
+- in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-1269; spans: 6 here; `"0s"` in 10, 11, 12, 14, 20, 50, 59; `"off"` in 10, 11, 12, 14, 20, 50, 59; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: Three stale-copy cases closed (IDs here: R-1269; spans: 2 here; `"several"` in 14, 20, 50; `RECONNECT` in 14, 20, 50; `end_confirm` in 14, 20; `servers = "several"` in 14, 20, 50)
 - in text: Retries run unnamed; one attempt per stale thing; open in slot after `53300` (IDs here: R-1269; spans: 4 here; `.retry(2)` in 14, 20, 50; `53300` in 14, 20; `RECONNECT` in 14, 20, 50; `no_extra` in 14, 20; `server_lifetime` in 14, 20, 50)
 - in text: No `<n>` read inside a transaction; a failed start read fails the pool (EV2, EV4) (IDs here: R-1269; spans: 3 here; `--cfg morm_loom` in 14, 20; `Db::connect` in 14, 20, 41; `finish_take` in 14, 20, 41; `loom` in 14, 20; `on_moved` in 14, 20, 41)
@@ -741,8 +741,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 seventh review, EK1 to EK8 (names the step; spans: 3 here; `SHOW CONFIG` in 14, 59; `server_lifetime` in 12, 14, 20, 50, 59; `so_reuseport` in 12, 14, 20, 50, 59)
 - in text: Step 55 eighth review, EL1 to EL7 (names the step; spans: 6 here; `server_lifetime` in 12, 14, 20, 50, 59)
 - in text: Step 55 ninth review, EM1 to EM6 (names the step; spans: 3 here)
-- in text: Step 55 tenth review, EN1 to EN5 (names the step; spans: 6 here; `1s` in 10, 14, 20, 50; `60s` in 10, 14, 20; `MORM_POOL_*` in 10, 14, 20; `stale_cooldown = "1s"` in 14, 20; `stale_cooldown_max` in 10, 14, 20, 50; `stale_first_failure_max` in 10, 14, 20, 50; `stale_pending_expiry` in 10, 14, 20, 50; `stale_pending_max` in 10, 14, 20, 50; 1 explained below)
-- in text: Step 55 eleventh review, EO1 to EO10 (names the step; spans: 6 here; `"0s"` in 10, 14, 20, 50, 59; `stale_cooldown_max` in 10, 14, 20, 50, 59; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry` in 10, 14, 20, 50, 59; 1 explained below)
+- in text: Step 55 tenth review, EN1 to EN5 (names the step; spans: 9 here; `1s` in 10, 14, 20, 50; `60s` in 10, 14, 20; `MORM_POOL_*` in 10, 14, 20; `stale_cooldown = "1s"` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50; 1 explained below)
+- in text: Step 55 eleventh review, EO1 to EO10 (names the step; spans: 8 here; `"0s"` in 10, 14, 20, 50, 59; `stale_first_failure_max` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: Step 55 twelfth review, and one consolidated stale-session design (names the step; spans: 2 here)
 - in text: The review process (2026-12-04) (names the step; spans: 1 here; 1 explained below)
 - in text: Step 55 approved and merged (2026-12-04) (names the step)
@@ -756,7 +756,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Third review corrections (IDs here: R-0961, R-0979, R-0980, R-1055, R-1056, T-0150, T-0180, T-0182; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (IDs here: R-1055; spans: 1 here; `down_map` in 51, 58)
 - in text: Composite dependents split (names the step; spans: 1 here)
-- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0961, R-0978, R-1233, T-0148; spans: 23 here; `($n::type)` in 14, 20; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `get_where` in 10, 12, 13, 14, 15, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Parameter typing designed (DH2, A to K) (IDs here: R-0961, R-0978, R-1233, T-0148; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1233; spans: 15 here)
 - in text: Stale-statement design, SA to SH (IDs here: R-0977, R-0978, R-1241, T-0148, T-0150, T-0301; spans: 18 here; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1241, T-0301; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)

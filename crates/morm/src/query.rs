@@ -130,7 +130,7 @@ builder! {
 
 builder! {
     /// `conn.raw::<M>(query)`: an `sql!` query read into `M`.
-    Raw<'c, C, M, Q>, step "step 15 builds it" { query: Q, model: Of<M> }
+    Raw<'c, C, M, Q>, step "step 16 builds it" { query: Q, model: Of<M> }
 }
 
 builder! {

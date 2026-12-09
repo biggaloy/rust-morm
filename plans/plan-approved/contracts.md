@@ -203,15 +203,50 @@ pub struct Mask<M: Model> { global: M::Global, scoped: M::Scoped }   // EMPTY, g
 // `G.<name>`. A model that names no global group gets `type Global = ()` (proof 3, DF5)
 pub trait GlobalGroups { type Mask: MaskBits; }
 pub struct GlobalGroup<K> { /* bit */ }        // hidden const fn new(bit); const fn bit()
+// What db.groups() takes: Mask<M> (works on M only), GlobalGroup<K>, Sudo (every group), and
+// the app's mask, for which groups! emits `impl GroupMask for Mask {}`
+pub trait GroupMask: Copy + Send + Sync + 'static {}
 
-// Connection-like: db, a held connection, or tx. Every query entry point is built on run,
-// the internal one: a statement through the caches, each row to a sink while the
-// connection is held; uncounted is the loop detector's flag (proof 11, DD, R-0785)
+// Connection-like: db, a held connection, tx, db.extra_conn() or db.groups(..). Every query
+// entry point is a provided method built on run, the internal one: a statement through the
+// caches, each row to a sink while the connection is held; uncounted is the loop detector's
+// flag (proof 11, DD, R-0785). Step 03's fix round froze the public ones (owner decision,
+// "Step 03's questions"), each marked with the step that builds it; M is the one type a
+// turbofish names. One returning a builder stores its arguments, and the builder's step adds
+// its methods, how it runs and any typestate, as defaulted type parameters after these
 pub trait Conn: Send + Sync {
     fn tx(&self) -> Option<&Tx>;
     #[doc(hidden)]
     fn run<P: Params + ?Sized, S: RowSink>(&self, query: Query<'_, P>, sink: S) -> impl Future<Output = Result<S::Output>> + Send;
+    fn get<M: HasPk>(&self, id: impl KeyArg<M::Pk>) -> impl Future<Output = Result<Option<M>>> + Send; // 15
+    fn get_q<M: Model>(&self) -> GetQ<'_, Self, M>;                                       // 15
+    fn select<M: Model>(&self) -> Select<'_, Self, M>;                                    // 15
+    fn raw<M: Model>(&self, query: impl AsSql) -> Raw<'_, Self, M, impl AsSql>;           // 16
+    fn sql<Q: AsSql>(&self, query: Q) -> SqlQuery<'_, Self, Q>;                           // 16
+    fn insert<'a, M: Hooks>(&'a self, row: &'a mut M) -> Insert<'a, Self, M>;             // 17
+    fn insert_many<'a, M: Hooks>(&'a self, rows: &'a mut [M]) -> InsertMany<'a, Self, M>; // 17
+    fn insert_stream<M: Hooks>(&self, rows: impl Stream<Item = M> + Send)                 // 17
+        -> InsertStream<'_, Self, M, impl Stream<Item = M> + Send>;                       // futures_core
+    fn upsert<'a, M: Hooks, U: UniqueKey<M>>(&'a self, row: &'a mut M, target: U) -> Upsert<'a, Self, M, U>;     // 19
+    fn upsert_many<'a, M: Hooks, U: UniqueKey<M>>(&'a self, rows: &'a mut [M], target: U) -> UpsertMany<'a, Self, M, U>;
+    fn update<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk>) -> Update<'_, Self, M, impl KeyArg<M::Pk>>;    // 18
+    fn update_q<M: Hooks>(&self) -> UpdateQ<'_, Self, M>;                                 // 18
+    fn update_each<'a, M: Hooks + HasPk>(&'a self, rows: &'a [M], columns: impl SetColumns<M>)
+        -> UpdateEach<'a, Self, M, impl SetColumns<M>>;                                   // 18
+    fn update_all<M: Hooks>(&self) -> UpdateAll<'_, Self, M>;                             // 18
+    fn delete<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk>) -> Delete<'_, Self, M, impl KeyArg<M::Pk>>;    // 18
+    fn delete_ids<'a, M: Hooks + HasPk>(&'a self, ids: &'a [impl KeyArg<M::Pk>])
+        -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk>>;                                    // 18
+    fn delete_q<M: Hooks>(&self) -> DeleteQ<'_, Self, M>;                                 // 18
+    fn delete_all<M: Hooks>(&self) -> DeleteAll<'_, Self, M>;                             // 18
+    // Open questions to the owner, not frozen yet: get_by, get_where, get_all_by (15),
+    // load_related (16), delete_by, delete_where (18), whose examples name M by turbofish beside
+    // a column and a value checked against it; and how a builder is awaited
 }
+// morm::query holds the builders and what entry points take: KeyArg<K>, a value that fits key
+// type K, or a tuple of them for a composite key (db.get::<Line>((1, 2))); AsSql, a Sql or a
+// &Sql; SetColumns<M>, one column that takes .set(), an array of one (&[F.price]), or a tuple
+// of up to 12. morm implements all three
 pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
 pub enum Cache { Statement, Shape, None }
 pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
@@ -232,6 +267,12 @@ impl Db {
     pub fn retry(&self, n: u32) -> TxOptions<'_, Retry>;
     // and statement_timeout(d), lock_timeout(d), transaction_timeout(d) -> TxOptions<'_, Once>;
     // hidden confirmed_transaction(f), the internal transaction with confirmed commit
+    pub fn extra_conn(&self) -> ExtraConn<'_>;                        // a Conn; step 21
+    pub fn groups<K: GroupMask>(&self, mask: K) -> Groups<'_, K>;     // a Conn; step 26
+    pub fn sudo(&self) -> Groups<'_, Sudo>;                           // every group
+    pub async fn close(&self);                                        // step 12, then 25
+    pub fn pool_stats(&self) -> PoolStats;                            // step 11
+    // Open questions, not frozen yet: pool(name), and a timeout as "30s" (R-0472) or a Duration
 }
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures
@@ -265,6 +306,12 @@ impl Tx {
     pub async fn transaction_timeout(&self, d: Duration) -> Result<()>;
     // set_config(name, (value cast to its own type)::text, true), for RLS
     pub async fn set_local(&self, name: &'static str, value: &dyn Param) -> Result<()>;
+    pub async fn get_for_update<M: HasPk>(&self, id: impl KeyArg<M::Pk>) -> Result<Option<M>>;  // 20
+    pub fn lock<'a, M: HasPk>(&'a self, ids: &'a [impl KeyArg<M::Pk>]) -> Lock<'a, M, impl KeyArg<M::Pk>>; // 22
+    pub async fn advisory_lock(&self, keys: &[&str]) -> Result<()>;  // 22
+    // With the outbox feature, step 27; E: serde::Serialize + Sync + ?Sized
+    pub async fn emit<E>(&self, name: &'static str, event: &E) -> Result<()>;
+    pub async fn emit_keyed<E>(&self, name: &'static str, key: &dyn Param, event: &E) -> Result<()>;
 }
 
 // Every hook has an empty default body, so an empty `impl Hooks` compiles away.
@@ -345,7 +392,8 @@ pub enum Error {
                                                // and behind PgBouncer with pending entries off, on row D1. Otherwise the server's error is
                                                // returned as Error::Postgres, so .retry(n) stops (the stale-session machine, MA, MB, EQ3)
     UnknownEnumValue { type_name: &'static str, label: String },  // a label this binary's enum doesn't have
-    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong:    Config { message: Cow<'static, str> },     // naming the setting
+    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong
+    Config { message: Cow<'static, str> },     // naming the setting
     Connect(Box<tokio_postgres::Error>),
     ServerTooOld { version_num: u32 },         // the server's server_version_num, below 150000
     Postgres(Box<tokio_postgres::Error>),      // any other database error
@@ -355,31 +403,33 @@ pub enum Error {
 pub struct Timestamp { /* private: microseconds since 1970-01-01 00:00:00 UTC */ }  // from_unix_micros, unix_micros
 pub use uuid::Uuid;
 pub enum Range<T> { Empty, Bounds { lower: std::ops::Bound<T>, upper: std::ops::Bound<T> } }
-pub struct PoolStats { .. }                    // #[non_exhaustive], pub counters (table below)
+pub struct PoolStats { .. }                    // #[non_exhaustive], pub counters (table below) and the
+    // four stale-session settings in force (R-1262): stale_cooldown: Duration, stale_cooldown_max:
+    // usize, stale_pending_expiry: Option<Duration> (None when off), stale_pending_max: usize
 ```
 
 The `morm-core` and `morm-macros` items are listed in the table below, each in its module; a `#[non_exhaustive]` struct there gets its fields from the step named.
 
 ## Defined in step 03
 
-These are shared by steps that can run side by side, so step 03 froze each before any of them starts. An entry point a later step fills in panics with `unimplemented!("step NN")`; that step removes it.
+These are shared by steps that can run side by side, so step 03 froze each before any of them starts. An entry point or `morm-core` function a later step fills in panics with `unimplemented!("step NN")`; that step removes it.
 
 | Item | Lives in | Shared by |
 |---|---|---|
-| `Db`, `Tx` and every `Conn` entry point | `morm`: transactions, settings and `set_local` step 20, `run` step 14 on `Db` and 17 on `Tx` | All runtime steps |
+| `Db`, `Tx` and every `Conn` entry point, with the types they take and return | `morm` and `morm::query`: transactions, settings, `set_local` and `get_for_update` step 20, `run` step 14 on `Db` and 17 on `Tx`; the rest as marked above | All runtime steps |
 | `Changes<M>` | `morm::Changes` | Updates, hooks |
 | The `by`/`any` filter builder | `morm::Condition` | Reads, updates |
 | The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden) | Pool, statements, every query step |
 | Macro field IR: the parsed form of `#[model]`, `#[col]` and `#[view]` | `morm-macros`'s `ir` module | All model steps |
 | The conversion layer between a field and its column | `morm::convert`, `Fits` and `FitsList` impls; step 13 builds the conversions | Models, types, reads, writes |
 | `SqlType`, the trait that gives a column and a free parameter its cast, carrier and the column types it carries without loss (DH2, DH3), and, for an enum, its labels as a constant; `Param`, `Fits`, `FitsList`, `Sql<'a, P>` and `Params` | `morm` | Models, types, statements, reads, writes, manifest |
-| The cast-name function: a column type to its cast, with no length, precision or scale (`char(n)` to `bpchar`, `bit(n)` to `varbit`), which `#[model]` and `sql!` call at compile time | `morm_core::cast::cast_name`, step 04 | Macros, types, statements, `check_schema` |
+| The cast-name function: a column type to its cast, with no length, precision or scale (`char(n)` to `bpchar`, `bit(n)` to `varbit`), which `#[model]` and `sql!` call at compile time | `morm_core::cast::cast_name`, step 13 | Macros, types, statements, `check_schema` |
 | `ModelMeta`, the metadata every model emits | `morm_core::meta` | Models, manifest, migrations |
-| The name function, with the 63-byte rule | `morm_core::names`: `fit_name` step 04, `object_name` step 06 | Macros, migrations |
+| The name function, with the 63-byte rule | `morm_core::names`: `fit_name` and `object_name`, step 06 | Macros, migrations |
 | The connection budget function, implemented in step 11 | `morm_core::budget`, fields from step 11 | Pool, `doctor`, `size` |
 | `Timestamp`, re-exported `Uuid`, `Range<T>` as types | `morm` | Bases and inference, before `types` adds their encoding |
 | The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `Db::confirmed_transaction` (hidden) | Inserts, updates, upsert, transactions |
-| `PoolStats`, with every counter the plan names, including connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats`; the four settings are step 03's open question | Pool, hold-pooler, locks, outbox, telemetry |
+| `PoolStats`, with every counter the plan names, including connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats` | Pool, hold-pooler, locks, outbox, telemetry |
 | The internal warning sink: stderr now, `tracing` when enabled | `morm_core::warn` | Every step that warns |
 | Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function | `morm-macros`'s `expand` module | Model steps, `manifest`, `rolling` |
 | The config structs | `morm_core::config`, fields from step 10 | `morm`, `morm-migrate`, `morm-admin` |
