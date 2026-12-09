@@ -20,3 +20,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S3-7** (`tools/manifest.json`, `coverage.md`): R-0116's text still shows the old `db.pool("replica").select::<Order>()` shape. Fix: copy the step file's current text.
 - **S3-8** (PR #7's body, `tests/tests/contracts.rs`, `tests/tests/no_alloc.rs`, README): stale records (the stub list, "Parallel groups", "Db has no constructor until step 11"); some public calls lack a "use this when" line, chiefly the `morm::convert` constructors and the `Decoders` accessors. Fix: update the records; add the lines.
+
+### From step 03's focused check (`reviews/step-03-check-1.md`, 2026-12-09), nit
+
+- **S3-12** (PR #7's body, "Fix round 8"): says all three new pass cases cover `update`, `delete`, `delete_ids` and `.set`; `registering_lifetimes_types_and_consts_together` only calls `Changes::set`. Fix: correct the sentence, or add the write-by-key calls to that case.
