@@ -11,6 +11,7 @@ mod error;
 mod groups;
 mod hooks;
 mod model;
+mod model_support;
 mod param;
 pub mod query;
 mod sqltext;
@@ -27,6 +28,10 @@ mod model_tests;
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.
 pub use morm_macros::model;
+
+/// Makes a plain struct a reusable set of columns, which a model embeds with
+/// `#[col(flatten)]`: see the `morm-macros` crate.
+pub use morm_macros::columns;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -51,6 +56,10 @@ pub mod __private {
     pub use tokio_postgres;
 
     pub use crate::hooks::overrides;
+    pub use crate::model_support::{
+        DefaultForModel, DefaultForUnsent, DefaultLiteral, Digits, FlatColumn, Wrapper,
+        takes_decimal, takes_int,
+    };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
 
     /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
