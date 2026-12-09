@@ -357,3 +357,94 @@ impl fmt::Display for SchemaFinding {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_error_says_what_happened() {
+        let cases = [
+            (
+                Error::Unique {
+                    constraint: "order_code_key".into(),
+                    field: Some("code"),
+                },
+                "`code` must be unique (order_code_key)",
+            ),
+            (
+                Error::Unique {
+                    constraint: "order_code_key".into(),
+                    field: None,
+                },
+                "unique constraint order_code_key refused the row",
+            ),
+            (
+                Error::NotNull {
+                    column: "code".into(),
+                },
+                "column code can't be NULL",
+            ),
+            (
+                Error::UnknownEnumValue {
+                    type_name: "order_state",
+                    label: "lost".into(),
+                },
+                "enum order_state returned label \"lost\", which this binary doesn't have",
+            ),
+            (
+                Error::ConnectionLost {
+                    recovery_conflict: true,
+                },
+                "a recovery conflict on the standby ended the connection",
+            ),
+            (
+                Error::OutOfRange { field: Some("qty") },
+                "a value is out of range (`qty`)",
+            ),
+            (
+                Error::Forbidden { field: None },
+                "the groups in force don't allow this model",
+            ),
+            (
+                Error::ServerTooOld {
+                    version_num: 140_009,
+                },
+                "the server's version is 140009; morm needs PostgreSQL 15 or later",
+            ),
+            (
+                Error::Config {
+                    message: "`timezone` isn't a setting".into(),
+                },
+                "configuration: `timezone` isn't a setting",
+            ),
+            (
+                Error::SchemaMismatch(Box::new([SchemaFinding {
+                    table: "shop.order".into(),
+                    column: Some("qty".into()),
+                    expected: "int8".into(),
+                    found: "int4".into(),
+                    problem: "the type differs".into(),
+                }])),
+                "the database doesn't match the models:\n- shop.order.qty: the type differs \
+                 (the model has int8, the database int4)",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+            assert!(std::error::Error::source(&error).is_none());
+        }
+        let mut v = ValidationErrors::new();
+        assert!(v.is_empty());
+        v.push(FieldError::new(
+            Some("code"),
+            "required",
+            "a code is required",
+        ));
+        v.push(FieldError::new(None, "dates", "ends before it starts"));
+        assert_eq!(
+            Error::from(v).to_string(),
+            "validation failed: `code`: a code is required; ends before it starts"
+        );
+    }
+}

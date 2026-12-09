@@ -11,6 +11,8 @@
 //!
 //! A server that can't be reached fails the test. Nothing is skipped.
 
+pub mod contracts;
+
 use std::env;
 use std::fs;
 use std::net::TcpListener;

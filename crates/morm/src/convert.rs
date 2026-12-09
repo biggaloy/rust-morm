@@ -30,6 +30,19 @@ use crate::param::{Fits, FitsList, Param};
 
 type EncodeResult = std::result::Result<IsNull, Box<dyn StdError + Sync + Send>>;
 
+/// An `Option` value fits an `Option` field when its value fits the field's:
+/// `None` is `NULL`. Only `morm` can write this impl, as the orphan rule keeps
+/// it from the crate that defines `T`, which writes the rest of rule K, a plain
+/// value fitting an `Option` field, for its own types.
+impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> {
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
+        match self {
+            Some(v) => v.encode(carrier, out),
+            None => Ok(IsNull::Yes),
+        }
+    }
+}
+
 /// One value of a query, with the carrier it's declared and encoded as.
 pub trait Arg: Send + Sync {
     /// The value, as the driver takes it, and its carrier.

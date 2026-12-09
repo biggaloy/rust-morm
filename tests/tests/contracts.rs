@@ -1,0 +1,575 @@
+//! Step 03's end-to-end check: the frozen contracts, implemented by hand in
+//! `morm_tests::contracts`, run against Postgres.
+
+use std::borrow::Cow;
+use std::marker::PhantomData;
+use std::sync::Arc;
+use std::time::Duration;
+
+use morm::convert::Free;
+use morm::{
+    Bits, Cache, Change, Changes, Column, Committed, Condition, Conn, Db, Error, FieldError, Fits,
+    Hook, Hooks, Isolation, Mask, MaskBits, Model, Overrides, Param, Params, PkValue, PoolStats,
+    Query, Sql, SqlType, Target, Timestamp, Tx, UniqueKey, Upserted,
+};
+use morm_tests::connect;
+use morm_tests::contracts::*;
+use tokio_postgres::types::Type;
+
+async fn conn() -> PgConn {
+    let client = connect().await;
+    client
+        .batch_execute(
+            "create temp table \"order\" (id int8 primary key, code text unique, note text);
+             create temp table line (\"order\" int8, line int8, code text,
+                                     primary key (\"order\", line));
+             create unique index on line (code) where line > 0;
+             create temp table event (\"order\" int8, code text);",
+        )
+        .await
+        .unwrap();
+    PgConn { client }
+}
+
+#[tokio::test]
+async fn a_hand_written_model_with_one_key_runs_end_to_end() {
+    let conn = Arc::new(conn().await);
+
+    // Hooks run where the impl overrides them, in a spawned task, so the
+    // hook's future is Send with `&impl Conn` borrowed across its await.
+    let mut rows = vec![Order {
+        id: Id(1),
+        code: Code("  a1 ".into()),
+        note: None,
+    }];
+    let rows = tokio::spawn({
+        let conn = conn.clone();
+        async move {
+            before_insert(&*conn, &mut rows).await.unwrap();
+            rows
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        rows[0].code,
+        Code("a1".into()),
+        "pre_insert changed the row"
+    );
+
+    // Values bound through their fields: an i32 into the int8 column, a str,
+    // and an Option through morm's Option impl.
+    let id = 1_i32;
+    let note = Some(Code("first".into()));
+    let q = insert_order(&id, &rows[0].code.0, &note);
+    assert_eq!(count(&*conn, &q).await.unwrap(), 1);
+    let id = 2_i32;
+    assert_eq!(
+        count(&*conn, &insert_order(&id, "b2", &None))
+            .await
+            .unwrap(),
+        1
+    );
+    // A query is a value: stored, then run again elsewhere, by reference.
+    let stored = insert_order(&id, "b2", &None);
+    let again = run(&*conn, &stored, Count(None)).await;
+    assert!(
+        matches!(again, Err(Error::Postgres(_))),
+        "the second insert breaks the key"
+    );
+    assert_eq!(stored.site().unwrap().file, file_for_site());
+
+    // Read back three ways: by position, by name, and through decoders the
+    // statement chose from `id`, now int4.
+    let one = Id(1);
+    let by_pos = run(&*conn, &order_by_id(&one), Collect::<Order>(Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(
+        by_pos,
+        [Order {
+            id: Id(1),
+            code: Code("a1".into()),
+            note: Some(Code("first".into()))
+        }]
+    );
+    let by_name = run(
+        &*conn,
+        &order_by_id(&one),
+        CollectNamed::<Order>(Vec::new()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(by_name, by_pos);
+    let narrowed = select("select id::int4 as id, code, note from \"order\" order by id");
+    let (as_read, decoders) = run(
+        &*conn,
+        &narrowed,
+        CollectAs::<Order> {
+            decoders: None,
+            rows: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(as_read.len(), 2);
+    assert_eq!(
+        as_read[1],
+        Order {
+            id: Id(2),
+            code: Code("b2".into()),
+            note: None
+        }
+    );
+    let decoders = decoders.unwrap();
+    assert_eq!(decoders.slot(0).ty, Type::INT4);
+    assert_eq!(decoders.slots().len(), 3);
+
+    // The unique column is an upsert's conflict target, accepted by Postgres.
+    let target = conflict(Order::F.code);
+    assert_eq!(target, "(\"code\")");
+    let upsert = format!(
+        "insert into \"order\" (id, code) values (9, 'a1') on conflict {target} \
+         do update set note = 'upserted'"
+    );
+    assert_eq!(conn.client.execute(&upsert, &[]).await.unwrap(), 1);
+
+    // validate refuses an empty code.
+    let mut bad = vec![Order {
+        id: Id(3),
+        code: Code(String::new()),
+        note: None,
+    }];
+    match before_insert(&*conn, &mut bad).await {
+        Err(Error::Validation(errors)) => {
+            assert_eq!(
+                errors.errors()[0],
+                FieldError::new(Some("code"), "required", "a code is required")
+            );
+            assert_eq!(
+                Error::Validation(errors).to_string(),
+                "validation failed: `code`: a code is required"
+            );
+        }
+        other => panic!("expected a validation error, got {other:?}"),
+    }
+
+    // after_commit and post_update, with Changes and Target.
+    let mut changes = Changes::<Order>::new();
+    changes.set(Order::F.note, Some(Code("second".into())));
+    changes.set(Order::F.code, Code("a1".into()));
+    let target = Target::Filter(Condition::new().by(Order::F.id, 1_i32));
+    Order::post_update(&changes, &target, 1, &*conn)
+        .await
+        .unwrap();
+    Order::after_commit(Committed::Updated { changes, target })
+        .await
+        .unwrap();
+    Order::after_commit(Committed::Inserted(rows.clone()))
+        .await
+        .unwrap();
+    let log = ORDER_LOG.lock().unwrap().clone();
+    assert_eq!(
+        log,
+        [
+            "pre_insert 1 rows, 0 taken",
+            "post_update Filter([(\"id\", \"=\")]) 1 note Some(Code(\"second\"))",
+            "committed update [(\"note\", \"value\"), (\"code\", \"value\")]",
+            "committed 1 inserted",
+        ]
+    );
+}
+
+fn file_for_site() -> &'static str {
+    // SITE is recorded in the fixtures' file.
+    "tests/src/contracts.rs"
+}
+
+fn select(text: &'static str) -> Sql<'static, ()> {
+    Sql {
+        text: Cow::Borrowed(text),
+        site: None,
+        params: (),
+        borrows: PhantomData,
+    }
+}
+
+#[tokio::test]
+async fn a_composite_key_and_no_key_run_end_to_end() {
+    let conn = conn().await;
+    conn.client
+        .batch_execute(
+            "insert into line values (1, 1, 'x'), (1, 2, 'y'), (1, 3, 'z'), (2, 1, 'w');
+             insert into event values (1, 'shipped'), (1, 'paid');",
+        )
+        .await
+        .unwrap();
+
+    // The by/any builder, rendered and bound as the reads step will: an i32
+    // list widened element by element into the int8 column.
+    let condition = Condition::<Line>::new()
+        .by(Line::F.order, Id(1))
+        .any(Line::F.line, vec![1_i32, 3]);
+    assert!(!condition.is_empty());
+    let mut lines = select_where(&conn.client, &condition).await.unwrap();
+    lines.sort_by_key(|l| l.line.0);
+    assert_eq!(
+        lines,
+        [
+            Line {
+                order: Id(1),
+                line: Id(1),
+                code: Code("x".into())
+            },
+            Line {
+                order: Id(1),
+                line: Id(3),
+                code: Code("z".into())
+            },
+        ]
+    );
+
+    // The composite key and the unit key are PkValues; a Target holds them.
+    fn pk<M: Model>(pk: M::Pk) -> Target<M> {
+        Target::Id(pk)
+    }
+    let t = pk::<Line>((Id(1), Id(2)));
+    assert!(matches!(t, Target::Id((Id(1), Id(2)))));
+    let ids: Target<Line> = Target::Ids(vec![(Id(1), Id(1)), (Id(2), Id(1))]);
+    assert_eq!(format!("{ids:?}"), "Ids(2 keys)");
+    let all = pk::<Event>(());
+    assert_eq!(format!("{all:?}"), "Id(..)");
+    assert!(matches!(Target::<Event>::All, Target::All));
+
+    // A key that isn't one column is a conflict target Postgres accepts.
+    let target = conflict(Line::UK.code_on_open_lines);
+    let upsert = format!(
+        "insert into line values (3, 1, 'x') on conflict {target} do update set \"order\" = 7"
+    );
+    assert_eq!(conn.client.execute(&upsert, &[]).await.unwrap(), 1);
+    let moved = run(
+        &conn,
+        &select("select \"order\", line, code from line where \"order\" = 7"),
+        Collect::<Line>(Vec::new()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        moved,
+        [Line {
+            order: Id(7),
+            line: Id(1),
+            code: Code("x".into())
+        }]
+    );
+
+    // The model with no primary key reads like any other.
+    let mut events = run(
+        &conn,
+        &select("select \"order\", code from event"),
+        Collect::<Event>(Vec::new()),
+    )
+    .await
+    .unwrap();
+    events.sort_by(|a, b| a.code.0.cmp(&b.code.0));
+    assert_eq!(
+        events[0],
+        Event {
+            order: Id(1),
+            code: Code("paid".into())
+        }
+    );
+    // Decoders map each field to its column, wherever the statement put it.
+    let rows = conn
+        .client
+        .query("select code, \"order\" from event order by code", &[])
+        .await
+        .unwrap();
+    let slots = ["order", "code"]
+        .iter()
+        .map(|name| {
+            let column = rows[0]
+                .columns()
+                .iter()
+                .position(|c| c.name() == *name)
+                .unwrap();
+            morm::DecodeSlot {
+                column,
+                ty: rows[0].columns()[column].type_().clone(),
+            }
+        })
+        .collect();
+    let decoders = morm::Decoders::<Event>::from_slots(slots);
+    assert_eq!(decoders.slot(0).column, 1);
+    assert_eq!(Event::from_row_as(&rows[0], &decoders).unwrap(), events[0]);
+    let by_name = run(
+        &conn,
+        &select("select code, \"order\" from event"),
+        CollectNamed::<Event>(Vec::new()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(by_name.len(), 2);
+
+    // Models without hooks override nothing.
+    for hook in Hook::ALL {
+        assert!(!Line::OVERRIDES.has(hook));
+        assert!(!Event::OVERRIDES.has(hook));
+    }
+    let mut empty: Vec<Line> = Vec::new();
+    before_insert(&conn, &mut empty).await.unwrap();
+}
+
+#[tokio::test]
+async fn free_values_and_a_hand_written_param_bind_by_their_own_types() {
+    let conn = conn().await;
+    let id = Id(41);
+    let shout = Shout("hi");
+    let q = free_values(&id, &shout);
+    let rows = conn
+        .client
+        .query_typed(q.text(), &q.params().bind().collect::<Vec<_>>())
+        .await
+        .unwrap();
+    assert_eq!(rows[0].get::<_, String>(0), "41:HI");
+    assert_eq!(cast_and_carrier(&shout), ("text", Type::TEXT, false));
+    assert_eq!(cast_and_carrier(&id), ("int8", Type::INT8, false));
+    assert_eq!(cast_and_carrier(&Some(Id(1))), ("int8", Type::INT8, false));
+    assert_eq!(cast_and_carrier(&None::<Id>), ("int8", Type::INT8, true));
+    assert_eq!(cast_and_carrier(&&id), ("int8", Type::INT8, false));
+    assert_eq!(
+        cast_and_carrier(&vec![Id(1)]),
+        ("int8[]", Type::INT8_ARRAY, false)
+    );
+    let slice: &[Id] = &[Id(1)];
+    assert_eq!(
+        cast_and_carrier(&slice),
+        ("int8[]", Type::INT8_ARRAY, false)
+    );
+    assert_eq!(<Vec<Code> as SqlType>::READ_AS, Code::READ_AS_LIST);
+    assert_eq!(<Vec<Code> as SqlType>::CARRIES, Code::CARRIES_LIST);
+    const { assert!(<Option<Vec<Code>> as SqlType>::TEXT_FORM) };
+
+    // A list bound free, through Free, reaches Postgres as int8[].
+    let list = vec![Id(1), Id(2)];
+    let q = Sql {
+        text: Cow::Borrowed("select array_length(($1::int8[]), 1)::int8"),
+        site: None,
+        params: (Free(&list),),
+        borrows: PhantomData,
+    };
+    assert_eq!(count(&conn, &q).await.unwrap(), 2);
+}
+
+macro_rules! sum_of {
+    ($conn:expr, $($n:literal)*) => {{
+        let ids = [$(Id($n)),*];
+        let text = (1..=ids.len()).map(|i| format!("(${i}::int8)")).collect::<Vec<_>>().join(" + ");
+        let mut i = 0;
+        let params = ($({ let _ = $n; i += 1; Free(&ids[i - 1]) },)*);
+        let q = Sql { text: Cow::Owned(format!("select {text}")), site: None, params, borrows: PhantomData };
+        assert_eq!(q.params().bind().len(), ids.len());
+        count($conn, &q).await.unwrap()
+    }};
+}
+
+#[tokio::test]
+async fn a_query_binds_sixty_four_values() {
+    let conn = conn().await;
+    let sum = sum_of!(&conn,
+        1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+        33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64);
+    assert_eq!(sum, 64 * 65 / 2);
+}
+
+#[test]
+fn columns_are_constants_sql_can_join() {
+    const CAST: &str = Order::F.note.cast();
+    const LIST: &str = Order::F.id.cast_list();
+    const NAME: &str = Line::F.code.name();
+    const CARRIER: &Type = Order::F.id.carrier();
+    assert_eq!((CAST, LIST, NAME), ("text", "int8[]", "code"));
+    assert_eq!(*CARRIER, Type::INT8);
+    assert_eq!(*Order::F.id.list_carrier(), Type::INT8_ARRAY);
+    assert_eq!(<Column<Order, Code, morm_tests::contracts::marker::OrderCode> as UniqueKey<Order>>::CONFLICT, "(\"code\")");
+    assert_eq!(
+        size_of::<Column<Order, Id, morm_tests::contracts::marker::OrderId>>(),
+        64
+    );
+}
+
+#[test]
+fn masks_groups_and_overrides() {
+    // The global mask comes from G; Order also has a scoped one, Line neither.
+    let mut global = <Order as Model>::Global::EMPTY;
+    global.set(G.admin.bit());
+    assert!(global.has(1) && !global.has(G.sudo.bit()));
+    assert_eq!(size_of::<Mask<Order>>(), 16);
+    assert_eq!(size_of::<Mask<Line>>(), 0);
+    let mask = Mask::<Order>::EMPTY;
+    assert!(!mask.global().has(1) && !mask.scoped().has(0));
+    let _: Bits<1> = *mask.scoped();
+
+    let o: Overrides<Order> = Order::OVERRIDES;
+    let set: Vec<Hook> = Hook::ALL.into_iter().filter(|h| o.has(*h)).collect();
+    assert_eq!(
+        set,
+        [
+            Hook::Validate,
+            Hook::PreInsert,
+            Hook::PostUpdate,
+            Hook::AfterCommit
+        ]
+    );
+    assert_eq!(
+        format!("{o:?}"),
+        "{Validate, PreInsert, PostUpdate, AfterCommit}"
+    );
+}
+
+#[test]
+fn changes_record_values_and_expressions() {
+    let mut changes = Changes::<Order>::new();
+    assert!(changes.is_empty());
+    changes.set(Order::F.code, Code("c".into()));
+    changes.set_expr(Order::F.note);
+    assert!(matches!(changes.get(Order::F.code), Some(Change::Value(Code(c))) if c == "c"));
+    assert!(matches!(changes.get(Order::F.note), Some(Change::Expr)));
+    assert!(changes.get(Order::F.id).is_none());
+    changes.set(Order::F.note, Some(Code("n".into())));
+    assert!(matches!(
+        changes.get(Order::F.note),
+        Some(Change::Value(Some(_)))
+    ));
+    assert_eq!(changes.columns().collect::<Vec<_>>(), ["code", "note"]);
+    let items: Vec<_> = changes
+        .items()
+        .map(|(c, cast, carrier, v)| (c, cast, carrier.clone(), v.is_some()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("code", "text", Type::TEXT, true),
+            ("note", "text", Type::TEXT, true)
+        ]
+    );
+    assert!(changes.contains(Order::F.code));
+    assert!(changes.remove(Order::F.code));
+    assert!(!changes.remove(Order::F.code));
+    assert_eq!(changes.len(), 1);
+    // Debug never shows a value.
+    assert_eq!(format!("{changes:?}"), "[(\"note\", \"value\")]");
+}
+
+#[test]
+fn errors_match_with_a_wildcard_and_the_small_types_hold() {
+    // Error and its struct variants are non_exhaustive: code outside morm
+    // matches with `..` and a `_` arm, so a field or variant can be added.
+    fn describe(e: &Error) -> &'static str {
+        match e {
+            Error::Unique { field: Some(_), .. } => "unique field",
+            Error::SchemaChanged | Error::Serialization | Error::Deadlock => "retry",
+            Error::UnknownEnumValue { .. } => "enum",
+            _ => "other",
+        }
+    }
+    assert_eq!(describe(&Error::SchemaChanged), "retry");
+    assert_eq!(describe(&Error::NotFound), "other");
+    assert_eq!(
+        Error::SchemaChanged.to_string(),
+        "the schema changed under a cached statement or session; try again"
+    );
+    assert!(
+        size_of::<Error>() <= 48,
+        "Error is {} bytes",
+        size_of::<Error>()
+    );
+    assert_eq!(Upserted::Unchanged, Upserted::Unchanged);
+    let stats = PoolStats::default();
+    assert_eq!((stats.stale_statements, stats.marker), (0, None));
+    assert_eq!(Timestamp::from_unix_micros(5).unix_micros(), 5);
+}
+
+// What must compile: the transaction shapes of proof 4 and DH5, run under
+// tokio::spawn with a closure reading a captured row by reference. Step 20
+// runs them; here they're type-checked.
+fn transaction_shapes(db: &'static Db) {
+    tokio::spawn(async move {
+        let row = Order {
+            id: Id(1),
+            code: Code("a".into()),
+            note: None,
+        };
+        let mut seen = 0;
+        db.transaction(async |tx: &Tx| {
+            let _ = &row.code;
+            seen += 1;
+            tx.lock_timeout(Duration::from_millis(250)).await?;
+            tx.transaction(async |inner: &Tx| inner.set_local("app.user", &Shout("x")).await)
+                .await
+        })
+        .await?;
+        db.isolation(Isolation::Serializable)
+            .statement_timeout(Duration::from_secs(1))
+            .lock_timeout(Duration::from_millis(250))
+            .transaction(async |_tx: &Tx| {
+                seen += 1;
+                Ok(())
+            })
+            .await?;
+        db.retry(3)
+            .isolation(Isolation::RepeatableRead)
+            .transaction_timeout(Duration::from_secs(4))
+            .transaction(async |tx: &Tx| {
+                let _ = &row.id;
+                tx.statement_timeout(Duration::from_secs(1)).await
+            })
+            .await?;
+        db.lock_timeout(Duration::from_millis(99))
+            .retry(1)
+            .transaction(async move |tx: &Tx| {
+                let row = &row;
+                Order::post_insert(std::slice::from_ref(row), tx).await
+            })
+            .await?;
+        db.confirmed_transaction(async |tx: &Tx| {
+            assert!(tx.tx().is_some());
+            Ok(seen)
+        })
+        .await
+    });
+}
+
+fn queries_on_any_conn<C: Conn>(conn: &C) -> impl Future<Output = morm::Result<u64>> + Send + '_ {
+    let query = Query {
+        text: "select 1",
+        params: &(),
+        cache: Cache::Statement,
+        uncounted: true,
+    };
+    conn.run(query, Count(None))
+}
+
+#[test]
+fn the_frozen_entry_points_type_check() {
+    // Referenced, not run: Db has no constructor until step 11.
+    let _ = transaction_shapes as fn(&'static Db);
+    let _ = queries_on_any_conn::<Db>;
+    let _ = queries_on_any_conn::<Tx>;
+    let _ = queries_on_any_conn::<PgConn>;
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Db>();
+    send_sync::<Tx>();
+    send_sync::<Changes<Order>>();
+    send_sync::<Condition<Line>>();
+    send_sync::<Target<Event>>();
+    send_sync::<Committed<Order>>();
+    fn object_safe(_: &dyn Param, _: &dyn Fits<Id>, _: &dyn morm::FitsList<Id>) {}
+    object_safe(&Id(1), &1_i32, &vec![1_i32]);
+    fn pk_value<K: PkValue>() {}
+    pk_value::<()>();
+    pk_value::<Id>();
+    pk_value::<(Id, Code)>();
+    fn params<P: Params>(_: &P) {}
+    params(&());
+}
