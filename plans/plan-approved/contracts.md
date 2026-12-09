@@ -139,7 +139,10 @@ pub trait Fits<T>: Sync {
     fn encode(&self, carrier: &tokio_postgres::types::Type, out: &mut bytes::BytesMut)
         -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
     #[doc(hidden)] fn is_list(&self) -> bool { false }  // true only for List: the list cast and carrier
-}   // an impl that wraps another value (Option's, step 13's &V) forwards is_list()
+}   // an impl that wraps another value (Option's, &V's) forwards is_list()
+// A reference fits wherever its value does, so reads by key and by a column take &v as they
+// take v: step 13's impl, brought forward (owner decision, "Step 03's question 16")
+impl<T, V: Fits<T> + ?Sized> Fits<T> for &V { .. }
 pub trait FitsList<T>: Sync { /* the same, element by element, as the column's list carrier */ }
 // A list inside get_where's or delete_where's comp, as in <> ALL($1), with no signature change:
 // &[&morm::List(&ids)]. Fits<T> when L is FitsList<T>, encoded element by element as the
@@ -265,7 +268,9 @@ pub trait Conn: Send + Sync {
     // 12 columns that take .set(), never an array, and sets L to it
     fn upsert<'a, M: Hooks, U: UniqueKey<M>>(&'a self, row: &'a mut M, target: U) -> Upsert<'a, Self, M, U>;     // 19
     fn upsert_many<'a, M: Hooks, U: UniqueKey<M>>(&'a self, rows: &'a mut [M], target: U) -> UpsertMany<'a, Self, M, U>;
-    // Writes by key take IntoKey too, so the hooks' Target holds M::Pk (owner decision, "Step 03's S3-2")
+    // Writes by key take IntoKey too, so the hooks' Target holds M::Pk (owner decision, "Step 03's S3-2"),
+    // and a reference converts as its value does: db.delete::<User>(&id) (owner decisions, "Step 03's
+    // question 15" and "Step 03's question 16")
     fn update<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk> + IntoKey<M::Pk>)
         -> Update<'_, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>>;                       // 18
     fn update_q<M: Hooks>(&self) -> UpdateQ<'_, Self, M>;                                 // 18
@@ -285,13 +290,32 @@ pub trait Conn: Send + Sync {
 }
 // morm::query holds the builders and what entry points take: KeyArg<K>, a value that fits key
 // type K, or a tuple of them for a composite key (db.get::<Line>((1, 2))), with a hidden
-// is_list(); hidden IntoKey<K>, a value that also converts to K with Into (into_key(), and
-// to_key() for a slice), for every Into<K> + Clone value and tuples element by element, so an
-// i32 becomes an i64 key, an i64 no i32 key, and a List nothing; AsSql, a Sql or a &Sql;
+// is_list(); hidden IntoKey<K>, a value that also converts to K (into_key(), and to_key() for a
+// slice), for every IntoField<K> + Clone value and tuples element by element, so an i32 or an
+// &i32 becomes an i64 key, an i64 no i32 key, and a List nothing; AsSql, a Sql or a &Sql;
 // SetColumns<M>, one column that takes .set() or a tuple of up to 12, never an array,
 // which is refused naming the tuple form, as UpdateOnly's refusal is (owner decision, "Step 03's
-// questions 10 to 12"). morm implements them. Step 18's .set(column, v) takes v: impl Into<T> that
-// also fits the field, as Changes::set does
+// questions 10 to 12"). morm implements them. Step 18's .set(column, v) takes v: IntoField<T> that
+// also fits the field, as Changes::set does, so .set(F.price, &price) compiles
+//
+// Registering a value type (owner decision, "Step 03's question 16"): stable Rust can't have a
+// blanket impl for every Into<T> value beside one for a reference to such a value, so the
+// hidden IntoField<T> (into_field(self), and to_field(&self) where Self: Clone) is implemented
+// once per value type, by the hidden macro morm::field_value!(T) (field_value!(impl<T> W<T>) for
+// a generic one), converting with Into. Beside those, morm has &W for every registered W, which
+// copies or clones it, so a plain key allocates nothing; Option<V> for whatever Option<V>
+// converts into with Into, so None names no type and None, Some(v), v, &v and &Some(v) all fit
+// an Option field; and &str and &[T] for whatever they convert into, such as String and Vec<T>.
+// A type that isn't registered, a List among them, isn't IntoField, and the error names the
+// macro. Who registers:
+//   step 03: Rust's integers and their NonZero forms, f32, f64, bool, char, String, Box<str>,
+//     Cow<str>, Vec<T>, IpAddr, Uuid, Timestamp, Range<T>, OrDefault<T> and WriteOnly<T>
+//   step 13: each type it adds (Decimal, Numeric, DateTime<Utc>, NaiveDateTime, NaiveDate,
+//     NaiveTime, serde_json::Value), tested by T-0334
+//   step 56: each derive (TextEnum, PgEnum, PgDomain, PgComposite) registers its type, tested
+//     by T-0335
+//   a hand-written impl morm::SqlType (R-1218) adds the one line beside it, as the README says
+//     (R-1296); without it the type can't be a key in a write by key or a .set value
 pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
 pub enum Cache { Statement, Shape, None }
 pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
@@ -417,7 +441,7 @@ pub enum Target<M: Model> { Id(M::Pk), Ids(Vec<M::Pk>), Filter(Condition<M>), Al
 // value bound through its field and owned, so a Target outlives its statement
 pub struct Condition<M: Model> { /* private */ }
 pub enum Change<'a, T> { Value(&'a T), Expr }
-// An update's changes: set(column, value), value: impl Into<T> that fits the field, kept as T;
+// An update's changes: set(column, value), value: IntoField<T> that fits the field, kept as T;
 // set_expr(column), get(column), contains, remove, columns(), len(), is_empty()
 pub struct Changes<M: Model> { /* private */ }
 pub enum Committed<M: Model> {
@@ -511,6 +535,7 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 | The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden) | Pool, statements, every query step |
 | Macro field IR: the parsed form of `#[model]`, `#[col]` and `#[view]` | `morm-macros`'s `ir` module | All model steps |
 | The conversion layer between a field and its column | `morm::convert`, `Fits` and `FitsList` impls; step 13 builds the conversions | Models, types, reads, writes |
+| Registering a value type, so a write by key and `.set` take it by value or by reference (owner decision, "Step 03's question 16") | hidden `morm::query::IntoField<T>` and `morm::field_value!(T)`; step 13 registers the types it adds, step 56's derives theirs | Types, derives, updates, deletes |
 | `SqlType`, the trait that gives a column and a free parameter its cast, carrier and the column types it carries without loss (DH2, DH3), and, for an enum, its labels as a constant; `Param`, `Fits`, `FitsList`, `Sql<'a, P>` and `Params` | `morm` | Models, types, statements, reads, writes, manifest |
 | The cast-name function: a column type to its cast, with no length, precision or scale (`char(n)` to `bpchar`, `bit(n)` to `varbit`), which `#[model]` and `sql!` call at compile time | `morm_core::cast::cast_name`, step 13 | Macros, types, statements, `check_schema` |
 | `ModelMeta`, the metadata every model emits | `morm_core::meta` | Models, manifest, migrations |

@@ -101,10 +101,8 @@ SPANS = {   # spans of Decisions that aren't in the plan text, and why that's ri
     "Db::connect(url).await": "the Decision's example of a plain call; step 10 writes `Db::connect().await` and `connect_to(url)` (R-0333)",
     "Db::options().max_conns(10).connect(url).await": "the Decision's example; step 10 writes it with the plan's option names, `Db::options().min(10).max(90).connect_to(url).await` (R-0333)",
     "connect_to(..)": "in steps 10 to 12 as `connect_to(url)`",
-    "db.delete::<User>(&id)": "question 15's example, open as PR #7's question 16 (how a reference converts); "
-                              "the fix round that builds it writes it into `contracts.md` and removes this entry",
-    ".set(F.price, &price)": "question 15's example, open as PR #7's question 16 (how a reference converts); "
-                             "the fix round that builds it writes it into `contracts.md` and removes this entry",
+    "impl Into<T>": "S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` "
+                    "(`contracts.md`)",
 }
 UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "`morm-core` added": "`contracts.md` lists `morm-core` and what it holds; step 01 built the crate",

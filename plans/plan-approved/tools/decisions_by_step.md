@@ -45,7 +45,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 3 landed (2026-12-09) (names the step; spans: 12 here)
 - in text: Step 03's question 13 (2026-12-09) (names the step; spans: 14 here)
 - in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
-- in text: Step 03's S3-2 (2026-12-09) (names the step; spans: 8 here)
+- in text: Step 03's S3-2 (2026-12-09) (names the step; spans: 7 here; 1 explained below)
 
 ## Step 04: `#[model]`, names and types
 
@@ -105,7 +105,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-1277, R-1282, T-0325; spans: 8 here; 1 explained below)
 - in text: A `servers` pool setting (IDs here: R-0060, R-1273, R-1290, T-0320; spans: 14 here; 2 explained below)
 - in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0114, R-0333, R-0334; spans: 10 here; `F.price` in 03, 15, 17, 18; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0114, R-0333, R-0334; spans: 11 here; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0333, R-0334; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
 
@@ -117,7 +117,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: A `servers` pool setting (names the step; spans: 11 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; 2 explained below)
 - in text: The thirtieth review's fix (2026-11-27) (IDs here: R-0975; spans: 3 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0640; spans: 10 here; `F.price` in 03, 15, 17, 18; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0640; spans: 11 here; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0640; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0647; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
@@ -143,7 +143,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-1238; spans: 9 here; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: A `servers` pool setting (names the step; spans: 10 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; `target_session_attrs = "read-write"` in 10, 11, 14, 20, 50; 2 explained below)
 - in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0689, R-0699; spans: 10 here; `F.price` in 03, 15, 17, 18; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0689, R-0699; spans: 11 here; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0699; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0700; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
@@ -978,8 +978,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - `Db::connect(url).await`: the Decision's example of a plain call; step 10 writes `Db::connect().await` and `connect_to(url)` (R-0333)
 - `Db::options().max_conns(10).connect(url).await`: the Decision's example; step 10 writes it with the plan's option names, `Db::options().min(10).max(90).connect_to(url).await` (R-0333)
 - `connect_to(..)`: in steps 10 to 12 as `connect_to(url)`
-- `db.delete::<User>(&id)`: question 15's example, open as PR #7's question 16 (how a reference converts); the fix round that builds it writes it into `contracts.md` and removes this entry
-- `.set(F.price, &price)`: question 15's example, open as PR #7's question 16 (how a reference converts); the fix round that builds it writes it into `contracts.md` and removes this entry
+- `impl Into<T>`: S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` (`contracts.md`)
 
 ## Code spans in no step the Decision binds, and why
 

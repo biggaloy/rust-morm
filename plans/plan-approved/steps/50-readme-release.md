@@ -175,6 +175,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 | R-0888 | `db.groups(mask)`, `db.sudo()` | Your callers may see or change different fields |
 | R-0889 | `Numeric` | Your values can exceed 28 digits, or be `NaN` or `Infinity` |
 | R-1218 | `impl morm::SqlType` | A field or a free parameter has a Rust type morm doesn't map, and you declare the SQL type it's sent as and the column types it carries without loss |
+| R-1296 | `morm::field_value!(T)` | You wrote `impl morm::SqlType` by hand and want the type as a key in `update`, `delete` or `delete_ids`, or as a `.set` value, by value or by reference; add this one line beside the impl, or the compiler refuses it there. morm's own types and the derives need no line |
 | R-1239 | `-> Sql<'a, impl morm::Params>` | A function builds a query that its caller runs, such as a filter shared by several handlers |
 | R-0890 | `q_unchecked`, `sql_unchecked` | You must build SQL at runtime, and you will handle injection safety yourself |
 | R-0891 | `recycle_when` | You need your own rule for replacing connections |

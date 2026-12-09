@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1295 requirements, 333 test obligations.
+Totals: 1296 requirements, 335 test obligations.
 
 ## Requirements
 
@@ -1305,6 +1305,7 @@ Totals: 1295 requirements, 333 test obligations.
 | R-1293 | doc | 50 | 0 | The README shows this notice loudly, beside `db.hold()` and `sql_unchecked`: > **On a held… |
 | R-1294 | doc | 50 | 0 | The README shows this notice loudly, beside the notice on schema changes made outside morm… |
 | R-1295 | doc | 50 | 0 | The README shows this notice loudly, beside `db.extra_conn()`'s line in the Extra calls ta… |
+| R-1296 | doc | 50 | 0 | \| `morm::field_value!(T)` \| You wrote `impl morm::SqlType` by hand and want the type as… |
 
 ## Test obligations
 
@@ -1643,3 +1644,5 @@ Totals: 1295 requirements, 333 test obligations.
 | T-0331 | integration | 16 | **A list where one value is bound, in related rows and raw SQL, on Postgres 15–18:** `load… |
 | T-0332 | integration | 18 | **A list where one value is bound, in updates and deletes, on Postgres 15–18:** `delete_by… |
 | T-0333 | integration | 22 | **A list where one key is bound, in `tx.lock`, on Postgres 15–18:** `tx.lock::<M>(&[List(&… |
+| T-0334 | suite | 13 | **Every type morm maps is a key and a `.set` value, by value and by reference:** a unit te… |
+| T-0335 | suite | 56 | **Each derive registers its type:** in a crate with no `morm::field_value!` line, a `#[der… |
