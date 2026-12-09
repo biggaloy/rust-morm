@@ -121,6 +121,13 @@ pub trait Param: tokio_postgres::types::ToSql + Sync {
     fn is_null(&self) -> bool;
 }
 impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
+// Hidden (S4-1): a numeric literal `default` reaches a field's type through
+// __private::DefaultLiteral { BELOW_ZERO, ABOVE_ZERO, DECIMAL: Digits; int(negative, magnitude),
+// decimal(text) }, the literal checked at compile time against the consts. Rust's integers and
+// floats implement it, and Decimal and Numeric in step 13
+// #[morm::columns]: a column set #[col(flatten)] embeds, its columns named <field>_<column>.
+// Hidden: a macro_rules! at the set's path handing #[model] its fields (proof 2),
+// __private::FlatColumn<I> for its field types, and __morm_new(..)
 // Proof 13 (step 55) and EA: a PgEnum's ToSql accepts only the text carrier and writes the
 // label; its FromSql accepts only text, because every enum result column is read as ::text,
 // and never reads a variant list. A PgComposite's ToSql writes its text form into a text
@@ -506,7 +513,8 @@ pub enum Error {
 }
 
 // Types, before step 13 adds their encodings
-pub struct Timestamp { /* private: microseconds since 1970-01-01 00:00:00 UTC */ }  // from_unix_micros, unix_micros
+pub struct Timestamp { /* private: microseconds since 1970-01-01 00:00:00 UTC */ }  // from_unix_micros, unix_micros;
+                                               // Default is the epoch, what a db_set field holds until inserted (S4-2)
 pub use uuid::Uuid;
 pub enum Range<T> { Empty, Bounds { lower: std::ops::Bound<T>, upper: std::ops::Bound<T> } }
 // #[non_exhaustive], Default, Clone, Eq; every counter the plan names, each filled by its step:
@@ -539,13 +547,13 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 | `Changes<M>` | `morm::Changes` | Updates, hooks |
 | The `by`/`any` filter builder | `morm::Condition` | Reads, updates |
 | The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden) | Pool, statements, every query step |
-| Macro field IR: the parsed form of `#[model]`, `#[col]` and `#[view]` | `morm-macros`'s `ir` module | All model steps |
+| Macro field IR: the parsed form of `#[model]`, `#[col]`, `#[view]` and `#[morm::columns]` | `morm-macros`'s `ir` module | All model steps |
 | The conversion layer between a field and its column | `morm::convert`, `Fits` and `FitsList` impls; step 13 builds the conversions | Models, types, reads, writes |
 | Registering a value type, so a write by key and `.set` take it by value or by reference (owner decision, "Step 03's question 16") | hidden `morm::query::IntoField<T>` and `morm::field_value!(T)`; step 13 registers the types it adds, step 56's derives theirs | Types, derives, updates, deletes |
 | `SqlType`, the trait that gives a column and a free parameter its cast, carrier and the column types it carries without loss (DH2, DH3), and, for an enum, its labels as a constant; `Param`, `Fits`, `FitsList`, `Sql<'a, P>` and `Params` | `morm` | Models, types, statements, reads, writes, manifest |
 | The cast-name function: a column type to its cast, with no length, precision or scale (`char(n)` to `bpchar`, `bit(n)` to `varbit`), which `#[model]` and `sql!` call at compile time | `morm_core::cast::cast_name`, step 13 | Macros, types, statements, `check_schema` |
 | `ModelMeta`, the metadata every model emits | `morm_core::meta` | Models, manifest, migrations |
-| The name function, with the 63-byte rule | `morm_core::names`: `fit_name` and `object_name`, step 06 | Macros, migrations |
+| The name function, with the 63-byte rule, for each `NameKind`: `Unique`, `Index`, `ForeignKey` and `NameKind::Check` (`__CHK_`, R-0326's name, added by step 04's fix round) | `morm_core::names`: `fit_name` and `object_name`, step 06 | Macros, migrations |
 | The connection budget function, implemented in step 11 | `morm_core::budget`, fields from step 11 | Pool, `doctor`, `size` |
 | `Timestamp`, re-exported `Uuid`, `Range<T>` as types | `morm` | Bases and inference, before `types` adds their encoding |
 | The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `Db::confirmed_transaction` (hidden) | Inserts, updates, upsert, transactions |

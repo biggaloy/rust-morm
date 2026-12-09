@@ -1,4 +1,4 @@
-//! The name function: morm's `__UNQ_`, `__IDX_` and `__FK_` names, shortened
+//! The name function: morm's `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_` names, shortened
 //! with a hash at Postgres's 63-byte limit. `#[model]` and the migration engine
 //! both call it, so a name comes out the same wherever it's worked out.
 
@@ -17,6 +17,8 @@ pub enum NameKind {
     Index,
     /// A foreign key, `__FK_`.
     ForeignKey,
+    /// A check constraint, `__CHK_` (R-0326).
+    Check,
 }
 
 /// `name` itself when it fits in 63 bytes, or else its 63-byte shortened form.

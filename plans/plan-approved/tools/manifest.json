@@ -1012,7 +1012,7 @@
 {
 "id": "R-0127",
 "kind": "code",
-"step": "model-core",
+"step": "bases-indexes",
 "line": 324,
 "text": "- Generated constraint and index names keep their `__UNQ_` style, because only morm uses them.",
 "block": "- **R-0127** Generated constraint and index names keep their `__UNQ_` style, because only morm uses them."
@@ -1350,16 +1350,16 @@
 "kind": "code",
 "step": "model-core",
 "line": 398,
-"text": "| `flatten` | embed a reusable column set |",
-"block": "| R-0169 | `flatten` | embed a reusable column set |"
+"text": "| `flatten` | embed a reusable column set: the nested struct is declared with `#[morm::columns]`, and a `#[col(flatten)] shipping: Address` field embeds its columns, each named `<field>_<column>` (`shipping_city`) and reached as `F.shipping.city`. Each prefixed name goes through the 63-byte, lowercase and one-name-per-column checks, so two embeddings of one struct don't collide |",
+"block": "| R-0169 | `flatten` | embed a reusable column set: the nested struct is declared with `#[morm::columns]`, and a `#[col(flatten)] shipping: Address` field embeds its columns, each named `<field>_<column>` (`shipping_city`) and reached as `F.shipping.city`. Each prefixed name goes through the 63-byte, lowercase and one-name-per-column checks, so two embeddings of one struct don't collide |"
 },
 {
 "id": "R-0170",
 "kind": "code",
 "step": "model-core",
 "line": 399,
-"text": "| `generated`, `identity`, `check` | generated column, identity column, check constraint. A generated column is never written |",
-"block": "| R-0170 | `generated`, `identity`, `check` | generated column, identity column, check constraint. A generated column is never written |"
+"text": "| `generated`, `identity` | generated column, identity column. A generated column is never written |",
+"block": "| R-0170 | `generated`, `identity` | generated column, identity column. A generated column is never written |"
 },
 {
 "id": "R-0171",
@@ -2934,8 +2934,8 @@
 "kind": "code",
 "step": "model-core",
 "line": 778,
-"text": "- **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`.",
-"block": "- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`."
+"text": "- **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrappers `OrDefault<T>` and `WriteOnly<T>` count as `T` for nullability, `Default` and `new`.",
+"block": "- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrappers `OrDefault<T>` and `WriteOnly<T>` count as `T` for nullability, `Default` and `new`."
 },
 {
 "id": "R-0368",
@@ -9702,8 +9702,8 @@
 "kind": "code",
 "step": "types",
 "line": 0,
-"block": "- **R-1213** **`SqlType` for every type morm maps.** Each gives its cast and carrier as `const`s, and the column types it carries without loss: `bool` as `bool`; `i16`, `i32` and `i64` as `int2`, `int4` and `int8`; every other integer type morm maps as the column it maps to, `i8` and `u8` as `int2`, `u16` as `int4`, `u32` as `int8`, and `u64`, `i128` and `u128` as `numeric`; each `NonZero*` type as its base type; every one of these integer types, signed or unsigned, `NonZero*` included, also carrying every integer column wider than its own and `numeric`, as step 05 lets it widen, with step 05's fit check deciding which precisions hold the whole type, so `u32` on `numeric` compiles and `u32` on `numeric(5,0)` doesn't; `u128` also carrying `uuid`; `f32` and `f64` as `float4` and `float8`, `f32` also carrying `float8`; `String`, `&str`, `Box<str>` and `Cow<str>` as `text`, carrying `varchar`, `bpchar`, `citext`, `json` and `jsonb`, with a text form; `char` as `text`, carrying the same types as `String`, with no text form; `Vec<u8>` and `&[u8]` as `bytea`; `Decimal` and `morm::Numeric` as `numeric`; `Uuid` as `uuid`; `DateTime<Utc>` and `morm::Timestamp` as `timestamptz`, also carrying `timestamp`; `NaiveDateTime` as `timestamp`, also carrying `timestamptz`; `NaiveDate` and `NaiveTime` as `date` and `time`; `serde_json::Value` as `jsonb`, also carrying `json`; `IpAddr` as `inet`, also carrying `cidr`; and `morm::Range<T>` as `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange` or `daterange`, by `T`. `Vec<T>` and `&[T]`, apart from `Vec<u8>` and `&[u8]`, take `T`'s cast with `[]` and `T`'s carrier's array, and carry each column type `T` carries, with `[]`, so `Vec<String>` carries `citext[]`, `varchar[]` and `bpchar[]`, and `Vec<i16>` carries `int4[]`; a `T` with a text form gives the list one too, for an array of a type morm doesn't know, such as `ltree[]`. `Option<T>` and `&T` take `T`'s. Every carrier is built in, so every parameter goes in binary format. `Param` comes from `SqlType` through a blanket impl. Each also gives step 56's `READ_AS` and `READ_AS_LIST`, both empty for every type here, and `Vec<T>` and `&[T]` take `T`'s `READ_AS_LIST` as their `READ_AS`, as they take `T`'s `CAST_LIST` as their cast. Owner decisions DH2 and DH3.",
-"text": "- **`SqlType` for every type morm maps.** Each gives its cast and carrier as `const`s, and the column types it carries without loss: `bool` as `bool`; `i16`, `i32` and `i64` as `int2`, `int4` and `int8`; every other integer type morm maps as the column it maps to, `i8` and `u8` as `int2`, `u16` as `int4`, `u32` as `int8`, and `u64`, `i128` and `u128` as `numeric`; each `NonZero*` type as its base type; every one of these integer types, signed or unsigned, `NonZero*` included, also carrying every integer column wider than its own and `numeric`, as step 05 lets it widen, with step 05's fit check deciding which precisions hold the whole type, so `u32` on `numeric` compiles and `u32` on `numeric(5,0)` doesn't; `u128` also carrying `uuid`; `f32` and `f64` as `float4` and `float8`, `f32` also carrying `float8`; `String`, `&str`, `Box<str>` and `Cow<str>` as `text`, carrying `varchar`, `bpchar`, `citext`, `json` and `jsonb`, with a text form; `char` as `text`, carrying the same types as `String`, with no text form; `Vec<u8>` and `&[u8]` as `bytea`; `Decimal` and `morm::Numeric` as `numeric`; `Uuid` as `uuid`; `DateTime<Utc>` and `morm::Timestamp` as `timestamptz`, also carrying `timestamp`; `NaiveDateTime` as `timestamp`, also carrying `timestamptz`; `NaiveDate` and `NaiveTime` as `date` and `time`; `serde_json::Value` as `jsonb`, also carrying `json`; `IpAddr` as `inet`, also carrying `cidr`; and `morm::Range<T>` as `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange` or `daterange`, by `T`. `Vec<T>` and `&[T]`, apart from `Vec<u8>` and `&[u8]`, take `T`'s cast with `[]` and `T`'s carrier's array, and carry each column type `T` carries, with `[]`, so `Vec<String>` carries `citext[]`, `varchar[]` and `bpchar[]`, and `Vec<i16>` carries `int4[]`; a `T` with a text form gives the list one too, for an array of a type morm doesn't know, such as `ltree[]`. `Option<T>` and `&T` take `T`'s. Every carrier is built in, so every parameter goes in binary format. `Param` comes from `SqlType` through a blanket impl. Each also gives step 56's `READ_AS` and `READ_AS_LIST`, both empty for every type here, and `Vec<T>` and `&[T]` take `T`'s `READ_AS_LIST` as their `READ_AS`, as they take `T`'s `CAST_LIST` as their cast. Owner decisions DH2 and DH3."
+"block": "- **R-1213** **`SqlType` for every type morm maps.** Step 05 builds the impls for the types it infers, each with its own column; this step completes them as below and adds the rest. Each gives its cast and carrier as `const`s, and the column types it carries without loss: `bool` as `bool`; `i16`, `i32` and `i64` as `int2`, `int4` and `int8`; every other integer type morm maps as the column it maps to, `i8` and `u8` as `int2`, `u16` as `int4`, `u32` as `int8`, and `u64`, `i128` and `u128` as `numeric`; each `NonZero*` type as its base type; every one of these integer types, signed or unsigned, `NonZero*` included, also carrying every integer column wider than its own and `numeric`, as step 05 lets it widen, with step 05's fit check deciding which precisions hold the whole type, so `u32` on `numeric` compiles and `u32` on `numeric(5,0)` doesn't; `u128` also carrying `uuid`; `f32` and `f64` as `float4` and `float8`, `f32` also carrying `float8`; `String`, `&str`, `Box<str>` and `Cow<str>` as `text`, carrying `varchar`, `bpchar`, `citext`, `json` and `jsonb`, with a text form; `char` as `text`, carrying the same types as `String`, with no text form; `Vec<u8>` and `&[u8]` as `bytea`; `Decimal` and `morm::Numeric` as `numeric`; `Uuid` as `uuid`; `DateTime<Utc>` and `morm::Timestamp` as `timestamptz`, also carrying `timestamp`; `NaiveDateTime` as `timestamp`, also carrying `timestamptz`; `NaiveDate` and `NaiveTime` as `date` and `time`; `serde_json::Value` as `jsonb`, also carrying `json`; `IpAddr` as `inet`, also carrying `cidr`; and `morm::Range<T>` as `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange` or `daterange`, by `T`. `Vec<T>` and `&[T]`, apart from `Vec<u8>` and `&[u8]`, take `T`'s cast with `[]` and `T`'s carrier's array, and carry each column type `T` carries, with `[]`, so `Vec<String>` carries `citext[]`, `varchar[]` and `bpchar[]`, and `Vec<i16>` carries `int4[]`; a `T` with a text form gives the list one too, for an array of a type morm doesn't know, such as `ltree[]`. `Option<T>` and `&T` take `T`'s. Every carrier is built in, so every parameter goes in binary format. `Param` comes from `SqlType` through a blanket impl. Each also gives step 56's `READ_AS` and `READ_AS_LIST`, both empty for every type here, and `Vec<T>` and `&[T]` take `T`'s `READ_AS_LIST` as their `READ_AS`, as they take `T`'s `CAST_LIST` as their cast. Owner decisions DH2 and DH3.",
+"text": "- **`SqlType` for every type morm maps.** Step 05 builds the impls for the types it infers, each with its own column; this step completes them as below and adds the rest. Each gives its cast and carrier as `const`s, and the column types it carries without loss: `bool` as `bool`; `i16`, `i32` and `i64` as `int2`, `int4` and `int8`; every other integer type morm maps as the column it maps to, `i8` and `u8` as `int2`, `u16` as `int4`, `u32` as `int8`, and `u64`, `i128` and `u128` as `numeric`; each `NonZero*` type as its base type; every one of these integer types, signed or unsigned, `NonZero*` included, also carrying every integer column wider than its own and `numeric`, as step 05 lets it widen, with step 05's fit check deciding which precisions hold the whole type, so `u32` on `numeric` compiles and `u32` on `numeric(5,0)` doesn't; `u128` also carrying `uuid`; `f32` and `f64` as `float4` and `float8`, `f32` also carrying `float8`; `String`, `&str`, `Box<str>` and `Cow<str>` as `text`, carrying `varchar`, `bpchar`, `citext`, `json` and `jsonb`, with a text form; `char` as `text`, carrying the same types as `String`, with no text form; `Vec<u8>` and `&[u8]` as `bytea`; `Decimal` and `morm::Numeric` as `numeric`; `Uuid` as `uuid`; `DateTime<Utc>` and `morm::Timestamp` as `timestamptz`, also carrying `timestamp`; `NaiveDateTime` as `timestamp`, also carrying `timestamptz`; `NaiveDate` and `NaiveTime` as `date` and `time`; `serde_json::Value` as `jsonb`, also carrying `json`; `IpAddr` as `inet`, also carrying `cidr`; and `morm::Range<T>` as `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange` or `daterange`, by `T`. `Vec<T>` and `&[T]`, apart from `Vec<u8>` and `&[u8]`, take `T`'s cast with `[]` and `T`'s carrier's array, and carry each column type `T` carries, with `[]`, so `Vec<String>` carries `citext[]`, `varchar[]` and `bpchar[]`, and `Vec<i16>` carries `int4[]`; a `T` with a text form gives the list one too, for an array of a type morm doesn't know, such as `ltree[]`. `Option<T>` and `&T` take `T`'s. Every carrier is built in, so every parameter goes in binary format. `Param` comes from `SqlType` through a blanket impl. Each also gives step 56's `READ_AS` and `READ_AS_LIST`, both empty for every type here, and `Vec<T>` and `&[T]` take `T`'s `READ_AS_LIST` as their `READ_AS`, as they take `T`'s `CAST_LIST` as their cast. Owner decisions DH2 and DH3."
 },
 {
 "id": "R-1214",
@@ -10368,6 +10368,30 @@
 "line": 0,
 "block": "| R-1296 | `morm::field_value!(T)` | You wrote `impl morm::SqlType` by hand and want the type as a key in `update`, `delete` or `delete_ids`, or as a `.set` value, by value or by reference; add this one line beside the impl, or the compiler refuses it there. morm's own types and the derives need no line |",
 "text": "| `morm::field_value!(T)` | You wrote `impl morm::SqlType` by hand and want the type as a key in `update`, `delete` or `delete_ids`, or as a `.set` value, by value or by reference; add this one line beside the impl, or the compiler refuses it there. morm's own types and the derives need no line |"
+},
+{
+"id": "R-1297",
+"kind": "code",
+"step": "bases-indexes",
+"line": 0,
+"block": "| R-1297 | `check` | check constraint on the column, as SQL, as in `#[col(check = \"price >= 0\")]`, tracked by migrations. Its name is R-0326's, `__CHK_{table}_{name}__` with the column's name as `{name}`, made by `object_name` with `NameKind::Check` and shortened by R-0328, and it's in the model's metadata |",
+"text": "| `check` | check constraint on the column, as SQL, as in `#[col(check = \"price >= 0\")]`, tracked by migrations. Its name is R-0326's, `__CHK_{table}_{name}__` with the column's name as `{name}`, made by `object_name` with `NameKind::Check` and shortened by R-0328, and it's in the model's metadata |"
+},
+{
+"id": "R-1298",
+"kind": "code",
+"step": "model-types",
+"line": 0,
+"block": "- **R-1298** **`SqlType` for the inferred types.** Each type R-0186 infers and each integer type in R-0190's table, apart from `IpAddr` and `morm::Range<T>`, implements `SqlType` here, with `PkValue` beside it where it can be a key: its cast and carrier, its list cast and list carrier, `READ_AS` and `READ_AS_LIST` (empty for each), and `CARRIES` with its own column type, so `#[model]` writes each statement's casts and `F`'s typing from these impls. The wider `CARRIES` lists, the conversions, `Decimal`, `Numeric`, `IpAddr` and `Range<T>` are out of scope here. The test-only impls in `crates/morm/src/model_tests.rs`, for `i64`, `i32`, `f64`, `bool` and `String` with `PkValue` for `i64`, are deleted when these land, or they would collide.",
+"text": "- **`SqlType` for the inferred types.** Each type R-0186 infers and each integer type in R-0190's table, apart from `IpAddr` and `morm::Range<T>`, implements `SqlType` here, with `PkValue` beside it where it can be a key: its cast and carrier, its list cast and list carrier, `READ_AS` and `READ_AS_LIST` (empty for each), and `CARRIES` with its own column type, so `#[model]` writes each statement's casts and `F`'s typing from these impls. The wider `CARRIES` lists, the conversions, `Decimal`, `Numeric`, `IpAddr` and `Range<T>` are out of scope here. The test-only impls in `crates/morm/src/model_tests.rs`, for `i64`, `i32`, `f64`, `bool` and `String` with `PkValue` for `i64`, are deleted when these land, or they would collide."
+},
+{
+"id": "R-1299",
+"kind": "code",
+"step": "types",
+"line": 0,
+"block": "- **R-1299** **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = \"numeric(12,2)\", default = \"0\")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types.",
+"text": "- **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = \"numeric(12,2)\", default = \"0\")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types."
 }
 ],
 "tests": [
@@ -12716,6 +12740,13 @@
 "kind": "suite",
 "line": 0,
 "text": "**Each derive registers its type:** in a crate with no `morm::field_value!` line, a `#[derive(TextEnum)]`, `#[derive(PgEnum)]`, `#[derive(PgDomain)]` and `#[derive(PgComposite)]` type is taken by `Changes::set` on a field of its type by value and by reference, and as `None`, `Some(v)`, `v`, `&v` and `&Some(v)` on an `Option` field of it, and a `PgDomain` key, such as `Email`, by value and by reference as the key of `update`, `delete` and `delete_ids`"
+},
+{
+"id": "T-0336",
+"step": "model-core",
+"kind": "trybuild",
+"line": 0,
+"text": "**`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside another option, and a type that isn't a `#[morm::columns]` struct each fail"
 }
 ],
 "frame": {
@@ -12775,6 +12806,7 @@
 "### Models / Generated per model",
 "### Models / Plain structs, no `save`",
 "### Models / Struct options (`#[model(...)]`)",
+"### Models / Table and column names",
 "Copied word for word from the approved plan. Every ID must end with a test tagged with it, as `rules.md` describes. Section references such as \"section 8\" mean the frozen `plans/rust-morm-plan.md`; everything a step needs is copied here or in `contracts.md`.",
 "| ID | Base | Adds |",
 "| ID | Mistake | Caught by |",

@@ -25,7 +25,8 @@ Add bases, custom bases, indexes, constraints and the naming convention, includi
 
 - All built-in bases and `#[morm::base]`
 - `indexes(...)`, field shortcuts, `checks`, `storage`, `schema`, `extensions`, `deferrable`, typed foreign keys, doc comments as schema comments
-- Name generation with the 63-byte rule in `morm-core`, duplicate detection, `Product::UK` constants with their markers, and the marker for unique columns that `keyset` also uses
+- A column's `check`
+- Name generation with the 63-byte rule in `morm-core`, `NameKind::Check` among its kinds, duplicate detection, `Product::UK` constants with their markers, and the marker for unique columns that `keyset` also uses
 
 ## End-to-end check
 
@@ -38,6 +39,10 @@ Models with every index form and base compile, their metadata matches expected o
 ## Requirements
 
 Copied word for word from the approved plan. Every ID must end with a test tagged with it, as `rules.md` describes. Section references such as "section 8" mean the frozen `plans/rust-morm-plan.md`; everything a step needs is copied here or in `contracts.md`.
+
+### Models / Table and column names
+
+- **R-0127** Generated constraint and index names keep their `__UNQ_` style, because only morm uses them.
 
 ### Models / Bases
 
@@ -97,6 +102,7 @@ pub struct Invoice { pub total: Decimal }       // invoice.tenant_id is a plain 
 | R-0164 | `unique`, `index`, `index(using = ..., ...)` | single-column shortcuts; `index = "hash,btree"` makes two. Rules in section 7 |
 | R-0165 | `deferrable` | with `unique` or `fk`, a constraint checked at commit; `deferrable = "initially deferred"` sets the start state |
 | R-0167 | `fk = Type::field`, `on_delete`, `on_update` | typed foreign key, checked at compile time; actions: `cascade`, `restrict`, `set null`, `set default`, `no action` |
+| R-1297 | `check` | check constraint on the column, as SQL, as in `#[col(check = "price >= 0")]`, tracked by migrations. Its name is R-0326's, `__CHK_{table}_{name}__` with the column's name as `{name}`, made by `object_name` with `NameKind::Check` and shortened by R-0328, and it's in the model's metadata |
 
 ### Models / Plain structs, no `save`
 

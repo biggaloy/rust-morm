@@ -1,0 +1,29 @@
+error[E0308]: mismatched types
+  --> ui/fail/model_flattened_columns_are_their_own_types.rs:21:34
+   |
+21 |     same(Order::F.shipping.city, Order::F.billing.city);
+   |     ---- ----------------------  ^^^^^^^^^^^^^^^^^^^^^ expected `shipping::city`, found `billing::city`
+   |     |    |
+   |     |    expected all arguments to be this `Column<Order, Text, shipping::city>` type because they need to match the type of this parameter
+   |     arguments to this function are incorrect
+   |
+   = note: `billing::city` and `shipping::city` have similar names, but are actually distinct types
+note: `billing::city` is defined in module `crate::__morm_Order::billing` of the current crate
+  --> ui/fail/model_flattened_columns_are_their_own_types.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: `shipping::city` is defined in module `crate::__morm_Order::shipping` of the current crate
+  --> ui/fail/model_flattened_columns_are_their_own_types.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: function defined here
+  --> ui/fail/model_flattened_columns_are_their_own_types.rs:18:4
+   |
+18 | fn same<C>(_: C, _: C) {}
+   |    ^^^^ -  ----  ---- this parameter needs to match the `Column<Order, Text, shipping::city>` type of parameter #1
+   |         |  |
+   |         |  parameter #2 needs to match the `Column<Order, Text, shipping::city>` type of this parameter
+   |         parameter #1 and parameter #2 both reference this parameter `C`
+   = note: this error originates in the attribute macro `::morm::model` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)

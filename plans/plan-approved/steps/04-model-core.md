@@ -23,7 +23,7 @@ Generate everything a model needs at compile time, with no runtime cost, from a 
 ## Deliverables
 
 - `#[model]`, every struct and field option assigned here, `F`, generated SQL constants, `Default`, `new`, `HasPk`
-- Name rules, `db_set`, `flatten`, metadata for each model
+- Name rules, `db_set` with its loud README notice, `flatten` with `#[morm::columns]`, metadata for each model
 
 ## End-to-end check
 
@@ -33,6 +33,7 @@ A model using every option assigned here expands to the expected SQL and metadat
 
 - Types and decoding (step 05)
 - Indexes and bases (step 06)
+- A column's `check` and the names of generated constraints and indexes (step 06)
 - Running queries through `db`
 
 ## Requirements
@@ -96,7 +97,6 @@ pub struct Product {
 - **R-0122** An uppercase letter in `table` or `name` is a compile error. The defaults are already lowercase snake_case.
 - **R-0123** morm can't treat everything as lowercase, because `"userID"` and `userid` are separate names in Postgres, and folding one would point at a column that doesn't exist.
 - **R-0124** `keep_case` is the exception for existing tables, as in `#[col(name = "userID", keep_case)]`.
-- **R-0127** Generated constraint and index names keep their `__UNQ_` style, because only morm uses them.
 - **R-0128** A table or column name over 63 bytes is a compile error, because Postgres would silently cut it.
 
 ### Models / Struct options (`#[model(...)]`)
@@ -118,8 +118,8 @@ pub struct Product {
 | R-0163 | `pk` | primary key (with `base = "bare"`; several fields make a composite PK) |
 | R-0166 | `not_null` | `Option<T>` field that is still NOT NULL in the DB (filled by a default) |
 | R-0168 | `expr` | read-only computed column; excluded from writes and migrations |
-| R-0169 | `flatten` | embed a reusable column set |
-| R-0170 | `generated`, `identity`, `check` | generated column, identity column, check constraint. A generated column is never written |
+| R-0169 | `flatten` | embed a reusable column set: the nested struct is declared with `#[morm::columns]`, and a `#[col(flatten)] shipping: Address` field embeds its columns, each named `<field>_<column>` (`shipping_city`) and reached as `F.shipping.city`. Each prefixed name goes through the 63-byte, lowercase and one-name-per-column checks, so two embeddings of one struct don't collide |
+| R-0170 | `generated`, `identity` | generated column, identity column. A generated column is never written |
 | R-0173 | `deprecated` | removes the field from reads and writes while the column remains (rolling deploys) |
 | R-0179 | `help` | description, used in schemas; defaults to the field's `///` doc comment |
 | R-0180 | `auto_now` | set to `now()` on every update |
@@ -151,7 +151,7 @@ db.insert(&mut p).run().await?;  // fills id and timestamps in place
 
 ### Reading and writing / Insert and update
 
-- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = "true"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`.
+- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = "true"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrappers `OrDefault<T>` and `WriteOnly<T>` count as `T` for nullability, `Default` and `new`.
 
 ### Hard to misuse
 
@@ -167,3 +167,4 @@ db.insert(&mut p).run().await?;  // fills id and timestamps in place
 | T-0006 | trybuild | `HasPk` |
 | T-0011 | trybuild | a non-literal default on a non-`Option` field |
 | T-0022 | trybuild | uppercase names without `keep_case` |
+| T-0336 | trybuild | **`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside another option, and a type that isn't a `#[morm::columns]` struct each fail |
