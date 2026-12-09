@@ -6,8 +6,8 @@
 //! at compile time; [`expand`] writes the items. Later model steps read the
 //! same [`ModelDef`] through [`parse`] rather than re-reading these keys.
 
-use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, format_ident, quote, quote_spanned};
+use proc_macro2::{Group, Span, TokenStream, TokenTree};
+use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Type};
 
@@ -865,13 +865,35 @@ fn literal_tokens(col: &ColDef) -> Option<TokenStream> {
         Literal::Bool(b) => quote!(#b),
         Literal::Str(s) => quote!(::core::convert::From::from(#s)),
     };
-    Some(quote_spanned!(*span=> #tokens))
+    Some(respan(tokens, *span))
 }
 
-/// The value `Default` and `new` give a field that isn't an argument.
+/// `tokens` with every span set to `span`.
+fn respan(tokens: TokenStream, span: Span) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|mut tree| {
+            if let TokenTree::Group(g) = &tree {
+                let mut group = Group::new(g.delimiter(), respan(g.stream(), span));
+                group.set_span(span);
+                tree = TokenTree::Group(group);
+            } else {
+                tree.set_span(span);
+            }
+            tree
+        })
+        .collect()
+}
+
+/// The value `Default` and `new` give a field that isn't an argument: `None`
+/// for an `Option`, the literal default, or the type's own `Default`. A
+/// `db_set` field's value is never sent, so it takes the type's `Default`.
 fn default_value(col: &ColDef) -> TokenStream {
     if col.option {
         return quote!(::core::option::Option::None);
+    }
+    if col.db_set {
+        return quote!(::core::default::Default::default());
     }
     literal_tokens(col).unwrap_or_else(|| quote!(::core::default::Default::default()))
 }

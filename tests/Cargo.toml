@@ -20,6 +20,8 @@ ui = ["dep:trybuild"]
 bytes = "1.12.1"
 futures-util = "0.3.34"
 morm.workspace = true
+# Step 04: the test models implement Serialize, as every field type must.
+serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }
 tokio-postgres = "0.7"

@@ -1,0 +1,116 @@
+//! Step 04's models, as an app writes them, for `tests/models.rs` to run on
+//! Postgres and the `ui` cases to compile against.
+//!
+//! Field types get their `SqlType` from the type steps (05 and 13); until
+//! then these two newtypes carry one by hand, as any user type may.
+
+use std::error::Error as StdError;
+
+use bytes::BytesMut;
+use morm::{PkValue, SqlType, model};
+use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
+
+type BoxError = Box<dyn StdError + Sync + Send>;
+
+/// An `int8`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Int8(pub i64);
+
+/// A `text`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Text(pub String);
+
+impl From<&str> for Text {
+    fn from(s: &str) -> Self {
+        Text(s.into())
+    }
+}
+
+macro_rules! newtype {
+    ($ty:ident, $inner:ty, $cast:literal, $carrier:ident, $list:ident) => {
+        impl ToSql for $ty {
+            fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
+                self.0.to_sql(ty, out)
+            }
+
+            fn accepts(ty: &Type) -> bool {
+                <$inner as ToSql>::accepts(ty)
+            }
+
+            to_sql_checked!();
+        }
+
+        impl<'a> FromSql<'a> for $ty {
+            fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
+                <$inner>::from_sql(ty, raw).map($ty)
+            }
+
+            fn accepts(ty: &Type) -> bool {
+                <$inner as FromSql>::accepts(ty)
+            }
+        }
+
+        impl SqlType for $ty {
+            const CAST: &'static str = $cast;
+            const CAST_LIST: &'static str = concat!($cast, "[]");
+            const CARRIER: Type = Type::$carrier;
+            const LIST_CARRIER: Type = Type::$list;
+            const CARRIES: &'static [&'static str] = &[$cast];
+            const CARRIES_LIST: &'static [&'static str] = &[concat!($cast, "[]")];
+            const TEXT_FORM: bool = false;
+            const READ_AS: &'static str = "";
+            const READ_AS_LIST: &'static str = "";
+        }
+
+        impl PkValue for $ty {}
+
+        impl serde::Serialize for $ty {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                self.0.serialize(s)
+            }
+        }
+    };
+}
+
+newtype!(Int8, i64, "int8", INT8, INT8_ARRAY);
+newtype!(Text, String, "text", TEXT, TEXT_ARRAY);
+
+/// A table named with a reserved word, a column too, and one of each kind
+/// of column step 04 builds.
+// covers: R-0119
+#[model(table = "order", ordering = "-no, type", was = "orders")]
+pub struct Order {
+    #[col(pk, identity)]
+    pub id: Int8,
+    #[col(name = "type", sql = "varchar(20)", was = "kind")]
+    pub type_: Text,
+    pub no: Int8,
+    pub note: Option<Text>,
+    #[col(not_null, default = "'none'")]
+    pub tag: Option<Text>,
+    #[col(expr = "\"no\" * 2", sql = "int8")]
+    pub twice: Int8,
+    #[col(generated = "\"no\" + 1")]
+    pub next: Int8,
+    #[col(db_set, auto_now, default = "42")]
+    pub stamp: Int8,
+    #[col(deprecated)]
+    pub old: Option<Text>,
+}
+
+/// A composite key, and a column whose name keeps its case.
+#[model(table = "line")]
+pub struct Line {
+    #[col(pk)]
+    pub order: Int8,
+    #[col(pk)]
+    pub no: Int8,
+    #[col(name = "userID", keep_case)]
+    pub user_id: Text,
+}
+
+/// No primary key.
+#[model]
+pub struct EventLog {
+    pub at: Int8,
+}
