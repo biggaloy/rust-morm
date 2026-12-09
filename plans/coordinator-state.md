@@ -2,15 +2,15 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-04, step 55 approved and merged (`0bcad8d`); the owner took every recommendation on PR #7's questions 4 to 9; fix round 2 started.
+**Last updated:** 2026-12-09, step 03's fix round 2 landed at `18208ba`; questions 10 to 12 are with the owner.
 
 ## Where things stand
 
 - **Steps done:** 01 (PR #1, merged `ccd4413`), 02 (PR #2, merged `34c81aa`) and 55 (PR #3, merged `0bcad8d` on 2026-12-04, after forty-one review rounds), all approved by the owner.
-- **Next: step 03** (freeze the contracts; owner-approved). The context budget is done: PR #5 merged as `3d5dff8` (`proofs.md` split, a Reads list per step, cross-step reads, 1M window, every step under the 180k-token cap, step 14 at 99%). Step 03 is PR #7 (`step-03-contracts-freeze`, head `303682c`, CI 36/36, checker 0 problems). The owner took every recommendation (INDEX Decisions "Step 03's questions (2026-12-09)"). Fix round 1 landed at `1c2c54c` (CI 36/36, checks clean, no step over the cap; step 14 at 174.7k): the query API frozen for steps 11, 12/25, 15 to 22, 26, 27; `PoolStats`; stubs; step 14's Reads narrowed. The owner took every recommendation and confirmed choice 32 (INDEX Decisions "Step 03's API questions (2026-12-09)"). **Running:** `briefs/step-03-fix-2.md` (freeze the decisions in code, change the plan's example text, `extra_conn`'s notice). Then review 1 (deep), review 2, approval.
+- **Next: step 03** (freeze the contracts; owner-approved). The context budget is done: PR #5 merged as `3d5dff8` (`proofs.md` split, a Reads list per step, cross-step reads, 1M window, every step under the 180k-token cap, step 14 at 99%). Step 03 is PR #7 (`step-03-contracts-freeze`, head `303682c`, CI 36/36, checker 0 problems). The owner took every recommendation (INDEX Decisions "Step 03's questions (2026-12-09)"). Fix round 1 landed at `1c2c54c` (CI 36/36, checks clean, no step over the cap; step 14 at 174.7k): the query API frozen for steps 11, 12/25, 15 to 22, 26, 27; `PoolStats`; stubs; step 14's Reads narrowed. The owner took every recommendation and confirmed choice 32 (INDEX Decisions "Step 03's API questions (2026-12-09)"). Fix round 2 landed at `18208ba` (CI 36/36, checks clean, step 14 at 175.3k; INDEX Decisions "Step 03's fix round 2 landed"). **Waiting:** the owner's answers to PR #7's questions 10 to 12 (builders awaited directly for connect/hold; `update_each`'s columns; a list inside a `get_where` comp). Then a fix for them, review 1 (deep), review 2, approval.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.
 - **Token use, owner decisions (2026-11-25):** keep models in `plans/models/` (the EZ round's is in `plans/models/step-55/`), a fresh session at milestones, a wake-up (hourly, every 20 minutes since 2026-12-04), and the models and efforts in `coordinator-briefs.md` (Opus 5.5 medium for the coordinator, high for every agent). Since 2026-12-04 the "Review process" in `coordinator-briefs.md` replaces the full review after wording-only fixes with a focused check.
-- **Next free IDs:** R-1295, T-0330.
+- **Next free IDs:** R-1296, T-0330.
 - Step 55's open items, reviews and designs: `reviews/step-55-open-items.md`, `reviews/step-55-review.md` and `-review-2.md` to `-review-32.md`, `reviews/stale-statement-design.md`.
 
 ## How to resume after a restart
@@ -31,8 +31,8 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 ## What comes next
 
-1. Step 03 (PR #7): fix round 2 (running), review 1, review 2, approval; then the order in INDEX; repeat until clean, then PR #3 to the owner.
-2. Step 03 (freeze the contracts). Then follow the order in `INDEX.md`.
+1. Step 03 (PR #7): the owner's answers to questions 10 to 12, a fix, review 1 (deep), review 2 (review 3 only if needed), then the owner's approval.
+2. Then follow the order in `INDEX.md`; heavy steps get a design-only review first.
 3. After the whole build (after step 50): the backlog in `plans/backlog.md` as a next-version hardening pass.
 
 ## Rules that hold for every agent
