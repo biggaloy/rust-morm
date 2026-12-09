@@ -34,13 +34,13 @@ Every way of changing and removing rows.
 Owned elsewhere, and quoted so this step needs no other file. Nothing here needs a test in this step.
 
 > ```rust
-> db.insert(&mut p).await?;                                  // INSERT ... RETURNING, fills p in place
-> db.insert_many(&mut rows).await?;                          // UNNEST, COPY above a threshold
-> db.upsert(&mut p, F.sku).await?;                           // ON CONFLICT
+> db.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place
+> db.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold
+> db.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT
 >
 > db.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed
 > db.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;
-> db.update_each::<Product>(&rows, &[F.price]).await?;                // per-row values, one statement
+> db.update_each::<Product>(&rows, &[F.price]).run().await?;          // per-row values, one statement
 > db.update::<Product>(42).set_expr(F.stock, "stock - $1", &n).run().await?;  // atomic math in SQL
 > ```
 >
@@ -95,10 +95,10 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 **R-0381**
 
 ```rust
-db.delete::<Product>(42).await?;                           // one row
-db.delete_ids::<Product>(&[1, 2, 3]).await?;               // many ids, = ANY($1)
-db.delete_by::<Product>(F.vendor_id, &7).await?;           // any column
-db.delete_where::<Log>(F.created_at, "< $1", &[&cutoff]).await?;
+db.delete::<Product>(42).run().await?;                     // one row
+db.delete_ids::<Product>(&[1, 2, 3]).run().await?;         // many ids, = ANY($1)
+db.delete_by(Product::F.vendor_id, &7).run().await?;       // any column
+db.delete_where(Log::F.created_at, "< $1", &[&cutoff]).run().await?;
 db.delete_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").any(F.key, &keys).run().await?;
 ```
 
@@ -109,7 +109,7 @@ db.delete_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").any(F.key, &keys).ru
 **R-0384**
 
 ```rust
-db.delete_where::<Log>(F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms(50).await?;
+db.delete_where(Log::F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms(50).run().await?;
 ```
 
 **R-0385** Each batch is its own statement and commits on its own, so the whole operation isn't atomic, it can stop partway, and running it again continues. It needs a primary key, and it exists only on `db`, not `tx`. It returns the total count.

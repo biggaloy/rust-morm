@@ -212,21 +212,39 @@ pub trait GroupMask: Copy + Send + Sync + 'static {}
 // caches, each row to a sink while the connection is held; uncounted is the loop detector's
 // flag (proof 11, DD, R-0785). Step 03's fix round froze the public ones (owner decision,
 // "Step 03's questions"), each marked with the step that builds it; M is the one type a
-// turbofish names. One returning a builder stores its arguments, and the builder's step adds
-// its methods, how it runs and any typestate, as defaulted type parameters after these
+// turbofish names, and a call that takes a column has none, M coming from the column (owner
+// decision, "Step 03's API questions"). One returning a builder stores its arguments, and the
+// builder's step adds its methods, how it runs and any typestate, as defaulted type
+// parameters after these. No builder is awaited directly or implements IntoFuture: each ends
+// in an inherent method returning impl Future<Output = Result<..>> + Send, so nothing is
+// boxed: .run() for a write or statement (every insert, upsert, update and delete form,
+// sql's statements, tx.lock); for a read .fetch(), .fetch_ref(), .fetch_json(), .fetch_raw(),
+// .stream(), .stream_json(), .fetch_one(), .fetch_opt(), .fetch_val(), .exists(), .count(),
+// .fetch_page() (select, raw, sql, get_all_by), .one() (get_q), .fetch() (load_related).
+// Frozen now: Insert::run -> (), Upsert::run -> Upserted, SqlQuery::run -> u64 (row count)
 pub trait Conn: Send + Sync {
     fn tx(&self) -> Option<&Tx>;
     #[doc(hidden)]
     fn run<P: Params + ?Sized, S: RowSink>(&self, query: Query<'_, P>, sink: S) -> impl Future<Output = Result<S::Output>> + Send;
     fn get<M: HasPk>(&self, id: impl KeyArg<M::Pk>) -> impl Future<Output = Result<Option<M>>> + Send; // 15
+    fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(&self, column: Column<M, T, Cap>, value: &V)
+        -> impl Future<Output = Result<Option<M>>> + Send;                                // 15
+    fn get_where<'v, M: Model, T, Cap: cap::By>(&self, column: Column<M, T, Cap>, comp: &'static str,
+        values: &'v [&'v dyn Fits<T>]) -> impl Future<Output = Result<Option<M>>> + Send; // 15
+    fn get_all_by<'a, M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(&'a self, column: Column<M, T, Cap>,
+        value: &'a V) -> GetAllBy<'a, Self, M, T, Cap, V>;                                // 15
     fn get_q<M: Model>(&self) -> GetQ<'_, Self, M>;                                       // 15
     fn select<M: Model>(&self) -> Select<'_, Self, M>;                                    // 15
     fn raw<M: Model>(&self, query: impl AsSql) -> Raw<'_, Self, M, impl AsSql>;           // 16
     fn sql<Q: AsSql>(&self, query: Q) -> SqlQuery<'_, Self, Q>;                           // 16
+    fn load_related<'a, M: Model, T, Cap: cap::By, P: Sync, K: Fits<T>, F: Fn(&P) -> K + Send + Sync>(
+        &'a self, column: Column<M, T, Cap>, parents: &'a [P], key: F) -> LoadRelated<'a, Self, M, T, Cap, P, F>; // 16
     fn insert<'a, M: Hooks>(&'a self, row: &'a mut M) -> Insert<'a, Self, M>;             // 17
     fn insert_many<'a, M: Hooks>(&'a self, rows: &'a mut [M]) -> InsertMany<'a, Self, M>; // 17
     fn insert_stream<M: Hooks>(&self, rows: impl Stream<Item = M> + Send)                 // 17
         -> InsertStream<'_, Self, M, impl Stream<Item = M> + Send>;                       // futures_core
+    // Upsert<.., L = ()> and UpsertMany: .update_only(columns) takes an UpdateOnly<M>, a tuple of 1 to
+    // 12 columns that take .set(), never an array, and sets L to it
     fn upsert<'a, M: Hooks, U: UniqueKey<M>>(&'a self, row: &'a mut M, target: U) -> Upsert<'a, Self, M, U>;     // 19
     fn upsert_many<'a, M: Hooks, U: UniqueKey<M>>(&'a self, rows: &'a mut [M], target: U) -> UpsertMany<'a, Self, M, U>;
     fn update<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk>) -> Update<'_, Self, M, impl KeyArg<M::Pk>>;    // 18
@@ -237,11 +255,12 @@ pub trait Conn: Send + Sync {
     fn delete<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk>) -> Delete<'_, Self, M, impl KeyArg<M::Pk>>;    // 18
     fn delete_ids<'a, M: Hooks + HasPk>(&'a self, ids: &'a [impl KeyArg<M::Pk>])
         -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk>>;                                    // 18
+    fn delete_by<'a, M: Hooks, T, Cap: cap::By, V: Fits<T> + ?Sized>(&'a self, column: Column<M, T, Cap>,
+        value: &'a V) -> DeleteBy<'a, Self, M, T, Cap, V>;                                // 18
+    fn delete_where<'a, M: Hooks, T, Cap: cap::By>(&'a self, column: Column<M, T, Cap>, comp: &'static str,
+        values: &'a [&'a dyn Fits<T>]) -> DeleteWhere<'a, Self, M, T, Cap>;               // 18
     fn delete_q<M: Hooks>(&self) -> DeleteQ<'_, Self, M>;                                 // 18
     fn delete_all<M: Hooks>(&self) -> DeleteAll<'_, Self, M>;                             // 18
-    // Open questions to the owner, not frozen yet: get_by, get_where, get_all_by (15),
-    // load_related (16), delete_by, delete_where (18), whose examples name M by turbofish beside
-    // a column and a value checked against it; and how a builder is awaited
 }
 // morm::query holds the builders and what entry points take: KeyArg<K>, a value that fits key
 // type K, or a tuple of them for a composite key (db.get::<Line>((1, 2))); AsSql, a Sql or a
@@ -265,14 +284,14 @@ impl Db {
     pub async fn transaction<F, T>(&self, f: F) -> Result<T> where F: AsyncFnOnce(&Tx) -> Result<T>;
     pub fn isolation(&self, i: Isolation) -> TxOptions<'_, Once>;
     pub fn retry(&self, n: u32) -> TxOptions<'_, Retry>;
-    // and statement_timeout(d), lock_timeout(d), transaction_timeout(d) -> TxOptions<'_, Once>;
+    // and statement_timeout, lock_timeout, transaction_timeout(d: Duration) -> TxOptions<'_, Once>;
     // hidden confirmed_transaction(f), the internal transaction with confirmed commit
+    pub async fn pool(&self, name: &str) -> Result<Db>;                // opens and checks it; step 11
     pub fn extra_conn(&self) -> ExtraConn<'_>;                        // a Conn; step 21
     pub fn groups<K: GroupMask>(&self, mask: K) -> Groups<'_, K>;     // a Conn; step 26
     pub fn sudo(&self) -> Groups<'_, Sudo>;                           // every group
     pub async fn close(&self);                                        // step 12, then 25
     pub fn pool_stats(&self) -> PoolStats;                            // step 11
-    // Open questions, not frozen yet: pool(name), and a timeout as "30s" (R-0472) or a Duration
 }
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures

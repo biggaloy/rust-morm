@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1294 requirements, 329 test obligations.
+Totals: 1295 requirements, 329 test obligations.
 
 ## Requirements
 
@@ -344,12 +344,12 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0332 | code | 15 | 709 | In the examples, `F` is short for the relevant model's `F`, such as `Product::F`. |
 | R-0333 | code | 10 | 713 | ```rust let db = morm::Db::connect().await?; // reads morm.toml: [database], [pool] let db… |
 | R-0334 | code | 10 | 719 | `connect` honours `MORM_POOL`, so a process can switch profile without a code change. `con… |
-| R-0335 | code | 15 | 723 | ```rust db.get::<User>(5).await?; // by PK, Option<User> db.get_by::<User>(F.email, &email… |
+| R-0335 | code | 15 | 723 | ```rust db.get::<User>(5).await?; // by PK, Option<User> db.get_by(User::F.email, &email).… |
 | R-0336 | code | 20 | 733 | - `tx.get_for_update::<T>(id)` locks the row while reading it, for read-then-write logic. … |
 | R-0337 | code | 15 | 734 | - `comp` is `&'static str`, so it can't come from a request. |
 | R-0338 | code | 15 | 735 | - The statement is cached on first use, keyed by model, column and the `comp` pointer, so … |
 | R-0339 | code | 15 | 736 | - Composite PKs take tuples. |
-| R-0340 | info | 17 | 740 | ```rust db.insert(&mut p).await?; // INSERT ... RETURNING, fills p in place db.insert_many… |
+| R-0340 | info | 17 | 740 | ```rust db.insert(&mut p).run().await?; // INSERT ... RETURNING, fills p in place db.inser… |
 | R-0341 | code | 18 | 751 | - An update never loads a row, and it writes exactly the columns named. Only `.returning()… |
 | R-0342 | code | 17 | 752 | - **Large inserts need no chunking from you.** `insert_many` picks the path by size. A sta… |
 | R-0343 | code | 17 | 756 | \| Small \| `UNNEST` \| One statement, one round trip \| |
@@ -390,10 +390,10 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0378 | code | 19 | 783 | - **An upsert only overwrites what the row supplies.** A field left out of the `INSERT` is… |
 | R-0379 | code | 19 | 784 | - **Conflict targets are checked at compile time.** The target must match a unique constra… |
 | R-0380 | code | 19 | 785 | - **An upsert with nothing to update still returns the row.** When the `SET` list is empty… |
-| R-0381 | code | 18 | 789 | ```rust db.delete::<Product>(42).await?; // one row db.delete_ids::<Product>(&[1, 2, 3]).a… |
+| R-0381 | code | 18 | 789 | ```rust db.delete::<Product>(42).run().await?; // one row db.delete_ids::<Product>(&[1, 2,… |
 | R-0382 | code | 18 | 797 | Filtered and bulk deletes return a count, and `.returning()` gives the rows back. A delete… |
 | R-0383 | code | 18 | 799 | **Batches:** one statement over millions of rows holds locks for a long time, delays repli… |
-| R-0384 | code | 18 | 801 | ```rust db.delete_where::<Log>(F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms… |
+| R-0384 | code | 18 | 801 | ```rust db.delete_where(Log::F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms(5… |
 | R-0385 | code | 18 | 805 | Each batch is its own statement and commits on its own, so the whole operation isn't atomi… |
 | R-0386 | code | 25 | 805 | Hooks run once per batch. |
 | R-0387 | code | 15 | 809 | ```rust let rows = db.select::<Product>() .filter() .qc(F.vendor_id, "=", &vendor_id) .q("… |
@@ -412,7 +412,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0400 | code | 15 | 846 | \| `stream()` \| One row at a time \| Row by row \| Huge results \| |
 | R-0401 | code | 15 | 848 | `fetch_one`, `fetch_opt`, `fetch_val`, `exists` and `count` cover the single-result cases. |
 | R-0402 | code | 16 | 852 | morm doesn't load relations automatically, but it makes the one-query form the easiest: |
-| R-0403 | code | 16 | 854 | ```rust let orders = db.get_all_by::<Order>(F.user_id, &7).limit(50).await?; let items = d… |
+| R-0403 | code | 16 | 854 | ```rust let orders = db.get_all_by(Order::F.user_id, &7).limit(50).fetch().await?; let ite… |
 | R-0404 | code | 16 | 863 | It runs one `WHERE order_id = ANY($1)` query for the whole list. Rows are kept in one sort… |
 | R-0405 | code | 16 | 867 | `OFFSET 100000` reads and discards 100,000 rows on every page, so morm has no `.offset()` … |
 | R-0406 | code | 16 | 869 | ```rust let page = db.select::<Order>().filter() .qc(F.user_id, "=", &user_id) .keyset((F.… |
@@ -444,7 +444,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0432 | code | 15 | 934 | - `.q()` accepts only `&'static str`, so `format!`-ed input won't compile. `q_unchecked(St… |
 | R-0433 | code | 14 | 935 | - **`$n` in a fragment is local.** `comp`, `set_expr` and `.q()` fragments each count from… |
 | R-0434 | code | 14 | 936 | - Typed errors: `Unique { constraint, field }`, `ForeignKey`, `NotNull`, `Check`, `Seriali… |
-| R-0435 | code | 20 | 940 | ```rust db.transaction(async \|tx\| { tx.insert(&mut p).await?; Ok(()) }).await?; db.isola… |
+| R-0435 | code | 20 | 940 | ```rust db.transaction(async \|tx\| { tx.insert(&mut p).run().await?; Ok(()) }).await?; db… |
 | R-0436 | code | 20 | 953 | `tx` has every query call `db` has, and `contracts.md` lists its other methods. `tx.transa… |
 | R-0437 | code | 20 | 955 | **A commit is confirmed, never assumed.** After a failed statement, Postgres turns `COMMIT… |
 | R-0438 | code | 20 | 957 | - Any Postgres error marks the transaction as failed. Further use returns that error, and … |
@@ -462,7 +462,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0450 | code | 12 | 976 | - **Holds can't use up the pool.** `max_holds` defaults to a quarter of `max`, at least 1.… |
 | R-0451 | code | 24 | 977 | - `after_commit` runs after the connection is released, so it can't cause this. |
 | R-0452 | info | 22 | 979 | **Postgres deadlocks:** |
-| R-0453 | code | 22 | 981 | ```rust db.retry(3).transaction(async \|tx\| { tx.lock::<Account>(&[from, to]).await?; // … |
+| R-0453 | code | 22 | 981 | ```rust db.retry(3).transaction(async \|tx\| { tx.lock::<Account>(&[from, to]).run().await… |
 | R-0454 | code | 22 | 994 | - **Bulk writes are sorted.** `insert_many`, `upsert` batches, `update_each` and `delete_i… |
 | R-0455 | code | 22 | 995 | - **`.lock_ordered()`** on `update_q`, `delete_q`, `update_each` and `delete_ids` locks ro… |
 | R-0456 | code | 22 | 996 | - **`tx.lock::<T>(&ids)`** runs `SELECT ... WHERE pk = ANY($1) ORDER BY pk FOR NO KEY UPDA… |
@@ -481,7 +481,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-0469 | code | 22 | 1012 | \| `tx_warn_after` \| 1s \| Logs a slow transaction, usually a network call inside it \| |
 | R-0470 | code | 22 | 1014 | - `lock_timeout`, `idle_in_transaction_session_timeout` and `client_connection_check_inter… |
 | R-0471 | code | 22 | 1015 | - **`transaction_timeout` covers only `db.transaction`.** Postgres's setting also applies … |
-| R-0472 | code | 22 | 1016 | - `.lock_timeout("30s")` and `.transaction_timeout("5m")` raise a limit for one transactio… |
+| R-0472 | code | 22 | 1016 | - `.lock_timeout(Duration::from_secs(30))` and `.transaction_timeout(Duration::from_mins(5… |
 | R-0473 | code | 22 | 1017 | - **Cancelled requests:** when a future is dropped mid-query, as when a client disconnects… |
 | R-0474 | code | 22 | 1018 | - **Visibility:** `pool_stats()` counts deadlocks, retries, lock timeouts and `NestedConne… |
 | R-0475 | code | 47 | 1018 | - Postgres's deadlock detail is logged through `tracing`, with no parameter values. |
@@ -1304,6 +1304,7 @@ Totals: 1294 requirements, 329 test obligations.
 | R-1292 | doc | 50 | 0 | The README shows this notice loudly, beside transactions and `tx.transaction(..)`: > **`Er… |
 | R-1293 | doc | 50 | 0 | The README shows this notice loudly, beside `db.hold()` and `sql_unchecked`: > **On a held… |
 | R-1294 | doc | 50 | 0 | The README shows this notice loudly, beside the notice on schema changes made outside morm… |
+| R-1295 | doc | 50 | 0 | The README shows this notice loudly, beside `db.extra_conn()`'s line in the Extra calls ta… |
 
 ## Test obligations
 

@@ -46,8 +46,8 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 **R-0403**
 
 ```rust
-let orders = db.get_all_by::<Order>(F.user_id, &7).limit(50).await?;
-let items = db.load_related::<OrderItem>(F.order_id, &orders, |o| o.id).await?;
+let orders = db.get_all_by(Order::F.user_id, &7).limit(50).fetch().await?;
+let items = db.load_related(OrderItem::F.order_id, &orders, |o| o.id).fetch().await?;
 
 for order in &orders {
     let its_items = items.of(order.id);                // &[OrderItem], no query

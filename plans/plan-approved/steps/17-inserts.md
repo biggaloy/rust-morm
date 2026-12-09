@@ -64,13 +64,13 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 **R-0340**
 
 ```rust
-db.insert(&mut p).await?;                                  // INSERT ... RETURNING, fills p in place
-db.insert_many(&mut rows).await?;                          // UNNEST, COPY above a threshold
-db.upsert(&mut p, F.sku).await?;                           // ON CONFLICT
+db.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place
+db.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold
+db.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT
 
 db.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed
 db.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;
-db.update_each::<Product>(&rows, &[F.price]).await?;                // per-row values, one statement
+db.update_each::<Product>(&rows, &[F.price]).run().await?;          // per-row values, one statement
 db.update::<Product>(42).set_expr(F.stock, "stock - $1", &n).run().await?;  // atomic math in SQL
 ```
 

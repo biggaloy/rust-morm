@@ -41,7 +41,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Crates and tools / Configuration: `morm.toml`
 
-**R-0116** **Read replicas** work through a named pool: `db.pool("replica").select::<Order>()...`. You choose which queries go there. A replica can lag behind the primary, so a read straight after a write belongs on `db`.
+**R-0116** **Read replicas** work through a named pool, opened once and kept: `let replica = db.pool("replica").await?;`, then `replica.select::<Order>()...`. You choose which queries go there. A replica can lag behind the primary, so a read straight after a write belongs on `db`.
 
 ### Models / Type inference
 
@@ -61,9 +61,9 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ```rust
 db.get::<User>(5).await?;                                  // by PK, Option<User>
-db.get_by::<User>(F.email, &email).await?;                 // any column
-db.get_where::<Product>(F.price, "BETWEEN $1 AND $2", &[&dec!(5), &dec!(2000)]).await?;   // any comparison
-db.get_all_by::<Order>(F.user_id, &7).limit(50).await?;    // many rows
+db.get_by(User::F.email, &email).await?;                   // any column
+db.get_where(Product::F.price, "BETWEEN $1 AND $2", &[&dec!(5), &dec!(2000)]).await?;   // any comparison
+db.get_all_by(Order::F.user_id, &7).limit(50).fetch().await?;   // many rows
 
 // several columns: one builder shared by get, update, delete, count, exists
 db.get_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").one().await?;

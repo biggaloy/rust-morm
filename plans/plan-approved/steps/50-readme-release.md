@@ -404,6 +404,12 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 >
 > **What to do.** Don't sit in a transaction on a `read_only` pool, and give `.retry(n)` to transactions that run there.
 
+**R-1295** The README shows this notice loudly, beside `db.extra_conn()`'s line in the Extra calls table, R-0873's:
+
+> **`db.extra_conn()` turns off the check that stops a task holding two connections.** Inside a transaction closure or a `stream()` loop, a query on `db` would take a second connection while the task already holds one, so morm refuses it with `NestedConnection`. `db.extra_conn()` takes that second connection anyway, unchecked. Its queries run outside your transaction: they commit on their own and don't roll back with it, they don't see its uncommitted rows, and a write to a row your transaction has written or locked waits on your own transaction until `lock_timeout`, then fails with `LockTimeout`.
+>
+> **When it's right:** a write that must survive a rollback, such as an audit row, or a query beside an open stream. **What you give up:** the protection against pool deadlocks. When every connection is held by tasks that each wait for a second one, none of them can go on: each waits up to `wait_timeout`, 5 seconds by default, then gets `PoolBusy`, and other requests wait for a connection meanwhile. **How to proceed:** use it only for those cases, keep what runs on it short and away from rows your transaction touches, and size the pool's `max` for two connections per task in the busiest code that calls it. Where the work can wait until the transaction ends or the stream is read, do it then on plain `db`, which needs no second connection.
+
 #### Notices on enums
 
 **R-1008** The README shows this notice loudly, beside the enum rows:

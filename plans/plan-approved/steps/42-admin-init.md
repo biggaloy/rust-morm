@@ -43,7 +43,7 @@ Owned elsewhere, and quoted so this step needs no other file. Nothing here needs
 > morm::pg_outbox!();                                    // declares the table, tracked by migrations
 >
 > db.transaction(async |tx| {
->     tx.insert(&mut order).await?;
+>     tx.insert(&mut order).run().await?;
 >     tx.emit("order_placed", &OrderPlaced { id: order.id }).await?;
 >     Ok(())
 > }).await?;
