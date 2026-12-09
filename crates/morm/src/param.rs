@@ -171,6 +171,24 @@ pub trait Fits<T>: Sync {
     }
 }
 
+/// A reference fits wherever its value does, so reads by key and by a column
+/// take `&v` as they take `v` (owner decision, "Step 03's question 16", which
+/// brings it forward from step 13). It forwards `is_list()`, so `&List(..)`
+/// is still a list.
+impl<T, V: Fits<T> + ?Sized> Fits<T> for &V {
+    fn encode(
+        &self,
+        carrier: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>> {
+        (**self).encode(carrier, out)
+    }
+
+    fn is_list(&self) -> bool {
+        (**self).is_list()
+    }
+}
+
 /// A list inside `get_where`'s or `delete_where`'s condition, bound through
 /// the condition's column element by element, with the column's list cast and
 /// list carrier: `db.get_where(F.id, "<> ALL($1)", &[&morm::List(&ids)])`

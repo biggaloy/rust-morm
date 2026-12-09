@@ -44,8 +44,9 @@ pub trait Conn: Send + Sync {
         P: Params + ?Sized,
         S: RowSink;
 
-    /// One row of `M` by primary key: `db.get::<User>(5)`, or a tuple for a
-    /// composite key. Each value binds through its key column. A
+    /// One row of `M` by primary key: `db.get::<User>(5)` or
+    /// `db.get::<User>(&id)`, or a tuple for a composite key. Each value binds
+    /// through its key column. A
     /// [`List`](crate::List) as the key is refused with
     /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
     /// anything is sent.
@@ -230,9 +231,10 @@ pub trait Conn: Send + Sync {
     }
 
     /// Updates one row of `M` by primary key: `db.update::<Product>(42)`. The
-    /// key must fit the key's field and convert to `M::Pk` with `Into`, so the
-    /// update hooks get the model's own key type: an `i32` on an `int8` key
-    /// becomes an `i64`, and a [`List`](crate::List) doesn't compile.
+    /// key must fit the key's field and convert to `M::Pk` through
+    /// [`IntoKey`], a value or a reference to one, so the update hooks get the
+    /// model's own key type: an `i32` or an `&i32` on an `int8` key becomes an
+    /// `i64`, and a [`List`](crate::List) doesn't compile.
     fn update<M: Hooks + HasPk>(
         &self,
         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,

@@ -1,10 +1,10 @@
 // Step 03, owner decision "Step 03's S3-2": a write by key (update, delete,
-// delete_ids) takes a value that fits the key and converts into the key type
-// with Into, element by element for a composite key, so the update and delete
+// delete_ids) takes a value that fits the key and converts into the key type,
+// element by element for a composite key, so the update and delete
 // hooks always get the model's own key type. A morm::List fits the key, but
-// converts into nothing, so it doesn't compile here (owner decision, "Step
-// 03's question 13"); nor does Changes::set given a value that doesn't
-// convert into the field's type.
+// isn't a value type that converts (owner decision, "Step 03's question 16"),
+// so it doesn't compile here (owner decision, "Step 03's question 13"); nor
+// does Changes::set given one.
 use morm::{Changes, Conn, List};
 use morm_tests::contracts::{Code, Id, Line, Order};
 

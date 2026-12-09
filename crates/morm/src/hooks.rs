@@ -14,6 +14,7 @@ use crate::conn::Conn;
 use crate::convert::{Owned, OwnedArg, OwnedList};
 use crate::model::Model;
 use crate::param::{Fits, FitsList};
+use crate::query::IntoField;
 
 /// Which hooks a model's `impl Hooks` overrides, so generic code calls only
 /// those. It has no public constructor or constant and is typed by its model:
@@ -244,20 +245,24 @@ impl<M: Model> Changes<M> {
     }
 
     /// Sets `column` to `value`, replacing an earlier change to it. The value
-    /// must fit the field and convert to its type with `Into`, as an `i32`
-    /// for an `i64` field, and is kept as the field's own type, which
-    /// [`get`](Changes::get) returns (owner decision, "Step 03's S3-2").
+    /// must fit the field and be a registered value type that converts to the
+    /// field's type with `Into`, or a reference to one, copied or cloned: an
+    /// `i32` or an `&i32` for an `i64` field, and `None`, `Some(v)`, `v` or
+    /// `&v` for an `Option` field. It's kept as the field's own type, which
+    /// [`get`](Changes::get) returns (owner decisions, "Step 03's S3-2",
+    /// "Step 03's question 15" and "Step 03's question 16"; see
+    /// [`field_value!`](crate::field_value)).
     pub fn set<T, C, V>(&mut self, column: Column<M, T, C>, value: V)
     where
         T: Fits<T> + Send + 'static,
         C: cap::Set,
-        V: Fits<T> + Into<T>,
+        V: Fits<T> + IntoField<T>,
     {
         self.put(
             column.name(),
             column.cast(),
             column.carrier(),
-            Some(Box::new(Owned::<T, T>::new(value.into()))),
+            Some(Box::new(Owned::<T, T>::new(value.into_field()))),
         );
     }
 

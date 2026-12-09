@@ -102,6 +102,14 @@ fn every_call<C: Conn>(
     let _ = conn.update_all::<Event>();
     let _ = conn.delete::<Order>(Id(1));
     let _ = conn.delete_ids::<Order>(&[1, 2, 3]);
+    // By reference (owner decisions, "Step 03's question 15" and "Step 03's
+    // question 16"): a plain key is copied, never allocated.
+    let id = Id(4);
+    drop(conn.get::<Order>(&id));
+    let _ = conn.update::<Order>(&id);
+    let _ = conn.delete::<Order>(&&id);
+    let _ = conn.delete_ids::<Order>(&[&id, &id]);
+    let _ = conn.update::<Line>((&id, &7_i32));
     let _ = conn.delete_by(Order::F.code, "a");
     let _ = conn.delete_where(Order::F.id, "< $1", &[&5_i32]);
     let _ = conn.delete_q::<Event>();
@@ -145,4 +153,30 @@ async fn a_repeated_call_allocates_nothing_to_start() {
         allocations(|| drop(std::hint::black_box(Box::new(1_u8)))),
         1
     );
+}
+
+// Owner decision, "Step 03's question 16": a reference to a plain key or
+// value is copied into the field's type, through the hidden IntoField, as a
+// write by key and `.set` convert it, and nothing is allocated.
+#[test]
+fn converting_a_plain_key_by_reference_allocates_nothing() {
+    use morm::query::{IntoField, IntoKey};
+    use std::hint::black_box;
+
+    let (wide, narrow, id) = (5_i64, 3_i32, Id(7));
+    let convert = || {
+        black_box(IntoField::<i64>::into_field(black_box(&wide)));
+        black_box(IntoField::<i64>::into_field(black_box(&&wide)));
+        black_box(IntoField::<i64>::into_field(black_box(&narrow)));
+        black_box(IntoField::<i64>::to_field(black_box(&&narrow)));
+        black_box(IntoField::<Option<i64>>::into_field(black_box(&wide)));
+        black_box(IntoField::<Option<i64>>::into_field(black_box(&Some(
+            4_i64,
+        ))));
+        black_box(IntoKey::<Id>::into_key(black_box(&id)));
+        black_box(IntoKey::<Id>::to_key(black_box(&&narrow)));
+        black_box(IntoKey::<(Id, Id)>::into_key(black_box((&id, &narrow))));
+    };
+    convert();
+    assert_eq!(allocations(convert), 0);
 }

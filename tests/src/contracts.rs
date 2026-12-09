@@ -94,6 +94,11 @@ impl From<i32> for Id {
     }
 }
 
+// A hand-written SqlType registers its type, so an Id, or a reference to one,
+// is a key in a write by key and a `.set` value (owner decision, "Step 03's
+// question 16"); a derived type gets this line from its derive.
+morm::field_value!(Id);
+
 impl FitsList<Id> for Vec<i32> {
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
         self[..].encode(carrier, out)
@@ -166,6 +171,8 @@ impl From<&str> for Code {
         Code(v.into())
     }
 }
+
+morm::field_value!(Code);
 
 // A list of codes, bound with [] through a Code field.
 impl FitsList<Code> for [Code] {
@@ -247,6 +254,8 @@ impl Fits<State> for State {
         self.to_sql_checked(carrier, out)
     }
 }
+
+morm::field_value!(State);
 
 /// A parameter that isn't an `SqlType`: `Param` by hand. Shouts its text.
 #[derive(Debug)]

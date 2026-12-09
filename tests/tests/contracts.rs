@@ -891,6 +891,150 @@ fn writes_by_key_and_set_convert_into_the_fields_type() {
     ));
 }
 
+// Owner decisions, "Step 03's question 15" and "Step 03's question 16": a
+// write by key and `.set` take a registered value type that converts with
+// Into, or a reference to one, copied or cloned, through the hidden
+// IntoField, one impl per value type (morm::field_value!). morm registers its
+// own types, so these run on Rust's i64, i32 and String before step 13 makes
+// them field types; the entry points below run the same shapes on the test
+// crate's hand-written, registered Id and Code.
+#[test]
+#[expect(
+    clippy::needless_borrows_for_generic_args,
+    reason = "passing a reference is what this tests"
+)]
+fn a_registered_value_converts_by_value_and_by_reference() {
+    use morm::query::{IntoField, IntoKey};
+
+    fn field<T, V: IntoField<T> + Clone>(v: V) -> T {
+        // From a borrow, as delete_ids' slice converts, and by value.
+        let borrowed = v.to_field();
+        drop(borrowed);
+        v.into_field()
+    }
+
+    // An i64 key: &i64, &&i64, &i32 and i32.
+    let id = 5_i64;
+    let narrow = 3_i32;
+    assert_eq!(field::<i64, _>(&id), 5);
+    assert_eq!(field::<i64, _>(&&id), 5);
+    assert_eq!(field::<i64, _>(&narrow), 3);
+    assert_eq!(field::<i64, _>(narrow), 3);
+    assert_eq!(field::<i64, _>(id), 5);
+    // A String key: &String and "a".
+    let s = String::from("s");
+    assert_eq!(field::<String, _>(&s), "s");
+    assert_eq!(field::<String, _>("a"), "a");
+    assert_eq!(field::<String, _>(&"a"), "a");
+    // A list field from a slice or a Vec, by value or by reference.
+    let tags = vec![1_i64, 2];
+    assert_eq!(field::<Vec<i64>, _>(&tags[..]), [1, 2]);
+    assert_eq!(field::<Vec<i64>, _>(&tags), [1, 2]);
+    // An Option<i64> field: None, Some(3), 3, &3 and &Some(4).
+    assert_eq!(field::<Option<i64>, _>(None), None);
+    assert_eq!(field::<Option<i64>, _>(Some(3)), Some(3));
+    assert_eq!(field::<Option<i64>, _>(3), Some(3));
+    assert_eq!(field::<Option<i64>, _>(&3), Some(3));
+    assert_eq!(field::<Option<i64>, _>(&Some(4)), Some(4));
+    // morm's own types that exist now, by reference.
+    let at = Timestamp::from_unix_micros(9);
+    assert_eq!(field::<Timestamp, _>(&at), at);
+    assert_eq!(field::<Option<Timestamp>, _>(&at), Some(at));
+
+    // Keys: the same through IntoKey, for one column and for a composite key
+    // whose elements are a reference and a str, as (&i64, "b") is.
+    let key = Id(5);
+    assert_eq!(IntoKey::<Id>::into_key(&key), Id(5));
+    assert_eq!(IntoKey::<Id>::into_key(&&key), Id(5));
+    assert_eq!(IntoKey::<Id>::into_key(&narrow), Id(3));
+    assert_eq!(IntoKey::<Id>::to_key(&&key), Id(5));
+    assert_eq!(
+        IntoKey::<(Id, Code)>::into_key((&key, "b")),
+        (Id(5), Code("b".into()))
+    );
+    assert_eq!(
+        IntoKey::<(Id, Code)>::to_key(&(&narrow, "b")),
+        (Id(3), Code("b".into()))
+    );
+    let code = Code("c".into());
+    assert_eq!(IntoKey::<Code>::into_key(&code), code);
+    assert_eq!(IntoKey::<Code>::into_key("c"), code);
+
+    // Changes::set on an Option<Code> field: None, Some(v), v, &v and
+    // &Some(v), each kept as the field's own type.
+    let note = Code("n".into());
+    let mut changes = Changes::<Order>::new();
+    changes.set(Order::F.note, None);
+    assert!(matches!(
+        changes.get(Order::F.note),
+        Some(Change::Value(None))
+    ));
+    changes.set(Order::F.note, Some(note.clone()));
+    assert!(matches!(changes.get(Order::F.note), Some(Change::Value(Some(n))) if *n == note));
+    changes.set(Order::F.note, note.clone());
+    assert!(matches!(changes.get(Order::F.note), Some(Change::Value(Some(n))) if *n == note));
+    changes.set(Order::F.note, &note);
+    assert!(matches!(changes.get(Order::F.note), Some(Change::Value(Some(n))) if *n == note));
+    changes.set(Order::F.note, &Some(note.clone()));
+    assert!(matches!(changes.get(Order::F.note), Some(Change::Value(Some(n))) if *n == note));
+    // A Code field: &Code, and a str that converts.
+    changes.set(Order::F.code, &note);
+    assert!(matches!(changes.get(Order::F.code), Some(Change::Value(n)) if *n == note));
+    changes.set(Order::F.code, "a");
+    assert!(matches!(changes.get(Order::F.code), Some(Change::Value(Code(n))) if n == "a"));
+    assert_eq!(changes.len(), 2);
+}
+
+// The entry points take the same shapes: writes by key and reads by key take
+// a reference, and what each returns is still Send.
+fn writes_and_reads_by_reference<C: Conn>(conn: &C) {
+    let id = Id(1);
+    let narrow = 2_i32;
+    let ids = [Id(1), Id(2)];
+    let refs = [&id, &id];
+    drop(send(conn.get::<Order>(&id)));
+    drop(send(conn.get::<Order>(&&id)));
+    drop(send(conn.get::<Line>((&id, &narrow))));
+    drop(send(conn.get_by(Order::F.id, &&id)));
+    let _ = send(conn.update::<Order>(&id));
+    let _ = send(conn.update::<Order>(&&id));
+    let _ = send(conn.update::<Order>(&narrow));
+    let _ = send(conn.update::<Line>((&id, 2_i32)));
+    let _ = send(conn.delete::<Order>(&id));
+    let _ = send(conn.delete::<Order>(&narrow));
+    let _ = send(conn.delete::<Line>((&id, &narrow)));
+    let _ = send(conn.delete_ids::<Order>(&ids));
+    let _ = send(conn.delete_ids::<Order>(&refs));
+    let _ = send(conn.delete_ids::<Line>(&[(&id, &narrow)]));
+}
+
+// A reference to a List is still a list, so a read by key refuses it.
+#[tokio::test]
+async fn reads_by_key_take_a_reference_and_still_refuse_a_list() {
+    let _ = writes_and_reads_by_reference::<PgConn>;
+    let _ = writes_and_reads_by_reference::<Db>;
+    let _ = writes_and_reads_by_reference::<Tx>;
+    let conn = conn().await;
+    let ids = vec![7_i32, 9];
+    let list = List(&ids);
+    assert!(matches!(
+        conn.get::<Order>(&list).await,
+        Err(Error::ListOutsideComp { call: "get" })
+    ));
+    assert!(matches!(
+        conn.get::<Line>((&Id(1), &list)).await,
+        Err(Error::ListOutsideComp { call: "get" })
+    ));
+    assert!(matches!(
+        conn.get_by(Order::F.id, &&list).await,
+        Err(Error::ListOutsideComp { call: "get_by" })
+    ));
+    let by_ref: &dyn Fits<Id> = &&list;
+    assert!(by_ref.is_list());
+    let plain: &dyn Fits<Id> = &&Id(1);
+    assert!(!plain.is_list());
+}
+
 #[test]
 fn the_frozen_entry_points_type_check() {
     // Referenced, not run: Db has no constructor until step 11.

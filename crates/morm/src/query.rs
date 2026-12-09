@@ -38,9 +38,9 @@
 //! `delete_by`, `.version(v)` and `update_q`'s and `delete_q`'s `.by` (step
 //! 18), and of `tx.lock` (step 22); and every statement that renders a
 //! [`Condition`](crate::Condition) calls its hidden `check()`. A write by key
-//! (`update`, `delete`, `delete_ids`) and `.set` take a value that converts
-//! with `Into` ([`IntoKey`], and `impl Into<T>` for `.set`), so a list doesn't
-//! compile there.
+//! (`update`, `delete`, `delete_ids`) and `.set` take a registered value type
+//! that converts with `Into`, or a reference to one ([`IntoField`], through
+//! [`IntoKey`] for a key), so a list doesn't compile there.
 
 use std::marker::PhantomData;
 
@@ -96,23 +96,29 @@ macro_rules! key_tuples {
     };
 }
 
-/// A key value that converts to the key type `K` without loss, with Rust's
-/// standard `Into`, element by element for a composite key: what a write by
-/// key (`update`, `delete`, `delete_ids`) takes beside [`KeyArg`], so the
-/// update and delete hooks always get the model's own key type in their
-/// [`Target`](crate::Target). An `i32` becomes an `i64`; an `i64` doesn't
-/// become an `i32`, and a [`List`](crate::List) doesn't convert, so it doesn't
-/// compile there (owner decision, "Step 03's S3-2"). A key newtype implements
-/// `From` for what it accepts.
+/// A key value that converts to the key type `K` without loss, element by
+/// element for a composite key: what a write by key (`update`, `delete`,
+/// `delete_ids`) takes beside [`KeyArg`], so the update and delete hooks
+/// always get the model's own key type in their [`Target`](crate::Target).
+/// Each element converts through [`IntoField`]: a registered value type that
+/// converts with Rust's standard `Into`, or a reference to one, copied or
+/// cloned (owner decisions, "Step 03's S3-2", "Step 03's question 15" and
+/// "Step 03's question 16"). An `i32` or an `&i32` becomes an `i64`; an `i64`
+/// doesn't become an `i32`, and a [`List`](crate::List) isn't a value type, so
+/// it doesn't compile there. A key newtype implements `From` for what it
+/// accepts.
 ///
-/// morm implements it for every `Into<K> + Clone` value; not public API.
-/// Step 18 converts with it.
+/// morm implements it for every [`IntoField<K>`] value and for tuples, element
+/// by element; not public API. Step 18 converts with it.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "a write by key takes a value that converts into the key type `{K}`",
-    label = "`{Self}` doesn't convert into `{K}` with `Into`",
+    label = "`{Self}` doesn't convert into `{K}`",
     note = "the update and delete hooks get the model's own key type, so the key must convert \
-            without loss: pass a `{K}`, or implement `From` on the key type"
+            without loss: pass a `{K}`, or a value that converts into it, as itself or by \
+            reference (each element of a composite key alike), or implement `From` on the key type; \
+            a type with a hand-written `impl morm::SqlType` also needs `morm::field_value!(Type);` \
+            beside it"
 )]
 pub trait IntoKey<K: PkValue>: Send + Sync + Sized {
     /// The value as the model's key type.
@@ -121,15 +127,214 @@ pub trait IntoKey<K: PkValue>: Send + Sync + Sized {
     fn to_key(&self) -> K;
 }
 
-impl<K: SqlType + PkValue, V: Into<K> + Clone + Send + Sync> IntoKey<K> for V {
+impl<K: SqlType + PkValue, V: IntoField<K> + Clone> IntoKey<K> for V {
     fn into_key(self) -> K {
-        self.into()
+        self.into_field()
     }
 
     fn to_key(&self) -> K {
-        self.clone().into()
+        self.to_field()
     }
 }
+
+/// A value that becomes a field's type `T` without loss: what a write by key
+/// takes for each key column (through [`IntoKey`]) and what `.set` and
+/// [`Changes::set`](crate::Changes::set) take, beside [`Fits<T>`], which keeps
+/// the conversion lossless (owner decision, "Step 03's question 16").
+///
+/// Stable Rust can't have both a blanket impl for every `Into<T>` value and
+/// one for a reference to such a value, so the owned impls are written once
+/// per value type, by [`field_value!`](crate::field_value), each converting
+/// with `Into`. Beside them morm has:
+///
+/// - `&W` for every registered `W`, which copies or clones the value, so a
+///   plain key costs no allocation, and `&&W` alike;
+/// - `Option<V>` for whatever `Option<V>` converts into with `Into`, so `None`
+///   needs no type named, and `Some(v)` and a plain `v` fit an `Option` field;
+/// - `&str` and `&[T]`, for whatever they convert into with `Into`, such as a
+///   `String` or a `Vec<T>`.
+///
+/// morm registers its own types: today Rust's integers, their `NonZero`
+/// forms, `f32`, `f64`, `bool`, `char`, `String`, `Box<str>`, `Cow<str>`,
+/// `Vec<T>`, `IpAddr`, [`Uuid`](crate::Uuid), [`Timestamp`](crate::Timestamp),
+/// [`Range<T>`](crate::Range), [`OrDefault<T>`](crate::OrDefault) and
+/// [`WriteOnly<T>`](crate::WriteOnly); step 13 registers each type it adds
+/// (`Decimal`, `Numeric`, the `chrono` types and `serde_json::Value`), and
+/// step 56's derives register their types. A type with a hand-written
+/// `impl morm::SqlType` adds `morm::field_value!(Type);` beside it; without
+/// that line it can't be a key in a write by key or a `.set` value, and the
+/// compiler says so.
+///
+/// Not public API.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a value morm can convert into a field of type `{T}`",
+    label = "not a registered value type, or a reference to one",
+    note = "a write by key and `.set` take a registered value type that converts into the \
+            field's type with `Into`, or a reference to one: morm registers its own types and \
+            each derive its type, and a type with a hand-written `impl morm::SqlType` adds \
+            `morm::field_value!(Type);` beside it",
+    note = "a `morm::List` belongs only in `get_where`'s and `delete_where`'s condition"
+)]
+pub trait IntoField<T>: Send + Sync + Sized {
+    /// The value as the field's type.
+    fn into_field(self) -> T;
+
+    /// The same, from a borrow, copying or cloning the value.
+    fn to_field(&self) -> T
+    where
+        Self: Clone;
+}
+
+/// Registers a value type, so it can be a key in a write by key (`update`,
+/// `delete`, `delete_ids`) and a `.set` value, by value or by reference,
+/// converting into the field's type with `Into` (owner decision, "Step 03's
+/// question 16"):
+///
+/// ```
+/// # use morm::{SqlType, field_value};
+/// # use morm::__private::tokio_postgres::types::Type;
+/// #[derive(Clone)]
+/// pub struct Sku(pub i64);
+///
+/// impl SqlType for Sku {
+///     // ...
+/// #   const CAST: &'static str = "int8";
+/// #   const CAST_LIST: &'static str = "int8[]";
+/// #   const CARRIER: Type = Type::INT8;
+/// #   const LIST_CARRIER: Type = Type::INT8_ARRAY;
+/// #   const CARRIES: &'static [&'static str] = &["int8"];
+/// #   const CARRIES_LIST: &'static [&'static str] = &["int8[]"];
+/// #   const TEXT_FORM: bool = false;
+/// #   const READ_AS: &'static str = "";
+/// #   const READ_AS_LIST: &'static str = "";
+/// }
+///
+/// morm::field_value!(Sku);
+/// ```
+///
+/// A generic type names its parameters first:
+/// `morm::field_value!(impl<T> Wrapper<T>)`. morm's own types and the derives
+/// register themselves; this line is for a type with a hand-written
+/// `impl morm::SqlType`. Not public API beyond that use.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! field_value {
+    (impl<$($lt:lifetime),* $(,)? $($param:ident),* $(,)?> $ty:ty) => {
+        impl<$($lt,)* $($param,)* __MormField> $crate::query::IntoField<__MormField> for $ty
+        where
+            $ty: ::core::convert::Into<__MormField>
+                + ::core::marker::Send
+                + ::core::marker::Sync,
+        {
+            fn into_field(self) -> __MormField {
+                ::core::convert::Into::into(self)
+            }
+
+            fn to_field(&self) -> __MormField
+            where
+                Self: ::core::clone::Clone,
+            {
+                ::core::convert::Into::into(::core::clone::Clone::clone(self))
+            }
+        }
+    };
+    ($ty:ty) => {
+        impl<__MormField> $crate::query::IntoField<__MormField> for $ty
+        where
+            $ty: ::core::convert::Into<__MormField>
+                + ::core::marker::Send
+                + ::core::marker::Sync,
+        {
+            fn into_field(self) -> __MormField {
+                ::core::convert::Into::into(self)
+            }
+
+            fn to_field(&self) -> __MormField
+            where
+                Self: ::core::clone::Clone,
+            {
+                ::core::convert::Into::into(::core::clone::Clone::clone(self))
+            }
+        }
+    };
+}
+
+impl<T, W: IntoField<T> + Clone> IntoField<T> for &W {
+    fn into_field(self) -> T {
+        W::clone(self).into_field()
+    }
+
+    fn to_field(&self) -> T {
+        W::clone(self).into_field()
+    }
+}
+
+impl<'s, T> IntoField<T> for &'s str
+where
+    &'s str: Into<T>,
+{
+    fn into_field(self) -> T {
+        self.into()
+    }
+
+    fn to_field(&self) -> T {
+        (*self).into()
+    }
+}
+
+impl<'s, E: Sync, T> IntoField<T> for &'s [E]
+where
+    &'s [E]: Into<T>,
+{
+    fn into_field(self) -> T {
+        self.into()
+    }
+
+    fn to_field(&self) -> T {
+        (*self).into()
+    }
+}
+
+// Every Option, by its own Into: Option<V> into Option<V> and V into
+// Option<V> are both the standard library's, so None, Some(v) and v all fit an
+// Option field, and None needs no type named.
+crate::field_value!(impl<V> Option<V>);
+
+crate::field_value!(i8);
+crate::field_value!(i16);
+crate::field_value!(i32);
+crate::field_value!(i64);
+crate::field_value!(i128);
+crate::field_value!(u8);
+crate::field_value!(u16);
+crate::field_value!(u32);
+crate::field_value!(u64);
+crate::field_value!(u128);
+crate::field_value!(std::num::NonZeroI8);
+crate::field_value!(std::num::NonZeroI16);
+crate::field_value!(std::num::NonZeroI32);
+crate::field_value!(std::num::NonZeroI64);
+crate::field_value!(std::num::NonZeroI128);
+crate::field_value!(std::num::NonZeroU8);
+crate::field_value!(std::num::NonZeroU16);
+crate::field_value!(std::num::NonZeroU32);
+crate::field_value!(std::num::NonZeroU64);
+crate::field_value!(std::num::NonZeroU128);
+crate::field_value!(f32);
+crate::field_value!(f64);
+crate::field_value!(bool);
+crate::field_value!(char);
+crate::field_value!(String);
+crate::field_value!(Box<str>);
+crate::field_value!(impl<'a> std::borrow::Cow<'a, str>);
+crate::field_value!(impl<E> Vec<E>);
+crate::field_value!(std::net::IpAddr);
+crate::field_value!(crate::types::Uuid);
+crate::field_value!(crate::types::Timestamp);
+crate::field_value!(impl<E> crate::types::Range<E>);
+crate::field_value!(impl<V> crate::values::OrDefault<V>);
+crate::field_value!(impl<V> crate::values::WriteOnly<V>);
 
 /// Refuses a [`List`](crate::List) where one value is bound: every such call
 /// checks the value's `is_list()` first and returns
