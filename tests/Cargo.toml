@@ -28,7 +28,7 @@ morm-core.workspace = true
 # the test server, at run time, so no key is ever committed.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-postgres = "0.7"
 trybuild = { version = "1", optional = true }
 
