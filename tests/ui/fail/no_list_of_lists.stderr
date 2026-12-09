@@ -1,7 +1,8 @@
 error[E0080]: evaluation panicked: a list of lists isn't a parameter or field type: bind one flat list
  --> $RUST/core/src/panic.rs
   |
-  = note: evaluation of `<std::vec::Vec<morm_tests::contracts::Id> as morm::SqlType>::CAST_LIST` failed here
+  |         $crate::panicking::panic_display(&$arg);
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<morm_tests::contracts::Id> as morm::SqlType>::CAST_LIST` failed here
   |
  ::: $WORKSPACE/crates/morm/src/param.rs
   |

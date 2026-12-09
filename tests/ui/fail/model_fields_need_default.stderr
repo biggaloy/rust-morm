@@ -1,0 +1,29 @@
+error[E0277]: `Moment` has no `Default`, which `#[model]` needs for this field
+  --> ui/fail/model_fields_need_default.rs:14:21
+   |
+14 |     pub created_at: Moment,
+   |                     ^^^^^^ this field's type needs `Default`
+   |
+   = help: the trait `std::default::Default` is not implemented for `Moment`
+   = note: `new` and `Default` fill a `db_set`, `identity`, `generated` or `expr` field with its type's `Default` until Postgres sets it, and reads fill a `deprecated` field with it; implement `Default` for the type, as `morm::Timestamp` has the epoch
+   = note: required for `Moment` to implement `morm::__private::DefaultForUnsent`
+
+error[E0277]: `Moment` has no `Default`, which `#[model]` needs for this field
+  --> ui/fail/model_fields_need_default.rs:16:14
+   |
+16 |     pub old: Moment,
+   |              ^^^^^^ this field's type needs `Default`
+   |
+   = help: the trait `std::default::Default` is not implemented for `Moment`
+   = note: `new` and `Default` fill a `db_set`, `identity`, `generated` or `expr` field with its type's `Default` until Postgres sets it, and reads fill a `deprecated` field with it; implement `Default` for the type, as `morm::Timestamp` has the epoch
+   = note: required for `Moment` to implement `morm::__private::DefaultForUnsent`
+
+error[E0277]: `Moment` has no `Default`, which the model's generated `Default` needs for this field
+  --> ui/fail/model_fields_need_default.rs:23:13
+   |
+23 |     pub at: Moment,
+   |             ^^^^^^ this field's type needs `Default`
+   |
+   = help: the trait `std::default::Default` is not implemented for `Moment`
+   = note: add `no_default` to the model, so it has no `Default` and `new` takes this field, or give the column a literal default
+   = note: required for `Moment` to implement `morm::__private::DefaultForModel`

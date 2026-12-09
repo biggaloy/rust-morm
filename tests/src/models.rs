@@ -72,8 +72,15 @@ macro_rules! newtype {
     };
 }
 
+/// A type with no `Default` and no numeric literal default, as
+/// `morm::Timestamp` was before step 04's fix round (S4-2), for the `ui`
+/// cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment(pub i64);
+
 newtype!(Int8, i64, "int8", INT8, INT8_ARRAY);
 newtype!(Text, String, "text", TEXT, TEXT_ARRAY);
+newtype!(Moment, i64, "int8", INT8, INT8_ARRAY);
 
 /// A table named with a reserved word, a column too, and one of each kind
 /// of column step 04 builds.

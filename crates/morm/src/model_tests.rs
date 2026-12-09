@@ -3,9 +3,12 @@
 //! `cfg(morm_mgr)`): a model using every option step 04 assigns expands to the
 //! expected SQL, metadata, `Default`, `new`, `Debug` and `Serialize`.
 //!
-//! The field types' `SqlType` impls come from the type steps (05 and 13).
-//! Until then these tests give the few they use one here; step 13 deletes this
-//! block when it adds the real ones.
+//! The field types' `SqlType` impls come from the type steps: step 05 adds
+//! them for the types it infers, and when it does it deletes the test-only
+//! block below, the `test_sql_type!` lines for `i64`, `i32`, `f64`, `bool`
+//! and `String` and `PkValue` for `i64` (owner decision S4-4 (a)). Until then
+//! these tests give the few they use one here. The stand-in types further
+//! down (`Mood`, `Cents`, `Stamp`) are test types of their own and stay.
 
 use std::mem::size_of;
 
@@ -29,12 +32,15 @@ macro_rules! test_sql_type {
     };
 }
 
+// The test-only block: step 05 deletes these six lines when it adds the real
+// impls (S4-4).
 test_sql_type!(i64, "int8", INT8, INT8_ARRAY, "");
 test_sql_type!(i32, "int4", INT4, INT4_ARRAY, "");
 test_sql_type!(f64, "float8", FLOAT8, FLOAT8_ARRAY, "");
 test_sql_type!(bool, "bool", BOOL, BOOL_ARRAY, "");
 test_sql_type!(String, "text", TEXT, TEXT_ARRAY, "");
 impl crate::PkValue for i64 {}
+// The end of the test-only block.
 
 /// A type read back as text, as an enum is (EA).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -362,4 +368,111 @@ fn the_default_table_name_is_snake_case() {
         OrderLineItem::INSERT,
         "INSERT INTO \"order_line_item\" (\"a\") VALUES (($1::int8))"
     );
+}
+
+/// A stand-in for `Decimal` (step 13): a number type that isn't Rust's own,
+/// in hundredths, as `numeric(12,2)` holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cents(i64);
+test_sql_type!(Cents, "numeric", NUMERIC, NUMERIC_ARRAY, "");
+
+impl crate::__private::DefaultLiteral for Cents {
+    const BELOW_ZERO: u128 = (i64::MAX / 100) as u128;
+    const ABOVE_ZERO: u128 = (i64::MAX / 100) as u128;
+    const DECIMAL: crate::__private::Digits = crate::__private::Digits {
+        whole: 16,
+        scale: 2,
+        total: 18,
+    };
+
+    fn int(negative: bool, magnitude: u128) -> Self {
+        let v = i64::try_from(magnitude).unwrap() * 100;
+        Cents(if negative { -v } else { v })
+    }
+
+    fn decimal(text: &'static str) -> Self {
+        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+        let negative = whole.starts_with('-');
+        let whole: i64 = whole.trim_start_matches('-').parse().unwrap_or(0);
+        let fraction: i64 = format!("{fraction:0<2}").parse().unwrap();
+        let v = whole * 100 + fraction;
+        Cents(if negative { -v } else { v })
+    }
+}
+
+impl serde::Serialize for Cents {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(self.0)
+    }
+}
+
+impl<'a> tokio_postgres::types::FromSql<'a> for Cents {
+    fn from_sql(_: &Type, _: &'a [u8]) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(Cents(0))
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::NUMERIC
+    }
+}
+
+/// A stand-in for `morm::Timestamp`, which gets its `SqlType` and encoding
+/// in steps 05 and 13: a `db_set` column with `Default`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stamp(i64);
+test_sql_type!(Stamp, "timestamptz", TIMESTAMPTZ, TIMESTAMPTZ_ARRAY, "");
+
+impl serde::Serialize for Stamp {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(self.0)
+    }
+}
+
+impl<'a> tokio_postgres::types::FromSql<'a> for Stamp {
+    fn from_sql(_: &Type, _: &'a [u8]) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(Stamp(1))
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::TIMESTAMPTZ
+    }
+}
+
+/// R-0119's `price`, on a number type that isn't Rust's own, and R-0181's
+/// `created_at`, under `no_default`.
+// covers: R-0119, R-0161, R-0181
+#[model(no_default)]
+pub struct Priced {
+    #[col(pk, identity)]
+    pub id: i64,
+    #[col(sql = "numeric(12,2)", default = "0")]
+    pub price: Cents,
+    #[col(sql = "numeric(12,2)", default = "12.50")]
+    pub list: Cents,
+    #[col(sql = "numeric(12,2)", default = "-3")]
+    pub delta: Cents,
+    #[col(db_set, default = "now()")]
+    pub created_at: Stamp,
+}
+
+#[test]
+fn a_numeric_default_reaches_a_type_that_isnt_rusts_own() {
+    // covers: R-0367, R-0775, R-0161, R-0181, R-0212
+    let p = Priced::new();
+    assert_eq!(p.price, Cents(0));
+    assert_eq!(p.list, Cents(1250));
+    assert_eq!(p.delta, Cents(-300));
+    assert_eq!(p.id, 0, "an identity key is 0 until inserted");
+    assert_eq!(
+        p.created_at,
+        Stamp::default(),
+        "a db_set field holds its type's Default until inserted"
+    );
+    assert_eq!(
+        Priced::INSERT,
+        "INSERT INTO \"priced\" (\"price\", \"list\", \"delta\") VALUES (($1::numeric), \
+         ($2::numeric), ($3::numeric))"
+    );
+    assert_eq!(Priced::RETURNING, "RETURNING \"id\", \"created_at\"");
+    assert_eq!(crate::Timestamp::default().unix_micros(), 0, "the epoch");
 }

@@ -605,3 +605,499 @@ fn reserved_words_work_because_names_are_quoted() {
         "{out}"
     );
 }
+
+// covers: T-0001, R-0120, R-0183, R-0168, R-0173
+#[test]
+fn every_result_column_has_its_own_name() {
+    // S4-3: a read by name takes the first column of a name, so two result
+    // columns of one name would give the second field the first's value.
+    for (item, message) in [
+        (
+            quote!(
+                struct P {
+                    total: i64,
+                    #[col(expr = "total * 2", name = "total")]
+                    doubled: i64,
+                }
+            ),
+            "two columns are named `total`: `total` and `doubled`",
+        ),
+        (
+            quote!(
+                struct P {
+                    #[col(expr = "1", name = "x")]
+                    x1: i64,
+                    #[col(expr = "2", name = "x")]
+                    x2: i64,
+                }
+            ),
+            "two columns are named `x`: `x1` and `x2`",
+        ),
+        (
+            quote!(
+                struct P {
+                    #[col(deprecated)]
+                    old: Option<i64>,
+                    #[col(name = "old")]
+                    new: i64,
+                }
+            ),
+            "two columns are named `old`: `old` and `new`",
+        ),
+    ] {
+        let e = one_error(quote!(), item);
+        assert!(e.starts_with(message), "{e} should start with {message}");
+        assert!(e.contains("`expr` and `deprecated` ones included"), "{e}");
+    }
+}
+
+// covers: T-0001, R-0367, R-0775, R-0161
+#[test]
+fn numeric_defaults_go_through_default_literal() {
+    // S4-1: a number reaches any type that implements the hidden
+    // DefaultLiteral, checked at compile time against what it holds.
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "numeric(12,2)", default = "12.50")]
+                price: Dec,
+                #[col(default = "-3")]
+                delta: Dec,
+                #[col(default = "1e3")]
+                big: i32,
+            }
+        ),
+    );
+    for v in [
+        "price : < Dec as :: morm :: __private :: DefaultLiteral > :: decimal (\"12.5\")",
+        "delta : < Dec as :: morm :: __private :: DefaultLiteral > :: int (true , 3u128)",
+        "big : < i32 as :: morm :: __private :: DefaultLiteral > :: int (false , 1000u128)",
+        "const _ : () = :: core :: assert ! (:: morm :: __private :: takes_decimal :: < Dec > \
+         (2u32 , 1u32 , 3u32) , \"`default = \\\"12.50\\\"` isn't held exactly by `price`'s type",
+        "takes_int :: < Dec > (true , 3u128) , \"`default = \\\"-3\\\"` doesn't fit `delta`'s type",
+    ] {
+        assert!(out.contains(v), "missing {v} in {out}");
+    }
+}
+
+// covers: T-0001, R-0181, R-0218, R-0212, R-0156
+#[test]
+fn fields_new_doesnt_take_use_their_types_default() {
+    // S4-2: the call to Default names the field's type and why, so a type
+    // without one is refused at the field.
+    let out = expand(
+        quote!(no_default),
+        quote!(
+            struct P {
+                #[col(pk, identity)]
+                id: i64,
+                #[col(db_set, default = "now()")]
+                created_at: Stamp,
+                #[col(deprecated)]
+                old: Stamp,
+                name: String,
+            }
+        ),
+    );
+    for v in [
+        "id : < i64 as :: morm :: __private :: DefaultForUnsent > :: unsent ()",
+        "created_at : < Stamp as :: morm :: __private :: DefaultForUnsent > :: unsent ()",
+        "old : < Stamp as :: morm :: __private :: DefaultForUnsent > :: unsent ()",
+        "pub fn new (name : String) -> Self",
+    ] {
+        assert!(out.contains(v), "missing {v} in {out}");
+    }
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                name: Stamp,
+            }
+        ),
+    );
+    assert!(
+        out.contains(
+            "name : < Stamp as :: morm :: __private :: DefaultForModel > :: model_default ()"
+        ),
+        "{out}"
+    );
+}
+
+// covers: T-0001, R-0166, R-0367, R-0218, R-0212, R-0223
+#[test]
+fn wrappers_take_their_inner_types_nullability_and_defaults() {
+    // S4-5: OrDefault<T> and WriteOnly<T> are T for nullability, and an
+    // OrDefault field's Default state sends nothing.
+    let ir = StructIr::parse(
+        Kind::Model,
+        quote!(),
+        quote!(
+            struct P {
+                #[col(default = "now()")]
+                a: morm::OrDefault<Option<i64>>,
+                #[col(not_null, default = "now()")]
+                b: OrDefault<Option<i64>>,
+                #[col(default = "gen_random_uuid()")]
+                c: OrDefault<String>,
+                d: WriteOnly<Option<String>>,
+                e: WriteOnly<String>,
+                #[col(default = "7")]
+                f: WriteOnly<i64>,
+            }
+        ),
+    )
+    .unwrap();
+    let def = parse(&ir).unwrap();
+    let nullable: Vec<bool> = def.cols.iter().map(|c| c.nullable()).collect();
+    assert_eq!(nullable, [true, false, false, true, false, false]);
+    let required: Vec<bool> = def.cols.iter().map(|c| c.required()).collect();
+    assert_eq!(required, [false, false, false, false, true, false]);
+    let out = crate::attribute(
+        Kind::Model,
+        quote!(),
+        quote!(
+            struct P {
+                #[col(default = "now()")]
+                a: OrDefault<Option<i64>>,
+                d: WriteOnly<Option<String>>,
+                e: WriteOnly<String>,
+                #[col(default = "7")]
+                f: WriteOnly<i64>,
+            }
+        ),
+    )
+    .to_string();
+    for v in [
+        "a : :: morm :: OrDefault :: Default",
+        "d : :: morm :: WriteOnly :: new (:: core :: option :: Option :: None)",
+        "pub fn new (e : WriteOnly < String >) -> Self",
+        "f : :: morm :: WriteOnly :: new (< < WriteOnly < i64 > as :: morm :: __private :: Wrapper > \
+         :: Inner as :: morm :: __private :: DefaultLiteral > :: int (false , 7u128))",
+        // A write-only value is never shown or written out.
+        "f . debug_struct (\"P\") . field (\"a\" , & self . a) . finish ()",
+        "nullable : true",
+    ] {
+        assert!(out.contains(v), "missing {v} in {out}");
+    }
+    // Without the wrapper, the same default is refused (R-0367).
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(default = "gen_random_uuid()")]
+                c: String,
+            }
+        ),
+    );
+    assert!(e.contains("or as `morm::OrDefault<T>`"), "{e}");
+}
+
+/// The fields of `Address`, as its macro hands them back.
+fn address() -> TokenStream {
+    quote!({
+        /// The city.
+        city: String,
+        #[col(name = "zip", sql = "varchar(10)", was = "postcode")]
+        code: Option<String>,
+        #[col(default = "1")]
+        floor: i32,
+    })
+}
+
+// covers: T-0001, R-0169
+#[test]
+fn a_model_asks_each_set_for_its_fields() {
+    let item = quote!(
+        struct Order {
+            #[col(pk)]
+            id: i64,
+            #[col(flatten)]
+            shipping: shop::Address,
+            #[col(flatten)]
+            billing: shop::Address,
+        }
+    );
+    let out = expand(quote!(table = "orders"), item.clone());
+    assert!(
+        out.starts_with(
+            "shop :: Address ! { @ morm_flatten shipping [table = \"orders\"] struct Order"
+        ),
+        "{out}"
+    );
+    // Once a set has handed back its fields, the next is asked.
+    let a = address();
+    let out = expand(quote!(__flatten(shipping, #a), table = "orders"), item);
+    assert!(
+        out.starts_with("shop :: Address ! { @ morm_flatten billing [__flatten (shipping , {"),
+        "{out}"
+    );
+}
+
+// covers: T-0001, R-0169, R-0120, R-0214, R-0216, R-0218, R-0223
+#[test]
+fn a_flattened_set_is_expanded_inline_with_prefixed_names() {
+    let a = address();
+    let out = expand(
+        quote!(__flatten(shipping, #a), __flatten(billing, #a)),
+        quote!(
+            struct Order {
+                #[col(pk)]
+                id: i64,
+                #[col(flatten)]
+                shipping: Address,
+                #[col(flatten)]
+                billing: Address,
+            }
+        ),
+    );
+    let has = |s: &str| assert!(out.contains(s), "missing {s} in {out}");
+    has("struct Order { id : i64 , shipping : Address , billing : Address , }");
+    has(
+        "\"INSERT INTO \\\"order\\\" (\\\"id\\\", \\\"shipping_city\\\", \\\"shipping_zip\\\", \
+         \\\"shipping_floor\\\", \\\"billing_city\\\", \\\"billing_zip\\\", \\\"billing_floor\\\")",
+    );
+    // Each column its own marker, in a module for its field (proof 8).
+    has("pub mod shipping {");
+    has(
+        "pub city : :: morm :: Column < Order , < Address as :: morm :: __private :: FlatColumn < 0usize > > :: Ty , __morm_Order :: shipping :: city >",
+    );
+    has("pub billing : __OrderColumns_billing");
+    has("Column :: new (\"billing_zip\" ,");
+    // The set is built through its constructor, read in order.
+    has("shipping : Address :: __morm_new (row . try_get (1usize)");
+    has("billing : Address :: __morm_new (row . try_get (\"billing_city\")");
+    // The literal default, and the metadata's names.
+    has(
+        "< < Address as :: morm :: __private :: FlatColumn < 2usize > > :: Ty as :: morm :: __private :: DefaultLiteral > :: int (false , 1u128)",
+    );
+    has("name : \"shipping_zip\" , field : \"shipping.code\"");
+    has("was : & [\"billing_postcode\"]");
+    has("comment : :: core :: option :: Option :: Some (\"The city.\")");
+    // A set with a column only new can fill is an argument whole.
+    has("pub fn new (id : i64 , shipping : Address , billing : Address) -> Self");
+    has(". field (\"shipping\" , & self . shipping)");
+}
+
+// covers: T-0001, R-0169, R-0121, R-0122, R-0128
+#[test]
+fn flattened_names_are_checked_like_any_other() {
+    let a = address();
+    let long = format_ident(&"s".repeat(60));
+    let city = quote!({ city: String, });
+    for (args, item, message) in [
+        (
+            quote!(__flatten(#long, #city)),
+            quote!(
+                struct P {
+                    #[col(flatten)]
+                    #long: Address,
+                }
+            ),
+            "column name `ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss_city` is 65 bytes",
+        ),
+        (
+            quote!(__flatten(Ship, #a)),
+            quote!(
+                struct P {
+                    #[col(flatten)]
+                    Ship: Address,
+                }
+            ),
+            "column name `Ship_city` has an uppercase letter",
+        ),
+        (
+            quote!(__flatten(shipping, #a)),
+            quote!(
+                struct P {
+                    shipping_city: String,
+                    #[col(flatten)]
+                    shipping: Address,
+                }
+            ),
+            "two columns are named `shipping_city`: `shipping_city` and `shipping.city`",
+        ),
+        (
+            quote!(__flatten(shipping, #a)),
+            quote!(
+                struct P {
+                    #[col(flatten, sql = "text")]
+                    shipping: Address,
+                }
+            ),
+            "`flatten` stands alone",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct P {
+                    #[col(flatten)]
+                    shipping: Option<Address>,
+                }
+            ),
+            "`flatten` takes a `#[morm::columns]` struct",
+        ),
+        (
+            quote!(__flatten(shipping, { #[col(pk)] city: String, })),
+            quote!(
+                struct P {
+                    #[col(flatten)]
+                    shipping: Address,
+                }
+            ),
+            "a `#[morm::columns]` set's field takes only `sql`, `default`",
+        ),
+    ] {
+        let all = errors(args, item);
+        assert!(
+            all.iter().any(|e| e.starts_with(message)),
+            "{all:?} should hold {message}"
+        );
+    }
+    // The 63-byte check counts the prefix: 63 fits, 64 doesn't.
+    let fits = format_ident(&"s".repeat(58));
+    assert!(
+        errors(
+            quote!(__flatten(#fits, #city)),
+            quote!(
+                struct P {
+                    #[col(flatten)]
+                    #fits: Address,
+                }
+            )
+        )
+        .is_empty()
+    );
+    let over = format_ident(&"s".repeat(59));
+    let e = errors(
+        quote!(__flatten(#over, #city)),
+        quote!(
+            struct P {
+                #[col(flatten)]
+                #over: Address,
+            }
+        ),
+    );
+    assert!(
+        e[0].contains("is 64 bytes, over Postgres's 63-byte limit"),
+        "{e:?}"
+    );
+    assert!(e[0].contains("flattens the set's column `city`"), "{e:?}");
+    // A field marked flatten whose set handed nothing back.
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(flatten)]
+                shipping: Address,
+            }
+        ),
+    );
+    assert!(
+        e.contains("is `Address` a `#[morm::columns]` struct?"),
+        "{e}"
+    );
+}
+
+fn format_ident(s: &str) -> proc_macro2::Ident {
+    proc_macro2::Ident::new(s, proc_macro2::Span::call_site())
+}
+
+// covers: T-0001, R-0169
+#[test]
+fn a_column_set_writes_its_macro_and_constructor() {
+    let out = crate::column_set(
+        quote!(),
+        quote!(
+            pub struct Address {
+                /// The city.
+                pub city: String,
+                #[col(sql = "varchar(10)")]
+                pub zip: Option<String>,
+            }
+        ),
+        "s1",
+    )
+    .to_string();
+    let has = |s: &str| assert!(out.contains(s), "missing {s} in {out}");
+    has(
+        "pub struct Address { # [doc = r\" The city.\"] pub city : String , pub zip : Option < String > , }",
+    );
+    has("impl :: morm :: __private :: FlatColumn < 0usize > for Address { type Ty = String ; }");
+    has(
+        "impl :: morm :: __private :: FlatColumn < 1usize > for Address { type Ty = Option < String > ; }",
+    );
+    has(
+        "pub fn __morm_new (city : String , zip : Option < String >) -> Self { Address { city , zip } }",
+    );
+    has(
+        "macro_rules ! __morm_columns_Address_s1 { (@ morm_flatten $ field : ident [$ ($ args : tt) *] $ ($ item : tt) *) => { # [:: morm :: model (__flatten ($ field , { # [doc = r\" The city.\"] city : String , # [col (sql = \"varchar(10)\")] zip : Option < String > , }) , $ ($ args) *)] $ ($ item) * } ; }",
+    );
+    has("pub use __morm_columns_Address_s1 as Address ;");
+    has("impl :: core :: fmt :: Debug for Address");
+    has("impl :: morm :: __private :: serde :: Serialize for Address");
+    for (args, item, message) in [
+        (
+            quote!(table = "x"),
+            quote!(
+                struct A {
+                    a: i64,
+                }
+            ),
+            "#[morm::columns] takes no arguments",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct A<T> {
+                    a: T,
+                }
+            ),
+            "a column set can't be generic",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct A {}
+            ),
+            "a column set needs at least one column",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct A {
+                    #[col(expr = "1")]
+                    a: i64,
+                }
+            ),
+            "a `#[morm::columns]` set's field takes only",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct A {
+                    #[col(name = "Zip")]
+                    a: i64,
+                }
+            ),
+            "column name `Zip` has an uppercase letter",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct A {
+                    a: i64,
+                    #[col(name = "a")]
+                    b: i64,
+                }
+            ),
+            "two columns of the set are named `a`",
+        ),
+    ] {
+        let out = crate::column_set(args, item, "s1").to_string();
+        assert!(out.contains(message), "{out} should hold {message}");
+    }
+    // Two sets of one name in one crate get different macro names.
+    assert_ne!(crate::salt("a.rs:1:1"), crate::salt("b.rs:1:1"));
+    assert_eq!(crate::salt("a.rs:1:1").len(), 16);
+}

@@ -179,7 +179,10 @@ async fn a_flattened_set_runs_on_postgres() {
     assert_eq!((p.shipping.floor, p.billing.floor), (Int8(3), Int8(1)));
     assert_eq!(p.weight, Int8(-5));
     let d = Parcel::default();
-    assert_eq!((d.shipping.floor, d.billing.city), (Int8(1), Text::default()));
+    assert_eq!(
+        (d.shipping.floor, d.billing.city),
+        (Int8(1), Text::default())
+    );
 
     let client = connect().await;
     schema(&client, "morm_step04_parcel").await;
@@ -197,10 +200,7 @@ async fn a_flattened_set_runs_on_postgres() {
             \"at_zip\" varchar(10), \"at_floor\" int8 NOT NULL)",
     )
     .await;
-    let p = Parcel::new(
-        address("Oslo", Some("0150"), 2),
-        address("Bergen", None, 1),
-    );
+    let p = Parcel::new(address("Oslo", Some("0150"), 2), address("Bergen", None, 1));
     let sql = format!("{} {}", Parcel::INSERT, Parcel::RETURNING);
     let row = client
         .query_one(
@@ -242,6 +242,9 @@ async fn a_flattened_set_runs_on_postgres() {
         .unwrap();
     let row = client.query_one(Stop::GET, &[&Int8(1)]).await.unwrap();
     let stop = Stop::from_row_named(&row).unwrap();
-    assert_eq!((stop.at.city, stop.at.floor), (Text("Rome".into()), Int8(4)));
+    assert_eq!(
+        (stop.at.city, stop.at.floor),
+        (Text("Rome".into()), Int8(4))
+    );
     simple_rows(&client, "DROP SCHEMA morm_step04_parcel CASCADE").await;
 }

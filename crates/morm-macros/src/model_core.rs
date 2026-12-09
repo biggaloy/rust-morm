@@ -67,7 +67,15 @@ const FLATTENED: &str = "__flatten";
 /// The `#[col]` keys a `#[morm::columns]` set's fields take. The others
 /// either need the model (`pk`, `identity`), or hold SQL that names columns,
 /// which flattening renames (`expr`, `generated`), or belong on a base.
-pub(crate) const SET_KEYS: &[&str] = &["sql", "default", "not_null", "name", "keep_case", "help", "was"];
+pub(crate) const SET_KEYS: &[&str] = &[
+    "sql",
+    "default",
+    "not_null",
+    "name",
+    "keep_case",
+    "help",
+    "was",
+];
 
 /// Postgres's limit on a name, in bytes: a longer one is silently cut.
 const MAX_NAME_BYTES: usize = morm_core::names::MAX_NAME_BYTES;
@@ -211,7 +219,11 @@ impl Number {
     /// The number as text: `-150`, `0.05`.
     pub(crate) fn text(&self) -> String {
         let sign = if self.negative { "-" } else { "" };
-        let whole = if self.whole.is_empty() { "0" } else { &self.whole };
+        let whole = if self.whole.is_empty() {
+            "0"
+        } else {
+            &self.whole
+        };
         if self.fraction.is_empty() {
             format!("{sign}{whole}")
         } else {
@@ -524,7 +536,10 @@ fn number(s: &str) -> Option<Number> {
     } else {
         let at = usize::try_from(point).ok()?;
         if at >= all.len() {
-            (format!("{all}{}", "0".repeat(at - all.len())), String::new())
+            (
+                format!("{all}{}", "0".repeat(at - all.len())),
+                String::new(),
+            )
         } else {
             (all[..at].to_owned(), all[at..].to_owned())
         }
@@ -673,14 +688,17 @@ fn parse_col(
     let help = e.check(text(metas, "help")).flatten().map(|(s, _)| s);
     let auto_now = e.check(flag(metas, "auto_now")).unwrap_or(false);
     let db_set = e.check(flag(metas, "db_set")).unwrap_or(false);
-    let was = e.check(text(metas, "was")).flatten().map(|(old, old_span)| match site {
-        Site::Flat { field: flat, .. } => {
-            let prefix = flat.to_string();
-            let prefix = prefix.strip_prefix("r#").unwrap_or(&prefix).to_owned();
-            (format!("{prefix}_{old}"), flat.span())
-        }
-        _ => (old, old_span),
-    });
+    let was = e
+        .check(text(metas, "was"))
+        .flatten()
+        .map(|(old, old_span)| match site {
+            Site::Flat { field: flat, .. } => {
+                let prefix = flat.to_string();
+                let prefix = prefix.strip_prefix("r#").unwrap_or(&prefix).to_owned();
+                (format!("{prefix}_{old}"), flat.span())
+            }
+            _ => (old, old_span),
+        });
     if let Some((old, old_span)) = &was {
         // An old name may have uppercase letters: it's what the table has.
         e.check(check_name(old, true, "column", *old_span));
@@ -840,7 +858,10 @@ fn parse_col(
 
 /// Whether `field` is `#[col(flatten)]`.
 fn is_flatten(field: &FieldIr) -> bool {
-    field.col.iter().any(|m| key(m).is_some_and(|k| k == "flatten"))
+    field
+        .col
+        .iter()
+        .any(|m| key(m).is_some_and(|k| k == "flatten"))
 }
 
 /// A flattened field's set type: a plain path, such as `Address` or
@@ -1327,8 +1348,8 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
         None => {
             let (whole, scale, total) = n.digits();
             let message = format!(
-                "`default = \"{written}\"` isn't held exactly by `{field}`'s type: it has \
-                 {whole} digits before the point and {scale} after"
+                "`default = \"{written}\"` isn't held exactly by `{field}`'s type: it holds \
+                 too few digits, before or after the point"
             );
             quote!(::core::assert!(
                 ::morm::__private::takes_decimal::<#ty>(#whole, #scale, #total),
