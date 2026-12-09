@@ -20,7 +20,7 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 |---|---|---|---|---|
 | 01 | [Repo bootstrap and CI](steps/01-bootstrap.md) | Foundation | none | done |
 | 02 | [Proofs of the risky parts](steps/02-proofs.md) | Foundation | 01 | done |
-| 03 | [Freeze the contracts](steps/03-contracts-freeze.md) | Foundation | 55 | todo |
+| 03 | [Freeze the contracts](steps/03-contracts-freeze.md) | Foundation | 55 | done |
 | 04 | [`#[model]`, names and types](steps/04-model-core.md) | Models | 03 | todo |
 | 05 | [Type inference and decoding](steps/05-model-types.md) | Models | 04 | todo |
 | 06 | [Bases, indexes and constraint names](steps/06-bases-indexes.md) | Models | 04 | todo |
@@ -301,6 +301,7 @@ The coordinator stays thin: it reads this file and never reads code.
 - **Step 03's question 17 (2026-12-09):** fixed now: the registration macro writes `to_field`'s bound so a concrete type that isn't `Clone` registers and converts by value (by reference still needs `Clone`), with a compile-pass test; R-1296's wording stays. Then one focused check covers fix rounds 8 and 9.
 - **Step 03's fix round 9 landed (2026-12-09):** PR #7 at `e2da59f`, CI green on push and pull-request runs, mergeable, checks clean (step 14 at 178,010). Question 17 built: a registered type that isn't `Clone` converts by value; a reference still needs `Clone`, and the error says so; compile-pass and compile-fail cases. No ID changed. Choices 74 to 76 in PR #7's body. No open questions.
 - **Step 03's focused check (2026-12-09):** `reviews/step-03-check-1.md` at `1d252cf`: S3-10, S3-11 and question 17 confirmed built as decided; choices 71 to 76 sound; nothing blocks. S3-12 (nit, PR body only) queued in `plans/backlog.md`. PR #7 goes to the owner for approval at `e2da59f`.
+- **Step 03 approved and merged (2026-12-09):** the owner approved PR #7 at `e2da59f`; merged as `59f7c49`. All plan checks pass on main. Steps 04 and 10 (wave 5, can run beside each other) start, with separate ID ranges: step 04 from R-1297 and T-0336, step 10 from R-1350 and T-0370.
 - **Widening a referenced key is online in 0.1:** widening a key that foreign keys reference, such as a primary key from `integer` to `bigint`, runs online with apps up, changing every referencing column and the identity sequence together, in place of R-0567's refusal on a live table. It moves from `later-defo-build.plan` into the plan, and its design comes to the owner before it's written in. Owner decision.
 - **Cutover defaults and pushing through:** 50 ms lock timeout, 250 ms pause, 600 attempts, about 3 minutes, then it stops and `migrate --resume` carries on. `--terminate-blockers` on `migrate` and `rollback` ends what's blocking the cutover, opt-in, because waiting longer didn't help. The transient `BEGIN ATOMIC` error is retried on the same connection. R-0981, R-0983, R-1049, R-1061, R-1072 to R-1075, T-0152, T-0196, T-0197. Owner decisions.
 - **A cutover gives way to live transactions:** it uses a short lock timeout and retries with a pause, and if it can't get in, it stops with nothing changed and can be run again. A migration never kills a live app transaction by default. An opt-in flag lets someone push it through. Owner decision.
