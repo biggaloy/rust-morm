@@ -1,6 +1,6 @@
 # Brief: step 03, review 1 (deep)
 
-Started 2026-12-09 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-03-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-03-review-1.md` at `1d6ecca`, S3-1 to S3-5 block, S3-6 to S3-8 nits, 2026-12-09. Started 2026-12-09 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-03-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 
