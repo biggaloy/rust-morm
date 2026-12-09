@@ -613,21 +613,6 @@ fn entry_points_on_any_conn<C: Conn>(conn: &C, rows: &mut [Order], one: &mut Lin
         conn.upsert_many(rows, Order::F.code)
             .update_only((Order::F.code, Order::F.note)),
     );
-
-    // A builder ends in a method returning a future that is Send.
-    let inserted = send(conn.insert(one).run());
-    let _: &dyn Future<Output = morm::Result<()>> = &inserted;
-    drop(inserted);
-    let upserted = send(
-        conn.upsert(one, Line::UK.code_on_open_lines)
-            .update_only((Line::F.code,))
-            .run(),
-    );
-    let _: &dyn Future<Output = morm::Result<Upserted>> = &upserted;
-    drop(upserted);
-    let ran = send(conn.sql(&q).run());
-    let _: &dyn Future<Output = morm::Result<u64>> = &ran;
-    drop(ran);
 }
 
 // The calls only `tx` and only `db` have. Type-checked, not run: Db has no

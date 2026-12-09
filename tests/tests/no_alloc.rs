@@ -3,10 +3,11 @@
 //! boxed into a nameable future: an entry point returns a builder or a future,
 //! and a builder ends in a method returning a future, all held by value.
 //!
-//! What this can check before the steps that run them: building every frozen
-//! entry point's builder or future, and the frozen terminal methods' futures,
-//! on a real connection, counts no allocation on this thread. What a statement
-//! allocates once it runs is each step's to show (R-0338, R-0391).
+//! What this can check before the steps that build them: building every frozen
+//! entry point's builder or future, `update_only` included, on a real
+//! connection, counts no allocation on this thread. Each builder's step writes
+//! its ending method and shows what a repeated statement allocates once it
+//! runs (R-0338, R-0391).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -97,13 +98,6 @@ fn every_call<C: Conn>(
     let _ = conn.delete_where(Order::F.id, "< $1", &[&5_i32]);
     let _ = conn.delete_q::<Event>();
     let _ = conn.delete_all::<Event>();
-    drop(conn.insert(one).run());
-    drop(
-        conn.upsert(one, Line::UK.code_on_open_lines)
-            .update_only((Line::F.code,))
-            .run(),
-    );
-    drop(conn.sql(q).run());
 }
 
 #[tokio::test]

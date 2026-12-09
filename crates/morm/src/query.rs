@@ -10,7 +10,10 @@
 //! No builder is awaited directly, and none implements `IntoFuture`: each ends
 //! in an inherent method returning `impl Future<Output = Result<..>> + Send`,
 //! so nothing is boxed and a repeated call allocates nothing (owner decision,
-//! "Step 03's API questions"). The names, by kind of call:
+//! "Step 03's API questions"). The builder's step writes that method, where its
+//! typestate allows it (after `.limit(n)` on a list, a filter on a delete,
+//! `.version(v)` on a versioned model), with what it returns. The names, by
+//! kind of call:
 //!
 //! - `.run()` ends a write or a statement: `insert`, `insert_many`,
 //!   `insert_stream`, `upsert`, `upsert_many`, every `update` and `delete`
@@ -24,13 +27,9 @@
 //! An entry point with no options returns its future at once: `get`,
 //! `get_by`, `get_where`, `tx.get_for_update`, `tx.advisory_lock`, `tx.emit`.
 
-use std::future::Future;
 use std::marker::PhantomData;
 
-use crate::Result;
-use crate::column::{Column, UniqueKey, cap};
-use crate::conn::Conn;
-use crate::hooks::{Hooks, Upserted};
+use crate::column::{Column, cap};
 use crate::model::PkValue;
 use crate::param::{Fits, Params, Sql, SqlType};
 
@@ -210,32 +209,9 @@ builder! {
     SqlQuery<'c, C, Q>, step "step 16 builds it" { query: Q }
 }
 
-impl<'c, C: Conn + ?Sized, Q: AsSql> SqlQuery<'c, C, Q> {
-    /// Runs the statement and returns the number of rows it affected or
-    /// returned (R-0412).
-    #[allow(
-        clippy::manual_async_fn,
-        reason = "the frozen signature promises a Send future to the step that fills it in"
-    )]
-    pub fn run(self) -> impl Future<Output = Result<u64>> + Send + 'c {
-        async { unimplemented!("step 16") }
-    }
-}
-
 builder! {
     /// `conn.insert(&mut row)`.
     Insert<'a, C, M>, step "step 17 builds it" { row: &'a mut M }
-}
-
-impl<'a, C: Conn + ?Sized, M: Hooks> Insert<'a, C, M> {
-    /// Inserts the row and fills it in place from `RETURNING` (R-0340).
-    #[allow(
-        clippy::manual_async_fn,
-        reason = "the frozen signature promises a Send future to the step that fills it in"
-    )]
-    pub fn run(self) -> impl Future<Output = Result<()>> + Send + 'a {
-        async { unimplemented!("step 17") }
-    }
 }
 
 builder! {
@@ -277,18 +253,6 @@ impl<'a, C: ?Sized, M, U> Upsert<'a, C, M, U> {
             target: self.target,
             update_only: columns,
         }
-    }
-}
-
-impl<'a, C: Conn + ?Sized, M: Hooks, U: UniqueKey<M>, L> Upsert<'a, C, M, U, L> {
-    /// Inserts the row, or updates the row it conflicts with, fills it in
-    /// place, and says which happened (R-0370).
-    #[allow(
-        clippy::manual_async_fn,
-        reason = "the frozen signature promises a Send future to the step that fills it in"
-    )]
-    pub fn run(self) -> impl Future<Output = Result<Upserted>> + Send + 'a {
-        async { unimplemented!("step 19") }
     }
 }
 

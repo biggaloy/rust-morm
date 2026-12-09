@@ -217,11 +217,11 @@ pub trait GroupMask: Copy + Send + Sync + 'static {}
 // builder's step adds its methods, how it runs and any typestate, as defaulted type
 // parameters after these. No builder is awaited directly or implements IntoFuture: each ends
 // in an inherent method returning impl Future<Output = Result<..>> + Send, so nothing is
-// boxed: .run() for a write or statement (every insert, upsert, update and delete form,
-// sql's statements, tx.lock); for a read .fetch(), .fetch_ref(), .fetch_json(), .fetch_raw(),
+// boxed, which the builder's step writes where its typestate allows, with what it returns:
+// .run() for a write or statement (every insert, upsert, update and delete form, sql's
+// statements, tx.lock); for a read .fetch(), .fetch_ref(), .fetch_json(), .fetch_raw(),
 // .stream(), .stream_json(), .fetch_one(), .fetch_opt(), .fetch_val(), .exists(), .count(),
-// .fetch_page() (select, raw, sql, get_all_by), .one() (get_q), .fetch() (load_related).
-// Frozen now: Insert::run -> (), Upsert::run -> Upserted, SqlQuery::run -> u64 (row count)
+// .fetch_page() (select, raw, sql, get_all_by), .one() (get_q), .fetch() (load_related)
 pub trait Conn: Send + Sync {
     fn tx(&self) -> Option<&Tx>;
     #[doc(hidden)]
