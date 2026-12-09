@@ -13,6 +13,9 @@ publish = false
 pooler = []
 # Compiler output depends on the toolchain, so ci.yml runs it on one version.
 ui = ["dep:trybuild"]
+# morm's tls feature: ci.yml runs the integration tests with it and without
+# it, since several of step 10's checks differ between the two.
+tls = ["morm/tls"]
 
 [dependencies]
 # Step 03's hand-written encoders take BytesMut, and its hand-written Conn
@@ -20,6 +23,10 @@ ui = ["dep:trybuild"]
 bytes = "1.12.1"
 futures-util = "0.3.34"
 morm.workspace = true
+morm-core.workspace = true
+# Makes the throwaway CA and server certificate step 10's TLS tests load into
+# the test server, at run time, so no key is ever committed.
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }
 tokio-postgres = "0.7"

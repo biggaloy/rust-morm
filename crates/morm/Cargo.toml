@@ -18,10 +18,22 @@ morm-macros.workspace = true
 # Serialize, which tx.emit's event takes; only with the outbox feature.
 serde = { version = "1.0.229", default-features = false, optional = true }
 tokio-postgres = { version = "0.7.18", default-features = false }
+# Runs each connection's driver task, and bounds connect_timeout over the
+# whole open, TLS and login included. Already in Cargo.lock through
+# tokio-postgres.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time"] }
+# TLS for TCP connections, with the tls feature only (R-0048, R-0019): ring
+# as the crypto provider, the smaller build of rustls's two, and TLS 1.2 for
+# servers whose ssl_min_protocol_version allows it.
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"], optional = true }
 # morm::Uuid is a re-export, so models and bases can name it before step 13
 # adds its encoding.
 uuid = { version = "1.29.2", default-features = false }
 
 [features]
+# rustls for TCP connections (R-0048). Its connector and certificates load
+# only for a connection whose sslmode needs them.
+tls = ["dep:rustls", "dep:tokio-rustls"]
 # The transactional outbox, compiled out when off: tx.emit and tx.emit_keyed.
 outbox = ["dep:serde"]
