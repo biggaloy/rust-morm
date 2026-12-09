@@ -1,0 +1,137 @@
+//! Step 03: a repeated query call allocates nothing to start (owner decision,
+//! "Step 03's API questions", 5). No builder is awaited directly, so none is
+//! boxed into a nameable future: an entry point returns a builder or a future,
+//! and a builder ends in a method returning a future, all held by value.
+//!
+//! What this can check before the steps that run them: building every frozen
+//! entry point's builder or future, and the frozen terminal methods' futures,
+//! on a real connection, counts no allocation on this thread. What a statement
+//! allocates once it runs is each step's to show (R-0338, R-0391).
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use morm::{Conn, Sql};
+use morm_tests::connect;
+use morm_tests::contracts::*;
+
+struct Counting;
+
+thread_local! {
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count() {
+    // During a thread's teardown the counter is gone; nothing is measured then.
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+}
+
+// SAFETY: every call goes straight to the system allocator with the same
+// arguments; counting touches only a thread-local Cell, which never allocates.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: as for alloc.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count();
+        // SAFETY: as for alloc.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: as for alloc.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn allocations(f: impl FnOnce()) -> u64 {
+    let before = ALLOCATIONS.with(Cell::get);
+    f();
+    ALLOCATIONS.with(Cell::get) - before
+}
+
+// Builds every frozen entry point once and drops what it returns unpolled.
+fn every_call<C: Conn>(
+    conn: &C,
+    rows: &mut [Order],
+    one: &mut Line,
+    parents: &[Order],
+    q: &Sql<'static, ()>,
+) {
+    drop(conn.get::<Order>(1_i32));
+    drop(conn.get::<Line>((1_i32, Id(2))));
+    drop(conn.get_by(Order::F.code, "a"));
+    drop(conn.get_where(Order::F.id, "BETWEEN $1 AND $2", &[&1_i32, &Id(9)]));
+    let _ = conn.get_all_by(Order::F.note, &Code(String::new()));
+    let _ = conn.get_q::<Order>();
+    let _ = conn.select::<Line>();
+    let _ = conn.raw::<Order>(q);
+    let _ = conn.sql(q);
+    let _ = conn.load_related(Line::F.order, parents, |o| o.id);
+    let _ = conn.insert(one);
+    let _ = conn.insert_many(rows);
+    let _ = conn.insert_stream::<Event>(futures_util::stream::empty());
+    let _ = conn.upsert(one, Line::UK.code_on_open_lines);
+    let _ = conn
+        .upsert_many(rows, Order::F.code)
+        .update_only((Order::F.code, Order::F.note));
+    let _ = conn.update::<Order>(7_i32);
+    let _ = conn.update_q::<Event>();
+    let _ = conn.update_each::<Order>(rows, (Order::F.code, Order::F.note));
+    let _ = conn.update_all::<Event>();
+    let _ = conn.delete::<Order>(Id(1));
+    let _ = conn.delete_ids::<Order>(&[1, 2, 3]);
+    let _ = conn.delete_by(Order::F.code, "a");
+    let _ = conn.delete_where(Order::F.id, "< $1", &[&5_i32]);
+    let _ = conn.delete_q::<Event>();
+    let _ = conn.delete_all::<Event>();
+    drop(conn.insert(one).run());
+    drop(
+        conn.upsert(one, Line::UK.code_on_open_lines)
+            .update_only((Line::F.code,))
+            .run(),
+    );
+    drop(conn.sql(q).run());
+}
+
+#[tokio::test]
+async fn a_repeated_call_allocates_nothing_to_start() {
+    let conn = PgConn {
+        client: connect().await,
+    };
+    let mut rows = vec![Order {
+        id: Id(1),
+        code: Code("a".into()),
+        note: None,
+    }];
+    let mut one = Line {
+        order: Id(1),
+        line: Id(1),
+        code: Code("b".into()),
+    };
+    let parents = rows.clone();
+    let q = select_count("event");
+    // The first call may set up something lazily; repeats must not allocate.
+    every_call(&conn, &mut rows, &mut one, &parents, &q);
+    for _ in 0..3 {
+        let n = allocations(|| every_call(&conn, &mut rows, &mut one, &parents, &q));
+        assert_eq!(n, 0, "a repeated call allocated {n} times");
+    }
+    // The counter sees this thread's allocations.
+    assert_eq!(
+        allocations(|| drop(std::hint::black_box(Box::new(1_u8)))),
+        1
+    );
+}

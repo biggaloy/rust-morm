@@ -587,6 +587,47 @@ fn entry_points_on_any_conn<C: Conn>(conn: &C, rows: &mut [Order], one: &mut Lin
     let _ = send(conn.upsert(one, Line::UK.code_on_open_lines));
     let _ = send(conn.insert_many(rows));
     let _ = send(conn.upsert_many(rows, Order::F.code));
+
+    // The calls that take a column take no turbofish: the model comes from
+    // the column, and each value must fit the column's field (an i32 on an
+    // Id, a str on a Code, a Code on an Option<Code>).
+    drop(send(conn.get_by(Order::F.code, "a")));
+    drop(send(conn.get_by(Line::F.order, &1_i32)));
+    let found = conn.get_where(Order::F.id, "BETWEEN $1 AND $2", &[&1_i32, &Id(9)]);
+    let _: &dyn Future<Output = morm::Result<Option<Order>>> = &found;
+    drop(send(found));
+    let _ = send(conn.get_all_by(Order::F.note, &Code("x".into())));
+    let parents = vec![rows[0].clone()];
+    let _ = send(conn.load_related(Line::F.order, &parents, |o| o.id));
+    let _ = send(conn.load_related(Line::F.order, &parents[..], |o: &Order| o.id.0 as i32));
+    let _ = send(conn.delete_by(Order::F.code, "a"));
+    let _ = send(conn.delete_by(Line::F.line, &Id(2)));
+    let _ = send(conn.delete_where(Order::F.id, "< $1", &[&5_i32]));
+
+    // update_only takes a tuple, of one column or several.
+    let _ = send(
+        conn.upsert(one, Line::UK.code_on_open_lines)
+            .update_only((Line::F.code,)),
+    );
+    let _ = send(
+        conn.upsert_many(rows, Order::F.code)
+            .update_only((Order::F.code, Order::F.note)),
+    );
+
+    // A builder ends in a method returning a future that is Send.
+    let inserted = send(conn.insert(one).run());
+    let _: &dyn Future<Output = morm::Result<()>> = &inserted;
+    drop(inserted);
+    let upserted = send(
+        conn.upsert(one, Line::UK.code_on_open_lines)
+            .update_only((Line::F.code,))
+            .run(),
+    );
+    let _: &dyn Future<Output = morm::Result<Upserted>> = &upserted;
+    drop(upserted);
+    let ran = send(conn.sql(&q).run());
+    let _: &dyn Future<Output = morm::Result<u64>> = &ran;
+    drop(ran);
 }
 
 // The calls only `tx` and only `db` have. Type-checked, not run: Db has no
@@ -607,6 +648,9 @@ fn entry_points_on_tx_and_db(db: &'static Db) {
         let _ = send(db.groups(AppMask(Bits::EMPTY)).select::<Line>());
         let _ = send(db.groups(Mask::<Order>::EMPTY).select::<Order>());
         drop(send(db.sudo().get::<Order>(Id(1))));
+        // A named pool opens at the call, and its handle is kept.
+        let replica: Db = send(db.pool("replica")).await?;
+        let _ = send(replica.select::<Order>());
         let stats: PoolStats = db.pool_stats();
         let _ = stats.stale_pending_expiry;
         db.close().await;

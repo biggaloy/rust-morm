@@ -213,6 +213,10 @@ builder! {
 impl<'c, C: Conn + ?Sized, Q: AsSql> SqlQuery<'c, C, Q> {
     /// Runs the statement and returns the number of rows it affected or
     /// returned (R-0412).
+    #[allow(
+        clippy::manual_async_fn,
+        reason = "the frozen signature promises a Send future to the step that fills it in"
+    )]
     pub fn run(self) -> impl Future<Output = Result<u64>> + Send + 'c {
         async { unimplemented!("step 16") }
     }
@@ -225,6 +229,10 @@ builder! {
 
 impl<'a, C: Conn + ?Sized, M: Hooks> Insert<'a, C, M> {
     /// Inserts the row and fills it in place from `RETURNING` (R-0340).
+    #[allow(
+        clippy::manual_async_fn,
+        reason = "the frozen signature promises a Send future to the step that fills it in"
+    )]
     pub fn run(self) -> impl Future<Output = Result<()>> + Send + 'a {
         async { unimplemented!("step 17") }
     }
@@ -275,6 +283,10 @@ impl<'a, C: ?Sized, M, U> Upsert<'a, C, M, U> {
 impl<'a, C: Conn + ?Sized, M: Hooks, U: UniqueKey<M>, L> Upsert<'a, C, M, U, L> {
     /// Inserts the row, or updates the row it conflicts with, fills it in
     /// place, and says which happened (R-0370).
+    #[allow(
+        clippy::manual_async_fn,
+        reason = "the frozen signature promises a Send future to the step that fills it in"
+    )]
     pub fn run(self) -> impl Future<Output = Result<Upserted>> + Send + 'a {
         async { unimplemented!("step 19") }
     }

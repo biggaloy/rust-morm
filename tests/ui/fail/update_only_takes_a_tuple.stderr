@@ -1,0 +1,39 @@
+error[E0277]: `.update_only` takes a tuple of `Order`'s columns
+ --> ui/fail/update_only_takes_a_tuple.rs:9:57
+  |
+9 |     let _ = conn.upsert(row, Order::F.code).update_only(&[Order::F.note]);
+  |                                             ----------- ^^^^^^^^^^^^^^^^ write a tuple, such as `(F.price, F.stock)` or `(F.price,)`
+  |                                             |
+  |                                             required by a bound introduced by this call
+  |
+  = help: the trait `UpdateOnly<Order>` is not implemented for `&[Column<Order, Option<Code>, OrderNote>; 1]`
+  = note: each column must take `.set()`
+  = help: the following other types implement trait `UpdateOnly<M>`:
+            (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 12
+note: required by a bound in `Upsert::<'a, C, M, U>::update_only`
+ --> $WORKSPACE/crates/morm/src/query.rs
+  |
+  |     pub fn update_only<L: UpdateOnly<M>>(self, columns: L) -> Upsert<'a, C, M, U, L> {
+  |                           ^^^^^^^^^^^^^ required by this bound in `Upsert::<'a, C, M, U>::update_only`
+
+error[E0277]: `.update_only` takes a tuple of `Order`'s columns
+  --> ui/fail/update_only_takes_a_tuple.rs:10:57
+   |
+10 |     let _ = conn.upsert(row, Order::F.code).update_only(Order::F.note);
+   |                                             ----------- ^^^^^^^^^^^^^ write a tuple, such as `(F.price, F.stock)` or `(F.price,)`
+   |                                             |
+   |                                             required by a bound introduced by this call
+   |
+   = help: the trait `UpdateOnly<Order>` is not implemented for `Column<Order, Option<Code>, OrderNote>`
+   = note: each column must take `.set()`
+   = help: the following other types implement trait `UpdateOnly<M>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 12
+note: required by a bound in `Upsert::<'a, C, M, U>::update_only`
+  --> $WORKSPACE/crates/morm/src/query.rs
+   |
+   |     pub fn update_only<L: UpdateOnly<M>>(self, columns: L) -> Upsert<'a, C, M, U, L> {
+   |                           ^^^^^^^^^^^^^ required by this bound in `Upsert::<'a, C, M, U>::update_only`
+help: use a unary tuple instead
+   |
+10 |     let _ = conn.upsert(row, Order::F.code).update_only((Order::F.note,));
+   |                                                         +             ++

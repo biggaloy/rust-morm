@@ -1,0 +1,59 @@
+error[E0277]: `Insert<'_, C, Line>` is not a future
+ --> ui/fail/builders_end_in_a_method.rs:8:22
+  |
+8 |     conn.insert(one).await?;
+  |                      ^^^^^ `Insert<'_, C, Line>` is not a future
+  |
+  = help: the trait `Future` is not implemented for `Insert<'_, C, Line>`
+  = note: Insert<'_, C, Line> must be a future or must implement `IntoFuture` to be awaited
+  = note: required for `Insert<'_, C, Line>` to implement `IntoFuture`
+help: remove the `.await`
+  |
+8 -     conn.insert(one).await?;
+8 +     conn.insert(one)?;
+  |
+
+error[E0277]: `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>` is not a future
+ --> ui/fail/builders_end_in_a_method.rs:9:33
+  |
+9 |     conn.delete::<Order>(Id(1)).await?;
+  |                                 ^^^^^ `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>` is not a future
+  |
+  = help: the trait `Future` is not implemented for `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>`
+  = note: morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>> must be a future or must implement `IntoFuture` to be awaited
+  = note: required for `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>` to implement `IntoFuture`
+help: remove the `.await`
+  |
+9 -     conn.delete::<Order>(Id(1)).await?;
+9 +     conn.delete::<Order>(Id(1))?;
+  |
+
+error[E0277]: `UpdateEach<'_, C, Order, impl SetColumns<Order>>` is not a future
+  --> ui/fail/builders_end_in_a_method.rs:10:52
+   |
+10 |     conn.update_each::<Order>(rows, Order::F.note).await?;
+   |                                                    ^^^^^ `UpdateEach<'_, C, Order, impl SetColumns<Order>>` is not a future
+   |
+   = help: the trait `Future` is not implemented for `UpdateEach<'_, C, Order, impl SetColumns<Order>>`
+   = note: UpdateEach<'_, C, Order, impl SetColumns<Order>> must be a future or must implement `IntoFuture` to be awaited
+   = note: required for `UpdateEach<'_, C, Order, impl SetColumns<Order>>` to implement `IntoFuture`
+help: remove the `.await`
+   |
+10 -     conn.update_each::<Order>(rows, Order::F.note).await?;
+10 +     conn.update_each::<Order>(rows, Order::F.note)?;
+   |
+
+error[E0277]: `GetAllBy<'_, C, Order, Code, OrderCode, str>` is not a future
+  --> ui/fail/builders_end_in_a_method.rs:11:41
+   |
+11 |     conn.get_all_by(Order::F.code, "a").await?;
+   |                                         ^^^^^ `GetAllBy<'_, C, Order, Code, OrderCode, str>` is not a future
+   |
+   = help: the trait `Future` is not implemented for `GetAllBy<'_, C, Order, Code, OrderCode, str>`
+   = note: GetAllBy<'_, C, Order, Code, OrderCode, str> must be a future or must implement `IntoFuture` to be awaited
+   = note: required for `GetAllBy<'_, C, Order, Code, OrderCode, str>` to implement `IntoFuture`
+help: remove the `.await`
+   |
+11 -     conn.get_all_by(Order::F.code, "a").await?;
+11 +     conn.get_all_by(Order::F.code, "a")?;
+   |
