@@ -8,14 +8,14 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Everything a morm call can fail with.
 ///
-/// The enum and each variant with fields are `#[non_exhaustive]`: a `match`
-/// needs a `_` arm, and a pattern on a variant's fields ends with `..`, so a
-/// later version can add a variant or a field without breaking your code.
+/// The enum is `#[non_exhaustive]`: a `match` needs a `_` arm, so a later
+/// version can add a variant without breaking your code. Each variant's fields
+/// are fixed, so code generated in your crate, such as an enum's decoder, can
+/// build the variant it needs.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
     /// A unique constraint refused the row (`23505`).
-    #[non_exhaustive]
     Unique {
         /// The constraint the server named.
         constraint: String,
@@ -24,19 +24,16 @@ pub enum Error {
         field: Option<&'static str>,
     },
     /// A foreign key refused the change (`23503`).
-    #[non_exhaustive]
     ForeignKey {
         /// The constraint the server named.
         constraint: String,
     },
     /// A `NOT NULL` column was given no value (`23502`).
-    #[non_exhaustive]
     NotNull {
         /// The column the server named.
         column: String,
     },
     /// A check constraint refused the row (`23514`).
-    #[non_exhaustive]
     Check {
         /// The constraint the server named.
         constraint: String,
@@ -60,7 +57,6 @@ pub enum Error {
     /// A second connection was asked for on a task that already holds one.
     NestedConnection,
     /// What was asked for doesn't work behind the configured pooler.
-    #[non_exhaustive]
     PoolerMode {
         /// What was asked for.
         feature: &'static str,
@@ -72,7 +68,6 @@ pub enum Error {
     /// The row changed since it was read, so the write was refused.
     Conflict,
     /// The groups in force don't allow this model or field.
-    #[non_exhaustive]
     Forbidden {
         /// The field refused, or `None` for the whole model.
         field: Option<&'static str>,
@@ -82,7 +77,6 @@ pub enum Error {
     /// No connection became free within the pool's wait.
     PoolBusy,
     /// The connection to the server was lost.
-    #[non_exhaustive]
     ConnectionLost {
         /// Whether a recovery conflict on a hot standby ended it.
         recovery_conflict: bool,
@@ -90,13 +84,11 @@ pub enum Error {
     /// A write was sent to a read-only transaction or server (`25006`).
     ReadOnly,
     /// A value is out of range for its field or column.
-    #[non_exhaustive]
     OutOfRange {
         /// The field, when one is known.
         field: Option<&'static str>,
     },
     /// A text value can't be stored, such as one holding a NUL byte.
-    #[non_exhaustive]
     InvalidText {
         /// The field, when one is known.
         field: Option<&'static str>,
@@ -106,7 +98,6 @@ pub enum Error {
     /// A keyset page's cursor isn't one this query made.
     InvalidCursor,
     /// A `numeric` value doesn't fit `Decimal` exactly.
-    #[non_exhaustive]
     Decimal {
         /// The field, when one is known.
         field: Option<&'static str>,
@@ -117,7 +108,6 @@ pub enum Error {
     /// savepoint's included. `.retry(n)` retries it.
     SchemaChanged,
     /// The database returned an enum label this binary's enum doesn't have.
-    #[non_exhaustive]
     UnknownEnumValue {
         /// The enum's SQL type.
         type_name: &'static str,
@@ -127,7 +117,6 @@ pub enum Error {
     /// The database doesn't match the models: `check_schema`'s findings.
     SchemaMismatch(Box<[SchemaFinding]>),
     /// The configuration is wrong.
-    #[non_exhaustive]
     Config {
         /// What's wrong, naming the setting.
         message: Cow<'static, str>,
@@ -135,7 +124,6 @@ pub enum Error {
     /// Connecting to the server failed.
     Connect(Box<tokio_postgres::Error>),
     /// The server is older than PostgreSQL 15.
-    #[non_exhaustive]
     ServerTooOld {
         /// The server's `server_version_num`.
         version_num: u32,

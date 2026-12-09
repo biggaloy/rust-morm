@@ -573,3 +573,57 @@ fn the_frozen_entry_points_type_check() {
     fn params<P: Params>(_: &P) {}
     params(&());
 }
+
+#[tokio::test]
+async fn an_enum_binds_as_text_cast_to_its_name_and_reads_as_text() {
+    let conn = conn().await;
+    conn.client
+        .batch_execute(
+            "create type pg_temp.order_state as enum ('new', 'paid');
+             create temp table shipment (id int8, state order_state, states order_state[]);",
+        )
+        .await
+        .unwrap();
+    let paid = State::Paid;
+    let both = vec![State::New, State::Paid];
+    let q = Sql {
+        text: Cow::Owned(format!(
+            "insert into shipment values (1, ($1::{}), ($2::{}))",
+            State::CAST,
+            <Vec<State> as SqlType>::CAST
+        )),
+        site: None,
+        params: (
+            morm::convert::Field::<State, State>::new(&paid, &Type::TEXT),
+            Free(&both),
+        ),
+        borrows: PhantomData,
+    };
+    assert_eq!(count(&conn, &q).await.unwrap(), 1);
+    let read = format!(
+        "select state::{}, states::{} from shipment",
+        State::READ_AS,
+        <Vec<State> as SqlType>::READ_AS
+    );
+    let row = conn.client.query_one(&read, &[]).await.unwrap();
+    assert_eq!(row.get::<_, State>(0), State::Paid);
+    assert_eq!(row.get::<_, Vec<State>>(1), both);
+    assert_eq!(State::LABELS, ["new", "paid"]);
+    assert_eq!(<Vec<State> as SqlType>::LABELS, State::LABELS);
+    assert!(Code::LABELS.is_empty());
+
+    // A label this binary doesn't have is UnknownEnumValue, never a panic.
+    let row = conn
+        .client
+        .query_one("select 'lost'::text", &[])
+        .await
+        .unwrap();
+    let err = row.try_get::<_, State>(0).unwrap_err();
+    let cause = std::error::Error::source(&err)
+        .unwrap()
+        .downcast_ref::<Error>()
+        .unwrap();
+    assert!(
+        matches!(cause, Error::UnknownEnumValue { type_name: "order_state", label } if label == "lost")
+    );
+}

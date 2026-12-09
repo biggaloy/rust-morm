@@ -50,6 +50,9 @@ pub trait SqlType {
     /// composite, the base type's array for a domain over a built-in type, and
     /// `""` for every other type.
     const READ_AS_LIST: &'static str;
+    /// An enum's labels, in its order; empty for every other type, and a
+    /// list's or an `Option`'s are its element's.
+    const LABELS: &'static [&'static str] = &[];
 
     /// Whether this value is `NULL`: `false` but for an `Option` that's
     /// `None`.
@@ -68,6 +71,7 @@ impl<T: SqlType + ?Sized> SqlType for &T {
     const TEXT_FORM: bool = T::TEXT_FORM;
     const READ_AS: &'static str = T::READ_AS;
     const READ_AS_LIST: &'static str = T::READ_AS_LIST;
+    const LABELS: &'static [&'static str] = T::LABELS;
 
     fn is_null(&self) -> bool {
         T::is_null(self)
@@ -84,6 +88,7 @@ impl<T: SqlType> SqlType for Option<T> {
     const TEXT_FORM: bool = T::TEXT_FORM;
     const READ_AS: &'static str = T::READ_AS;
     const READ_AS_LIST: &'static str = T::READ_AS_LIST;
+    const LABELS: &'static [&'static str] = T::LABELS;
 
     fn is_null(&self) -> bool {
         self.is_none()
@@ -104,6 +109,7 @@ macro_rules! list_sql_type {
             const TEXT_FORM: bool = T::TEXT_FORM;
             const READ_AS: &'static str = T::READ_AS_LIST;
             const READ_AS_LIST: &'static str = panic!("{}", NO_NESTED_LISTS);
+            const LABELS: &'static [&'static str] = T::LABELS;
         }
     };
 }

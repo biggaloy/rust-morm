@@ -153,6 +153,71 @@ impl Fits<Option<Code>> for Code {
     }
 }
 
+/// An enum with no fixed OID, as proof 13 and EA shape it: bound as its label
+/// in a `text` carrier, cast to its name, and read back as `::text`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    New,
+    Paid,
+}
+
+impl State {
+    fn label(self) -> &'static str {
+        match self {
+            State::New => "new",
+            State::Paid => "paid",
+        }
+    }
+}
+
+impl ToSql for State {
+    fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
+        self.label().to_sql(ty, out)
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::TEXT
+    }
+
+    to_sql_checked!();
+}
+
+impl<'a> FromSql<'a> for State {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> std::result::Result<Self, BoxError> {
+        match raw {
+            b"new" => Ok(State::New),
+            b"paid" => Ok(State::Paid),
+            other => Err(Box::new(Error::UnknownEnumValue {
+                type_name: "order_state",
+                label: String::from_utf8_lossy(other).into_owned(),
+            })),
+        }
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::TEXT
+    }
+}
+
+impl SqlType for State {
+    const CAST: &'static str = "\"order_state\"";
+    const CAST_LIST: &'static str = "\"order_state\"[]";
+    const CARRIER: Type = Type::TEXT;
+    const LIST_CARRIER: Type = Type::TEXT_ARRAY;
+    const CARRIES: &'static [&'static str] = &["\"order_state\""];
+    const CARRIES_LIST: &'static [&'static str] = &["\"order_state\"[]"];
+    const TEXT_FORM: bool = false;
+    const READ_AS: &'static str = "text";
+    const READ_AS_LIST: &'static str = "text[]";
+    const LABELS: &'static [&'static str] = &["new", "paid"];
+}
+
+impl Fits<State> for State {
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
+        self.to_sql_checked(carrier, out)
+    }
+}
+
 /// A parameter that isn't an `SqlType`: `Param` by hand. Shouts its text.
 #[derive(Debug)]
 pub struct Shout(pub &'static str);
