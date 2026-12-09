@@ -213,19 +213,83 @@ pub trait IntoField<T>: Send + Sync + Sized {
 /// morm::field_value!(Sku);
 /// ```
 ///
-/// A generic type names its parameters first:
-/// `morm::field_value!(impl<T> Wrapper<T>)`. morm's own types and the derives
-/// register themselves; this line is for a type with a hand-written
-/// `impl morm::SqlType`. Not public API beyond that use.
+/// A generic type names its parameters first, as an `impl` header does:
+/// lifetimes, then type parameters, then const parameters. Bounds go in an
+/// optional `where` clause at the end, and a bound on the type's declaration
+/// has to be repeated there:
+///
+/// ```
+/// #[derive(Clone)]
+/// pub struct Wrapper<T>(pub T);
+/// morm::field_value!(impl<T> Wrapper<T>);
+///
+/// #[derive(Clone)]
+/// pub struct Json<T: Clone>(pub T);
+/// morm::field_value!(impl<T> Json<T> where T: Clone);
+///
+/// #[derive(Clone)]
+/// pub struct Fixed<const N: usize>(pub [u8; N]);
+/// morm::field_value!(impl<const N: usize> Fixed<N>);
+///
+/// #[derive(Clone)]
+/// pub struct Tagged<'a, T: Clone, const N: usize>(pub &'a str, pub [T; N]);
+/// morm::field_value!(impl<'a, T, const N: usize> Tagged<'a, T, N> where T: Clone);
+/// ```
+///
+/// morm's own types and the derives register themselves; this line is for a
+/// type with a hand-written `impl morm::SqlType`. Not public API beyond that
+/// use.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! field_value {
-    (impl<$($lt:lifetime),* $(,)? $($param:ident),* $(,)?> $ty:ty) => {
-        impl<$($lt,)* $($param,)* __MormField> $crate::query::IntoField<__MormField> for $ty
+    // The generic form takes lifetimes, then type parameters, then const
+    // parameters, then the type and an optional `where` clause. One matcher
+    // can't tell `const` from a type parameter's name, so the parameters are
+    // split a token at a time.
+    (impl<$($rest:tt)*) => {
+        $crate::field_value!(@lifetimes [] $($rest)*);
+    };
+
+    (@lifetimes [$($lt:tt)*] $l:lifetime, $($rest:tt)*) => {
+        $crate::field_value!(@lifetimes [$($lt)* $l,] $($rest)*);
+    };
+    (@lifetimes [$($lt:tt)*] $l:lifetime> $($rest:tt)*) => {
+        $crate::field_value!(@impl [$($lt)* $l,] [] [] $($rest)*);
+    };
+    (@lifetimes [$($lt:tt)*] $($rest:tt)*) => {
+        $crate::field_value!(@params [$($lt)*] [] $($rest)*);
+    };
+
+    (@params [$($lt:tt)*] [$($p:tt)*] const $($rest:tt)*) => {
+        $crate::field_value!(@consts [$($lt)*] [$($p)*] [] const $($rest)*);
+    };
+    (@params [$($lt:tt)*] [$($p:tt)*] $param:ident, $($rest:tt)*) => {
+        $crate::field_value!(@params [$($lt)*] [$($p)* $param,] $($rest)*);
+    };
+    (@params [$($lt:tt)*] [$($p:tt)*] $param:ident> $($rest:tt)*) => {
+        $crate::field_value!(@impl [$($lt)*] [$($p)* $param,] [] $($rest)*);
+    };
+    (@params [$($lt:tt)*] [$($p:tt)*] > $($rest:tt)*) => {
+        $crate::field_value!(@impl [$($lt)*] [$($p)*] [] $($rest)*);
+    };
+
+    (@consts [$($lt:tt)*] [$($p:tt)*] [$($c:tt)*] const $name:ident: $ct:ty, $($rest:tt)*) => {
+        $crate::field_value!(@consts [$($lt)*] [$($p)*] [$($c)* const $name: $ct,] $($rest)*);
+    };
+    (@consts [$($lt:tt)*] [$($p:tt)*] [$($c:tt)*] const $name:ident: $ct:ty> $($rest:tt)*) => {
+        $crate::field_value!(@impl [$($lt)*] [$($p)*] [$($c)* const $name: $ct,] $($rest)*);
+    };
+    (@consts [$($lt:tt)*] [$($p:tt)*] [$($c:tt)*] > $($rest:tt)*) => {
+        $crate::field_value!(@impl [$($lt)*] [$($p)*] [$($c)*] $($rest)*);
+    };
+
+    (@impl [$($lt:tt)*] [$($p:tt)*] [$($c:tt)*] $ty:ty $(where $($bound:tt)*)?) => {
+        impl<$($lt)* $($p)* __MormField, $($c)*> $crate::query::IntoField<__MormField> for $ty
         where
             $ty: ::core::convert::Into<__MormField>
                 + ::core::marker::Send
                 + ::core::marker::Sync,
+            $($($bound)*)?
         {
             fn into_field(self) -> __MormField {
                 ::core::convert::Into::into(self)
@@ -239,24 +303,10 @@ macro_rules! field_value {
             }
         }
     };
-    ($ty:ty) => {
-        impl<__MormField> $crate::query::IntoField<__MormField> for $ty
-        where
-            $ty: ::core::convert::Into<__MormField>
-                + ::core::marker::Send
-                + ::core::marker::Sync,
-        {
-            fn into_field(self) -> __MormField {
-                ::core::convert::Into::into(self)
-            }
 
-            fn to_field(&self) -> __MormField
-            where
-                Self: ::core::clone::Clone,
-            {
-                ::core::convert::Into::into(::core::clone::Clone::clone(self))
-            }
-        }
+    // A type with no parameters.
+    ($ty:ty) => {
+        $crate::field_value!(@impl [] [] [] $ty);
     };
 }
 
