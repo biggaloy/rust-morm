@@ -32,11 +32,11 @@ error[E0599]: the method `max` exists for opaque type `impl Future<Output = Resu
            `impl Future<Output = Result<Db, morm::Error>>: Iterator`
            which is required by `&mut impl Future<Output = Result<Db, morm::Error>>: Iterator`
 
-error[E0599]: no method named `on_connect` found for opaque type `impl Future<Output = Result<Held, morm::Error>>` in the current scope
+error[E0599]: no method named `on_connect` found for opaque type `impl Future<Output = Result<Held, morm::Error>> + Send` in the current scope
   --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:12:23
    |
 12 |     let _ = db.hold().on_connect(|_| ()).await?;
-   |                       ^^^^^^^^^^ method not found in `impl Future<Output = Result<Held, morm::Error>>`
+   |                       ^^^^^^^^^^ method not found in `impl Future<Output = Result<Held, morm::Error>> + Send`
 
 error[E0277]: `ConnectOptions` is not a future
   --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:13:27

@@ -1,6 +1,6 @@
-// Step 03, owner decision "Step 03's questions 10 to 12" (10): opening a pool
-// and holding a connection are plain async fns with no options, so their
-// futures take no .min(), .max(), .recycle_when() or .on_connect(); with
+// Step 03, owner decisions on questions 10 and 14: with no options, opening a
+// pool is a plain async fn and holding one a #[track_caller] fn returning the
+// future, taking no .min(), .max(), .recycle_when() or .on_connect(); with
 // options, Db::options() and db.hold_options() start a builder that isn't a
 // future and ends in the verb itself, so nothing is boxed.
 use morm::Db;
