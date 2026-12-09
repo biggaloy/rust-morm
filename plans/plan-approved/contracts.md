@@ -139,16 +139,24 @@ pub trait Fits<T>: Sync {
     fn encode(&self, carrier: &tokio_postgres::types::Type, out: &mut bytes::BytesMut)
         -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
     #[doc(hidden)] fn is_list(&self) -> bool { false }  // true only for List: the list cast and carrier
-}
+}   // an impl that wraps another value (Option's, step 13's &V) forwards is_list()
 pub trait FitsList<T>: Sync { /* the same, element by element, as the column's list carrier */ }
 // A list inside get_where's or delete_where's comp, as in <> ALL($1), with no signature change:
 // &[&morm::List(&ids)]. Fits<T> when L is FitsList<T>, encoded element by element as the
 // column's list carrier, with its list cast; a bare list isn't Fits<T>, so it doesn't compile
 // there, and a list of values can't be confused with an array value (owner decision, "Step 03's
-// questions 10 to 12"). Copy; its Debug prints no value
+// questions 10 to 12"). Copy; its Debug prints no value. Anywhere else one value is bound, List
+// still compiles, so every such place checks is_list() first and returns
+// Error::ListOutsideComp { call } naming itself before anything is sent (owner decision, "Step
+// 03's question 13"): get, get_by and tx.get_for_update (built in step 03); the endings of
+// get_all_by and of get_q's and select's .by and .qc (15), load_related's keys and raw's and
+// sql's values (16, sql!'s ${v: M::F.field}, through Params' hidden has_list()), delete_by,
+// .version(v) and update_q's and delete_q's .by (18), tx.lock (22); every statement that renders
+// a Condition calls its hidden check() first. Writes by key and .set refuse it at compile time
 pub struct List<'a, L: ?Sized>(pub &'a L);
 impl<T, L: FitsList<T> + ?Sized> Fits<T> for List<'_, L> { .. }
-// K's Option half, which the orphan rule leaves to morm; T's crate writes Fits<Option<T>> for T
+// K's Option half, which the orphan rule leaves to morm; T's crate writes Fits<Option<T>> for T.
+// It forwards is_list(), so Some(List(..)) is a list and None one value
 impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> { .. }
 // What sql! returns (DJ3): the text with every cast written in, where sql! was written,
 // and P, that query's own set of values, a tuple the compiler fills in at each sql!, each
@@ -172,6 +180,7 @@ pub struct SqlSite { pub file: &'static str, pub line: u32, pub column: u32 }
 // 1.99.1, DK6)
 pub trait Params: Send + Sync {
     fn bind(&self) -> impl ExactSizeIterator<Item = (&(dyn tokio_postgres::types::ToSql + Sync), tokio_postgres::types::Type)> + Send;
+    #[doc(hidden)] fn has_list(&self) -> bool { false }   // a value's Arg::is_list, for db.sql and db.raw
 }
 // The conversion layer (Defined in step 03, below) encodes a value bound through a field
 // as that column's carrier where the value's own encoder doesn't take it (DG1): a narrower
@@ -185,8 +194,8 @@ pub trait Params: Send + Sync {
 // these encodings do. Step 03 freezes the
 // layer's shape; step 13 builds the conversions and the refusal (R-1207, R-1208, T-0278)
 // morm::convert: Arg, for Free(&v), Field::<T, V>::new(&v, carrier) and FieldList, the
-// borrows a query holds; OwnedArg, for Owned<T, V> and OwnedList<T, V>, the values Changes
-// and Condition keep
+// borrows a query holds (hidden is_list(), true for a Field holding a List); OwnedArg, for
+// Owned<T, V> and OwnedList<T, V>, the values Changes and Condition keep
 
 // Product::UK.<name>, and columns that are unique keys. Implemented for a unique
 // column's Column type and for Key<M, K>, one per expression, partial or composite key
@@ -255,14 +264,17 @@ pub trait Conn: Send + Sync {
     // 12 columns that take .set(), never an array, and sets L to it
     fn upsert<'a, M: Hooks, U: UniqueKey<M>>(&'a self, row: &'a mut M, target: U) -> Upsert<'a, Self, M, U>;     // 19
     fn upsert_many<'a, M: Hooks, U: UniqueKey<M>>(&'a self, rows: &'a mut [M], target: U) -> UpsertMany<'a, Self, M, U>;
-    fn update<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk>) -> Update<'_, Self, M, impl KeyArg<M::Pk>>;    // 18
+    // Writes by key take IntoKey too, so the hooks' Target holds M::Pk (owner decision, "Step 03's S3-2")
+    fn update<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk> + IntoKey<M::Pk>)
+        -> Update<'_, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>>;                       // 18
     fn update_q<M: Hooks>(&self) -> UpdateQ<'_, Self, M>;                                 // 18
     fn update_each<'a, M: Hooks + HasPk>(&'a self, rows: &'a [M], columns: impl SetColumns<M>)
         -> UpdateEach<'a, Self, M, impl SetColumns<M>>;                                   // 18
     fn update_all<M: Hooks>(&self) -> UpdateAll<'_, Self, M>;                             // 18
-    fn delete<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk>) -> Delete<'_, Self, M, impl KeyArg<M::Pk>>;    // 18
-    fn delete_ids<'a, M: Hooks + HasPk>(&'a self, ids: &'a [impl KeyArg<M::Pk>])
-        -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk>>;                                    // 18
+    fn delete<M: Hooks + HasPk>(&self, id: impl KeyArg<M::Pk> + IntoKey<M::Pk>)
+        -> Delete<'_, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>>;                       // 18
+    fn delete_ids<'a, M: Hooks + HasPk>(&'a self, ids: &'a [impl KeyArg<M::Pk> + IntoKey<M::Pk>])
+        -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>>;                    // 18
     fn delete_by<'a, M: Hooks, T, Cap: cap::By, V: Fits<T> + ?Sized>(&'a self, column: Column<M, T, Cap>,
         value: &'a V) -> DeleteBy<'a, Self, M, T, Cap, V>;                                // 18
     fn delete_where<'a, M: Hooks, T, Cap: cap::By>(&'a self, column: Column<M, T, Cap>, comp: &'static str,
@@ -271,10 +283,14 @@ pub trait Conn: Send + Sync {
     fn delete_all<M: Hooks>(&self) -> DeleteAll<'_, Self, M>;                             // 18
 }
 // morm::query holds the builders and what entry points take: KeyArg<K>, a value that fits key
-// type K, or a tuple of them for a composite key (db.get::<Line>((1, 2))); AsSql, a Sql or a
-// &Sql; SetColumns<M>, one column that takes .set() or a tuple of up to 12, never an array,
+// type K, or a tuple of them for a composite key (db.get::<Line>((1, 2))), with a hidden
+// is_list(); hidden IntoKey<K>, a value that also converts to K with Into (into_key(), and
+// to_key() for a slice), for every Into<K> + Clone value and tuples element by element, so an
+// i32 becomes an i64 key, an i64 no i32 key, and a List nothing; AsSql, a Sql or a &Sql;
+// SetColumns<M>, one column that takes .set() or a tuple of up to 12, never an array,
 // which is refused naming the tuple form, as UpdateOnly's refusal is (owner decision, "Step 03's
-// questions 10 to 12"). morm implements all three
+// questions 10 to 12"). morm implements them. Step 18's .set(column, v) takes v: impl Into<T> that
+// also fits the field, as Changes::set does
 pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
 pub enum Cache { Statement, Shape, None }
 pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
@@ -295,8 +311,9 @@ pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
 // impl Future<Output = Result<..>> + Send:
 //   Db::options().min(10).max(90).connect_to(url).await?, or .connect() or .connect_as(name)
 //   db.hold_options().on_connect(..).hold().await?
-// Each builder's step writes its endings and options: step 10 .connect(), .connect_as(name) and
-// .connect_to(url) on ConnectOptions, step 11 .min(n), .max(n) and .recycle_when(..), and
+// Each builder's step writes its endings and options: step 10 .connect(), .connect_as(name),
+// .connect_to(url), and .min(n) and .max(n), which set the pool's min and max as [pool] does
+// (R-0333, R-0334), on ConnectOptions; step 11 applies them and writes .recycle_when(..); and
 // step 12 .hold() and .on_connect(..) on HoldOptions
 impl Db {
     pub async fn connect() -> Result<Db>;                          // [database] and [pool], or MORM_POOL; step 10
@@ -317,7 +334,7 @@ impl Db {
     pub async fn close(&self);                                        // step 12, then 25
     pub fn pool_stats(&self) -> PoolStats;                            // step 11
 }
-pub struct ConnectOptions { /* private */ }   // fields from steps 10 and 11
+pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
 pub struct HoldOptions<'d> { /* db */ }       // fields from step 12
 pub struct Held { /* private */ }             // Conn; release and listen are step 12's
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
@@ -388,8 +405,8 @@ pub enum Target<M: Model> { Id(M::Pk), Ids(Vec<M::Pk>), Filter(Condition<M>), Al
 // value bound through its field and owned, so a Target outlives its statement
 pub struct Condition<M: Model> { /* private */ }
 pub enum Change<'a, T> { Value(&'a T), Expr }
-// An update's changes: set(column, value), set_expr(column), get(column), contains, remove,
-// columns(), len(), is_empty()
+// An update's changes: set(column, value), value: impl Into<T> that fits the field, kept as T;
+// set_expr(column), get(column), contains, remove, columns(), len(), is_empty()
 pub struct Changes<M: Model> { /* private */ }
 pub enum Committed<M: Model> {
     Inserted(Vec<M>),
@@ -421,6 +438,7 @@ pub enum Error {
     ReadOnly,
     OutOfRange { field: Option<&'static str> },
     InvalidText { field: Option<&'static str> },
+    ListOutsideComp { call: &'static str },    // a List where one value is bound, before anything is sent
     InvalidOrder, InvalidCursor,
     Decimal { field: Option<&'static str> },
     SchemaChanged,                             // a stale statement or session inside a transaction or on a held connection, after a type swap
@@ -449,9 +467,21 @@ pub enum Error {
 pub struct Timestamp { /* private: microseconds since 1970-01-01 00:00:00 UTC */ }  // from_unix_micros, unix_micros
 pub use uuid::Uuid;
 pub enum Range<T> { Empty, Bounds { lower: std::ops::Bound<T>, upper: std::ops::Bound<T> } }
-pub struct PoolStats { .. }                    // #[non_exhaustive], pub counters (table below) and the
-    // four stale-session settings in force (R-1262): stale_cooldown: Duration, stale_cooldown_max:
-    // usize, stale_pending_expiry: Option<Duration> (None when off), stale_pending_max: usize
+// #[non_exhaustive], Default, Clone, Eq; every counter the plan names, each filled by its step:
+// R-0647 (11): wait_time: Duration (total), busy, idle, waiting, size: usize;
+// R-0700 (12): holds: Vec<HoldStat>, oldest first, its length R-0647's holds;
+// R-0474 (22): deadlocks, retries, lock_timeouts, nested_connection_errors: u64;
+// R-0515 (27), with the outbox feature: outbox_pending, outbox_failed: u64,
+//   outbox_oldest_pending_age: Option<Duration> (None before a poll or with none pending);
+// SD, MA, MB (11, 14): replaced_stale_generation, stale_statements, pending_unnamed_direct,
+//   pending_unnamed_pooler, stale_epochs, stale_replacements, pool_actions_taken,
+//   pool_actions_deferred, salts_added, markers_adopted: u64; pending_entries,
+//   cool_down_entries: usize; marker: Option<String>; and the four stale-session settings in
+//   force (R-1262): stale_cooldown: Duration, stale_cooldown_max: usize, stale_pending_expiry:
+//   Option<Duration> (None when off), stale_pending_max: usize
+pub struct PoolStats { .. }
+// #[non_exhaustive]: age: Duration; where it was created is step 03's question 14
+pub struct HoldStat { .. }
 ```
 
 The `morm-core` and `morm-macros` items are listed in the table below, each in its module; a `#[non_exhaustive]` struct there gets its fields from the step named.
@@ -475,7 +505,7 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 | The connection budget function, implemented in step 11 | `morm_core::budget`, fields from step 11 | Pool, `doctor`, `size` |
 | `Timestamp`, re-exported `Uuid`, `Range<T>` as types | `morm` | Bases and inference, before `types` adds their encoding |
 | The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `Db::confirmed_transaction` (hidden) | Inserts, updates, upsert, transactions |
-| `PoolStats`, with every counter the plan names, including connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats` | Pool, hold-pooler, locks, outbox, telemetry |
+| `PoolStats`, with every counter the plan names, as listed above: the pool's wait time and busy, idle and waiting connections (R-0647), each hold with its age (R-0700), deadlocks, retries, lock timeouts and `NestedConnection` errors (R-0474), the outbox's pending, failed and oldest-pending age (R-0515), connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats`, `morm::HoldStat` | Pool, hold-pooler, locks, outbox, telemetry |
 | The internal warning sink: stderr now, `tracing` when enabled | `morm_core::warn` | Every step that warns |
 | Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function | `morm-macros`'s `expand` module | Model steps, `manifest`, `rolling` |
 | The config structs | `morm_core::config`, fields from step 10 | `morm`, `morm-migrate`, `morm-admin` |
