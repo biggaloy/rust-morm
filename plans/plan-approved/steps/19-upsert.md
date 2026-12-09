@@ -39,7 +39,7 @@ Owned elsewhere, and quoted so this step needs no other file. Nothing here needs
 >
 > db.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed
 > db.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;
-> db.update_each::<Product>(&rows, &[F.price]).run().await?;          // per-row values, one statement
+> db.update_each::<Product>(&rows, F.price).run().await?;             // per-row values, one statement
 > db.update::<Product>(42).set_expr(F.stock, "stock - $1", &n).run().await?;  // atomic math in SQL
 > ```
 >

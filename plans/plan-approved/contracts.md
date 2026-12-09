@@ -138,8 +138,16 @@ impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
 pub trait Fits<T>: Sync {
     fn encode(&self, carrier: &tokio_postgres::types::Type, out: &mut bytes::BytesMut)
         -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
+    #[doc(hidden)] fn is_list(&self) -> bool { false }  // true only for List: the list cast and carrier
 }
 pub trait FitsList<T>: Sync { /* the same, element by element, as the column's list carrier */ }
+// A list inside get_where's or delete_where's comp, as in <> ALL($1), with no signature change:
+// &[&morm::List(&ids)]. Fits<T> when L is FitsList<T>, encoded element by element as the
+// column's list carrier, with its list cast; a bare list isn't Fits<T>, so it doesn't compile
+// there, and a list of values can't be confused with an array value (owner decision, "Step 03's
+// questions 10 to 12"). Copy; its Debug prints no value
+pub struct List<'a, L: ?Sized>(pub &'a L);
+impl<T, L: FitsList<T> + ?Sized> Fits<T> for List<'_, L> { .. }
 // K's Option half, which the orphan rule leaves to morm; T's crate writes Fits<Option<T>> for T
 impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> { .. }
 // What sql! returns (DJ3): the text with every cast written in, where sql! was written,
@@ -264,8 +272,9 @@ pub trait Conn: Send + Sync {
 }
 // morm::query holds the builders and what entry points take: KeyArg<K>, a value that fits key
 // type K, or a tuple of them for a composite key (db.get::<Line>((1, 2))); AsSql, a Sql or a
-// &Sql; SetColumns<M>, one column that takes .set(), an array of one (&[F.price]), or a tuple
-// of up to 12. morm implements all three
+// &Sql; SetColumns<M>, one column that takes .set() or a tuple of up to 12, never an array,
+// which is refused naming the tuple form, as UpdateOnly's refusal is (owner decision, "Step 03's
+// questions 10 to 12"). morm implements all three
 pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
 pub enum Cache { Statement, Shape, None }
 pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
@@ -280,7 +289,22 @@ pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
 //   db.isolation(Serializable).retry(3).transaction(async |tx| ..)
 // db.isolation(..), db.retry(n) and each per-transaction setting start a TxOptions, and
 // they chain in any order
+// Opening a pool and holding a connection (owner decision, "Step 03's questions 10 to 12"): a
+// call with no options is a plain async fn, not a builder, so nothing is boxed; with options, a
+// builder that isn't a future and ends in the verb itself, each ending returning
+// impl Future<Output = Result<..>> + Send:
+//   Db::options().min(10).max(90).connect_to(url).await?, or .connect() or .connect_as(name)
+//   db.hold_options().on_connect(..).hold().await?
+// Each builder's step writes its endings and options: step 10 .connect(), .connect_as(name) and
+// .connect_to(url) on ConnectOptions, step 11 .min(n), .max(n) and .recycle_when(..), and
+// step 12 .hold() and .on_connect(..) on HoldOptions
 impl Db {
+    pub async fn connect() -> Result<Db>;                          // [database] and [pool], or MORM_POOL; step 10
+    pub async fn connect_as(name: &str) -> Result<Db>;             // [pools.<name>]; step 10
+    pub async fn connect_to(url: &str) -> Result<Db>;              // step 10
+    pub fn options() -> ConnectOptions;
+    pub async fn hold(&self) -> Result<Held>;                      // step 12
+    pub fn hold_options(&self) -> HoldOptions<'_>;
     pub async fn transaction<F, T>(&self, f: F) -> Result<T> where F: AsyncFnOnce(&Tx) -> Result<T>;
     pub fn isolation(&self, i: Isolation) -> TxOptions<'_, Once>;
     pub fn retry(&self, n: u32) -> TxOptions<'_, Retry>;
@@ -293,6 +317,9 @@ impl Db {
     pub async fn close(&self);                                        // step 12, then 25
     pub fn pool_stats(&self) -> PoolStats;                            // step 11
 }
+pub struct ConnectOptions { /* private */ }   // fields from steps 10 and 11
+pub struct HoldOptions<'d> { /* db */ }       // fields from step 12
+pub struct Held { /* private */ }             // Conn; release and listen are step 12's
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures
 pub struct Retry(/* n */);       // with retry: the closure must be Clone
@@ -435,7 +462,7 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 
 | Item | Lives in | Shared by |
 |---|---|---|
-| `Db`, `Tx` and every `Conn` entry point, with the types they take and return | `morm` and `morm::query`: transactions, settings, `set_local` and `get_for_update` step 20, `run` step 14 on `Db` and 17 on `Tx`; the rest as marked above | All runtime steps |
+| `Db`, `Tx` and every `Conn` entry point, with the types they take and return, and opening a pool and holding a connection | `morm` and `morm::query`: transactions, settings, `set_local` and `get_for_update` step 20, `run` step 14 on `Db`, 17 on `Tx` and 12 on `Held`; the rest as marked above | All runtime steps |
 | `Changes<M>` | `morm::Changes` | Updates, hooks |
 | The `by`/`any` filter builder | `morm::Condition` | Reads, updates |
 | The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden) | Pool, statements, every query step |

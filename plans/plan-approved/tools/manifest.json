@@ -2662,16 +2662,16 @@
 "kind": "code",
 "step": "config",
 "line": 713,
-"text": "```rust\nlet db = morm::Db::connect().await?;                       // reads morm.toml: [database], [pool]\nlet db = morm::Db::connect_as(\"jobs\").await?;              // reads morm.toml: [pools.jobs]\nlet db = morm::Db::connect_to(url).min(10).max(90).await?; // or set values in code\n```",
-"block": "**R-0333**\n\n```rust\nlet db = morm::Db::connect().await?;                       // reads morm.toml: [database], [pool]\nlet db = morm::Db::connect_as(\"jobs\").await?;              // reads morm.toml: [pools.jobs]\nlet db = morm::Db::connect_to(url).min(10).max(90).await?; // or set values in code\n```"
+"text": "```rust\nlet db = morm::Db::connect().await?;                                 // reads morm.toml: [database], [pool]\nlet db = morm::Db::connect_as(\"jobs\").await?;                        // reads morm.toml: [pools.jobs]\nlet db = morm::Db::options().min(10).max(90).connect_to(url).await?; // or set values in code\n```",
+"block": "**R-0333**\n\n```rust\nlet db = morm::Db::connect().await?;                                 // reads morm.toml: [database], [pool]\nlet db = morm::Db::connect_as(\"jobs\").await?;                        // reads morm.toml: [pools.jobs]\nlet db = morm::Db::options().min(10).max(90).connect_to(url).await?; // or set values in code\n```"
 },
 {
 "id": "R-0334",
 "kind": "code",
 "step": "config",
 "line": 719,
-"text": "`connect` honours `MORM_POOL`, so a process can switch profile without a code change. `connect_as` names the profile in code and fails if it doesn't exist. Both return a builder, so `.min()` and `.max()` work there too.",
-"block": "**R-0334** `connect` honours `MORM_POOL`, so a process can switch profile without a code change. `connect_as` names the profile in code and fails if it doesn't exist. Both return a builder, so `.min()` and `.max()` work there too."
+"text": "`connect` honours `MORM_POOL`, so a process can switch profile without a code change. `connect_as` names the profile in code and fails if it doesn't exist. Each of `connect`, `connect_as` and `connect_to` is a plain `async fn`; `.min()` and `.max()` work with each through `Db::options()`, a builder that ends in the same verb, as in `Db::options().max(4).connect_as(\"jobs\").await?`.",
+"block": "**R-0334** `connect` honours `MORM_POOL`, so a process can switch profile without a code change. `connect_as` names the profile in code and fails if it doesn't exist. Each of `connect`, `connect_as` and `connect_to` is a plain `async fn`; `.min()` and `.max()` work with each through `Db::options()`, a builder that ends in the same verb, as in `Db::options().max(4).connect_as(\"jobs\").await?`."
 },
 {
 "id": "R-0335",
@@ -2718,8 +2718,8 @@
 "kind": "info",
 "step": "inserts",
 "line": 740,
-"text": "```rust\ndb.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place\ndb.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold\ndb.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT\n\ndb.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed\ndb.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;\ndb.update_each::<Product>(&rows, &[F.price]).run().await?;          // per-row values, one statement\ndb.update::<Product>(42).set_expr(F.stock, \"stock - $1\", &n).run().await?;  // atomic math in SQL\n```",
-"block": "**R-0340**\n\n```rust\ndb.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place\ndb.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold\ndb.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT\n\ndb.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed\ndb.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;\ndb.update_each::<Product>(&rows, &[F.price]).run().await?;          // per-row values, one statement\ndb.update::<Product>(42).set_expr(F.stock, \"stock - $1\", &n).run().await?;  // atomic math in SQL\n```"
+"text": "```rust\ndb.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place\ndb.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold\ndb.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT\n\ndb.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed\ndb.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;\ndb.update_each::<Product>(&rows, F.price).run().await?;             // per-row values, one statement\ndb.update::<Product>(42).set_expr(F.stock, \"stock - $1\", &n).run().await?;  // atomic math in SQL\n```",
+"block": "**R-0340**\n\n```rust\ndb.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place\ndb.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold\ndb.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT\n\ndb.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed\ndb.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;\ndb.update_each::<Product>(&rows, F.price).run().await?;             // per-row values, one statement\ndb.update::<Product>(42).set_expr(F.stock, \"stock - $1\", &n).run().await?;  // atomic math in SQL\n```"
 },
 {
 "id": "R-0341",
@@ -5118,8 +5118,8 @@
 "kind": "code",
 "step": "pool",
 "line": 1362,
-"text": "- **Custom rules:** `Db::connect().recycle_when(|c| c.queries > 50_000 || c.age > hours(6))`.",
-"block": "- **R-0640** **Custom rules:** `Db::connect().recycle_when(|c| c.queries > 50_000 || c.age > hours(6))`."
+"text": "- **Custom rules:** `Db::options().recycle_when(|c| c.queries > 50_000 || c.age > hours(6)).connect()`.",
+"block": "- **R-0640** **Custom rules:** `Db::options().recycle_when(|c| c.queries > 50_000 || c.age > hours(6)).connect()`."
 },
 {
 "id": "R-0641",
@@ -5590,8 +5590,8 @@
 "kind": "code",
 "step": "hold-pooler",
 "line": 1493,
-"text": "- **Reconnecting:** `db.hold().on_connect(...)` re-applies session state after a lost connection. `held.listen()` channels re-subscribe automatically.",
-"block": "- **R-0699** **Reconnecting:** `db.hold().on_connect(...)` re-applies session state after a lost connection. `held.listen()` channels re-subscribe automatically."
+"text": "- **Reconnecting:** `db.hold_options().on_connect(...).hold()` re-applies session state after a lost connection. `held.listen()` channels re-subscribe automatically.",
+"block": "- **R-0699** **Reconnecting:** `db.hold_options().on_connect(...).hold()` re-applies session state after a lost connection. `held.listen()` channels re-subscribe automatically."
 },
 {
 "id": "R-0700",
@@ -9774,8 +9774,8 @@
 "kind": "code",
 "step": "reads",
 "line": 0,
-"block": "- **R-1222** **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` and a composite key's tuple bind each value through its column: the SQL casts it to the column's type from the `F` constant, it's declared as the column's carrier, and it must fit the field at compile time. `comp` in `get_where` is bound through the comp's field too, so its values are `&[&dyn Fits<T>]` for the field's type `T`, and a list in the comp, as in `<> ALL($1)`, gets the column's list cast. A comp whose value has another type, such as `> now() - $1` with an interval, is a compile error, and belongs in `.q()` with a free value. A `.q()` value is free: it's cast to its own type. Owner decision DH2, choice G.",
-"text": "- **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` and a composite key's tuple bind each value through its column: the SQL casts it to the column's type from the `F` constant, it's declared as the column's carrier, and it must fit the field at compile time. `comp` in `get_where` is bound through the comp's field too, so its values are `&[&dyn Fits<T>]` for the field's type `T`, and a list in the comp, as in `<> ALL($1)`, gets the column's list cast. A comp whose value has another type, such as `> now() - $1` with an interval, is a compile error, and belongs in `.q()` with a free value. A `.q()` value is free: it's cast to its own type. Owner decision DH2, choice G."
+"block": "- **R-1222** **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` and a composite key's tuple bind each value through its column: the SQL casts it to the column's type from the `F` constant, it's declared as the column's carrier, and it must fit the field at compile time. `comp` in `get_where` is bound through the comp's field too, so its values are `&[&dyn Fits<T>]` for the field's type `T`, and a list in the comp, as in `<> ALL($1)`, is passed as `morm::List(&ids)` and gets the column's list cast. A bare list there doesn't compile, so a list of values and an array value can't be confused. A comp whose value has another type, such as `> now() - $1` with an interval, is a compile error, and belongs in `.q()` with a free value. A `.q()` value is free: it's cast to its own type. Owner decision DH2, choice G.",
+"text": "- **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` and a composite key's tuple bind each value through its column: the SQL casts it to the column's type from the `F` constant, it's declared as the column's carrier, and it must fit the field at compile time. `comp` in `get_where` is bound through the comp's field too, so its values are `&[&dyn Fits<T>]` for the field's type `T`, and a list in the comp, as in `<> ALL($1)`, is passed as `morm::List(&ids)` and gets the column's list cast. A bare list there doesn't compile, so a list of values and an array value can't be confused. A comp whose value has another type, such as `> now() - $1` with an interval, is a compile error, and belongs in `.q()` with a free value. A `.q()` value is free: it's cast to its own type. Owner decision DH2, choice G."
 },
 {
 "id": "R-1223",
@@ -9814,8 +9814,8 @@
 "kind": "code",
 "step": "updates",
 "line": 0,
-"block": "**R-1227** **Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it gets the column's list cast. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G.",
-"text": "**Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it gets the column's list cast. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G."
+"block": "**R-1227** **Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it, passed as `morm::List(&ids)`, gets the column's list cast; a bare list there doesn't compile. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G.",
+"text": "**Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it, passed as `morm::List(&ids)`, gets the column's list cast; a bare list there doesn't compile. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G."
 },
 {
 "id": "R-1228",
@@ -12342,7 +12342,7 @@
 "step": "reads",
 "kind": "trybuild",
 "line": 0,
-"text": "**Values that don't fit their field:** a `.by`, `.any` or `.qc` value of another type, an `i64` for an `i32` field, and a `get_where` comp value of another type, such as an interval for a `timestamptz` field, each a compile error; and one that compiles: a `get_where` whose comp holds a field-bound value and a list, awaited inside `tokio::spawn`"
+"text": "**Values that don't fit their field:** a `.by`, `.any` or `.qc` value of another type, an `i64` for an `i32` field, and a `get_where` comp value of another type, such as an interval for a `timestamptz` field, and a bare list in a `get_where` comp, each a compile error; and one that compiles: a `get_where` whose comp holds a field-bound value and a list passed as `morm::List(&ids)`, awaited inside `tokio::spawn`"
 },
 {
 "id": "T-0284",

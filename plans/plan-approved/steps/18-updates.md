@@ -40,7 +40,7 @@ Owned elsewhere, and quoted so this step needs no other file. Nothing here needs
 >
 > db.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed
 > db.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;
-> db.update_each::<Product>(&rows, &[F.price]).run().await?;          // per-row values, one statement
+> db.update_each::<Product>(&rows, F.price).run().await?;             // per-row values, one statement
 > db.update::<Product>(42).set_expr(F.stock, "stock - $1", &n).run().await?;  // atomic math in SQL
 > ```
 >
@@ -114,7 +114,7 @@ db.delete_where(Log::F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms
 
 **R-0385** Each batch is its own statement and commits on its own, so the whole operation isn't atomic, it can stop partway, and running it again continues. It needs a primary key, and it exists only on `db`, not `tx`. It returns the total count.
 
-**R-1227** **Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it gets the column's list cast. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G.
+**R-1227** **Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it, passed as `morm::List(&ids)`, gets the column's list cast; a bare list there doesn't compile. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G.
 
 ### Performance and memory / Query path
 

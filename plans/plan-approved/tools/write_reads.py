@@ -121,8 +121,12 @@ ROW = "[derive(morm::Row)]"                   # step 16's raw SQL requirements, 
 # none of its text. A part is named where everything relied on sits in it.
 STEPS = {
     # Step 03 freezes the public query entry points steps 15 to 27 add to Conn, Db and Tx, and PoolStats's
-    # four stale-session settings (INDEX Decisions, "Step 03's questions (2026-12-09)"): the parts that define them.
-    "03": [("14", "Managed enums"),                   # R-1262: the four stale-session settings, for PoolStats
+    # four stale-session settings (INDEX Decisions, "Step 03's questions (2026-12-09)"), and opening a pool and
+    # holding a connection ("Step 03's questions 10 to 12"): the parts that define them.
+    "03": [("10", "Reading and writing / Connecting"),  # Db::connect, connect_as, connect_to and their options (R-0333, R-0334)
+           ("11", "Performance and memory / Dynamic size"),  # .recycle_when(..), a pool option (R-0640)
+           ("12", "Performance and memory / `db.hold()`"),   # db.hold() and .on_connect(..) (R-0689, R-0699)
+           ("14", "Managed enums"),                   # R-1262: the four stale-session settings, for PoolStats
            ("15", "Crates and tools / Configuration: `morm.toml`"),  # db.pool(name) (R-0116)
            ("15", "Reading and writing / Get"),       # get, get_by, get_where, get_all_by, get_q
            ("15", "Reading and writing / Lists"),     # select, raw

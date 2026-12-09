@@ -649,7 +649,7 @@ Totals: 1295 requirements, 329 test obligations.
 | R-0637 | code | 11 | 1358 | \| `max_lifetime` \| off \| Replace a connection after this age \| |
 | R-0638 | code | 11 | 1360 | - **`min` is not a floor.** It only sets the warm start. Connections reopen on demand, and… |
 | R-0639 | code | 11 | 1361 | - **Limits never interrupt work.** `max_queries` and `max_lifetime` are checked only when … |
-| R-0640 | code | 11 | 1362 | - **Custom rules:** `Db::connect().recycle_when(\|c\| c.queries > 50_000 \|\| c.age > hour… |
+| R-0640 | code | 11 | 1362 | - **Custom rules:** `Db::options().recycle_when(\|c\| c.queries > 50_000 \|\| c.age > hour… |
 | R-0641 | code | 11 | 1363 | - **Cores:** Postgres doesn't report its core count over SQL. The default uses `[server] c… |
 | R-0642 | code | 11 | 1364 | - **Failover:** on a pool that isn't `read_only`, a connection that returns `25006` (read-… |
 | R-0643 | code | 11 | 1365 | - **Queues:** a request that can't get a connection waits up to `wait_timeout`, then retur… |
@@ -708,7 +708,7 @@ Totals: 1295 requirements, 329 test obligations.
 | R-0696 | code | 12 | 1489 | \| Machine or network dies (TCP) \| morm sets TCP keepalives, and the server clears the se… |
 | R-0697 | code | 12 | 1490 | \| Postgres restarts, or a hot standby's replay ends the session over a recovery conflict … |
 | R-0698 | code | 12 | 1492 | - **Held connections are closed on release, never reused.** They can carry `LISTEN`, temp … |
-| R-0699 | code | 12 | 1493 | - **Reconnecting:** `db.hold().on_connect(...)` re-applies session state after a lost conn… |
+| R-0699 | code | 12 | 1493 | - **Reconnecting:** `db.hold_options().on_connect(...).hold()` re-applies session state af… |
 | R-0700 | code | 12 | 1494 | - **Forgotten holds:** `#[must_use]` warns if a guard is discarded straight away. Rust can… |
 | R-0701 | code | 25 | 1495 | - **Shutdown:** `db.close()` stops new checkouts, then waits up to `shutdown_timeout` for … |
 | R-0702 | code | 12 | 1497 | **Limit:** one app process has one budget, so several processes or hosts must be sized tog… |
