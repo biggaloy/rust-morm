@@ -20,9 +20,9 @@ pub enum NameKind {
 }
 
 /// `name` itself when it fits in 63 bytes, or else its 63-byte shortened form.
-#[expect(unused_variables, reason = "step 04 implements it")]
+#[expect(unused_variables, reason = "step 06 implements it")]
 pub fn fit_name(name: &str) -> Cow<'_, str> {
-    unimplemented!("step 04")
+    unimplemented!("step 06")
 }
 
 /// The generated name of a `kind` object on `table` over `columns`, within the

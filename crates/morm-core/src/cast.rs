@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 /// The cast for a value of SQL type `sql_type`, such as `"char(5)"` to
 /// `"bpchar"`. A list's cast is this with `[]` after it.
-#[expect(unused_variables, reason = "step 04 implements it")]
+#[expect(unused_variables, reason = "step 13 implements it")]
 pub fn cast_name(sql_type: &str) -> Cow<'_, str> {
-    unimplemented!("step 04")
+    unimplemented!("step 13")
 }

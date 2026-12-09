@@ -2,12 +2,24 @@
 
 use std::fmt;
 use std::future::Future;
+use std::marker::PhantomData;
 use std::time::Duration;
 
+use futures_core::Stream;
 use tokio_postgres::Row;
 
 use crate::Result;
+use crate::column::UniqueKey;
+use crate::groups::{GroupMask, Sudo};
+use crate::hooks::Hooks;
+use crate::model::{HasPk, Model};
 use crate::param::{Param, Params};
+use crate::query::{
+    AsSql, Delete, DeleteAll, DeleteIds, DeleteQ, GetQ, Insert, InsertMany, InsertStream, KeyArg,
+    Lock, Raw, Select, SetColumns, SqlQuery, Update, UpdateAll, UpdateEach, UpdateQ, Upsert,
+    UpsertMany,
+};
+use crate::stats::PoolStats;
 
 /// Something queries run on: `db`, a held connection, or `tx`.
 ///
@@ -30,6 +42,183 @@ pub trait Conn: Send + Sync {
     where
         P: Params + ?Sized,
         S: RowSink;
+
+    /// One row of `M` by primary key: `db.get::<User>(5)`, or a tuple for a
+    /// composite key. Each value binds through its key column.
+    #[expect(unused_variables, reason = "step 15 implements it")]
+    fn get<M: HasPk>(
+        &self,
+        id: impl KeyArg<M::Pk>,
+    ) -> impl Future<Output = Result<Option<M>>> + Send {
+        async { unimplemented!("step 15") }
+    }
+
+    /// One row of `M` by the `by`/`any` builder:
+    /// `db.get_q::<Hist>().by(F.owner_id, &1)`.
+    fn get_q<M: Model>(&self) -> GetQ<'_, Self, M> {
+        GetQ {
+            conn: self,
+            model: PhantomData,
+        }
+    }
+
+    /// Rows of `M`: `db.select::<Product>().filter()..`.
+    fn select<M: Model>(&self) -> Select<'_, Self, M> {
+        Select {
+            conn: self,
+            model: PhantomData,
+        }
+    }
+
+    /// An `sql!` query whose rows are read into `M`, a model or view:
+    /// `db.raw::<Product>(sql!(..))`.
+    fn raw<M: Model>(&self, query: impl AsSql) -> Raw<'_, Self, M, impl AsSql> {
+        Raw {
+            conn: self,
+            query,
+            model: PhantomData,
+        }
+    }
+
+    /// Any statement, from `sql!`, with no model, hooks or validation:
+    /// `db.sql(&q)` or `db.sql(q)`.
+    fn sql<Q: AsSql>(&self, query: Q) -> SqlQuery<'_, Self, Q> {
+        SqlQuery { conn: self, query }
+    }
+
+    /// Inserts `row` and fills it in place from `RETURNING`.
+    fn insert<'a, M: Hooks>(&'a self, row: &'a mut M) -> Insert<'a, Self, M> {
+        Insert { conn: self, row }
+    }
+
+    /// Inserts `rows`, atomically, by the path their number picks.
+    fn insert_many<'a, M: Hooks>(&'a self, rows: &'a mut [M]) -> InsertMany<'a, Self, M> {
+        InsertMany { conn: self, rows }
+    }
+
+    /// Inserts rows from a stream, through `COPY`:
+    /// `db.insert_stream::<T>(stream)`.
+    fn insert_stream<M: Hooks>(
+        &self,
+        rows: impl Stream<Item = M> + Send,
+    ) -> InsertStream<'_, Self, M, impl Stream<Item = M> + Send> {
+        InsertStream {
+            conn: self,
+            rows,
+            model: PhantomData,
+        }
+    }
+
+    /// Inserts `row`, or updates the row it conflicts with on `target`, a
+    /// unique key of `M`.
+    fn upsert<'a, M: Hooks, U: UniqueKey<M>>(
+        &'a self,
+        row: &'a mut M,
+        target: U,
+    ) -> Upsert<'a, Self, M, U> {
+        Upsert {
+            conn: self,
+            row,
+            target,
+        }
+    }
+
+    /// The batch form of [`upsert`](Conn::upsert).
+    fn upsert_many<'a, M: Hooks, U: UniqueKey<M>>(
+        &'a self,
+        rows: &'a mut [M],
+        target: U,
+    ) -> UpsertMany<'a, Self, M, U> {
+        UpsertMany {
+            conn: self,
+            rows,
+            target,
+        }
+    }
+
+    /// Updates one row of `M` by primary key: `db.update::<Product>(42)`.
+    fn update<M: Hooks + HasPk>(
+        &self,
+        id: impl KeyArg<M::Pk>,
+    ) -> Update<'_, Self, M, impl KeyArg<M::Pk>> {
+        Update {
+            conn: self,
+            id,
+            model: PhantomData,
+        }
+    }
+
+    /// Updates the rows the `by`/`any` builder picks.
+    fn update_q<M: Hooks>(&self) -> UpdateQ<'_, Self, M> {
+        UpdateQ {
+            conn: self,
+            model: PhantomData,
+        }
+    }
+
+    /// Writes each row's own values of `columns`, in one statement:
+    /// `db.update_each::<Product>(&rows, &[F.price])`.
+    fn update_each<'a, M: Hooks + HasPk>(
+        &'a self,
+        rows: &'a [M],
+        columns: impl SetColumns<M>,
+    ) -> UpdateEach<'a, Self, M, impl SetColumns<M>> {
+        UpdateEach {
+            conn: self,
+            rows,
+            columns,
+        }
+    }
+
+    /// Updates every row of `M`: the explicit form, since an update with no
+    /// filter doesn't compile.
+    fn update_all<M: Hooks>(&self) -> UpdateAll<'_, Self, M> {
+        UpdateAll {
+            conn: self,
+            model: PhantomData,
+        }
+    }
+
+    /// Deletes one row of `M` by primary key: `db.delete::<Product>(42)`.
+    fn delete<M: Hooks + HasPk>(
+        &self,
+        id: impl KeyArg<M::Pk>,
+    ) -> Delete<'_, Self, M, impl KeyArg<M::Pk>> {
+        Delete {
+            conn: self,
+            id,
+            model: PhantomData,
+        }
+    }
+
+    /// Deletes rows of `M` by primary key: `db.delete_ids::<Product>(&[1, 2])`.
+    fn delete_ids<'a, M: Hooks + HasPk>(
+        &'a self,
+        ids: &'a [impl KeyArg<M::Pk>],
+    ) -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk>> {
+        DeleteIds {
+            conn: self,
+            ids,
+            model: PhantomData,
+        }
+    }
+
+    /// Deletes the rows the `by`/`any` builder picks.
+    fn delete_q<M: Hooks>(&self) -> DeleteQ<'_, Self, M> {
+        DeleteQ {
+            conn: self,
+            model: PhantomData,
+        }
+    }
+
+    /// Deletes every row of `M`: the explicit form, since a delete with no
+    /// filter doesn't compile.
+    fn delete_all<M: Hooks>(&self) -> DeleteAll<'_, Self, M> {
+        DeleteAll {
+            conn: self,
+            model: PhantomData,
+        }
+    }
 }
 
 /// One statement for [`Conn::run`]. Not public API.
@@ -161,6 +350,97 @@ impl Db {
         F: AsyncFnOnce(&Tx) -> Result<T>,
     {
         unimplemented!("step 17")
+    }
+
+    /// A second connection on this task, on purpose: queries on it aren't
+    /// refused with `NestedConnection`, as for an audit row that must survive
+    /// a rollback.
+    pub fn extra_conn(&self) -> ExtraConn<'_> {
+        ExtraConn { db: self }
+    }
+
+    /// A handle whose queries are checked against `mask`'s groups. Plain `db`
+    /// is trusted server code, with no group checks.
+    pub fn groups<K: GroupMask>(&self, mask: K) -> Groups<'_, K> {
+        Groups { db: self, mask }
+    }
+
+    /// A handle that passes every group: the same as `db.groups(G.sudo)`.
+    pub fn sudo(&self) -> Groups<'_, Sudo> {
+        Groups {
+            db: self,
+            mask: Sudo,
+        }
+    }
+
+    /// Stops new checkouts, waits up to `shutdown_timeout` for running
+    /// transactions, `after_commit` handlers and holds, then closes every
+    /// connection.
+    pub async fn close(&self) {
+        unimplemented!("step 12")
+    }
+
+    /// A snapshot of the pool's counters and settings.
+    pub fn pool_stats(&self) -> PoolStats {
+        unimplemented!("step 11")
+    }
+}
+
+/// `db.extra_conn()`: a second connection on this task, on purpose.
+pub struct ExtraConn<'d> {
+    #[expect(dead_code, reason = "step 21 implements it")]
+    db: &'d Db,
+}
+
+impl Conn for ExtraConn<'_> {
+    fn tx(&self) -> Option<&Tx> {
+        None
+    }
+
+    #[expect(unused_variables, reason = "step 21 implements it")]
+    async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
+    where
+        P: Params + ?Sized,
+        S: RowSink,
+    {
+        unimplemented!("step 21")
+    }
+}
+
+impl fmt::Debug for ExtraConn<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExtraConn").finish_non_exhaustive()
+    }
+}
+
+/// `db.groups(mask)` and `db.sudo()`: a handle whose queries are checked
+/// against `K`'s groups. Writes outside the mask return `Forbidden`, and reads
+/// fail closed.
+pub struct Groups<'d, K> {
+    #[expect(dead_code, reason = "step 26 implements it")]
+    db: &'d Db,
+    #[expect(dead_code, reason = "step 26 implements it")]
+    mask: K,
+}
+
+impl<K: GroupMask> Conn for Groups<'_, K> {
+    fn tx(&self) -> Option<&Tx> {
+        None
+    }
+
+    #[expect(unused_variables, reason = "step 26 implements it")]
+    async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
+    where
+        P: Params + ?Sized,
+        S: RowSink,
+    {
+        unimplemented!("step 26")
+    }
+}
+
+impl<K> fmt::Debug for Groups<'_, K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Groups").finish_non_exhaustive()
     }
 }
 
@@ -312,6 +592,58 @@ impl Tx {
     #[expect(unused_variables, reason = "step 20 implements it")]
     pub async fn set_local(&self, name: &'static str, value: &dyn Param) -> Result<()> {
         unimplemented!("step 20")
+    }
+
+    /// One row of `M` by primary key, locked with `FOR UPDATE` while it's
+    /// read, for read-then-write logic. Only on `tx`.
+    #[expect(unused_variables, reason = "step 20 implements it")]
+    pub async fn get_for_update<M: HasPk>(&self, id: impl KeyArg<M::Pk>) -> Result<Option<M>> {
+        unimplemented!("step 20")
+    }
+
+    /// Locks rows of `M` by primary key, in key order: `tx.lock::<Account>(&[from, to])`.
+    /// Only on `tx`.
+    pub fn lock<'a, M: HasPk>(
+        &'a self,
+        ids: &'a [impl KeyArg<M::Pk>],
+    ) -> Lock<'a, M, impl KeyArg<M::Pk>> {
+        Lock {
+            tx: self,
+            ids,
+            model: PhantomData,
+        }
+    }
+
+    /// Takes a transaction-level advisory lock on each key, sorted, keyed by
+    /// the first 8 bytes of each string's SHA-256. Only on `tx`.
+    #[expect(unused_variables, reason = "step 22 implements it")]
+    pub async fn advisory_lock(&self, keys: &[&str]) -> Result<()> {
+        unimplemented!("step 22")
+    }
+
+    /// Saves `event` to the outbox in this transaction, so it exists exactly
+    /// when the data does. Only on `tx`.
+    #[cfg(feature = "outbox")]
+    #[expect(unused_variables, reason = "step 27 implements it")]
+    pub async fn emit<E: serde::Serialize + Sync + ?Sized>(
+        &self,
+        name: &'static str,
+        event: &E,
+    ) -> Result<()> {
+        unimplemented!("step 27")
+    }
+
+    /// As [`emit`](Tx::emit), delivered in order, one at a time, with the
+    /// other events of the same `key`. Only on `tx`.
+    #[cfg(feature = "outbox")]
+    #[expect(unused_variables, reason = "step 27 implements it")]
+    pub async fn emit_keyed<E: serde::Serialize + Sync + ?Sized>(
+        &self,
+        name: &'static str,
+        key: &dyn Param,
+        event: &E,
+    ) -> Result<()> {
+        unimplemented!("step 27")
     }
 }
 

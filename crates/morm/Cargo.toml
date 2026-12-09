@@ -11,9 +11,17 @@ readme = "README.md"
 [dependencies]
 # BytesMut is in the signature of every encoder (Fits, FitsList).
 bytes = { version = "1.12.1", default-features = false }
+# Stream, which insert_stream takes; already in Cargo.lock through tokio-postgres.
+futures-core = { version = "0.3.34", default-features = false }
 morm-core.workspace = true
 morm-macros.workspace = true
+# Serialize, which tx.emit's event takes; only with the outbox feature.
+serde = { version = "1.0.229", default-features = false, optional = true }
 tokio-postgres = { version = "0.7.18", default-features = false }
 # morm::Uuid is a re-export, so models and bases can name it before step 13
 # adds its encoding.
 uuid = { version = "1.29.2", default-features = false }
+
+[features]
+# The transactional outbox, compiled out when off: tx.emit and tx.emit_keyed.
+outbox = ["dep:serde"]

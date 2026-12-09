@@ -316,8 +316,10 @@ name = "morm"
 version = "0.1.0-alpha"
 dependencies = [
  "bytes",
+ "futures-core",
  "morm-core",
  "morm-macros",
+ "serde",
  "tokio-postgres",
  "uuid",
 ]

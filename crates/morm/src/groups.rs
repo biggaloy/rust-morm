@@ -142,6 +142,22 @@ impl<K> fmt::Debug for GlobalGroup<K> {
     }
 }
 
+/// What `db.groups(mask)` takes: a [`Mask`]`<M>`, which holds scoped groups
+/// and works on `M` only; the app's global mask, which `groups!` emits with
+/// `impl GroupMask for Mask {}` and which works on every model; or one global
+/// group, as in `db.groups(G.sudo)`.
+pub trait GroupMask: Copy + Send + Sync + 'static {}
+
+impl<M: Model> GroupMask for Mask<M> {}
+
+impl<K: MaskBits> GroupMask for GlobalGroup<K> {}
+
+/// Every group, as `db.sudo()` passes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sudo;
+
+impl GroupMask for Sudo {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

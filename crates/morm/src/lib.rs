@@ -12,14 +12,17 @@ mod groups;
 mod hooks;
 mod model;
 mod param;
+pub mod query;
 mod stats;
 mod types;
 mod values;
 
 pub use column::{Column, Key, UniqueKey, cap};
-pub use conn::{Cache, Conn, Db, Isolation, Once, Query, Retry, RowSink, Tx, TxOptions};
+pub use conn::{
+    Cache, Conn, Db, ExtraConn, Groups, Isolation, Once, Query, Retry, RowSink, Tx, TxOptions,
+};
 pub use error::{Error, FieldError, Result, SchemaFinding, ValidationErrors};
-pub use groups::{Bits, GlobalGroup, GlobalGroups, Mask, MaskBits};
+pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use param::{Fits, FitsList, Param, Params, Sql, SqlSite, SqlType};

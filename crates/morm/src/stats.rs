@@ -1,6 +1,8 @@
 //! `PoolStats`: the pool's counters, read by the pool, `db.hold()` and
 //! PgBouncer, locks, the outbox and telemetry.
 
+use std::time::Duration;
+
 /// A snapshot of the pool's counters. Each counts since the pool started,
 /// unless it says it's a size or a setting.
 ///
@@ -37,4 +39,16 @@ pub struct PoolStats {
     /// The pool's current marker, `g<n>` or `g<n>.<salt>`, or `None` when the
     /// statement caches carry none.
     pub marker: Option<String>,
+    /// The `stale_cooldown` setting in force: the window for pool-wide stale
+    /// repairs and the cool-down.
+    pub stale_cooldown: Duration,
+    /// The `stale_cooldown_max` setting in force: how many statements the
+    /// cool-down holds.
+    pub stale_cooldown_max: usize,
+    /// The `stale_pending_expiry` setting in force: how long a pending entry
+    /// lasts, or `None` when pending entries are off (`"off"` or `"0s"`).
+    pub stale_pending_expiry: Option<Duration>,
+    /// The `stale_pending_max` setting in force: how many pending entries the
+    /// pool holds; `0` turns them off.
+    pub stale_pending_max: usize,
 }
