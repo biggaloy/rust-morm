@@ -14,6 +14,6 @@ proc-macro = true
 morm-core.workspace = true
 # The proc-macro toolkit: tokens, parsing a struct into the field IR, and
 # writing the expansion. The versions already in Cargo.lock.
-proc-macro2 = "1.0.107"
-quote = "1.0.47"
-syn = { version = "3.0.9", features = ["full"] }
+proc-macro2 = { version = "1.0.107", default-features = false, features = ["proc-macro"] }
+quote = { version = "1.0.47", default-features = false, features = ["proc-macro"] }
+syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "printing", "proc-macro"] }
