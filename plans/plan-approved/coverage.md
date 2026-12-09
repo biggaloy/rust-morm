@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1295 requirements, 329 test obligations.
+Totals: 1295 requirements, 333 test obligations.
 
 ## Requirements
 
@@ -1639,3 +1639,7 @@ Totals: 1295 requirements, 329 test obligations.
 | T-0327 | integration | 29 | **`morm-migrate` always carries TLS, on Postgres 15–18:** `morm-migrate` built on its own,… |
 | T-0328 | suite | 42 | **The `morm-mgr` package `init` creates turns on `tls`:** a test in `morm-admin` runs `ini… |
 | T-0329 | suite | 14 | **The `servers` setting:** a unit test in `crates/morm`, with no Postgres, loads `morm.tom… |
+| T-0330 | integration | 15 | **A list where one value is bound, in reads, on Postgres 15–18:** `get_all_by`, and `.by` … |
+| T-0331 | integration | 16 | **A list where one value is bound, in related rows and raw SQL, on Postgres 15–18:** `load… |
+| T-0332 | integration | 18 | **A list where one value is bound, in updates and deletes, on Postgres 15–18:** `delete_by… |
+| T-0333 | integration | 22 | **A list where one key is bound, in `tx.lock`, on Postgres 15–18:** `tx.lock::<M>(&[List(&… |

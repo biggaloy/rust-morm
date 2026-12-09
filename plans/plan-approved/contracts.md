@@ -151,8 +151,9 @@ pub trait FitsList<T>: Sync { /* the same, element by element, as the column's l
 // 03's question 13"): get, get_by and tx.get_for_update (built in step 03); the endings of
 // get_all_by and of get_q's and select's .by and .qc (15), load_related's keys and raw's and
 // sql's values (16, sql!'s ${v: M::F.field}, through Params' hidden has_list()), delete_by,
-// .version(v) and update_q's and delete_q's .by (18), tx.lock (22); every statement that renders
-// a Condition calls its hidden check() first. Writes by key and .set refuse it at compile time
+// .version(v) and update_q's and delete_q's .by (18), tx.lock (22), each with a test in that step
+// (T-0330 to T-0333); every statement that renders a Condition calls its hidden check() first.
+// Writes by key and .set refuse it at compile time
 pub struct List<'a, L: ?Sized>(pub &'a L);
 impl<T, L: FitsList<T> + ?Sized> Fits<T> for List<'_, L> { .. }
 // K's Option half, which the orphan rule leaves to morm; T's crate writes Fits<Option<T>> for T.

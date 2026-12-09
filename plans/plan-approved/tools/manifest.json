@@ -12666,6 +12666,34 @@
 "line": 0,
 "text": "**The `servers` setting:** a unit test in `crates/morm`, with no Postgres, loads `morm.toml` text and environment variables through `morm-core`'s loader and sets each pool's servers bit as R-1270's pool start does: with `servers` set nowhere every pool's value is `\"auto\"`, the loader's default; `\"auto\"` gives several servers for a `read_only` pool on one host, and for a host list of two hosts, in the URL and in the `host` field alike, with `target_session_attrs` unset, `\"any\"` or `\"read-only\"`, and one server for one host and for two hosts with `\"read-write\"`; `\"several\"` gives several for a pool on one host that isn't `read_only`, and for two hosts with `\"read-write\"`; `\"one\"` gives one for a `read_only` pool, for two hosts with `target_session_attrs` unset, and for both at once; a value set in `[pool]` reaches a `[pools.<name>]` profile that sets none, a profile's own value overrides it, and `MORM_POOL_SERVERS` overrides both for the pool the process opens at startup and not for another profile `db.pool` adds; `\"Several\"`, `\"two\"`, `\"\"`, `true` and `2`, in `[pool]` and in a profile, each fail with `Error::Config` naming the key, its table and the three allowed values, and `MORM_POOL_SERVERS=many` fails naming the variable; `servers` in `[database]` and in `[server]` is refused as an unknown key; `server = \"several\"` in `[pool]`, and in a `[pools.<name>]` profile, each fail with `Error::Config` naming `servers`; and the machine set up with each loaded bit, given a read that doesn't overlap finding `<n>` lower than the last-read one, refuses it for the pool on one host with `\"several\"` and adopts it for the `read_only` pool with `\"one\"`",
 "block": ""
+},
+{
+"id": "T-0330",
+"step": "reads",
+"kind": "integration",
+"line": 0,
+"text": "**A list where one value is bound, in reads, on Postgres 15\u201318:** `get_all_by`, and `.by` and `.qc` on `get_q` and on `select`, each given a `morm::List(&ids)`, and a `Some(morm::List(&ids))` on an `Option` field, return `Error::ListOutsideComp` naming the call (`get_all_by`, `by`, `qc`) before anything is sent, and with one value in the list's place each runs and gives the right rows"
+},
+{
+"id": "T-0331",
+"step": "reads-more",
+"kind": "integration",
+"line": 0,
+"text": "**A list where one value is bound, in related rows and raw SQL, on Postgres 15\u201318:** `load_related` whose key closure returns a `morm::List(&ids)`, or a `Some(morm::List(&ids))` for an `Option` field, returns `Error::ListOutsideComp` naming `load_related`, and `db.sql()` and `db.raw()` running an `sql!` query whose `${v: M::F.field}` holds a `List` or a `Some(List(..))` return it naming `sql!`, each before anything is sent; with one value in the list's place each runs and gives the right rows, and a list bound with `${v: M::F.field[]}` isn't refused"
+},
+{
+"id": "T-0332",
+"step": "updates",
+"kind": "integration",
+"line": 0,
+"text": "**A list where one value is bound, in updates and deletes, on Postgres 15\u201318:** `delete_by`, `.version(v)` on an `update` and on a `delete` by key, and `.by` on `update_q` and on `delete_q`, each given a `morm::List(&ids)`, and a `Some(morm::List(&ids))` where the field is an `Option`, return `Error::ListOutsideComp` naming the call (`delete_by`, `version`, `by`) before anything is sent, the `.by` ones through the `Condition`'s `check()`, and no row changes; with one value in the list's place each runs and changes the right rows"
+},
+{
+"id": "T-0333",
+"step": "locks-timeouts",
+"kind": "integration",
+"line": 0,
+"text": "**A list where one key is bound, in `tx.lock`, on Postgres 15\u201318:** `tx.lock::<M>(&[List(&ids)])`, and a composite key whose tuple holds a `List`, return `Error::ListOutsideComp` naming `lock` before anything is sent, and the transaction still runs its next statement; with plain keys the same call takes its locks"
 }
 ],
 "frame": {
