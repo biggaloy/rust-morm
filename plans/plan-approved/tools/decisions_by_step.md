@@ -64,11 +64,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-3 Decisions; 0 read, 3 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (names the step)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127, R-0169, R-0170; spans: 3 here)
+- in text: Step 04's questions (2026-12-10) (IDs here: R-0127, R-0169; spans: 4 here)
 
 ## Step 05: Type inference and decoding
 
@@ -81,8 +82,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-0 Decisions; 0 read, 0 in text.
+1 Decisions; 0 read, 1 in text.
 
+- in text: Step 04's questions (2026-12-10) (names the step; spans: 4 here)
 
 ## Step 07: Views, input, patch and secret
 
