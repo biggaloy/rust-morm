@@ -1,0 +1,19 @@
+error[E0277]: `morm::column::Column<Order, Option<Code>, OrderNote>` is not a unique key of `Order`
+ --> ui/fail/not_a_unique_key.rs:6:31
+  |
+6 |     let _ = conflict::<Order, _>(Order::F.note);
+  |                               ^ the trait `morm::column::UniqueKey<Order>` is not implemented for `morm::column::Column<Order, Option<Code>, OrderNote>`
+  |
+  = note: declare the column unique on the model, or name a key from `Order::UK`
+help: the trait `morm::column::UniqueKey<Order>` is not implemented for `Column<Order, Option<Code>, OrderNote>`
+      but it is implemented for `Column<Order, Code, OrderCode>`
+ --> src/contracts.rs
+  |
+  | impl UniqueKey<Order> for Column<Order, Code, marker::OrderCode> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: for that trait implementation, expected `Code`, found `Option<Code>`
+note: required by a bound in `conflict`
+ --> src/contracts.rs
+  |
+  | pub fn conflict<M, K: UniqueKey<M>>(_key: K) -> &'static str {
+  |                       ^^^^^^^^^^^^ required by this bound in `conflict`

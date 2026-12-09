@@ -1,0 +1,73 @@
+error[E0277]: this column can't be written with `.set()`
+ --> ui/fail/column_capabilities.rs:8:17
+  |
+8 |     changes.set(Order::F.id, Id(1));
+  |             --- ^^^^^^^^^^^ `OrderId` doesn't allow `.set()`
+  |             |
+  |             required by a bound introduced by this call
+  |
+  = help: the trait `morm::cap::Set` is not implemented for `OrderId`
+help: the following other types implement trait `morm::cap::Set`
+ --> src/contracts.rs
+  |
+  | impl cap::Set for marker::OrderCode {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderCode`
+  | impl cap::By for marker::OrderNote {}
+  | impl cap::Set for marker::OrderNote {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderNote`
+...
+  | impl cap::Set for marker::LineCode {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `LineCode`
+note: required by a bound in `Changes::<M>::set`
+ --> $WORKSPACE/crates/morm/src/hooks.rs
+  |
+  |     pub fn set<T, C>(&mut self, column: Column<M, T, C>, value: T)
+  |            --- required by a bound in this associated function
+...
+  |         C: cap::Set,
+  |            ^^^^^^^^ required by this bound in `Changes::<M>::set`
+
+error[E0277]: this column can't be written with `set_expr`
+ --> ui/fail/column_capabilities.rs:9:22
+  |
+9 |     changes.set_expr(Order::F.code);
+  |             -------- ^^^^^^^^^^^^^ `OrderCode` doesn't allow `set_expr`
+  |             |
+  |             required by a bound introduced by this call
+  |
+  = help: the trait `SetExpr` is not implemented for `OrderCode`
+help: the trait `SetExpr` is implemented for `OrderNote`
+ --> src/contracts.rs
+  |
+  | impl cap::SetExpr for marker::OrderNote {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `Changes::<M>::set_expr`
+ --> $WORKSPACE/crates/morm/src/hooks.rs
+  |
+  |     pub fn set_expr<T, C: cap::SetExpr>(&mut self, column: Column<M, T, C>) {
+  |                           ^^^^^^^^^^^^ required by this bound in `Changes::<M>::set_expr`
+
+error[E0277]: this column can't be filtered on with `.by()` or `.any()`
+  --> ui/fail/column_capabilities.rs:10:42
+   |
+10 |     let _ = Condition::<Event>::new().by(Event::F.order, Id(1));
+   |                                       -- ^^^^^^^^^^^^^^ `EventOrder` doesn't allow `.by()`
+   |                                       |
+   |                                       required by a bound introduced by this call
+   |
+   = help: the trait `By` is not implemented for `EventOrder`
+   = help: the following other types implement trait `By`:
+             LineCode
+             LineNo
+             LineOrder
+             OrderCode
+             OrderId
+             OrderNote
+note: required by a bound in `Condition::<M>::by`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn by<T, C, V>(mut self, column: Column<M, T, C>, value: V) -> Self
+   |            -- required by a bound in this associated function
+...
+   |         C: cap::By,
+   |            ^^^^^^^ required by this bound in `Condition::<M>::by`

@@ -1,0 +1,35 @@
+error[E0080]: evaluation panicked: a list of lists isn't a parameter or field type: bind one flat list
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_display(&$arg);
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<morm_tests::contracts::Id> as morm::SqlType>::CAST_LIST` failed here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+  = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `list_sql_type` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |             const CAST: &'static str = T::CAST_LIST;
+  |                                        ^^^^^^^^^^^^
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+  = note: this note originates in the macro `list_sql_type` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         T::CAST
+  |         ^^^^^^^
+
+note: the above error was encountered while instantiating `fn <Vec<Vec<morm_tests::contracts::Id>> as Param>::cast`
+ --> ui/fail/no_list_of_lists.rs:8:13
+  |
+8 |     let _ = nested.cast();
+  |             ^^^^^^^^^^^^^
