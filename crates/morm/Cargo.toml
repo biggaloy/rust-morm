@@ -9,5 +9,11 @@ repository.workspace = true
 readme = "README.md"
 
 [dependencies]
+# BytesMut is in the signature of every encoder (Fits, FitsList).
+bytes = "1.12.1"
 morm-core.workspace = true
 morm-macros.workspace = true
+tokio-postgres = "0.7.18"
+# morm::Uuid is a re-export, so models and bases can name it before step 13
+# adds its encoding.
+uuid = "1.29.2"

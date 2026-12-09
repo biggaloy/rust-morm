@@ -39,6 +39,7 @@ impl std::error::Error for ScanError {}
 /// `$first + 1` and so on, each written `($n::cast)` with `casts[n - 1]`.
 /// Returns the number the next fragment's first parameter takes.
 #[expect(unused_variables, reason = "step 14 implements it")]
+#[expect(clippy::ptr_arg, reason = "step 14 appends to `out`")]
 pub fn scan_fragment(
     fragment: &str,
     first: u32,

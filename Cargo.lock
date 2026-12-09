@@ -303,8 +303,11 @@ dependencies = [
 name = "morm"
 version = "0.1.0-alpha"
 dependencies = [
+ "bytes",
  "morm-core",
  "morm-macros",
+ "tokio-postgres",
+ "uuid",
 ]
 
 [[package]]
@@ -799,6 +802,16 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "uuid"
+version = "1.29.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "wasi"
