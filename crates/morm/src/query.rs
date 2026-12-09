@@ -86,18 +86,23 @@ impl<P: Params> AsSql for &Sql<'_, P> {
     }
 }
 
-/// The columns of `M` a statement writes, each of which takes `.set()`: one
-/// column, an array of one (`&[F.price]`), or a tuple of up to 12
-/// (`(F.price, F.stock)`). Every column is its own type, so two columns can't
-/// share an array.
+/// The columns of `M` `update_each` writes, each of which takes `.set()`: one
+/// column (`F.price`) or a tuple of up to 12 (`(F.price, F.stock)`), never an
+/// array, as `.update_only` takes them (owner decision, "Step 03's questions
+/// 10 to 12"). Every column is its own type, so two columns can't share an
+/// array, and an array of one is refused with the tuple message, so the array
+/// form never seems to work.
 ///
 /// morm implements it; it isn't meant to be implemented by hand. Step 18 adds
 /// how the columns are read.
+#[diagnostic::on_unimplemented(
+    message = "`update_each` takes one of `{M}`'s columns or a tuple of them",
+    label = "write a tuple, such as `(F.price, F.stock)` or `(F.price,)`",
+    note = "each column must take `.set()`"
+)]
 pub trait SetColumns<M>: Send + Sync {}
 
 impl<M, T, C: cap::Set> SetColumns<M> for Column<M, T, C> {}
-
-impl<M, T, C: cap::Set, const N: usize> SetColumns<M> for &[Column<M, T, C>; N] {}
 
 macro_rules! column_tuples {
     ($($field:ident $cap:ident)+) => {

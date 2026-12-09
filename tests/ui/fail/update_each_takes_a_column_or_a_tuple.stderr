@@ -1,0 +1,57 @@
+error[E0277]: `update_each` takes one of `Order`'s columns or a tuple of them
+ --> ui/fail/update_each_takes_a_column_or_a_tuple.rs:9:45
+  |
+9 |     let _ = conn.update_each::<Order>(rows, &[Order::F.note]);
+  |                  -----------                ^^^^^^^^^^^^^^^^ write a tuple, such as `(F.price, F.stock)` or `(F.price,)`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the trait `SetColumns<Order>` is not implemented for `&[Column<Order, Option<Code>, OrderNote>; 1]`
+  = note: each column must take `.set()`
+  = help: the following other types implement trait `SetColumns<M>`:
+            (Column<M, T1, C1>,)
+            (Column<M, T1, C1>, Column<M, T2, C2>)
+            (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>)
+            (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>)
+            (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>)
+            (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>, Column<M, T6, C6>)
+            (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>, Column<M, T6, C6>, Column<M, T7, C7>)
+            (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>, Column<M, T6, C6>, Column<M, T7, C7>, Column<M, T8, C8>)
+          and $N others
+note: required by a bound in `update_each`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn update_each<'a, M: Hooks + HasPk>(
+  |        ----------- required by a bound in this associated function
+...
+  |         columns: impl SetColumns<M>,
+  |                       ^^^^^^^^^^^^^ required by this bound in `Conn::update_each`
+
+error[E0277]: `update_each` takes one of `Order`'s columns or a tuple of them
+  --> ui/fail/update_each_takes_a_column_or_a_tuple.rs:10:45
+   |
+10 |     let _ = conn.update_each::<Order>(rows, [Order::F.code]);
+   |                  -----------                ^^^^^^^^^^^^^^^ write a tuple, such as `(F.price, F.stock)` or `(F.price,)`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `SetColumns<Order>` is not implemented for `[Column<Order, Code, OrderCode>; 1]`
+   = note: each column must take `.set()`
+   = help: the following other types implement trait `SetColumns<M>`:
+             (Column<M, T1, C1>,)
+             (Column<M, T1, C1>, Column<M, T2, C2>)
+             (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>)
+             (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>)
+             (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>)
+             (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>, Column<M, T6, C6>)
+             (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>, Column<M, T6, C6>, Column<M, T7, C7>)
+             (Column<M, T1, C1>, Column<M, T2, C2>, Column<M, T3, C3>, Column<M, T4, C4>, Column<M, T5, C5>, Column<M, T6, C6>, Column<M, T7, C7>, Column<M, T8, C8>)
+           and $N others
+note: required by a bound in `update_each`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn update_each<'a, M: Hooks + HasPk>(
+   |        ----------- required by a bound in this associated function
+...
+   |         columns: impl SetColumns<M>,
+   |                       ^^^^^^^^^^^^^ required by this bound in `Conn::update_each`

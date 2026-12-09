@@ -6,11 +6,12 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use morm::convert::Free;
+use morm::convert::{Field, Free};
 use morm::{
-    Bits, Cache, Change, Changes, Column, Committed, Condition, Conn, Db, Error, FieldError, Fits,
-    Hook, Hooks, Isolation, Mask, MaskBits, Model, Overrides, Param, Params, PkValue, PoolStats,
-    Query, Sql, SqlType, Target, Timestamp, Tx, UniqueKey, Upserted,
+    Bits, Cache, Change, Changes, Column, Committed, Condition, Conn, ConnectOptions, Db, Error,
+    FieldError, Fits, Held, HoldOptions, Hook, Hooks, Isolation, List, Mask, MaskBits, Model,
+    Overrides, Param, Params, PkValue, PoolStats, Query, Sql, SqlType, Target, Timestamp, Tx,
+    UniqueKey, Upserted,
 };
 use morm_tests::connect;
 use morm_tests::contracts::*;
@@ -573,7 +574,6 @@ fn entry_points_on_any_conn<C: Conn>(conn: &C, rows: &mut [Order], one: &mut Lin
     let _ = send(conn.update::<Order>(7_i32));
     let _ = send(conn.update::<Line>((Id(1), 2_i32)));
     let _ = send(conn.update_q::<Event>());
-    let _ = send(conn.update_each::<Order>(rows, &[Order::F.note]));
     let _ = send(conn.update_each::<Order>(rows, (Order::F.code, Order::F.note)));
     let _ = send(conn.update_each::<Order>(rows, Order::F.code));
     let _ = send(conn.update_all::<Event>());
@@ -603,6 +603,17 @@ fn entry_points_on_any_conn<C: Conn>(conn: &C, rows: &mut [Order], one: &mut Lin
     let _ = send(conn.delete_by(Order::F.code, "a"));
     let _ = send(conn.delete_by(Line::F.line, &Id(2)));
     let _ = send(conn.delete_where(Order::F.id, "< $1", &[&5_i32]));
+
+    // A list in a comp is wrapped in morm::List, which fits the column element
+    // by element; the signatures are unchanged.
+    let ids = vec![1_i32, 2];
+    drop(send(conn.get_where(
+        Order::F.id,
+        "<> ALL($1)",
+        &[&List(&ids)],
+    )));
+    let _ = send(conn.delete_where(Order::F.id, "> $1 AND <> ALL($2)", &[&0_i32, &List(&ids)]));
+    let _ = send(conn.delete_where(Line::F.line, "= ANY($1)", &[&List(&ids)]));
 
     // update_only takes a tuple, of one column or several.
     let _ = send(
@@ -636,6 +647,12 @@ fn entry_points_on_tx_and_db(db: &'static Db) {
         // A named pool opens at the call, and its handle is kept.
         let replica: Db = send(db.pool("replica")).await?;
         let _ = send(replica.select::<Order>());
+        // A held connection: a plain async fn, and with options a builder
+        // ending in .hold(). Queries run on it as on db.
+        let held: Held = send(db.hold()).await?;
+        let _ = send(held.select::<Order>());
+        drop(send(held.get::<Order>(Id(1))));
+        let _: HoldOptions<'_> = db.hold_options();
         let stats: PoolStats = db.pool_stats();
         let _ = stats.stale_pending_expiry;
         db.close().await;
@@ -666,6 +683,64 @@ async fn the_query_entry_points_take_their_arguments_and_build_on_any_conn() {
     conn_send_sync::<morm::ExtraConn<'static>>();
     conn_send_sync::<morm::Groups<'static, morm::Sudo>>();
     conn_send_sync::<morm::Groups<'static, Mask<Order>>>();
+    conn_send_sync::<Held>();
+}
+
+// Opening a pool: each call with no options is a plain async fn, whose future
+// is Send; with options, Db::options() starts a builder that ends in the same
+// verb. Built here, not awaited: step 10 opens the pool.
+#[test]
+fn opening_a_pool_is_an_async_fn_and_its_options_a_builder() {
+    let url = String::from("postgresql:///app");
+    drop(send(Db::connect()));
+    drop(send(Db::connect_as("jobs")));
+    drop(send(Db::connect_to(&url)));
+    let options: ConnectOptions = Db::options();
+    assert_eq!(format!("{options:?}"), "ConnectOptions { .. }");
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<ConnectOptions>();
+    send_sync::<HoldOptions<'static>>();
+    send_sync::<Held>();
+}
+
+// A list in get_where's or delete_where's comp, morm::List(&ids), binds as the
+// step that renders the comp will: each value's is_list picks the column's
+// cast and carrier, or its list cast and list carrier, and List encodes
+// element by element through FitsList, an i32 list into int8[].
+#[tokio::test]
+async fn a_list_in_a_comp_binds_with_the_columns_list_cast() {
+    let conn = conn().await;
+    let ids = vec![7_i32, 9];
+    let values: &[&dyn Fits<Id>] = &[&1_i32, &List(&ids)];
+    assert!(!values[0].is_list());
+    assert!(values[1].is_list());
+    assert_eq!(format!("{:?}", List(&ids)), "List(..)");
+    let column = Order::F.id;
+    let typing = |v: &dyn Fits<Id>| {
+        if v.is_list() {
+            (column.cast_list(), column.list_carrier())
+        } else {
+            (column.cast(), column.carrier())
+        }
+    };
+    let (cast_1, carrier_1) = typing(values[0]);
+    let (cast_2, carrier_2) = typing(values[1]);
+    assert_eq!((cast_1, cast_2), ("int8", "int8[]"));
+    let text = format!(
+        "select count(*) from (values (1::int8), (2), (7), (8), (9)) v (x) \
+         where x > ($1::{cast_1}) and x <> ALL(($2::{cast_2}))"
+    );
+    let q = Sql {
+        text: Cow::Owned(text),
+        site: None,
+        params: (
+            Field::<Id, _>::new(values[0], carrier_1),
+            Field::<Id, _>::new(values[1], carrier_2),
+        ),
+        borrows: PhantomData,
+    };
+    // 2 and 8: above 1, and neither 7 nor 9.
+    assert_eq!(count(&conn, &q).await.unwrap(), 2);
 }
 
 #[test]

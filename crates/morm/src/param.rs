@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::error::Error as StdError;
+use std::fmt;
 use std::marker::PhantomData;
 
 use bytes::BytesMut;
@@ -154,12 +155,59 @@ impl<T: SqlType + ToSql + Sync + ?Sized> Param for T {
 /// Object safe and `Sync`, so `&[&dyn Fits<T>]` can be held across an `.await`
 /// in a future that must be `Send`.
 pub trait Fits<T>: Sync {
-    /// Writes the value as `carrier`, the column's carrier.
+    /// Writes the value as `carrier`, the column's carrier, or for a [`List`]
+    /// its list carrier.
     fn encode(
         &self,
         carrier: &Type,
         out: &mut BytesMut,
     ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>>;
+
+    /// Whether this value is a list, bound with the column's list cast and
+    /// list carrier: `true` only for [`List`]. Not public API.
+    #[doc(hidden)]
+    fn is_list(&self) -> bool {
+        false
+    }
+}
+
+/// A list inside `get_where`'s or `delete_where`'s condition, bound through
+/// the condition's column element by element, with the column's list cast and
+/// list carrier: `db.get_where(F.id, "<> ALL($1)", &[&morm::List(&ids)])`
+/// (owner decision, "Step 03's questions 10 to 12").
+///
+/// A bare list in the condition doesn't compile, since a list fits a field
+/// only element by element ([`FitsList`]); so a list of values and an array
+/// value, which fits an array field, can't be confused.
+pub struct List<'a, L: ?Sized>(pub &'a L);
+
+impl<L: ?Sized> Clone for List<'_, L> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<L: ?Sized> Copy for List<'_, L> {}
+
+impl<L: ?Sized> fmt::Debug for List<'_, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // No Debug prints a value.
+        f.write_str("List(..)")
+    }
+}
+
+impl<T, L: FitsList<T> + ?Sized> Fits<T> for List<'_, L> {
+    fn encode(
+        &self,
+        carrier: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>> {
+        self.0.encode(carrier, out)
+    }
+
+    fn is_list(&self) -> bool {
+        true
+    }
 }
 
 /// A list that fits a field of type `T` element by element, bound with `[]`

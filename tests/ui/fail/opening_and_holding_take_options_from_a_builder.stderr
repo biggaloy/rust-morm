@@ -1,0 +1,71 @@
+error[E0599]: the method `min` exists for opaque type `impl Future<Output = Result<Db, morm::Error>>`, but its trait bounds were not satisfied
+ --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:9:33
+  |
+9 |     let _ = Db::connect_to(url).min(10).max(90).await?;
+  |                                 ^^^ method cannot be called on `impl Future<Output = Result<Db, morm::Error>>` due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `impl Future<Output = Result<Db, morm::Error>>: Ord`
+          which is required by `&impl Future<Output = Result<Db, morm::Error>>: Ord`
+          `impl Future<Output = Result<Db, morm::Error>>: Ord`
+          which is required by `&mut impl Future<Output = Result<Db, morm::Error>>: Ord`
+          `impl Future<Output = Result<Db, morm::Error>>: Iterator`
+          which is required by `&mut impl Future<Output = Result<Db, morm::Error>>: Iterator`
+
+error[E0599]: no method named `recycle_when` found for opaque type `impl Future<Output = Result<Db, morm::Error>>` in the current scope
+  --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:10:27
+   |
+10 |     let _ = Db::connect().recycle_when(|_| false).await?;
+   |                           ^^^^^^^^^^^^ method not found in `impl Future<Output = Result<Db, morm::Error>>`
+
+error[E0599]: the method `max` exists for opaque type `impl Future<Output = Result<Db, morm::Error>>`, but its trait bounds were not satisfied
+  --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:11:36
+   |
+11 |     let _ = Db::connect_as("jobs").max(4).await?;
+   |                                    ^^^
+   |
+   = note: the following trait bounds were not satisfied:
+           `impl Future<Output = Result<Db, morm::Error>>: Ord`
+           which is required by `&impl Future<Output = Result<Db, morm::Error>>: Ord`
+           `impl Future<Output = Result<Db, morm::Error>>: Ord`
+           which is required by `&mut impl Future<Output = Result<Db, morm::Error>>: Ord`
+           `impl Future<Output = Result<Db, morm::Error>>: Iterator`
+           which is required by `&mut impl Future<Output = Result<Db, morm::Error>>: Iterator`
+
+error[E0599]: no method named `on_connect` found for opaque type `impl Future<Output = Result<Held, morm::Error>>` in the current scope
+  --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:12:23
+   |
+12 |     let _ = db.hold().on_connect(|_| ()).await?;
+   |                       ^^^^^^^^^^ method not found in `impl Future<Output = Result<Held, morm::Error>>`
+
+error[E0277]: `ConnectOptions` is not a future
+  --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:13:27
+   |
+13 |     let _ = Db::options().await?;
+   |             ------------- ^^^^^ `ConnectOptions` is not a future
+   |             |
+   |             this call returns `ConnectOptions`
+   |
+   = help: the trait `Future` is not implemented for `ConnectOptions`
+   = note: ConnectOptions must be a future or must implement `IntoFuture` to be awaited
+   = note: required for `ConnectOptions` to implement `IntoFuture`
+help: remove the `.await`
+   |
+13 -     let _ = Db::options().await?;
+13 +     let _ = Db::options()?;
+   |
+
+error[E0277]: `HoldOptions<'_>` is not a future
+  --> ui/fail/opening_and_holding_take_options_from_a_builder.rs:14:31
+   |
+14 |     let _ = db.hold_options().await?;
+   |                               ^^^^^ `HoldOptions<'_>` is not a future
+   |
+   = help: the trait `Future` is not implemented for `HoldOptions<'_>`
+   = note: HoldOptions<'_> must be a future or must implement `IntoFuture` to be awaited
+   = note: required for `HoldOptions<'_>` to implement `IntoFuture`
+help: remove the `.await`
+   |
+14 -     let _ = db.hold_options().await?;
+14 +     let _ = db.hold_options()?;
+   |

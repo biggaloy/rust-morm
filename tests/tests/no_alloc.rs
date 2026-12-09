@@ -4,15 +4,20 @@
 //! and a builder ends in a method returning a future, all held by value.
 //!
 //! What this can check before the steps that build them: building every frozen
-//! entry point's builder or future, `update_only` included, on a real
-//! connection, counts no allocation on this thread. Each builder's step writes
+//! entry point's builder or future, `update_only` and a `morm::List` in a comp
+//! included, on a real connection, and the futures of `Db::connect`,
+//! `connect_as` and `connect_to` and the `Db::options()` builder (owner
+//! decision, "Step 03's questions 10 to 12"), counts no allocation on this
+//! thread. `db.hold()` and `db.hold_options()` need a `Db`, which has no
+//! constructor until step 11, so `tests/tests/contracts.rs` only type-checks
+//! them; step 12 measures them. Each builder's step writes
 //! its ending method and shows what a repeated statement allocates once it
 //! runs (R-0338, R-0391).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use morm::{Conn, Sql};
+use morm::{Conn, Db, List, Sql};
 use morm_tests::connect;
 use morm_tests::contracts::*;
 
@@ -98,6 +103,15 @@ fn every_call<C: Conn>(
     let _ = conn.delete_where(Order::F.id, "< $1", &[&5_i32]);
     let _ = conn.delete_q::<Event>();
     let _ = conn.delete_all::<Event>();
+    // A list in a comp, wrapped in morm::List.
+    let ids = [7_i32, 9];
+    drop(conn.get_where(Order::F.id, "<> ALL($1)", &[&List(&ids[..])]));
+    let _ = conn.delete_where(Order::F.id, "= ANY($1)", &[&List(&ids[..])]);
+    // Opening a pool: the plain async fns, and the options builder.
+    drop(Db::connect());
+    drop(Db::connect_as("jobs"));
+    drop(Db::connect_to("postgresql:///app"));
+    let _ = Db::options();
 }
 
 #[tokio::test]

@@ -66,7 +66,10 @@ pub trait Conn: Send + Sync {
 
     /// One row of `M` by any comparison on a column, `M` taken from the
     /// column: `db.get_where(Product::F.price, "BETWEEN $1 AND $2", &[&lo, &hi])`.
-    /// `comp` is `&'static str`, and each value binds through the column.
+    /// `comp` is `&'static str`, and each value binds through the column; a
+    /// list is passed as [`List`](crate::List), as in
+    /// `db.get_where(User::F.id, "<> ALL($1)", &[&morm::List(&ids)])`, and
+    /// gets the column's list cast. A bare list doesn't compile.
     #[expect(unused_variables, reason = "step 15 implements it")]
     fn get_where<'v, M: Model, T, Cap: cap::By>(
         &self,
@@ -221,7 +224,7 @@ pub trait Conn: Send + Sync {
     }
 
     /// Writes each row's own values of `columns`, in one statement:
-    /// `db.update_each::<Product>(&rows, &[F.price])`.
+    /// `db.update_each::<Product>(&rows, F.price)`, or a tuple of columns.
     fn update_each<'a, M: Hooks + HasPk>(
         &'a self,
         rows: &'a [M],
@@ -283,7 +286,8 @@ pub trait Conn: Send + Sync {
 
     /// Deletes the rows of `M` whose column meets `comp`, `M` taken from the
     /// column: `db.delete_where(Log::F.created_at, "< $1", &[&cutoff])`. Each
-    /// value binds through the column.
+    /// value binds through the column, a list passed as
+    /// [`List`](crate::List), as for [`get_where`](Conn::get_where).
     fn delete_where<'a, M: Hooks, T, Cap: cap::By>(
         &'a self,
         column: Column<M, T, Cap>,
@@ -401,6 +405,50 @@ pub struct Once;
 pub struct Retry(u32);
 
 impl Db {
+    /// Opens the pool `morm.toml` describes, `[database]` and `[pool]`, or the
+    /// profile `MORM_POOL` names: `let db = morm::Db::connect().await?;`. A
+    /// plain `async fn`: with options, [`Db::options`] starts a builder that
+    /// ends in the same verb.
+    pub async fn connect() -> Result<Db> {
+        unimplemented!("step 10")
+    }
+
+    /// Opens only the named profile, `[pools.<name>]`, which must exist:
+    /// `Db::connect_as("jobs").await?`.
+    #[expect(unused_variables, reason = "step 10 implements it")]
+    pub async fn connect_as(name: &str) -> Result<Db> {
+        unimplemented!("step 10")
+    }
+
+    /// Opens a pool on `url`, with `morm.toml`'s pool settings:
+    /// `Db::connect_to(url).await?`.
+    #[expect(unused_variables, reason = "step 10 implements it")]
+    pub async fn connect_to(url: &str) -> Result<Db> {
+        unimplemented!("step 10")
+    }
+
+    /// Starts a pool's options set in code, such as `.min(n)`, `.max(n)` and
+    /// `.recycle_when(..)` (step 11), ending in the verb that opens it:
+    /// `Db::options().min(10).max(90).connect_to(url).await?`, or
+    /// `.connect()` or `.connect_as(name)`. Nothing is awaited until then.
+    pub fn options() -> ConnectOptions {
+        ConnectOptions { _private: () }
+    }
+
+    /// Keeps one pool connection, for session state, until it's released:
+    /// `let held = db.hold().await?;`. A plain `async fn`: with options,
+    /// [`Db::hold_options`] starts a builder that ends in `.hold()`.
+    pub async fn hold(&self) -> Result<Held> {
+        unimplemented!("step 12")
+    }
+
+    /// Starts a held connection's options, such as `.on_connect(..)` (step
+    /// 12), ending in `.hold()`:
+    /// `db.hold_options().on_connect(..).hold().await?`.
+    pub fn hold_options(&self) -> HoldOptions<'_> {
+        HoldOptions { db: self }
+    }
+
     /// Runs `f` in a transaction, committing when it returns `Ok` and rolling
     /// back when it returns an error.
     #[expect(unused_variables, reason = "step 20 implements it")]
@@ -487,6 +535,70 @@ impl Db {
     /// A snapshot of the pool's counters and settings.
     pub fn pool_stats(&self) -> PoolStats {
         unimplemented!("step 11")
+    }
+}
+
+/// `Db::options()`: a pool's options set in code, before it opens.
+///
+/// Not a future, and it has no `IntoFuture`: it ends in the verb that opens
+/// the pool, `.connect()`, `.connect_as(name)` or `.connect_to(url)`, each
+/// returning `impl Future<Output = Result<Db>> + Send`, so nothing is boxed
+/// (owner decision, "Step 03's questions 10 to 12"). Step 10 writes those
+/// three methods; step 11 adds the pool settings, `.min(n)`, `.max(n)` and
+/// `.recycle_when(..)`, and the fields they set.
+pub struct ConnectOptions {
+    // Steps 10 and 11 give it its fields.
+    _private: (),
+}
+
+impl fmt::Debug for ConnectOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectOptions").finish_non_exhaustive()
+    }
+}
+
+/// `db.hold_options()`: a held connection's options, before it's taken.
+///
+/// Not a future, and it has no `IntoFuture`: it ends in `.hold()`, returning
+/// `impl Future<Output = Result<Held>> + Send`, so nothing is boxed (owner
+/// decision, "Step 03's questions 10 to 12"). Step 12 writes `.hold()` and
+/// adds `.on_connect(..)`.
+pub struct HoldOptions<'d> {
+    #[expect(dead_code, reason = "step 12 implements it")]
+    db: &'d Db,
+}
+
+impl fmt::Debug for HoldOptions<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HoldOptions").finish_non_exhaustive()
+    }
+}
+
+/// `db.hold()`: one pool connection kept, with its session state, until it's
+/// released, and closed then, never reused. Queries run on it as on `db`.
+pub struct Held {
+    // Step 12 gives it its connection.
+    _private: (),
+}
+
+impl Conn for Held {
+    fn tx(&self) -> Option<&Tx> {
+        None
+    }
+
+    #[expect(unused_variables, reason = "step 12 implements it")]
+    async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
+    where
+        P: Params + ?Sized,
+        S: RowSink,
+    {
+        unimplemented!("step 12")
+    }
+}
+
+impl fmt::Debug for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Held").finish_non_exhaustive()
     }
 }
 

@@ -87,6 +87,12 @@ impl Fits<Id> for i32 {
 
 impl FitsList<Id> for Vec<i32> {
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
+        self[..].encode(carrier, out)
+    }
+}
+
+impl FitsList<Id> for [i32] {
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
         let wide: Vec<i64> = self.iter().copied().map(i64::from).collect();
         wide.to_sql_checked(carrier, out)
     }
