@@ -1,10 +1,10 @@
 # Step 03, review 1 (deep)
 
-PR #7, branch `step-03-contracts-freeze`, head `6a2f400`, against `origin/main` at `1f3038c`. The whole PR (`git diff origin/main...origin/step-03-contracts-freeze`), read as `rules.md` "Independent review" and the brief `plans/briefs/step-03-review-1.md` say: `rules.md`, `contracts.md`, step 03's file and its Reads on the PR branch; INDEX Decisions "Step 03's questions" to "Step 03's fix round 3 landed" on main; the PR body. Grades as `coordinator-briefs.md` "Review process" defines them. I didn't read or run `plans/models/`. Question 13 is left to the owner; what bears on it is under "Question 13" below.
+PR #7, branch `step-03-contracts-freeze`, head `6a2f400`, against `origin/main` at `1f3038c` (the owner answered question 13 at `d140708` while this was being written; see "Question 13"). The whole PR (`git diff origin/main...origin/step-03-contracts-freeze`), read as `rules.md` "Independent review" and the brief `plans/briefs/step-03-review-1.md` say: `rules.md`, `contracts.md`, step 03's file and its Reads on the PR branch; INDEX Decisions "Step 03's questions" to "Step 03's fix round 3 landed" on main; the PR body. Grades as `coordinator-briefs.md` "Review process" defines them. I didn't read or run `plans/models/`. Question 13 is left to the owner; what bears on it is under "Question 13" below.
 
 ## Verdict
 
-Five blocking findings (S3-1 to S3-5) and three nits (S3-6 to S3-8). One blocking finding, S3-2, needs an owner choice. Apart from question 13, PR #7 isn't ready for the owner until S3-1 to S3-5 are fixed.
+Five blocking findings (S3-1 to S3-5) and three nits (S3-6 to S3-8). One blocking finding, S3-2, needs an owner choice. PR #7 isn't ready for the owner until S3-1 to S3-5 are fixed, along with the owner's answer to question 13, which S3-4 underpins.
 
 What holds: owner decisions 1 to 12 and choice 32 are built as decided, in code and in `contracts.md`, apart from S3-3's split between steps 10 and 11. No old shape is left in the 60 step files: no turbofish on a column call, no builder awaited directly, no array in `update_only` or `update_each`, no options on a `connect` or `hold` future, no string limits, no bare list in a comp. Every changed requirement keeps its meaning apart from what a decision required. Every stub names the step whose text builds it. The compile-fail cases fail for the reasons they claim. The no-allocation test proves what it says, which is building, not running. R-1295's two Postgres claims hold on 18.6. The checks are clean on the PR branch, CI is green on the head, and the tests pass locally.
 
@@ -107,13 +107,13 @@ The test harness puts its server's Unix socket under `TMPDIR`, so a long `TMPDIR
   - `rules.md` asks for a "use this when" line for every new public call, and some visible calls have none: `morm::convert`'s `Free`, `Field::new`, `FieldList::new`, `Owned::new` and `OwnedList::new`, `Decoders::slot` and `slots`, `ValidationErrors::errors` and `is_empty`, `Mask::global` and `scoped`, `GlobalGroup::bit`, `Changes::columns`, `len` and `is_empty`, and `Condition::is_empty`. `morm::convert` is for `sql!` and the builders, not users.
 - **Fix:** correct the records in place (`coordinator-briefs.md` "Review process" 2). Either mark `morm::convert`'s constructors and `Decoders`' accessors `#[doc(hidden)]` (and say so in `contracts.md`), or give each a line. Add lines for the rest.
 
-## Question 13 (for the owner; not decided here)
+## Question 13
 
-What I found that bears on it:
+I wrote this review against `1f3038c`, where question 13 was still with the owner. While I was finishing, the owner answered it on main (`d140708`, INDEX "Step 03's question 13"): option (b), where every place that binds one value checks `is_list()` first and returns a new `Error` variant naming the call. I haven't re-litigated that. What I found tells the fix round where that check must reach:
 
-1. **`KeyArg` takes `List` too.** Its blanket impl covers every `V: Fits<K>`, so `db.get::<Order>(List(&ids))`, `tx.get_for_update`, `update`, `delete`, `delete_ids(&[List(..)])` and `tx.lock(&[List(..)])` all compile. The PR body names `get` but not the others. Under S3-2's option (a), writes would refuse it unless `List` converted into a key, which it doesn't. Reads would still take it.
-2. **`Condition::by` takes `V: Fits<T> + 'static`**, so `List<'static, _>`, such as `List(&STATIC_IDS)`, compiles in `.by` and is stored as one value.
-3. **`Some(List(..))` hides `is_list()`** (S3-4). Option (b)'s check ("every place that binds one value checks `is_list()` first") would miss it unless S3-4's forwarding lands. Option (c) avoids both, because a comp value would no longer be a `Fits<T>`.
+1. **`KeyArg` takes `List` too.** Its blanket impl covers every `V: Fits<K>`, so `db.get::<Order>(List(&ids))`, `tx.get_for_update`, `update`, `delete`, `delete_ids(&[List(..)])` and `tx.lock(&[List(..)])` all compile. The PR body names `get` but not the others. Each needs the check, or, under S3-2's option (a), the write calls refuse `List` at compile time, because it doesn't convert into a key.
+2. **`Condition::by` takes `V: Fits<T> + 'static`**, so `List<'static, _>`, such as `List(&STATIC_IDS)`, compiles in `.by` and is stored as one value. The check must reach `Condition` too, which hooks build directly.
+3. **`Some(List(..))` hides `is_list()`** (S3-4). The owner's check would miss it unless S3-4's forwarding lands. So S3-4 is needed for the decision to hold, not only for comps.
 
 ## Requirement by requirement
 
