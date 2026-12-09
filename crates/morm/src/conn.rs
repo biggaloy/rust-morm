@@ -4,13 +4,16 @@ use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::panic::Location;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_core::Stream;
+use morm_core::config::{AutoCount, Config, Opened};
 use tokio_postgres::Row;
 
 use crate::Result;
 use crate::column::{Column, UniqueKey, cap};
+use crate::connect::Connector;
 use crate::groups::{GroupMask, Sudo};
 use crate::hooks::Hooks;
 use crate::model::{HasPk, Model};
@@ -398,8 +401,17 @@ pub trait RowSink: Send {
 
 /// The database: a pool of connections, each query on one checked out for it.
 pub struct Db {
-    // Step 11 gives it the pool.
-    _private: (),
+    // Until step 11 gives it the pool: the config it opened from and the one
+    // connection opened at the call.
+    session: Arc<Session>,
+}
+
+/// What `Db::connect` opened.
+struct Session {
+    #[expect(dead_code, reason = "step 11 opens db.pool(name) from it")]
+    config: Config,
+    opened: Opened,
+    client: tokio_postgres::Client,
 }
 
 /// A transaction. Every query entry point of [`Conn`] runs inside it.
@@ -446,22 +458,26 @@ impl Db {
     /// profile `MORM_POOL` names: `let db = morm::Db::connect().await?;`. A
     /// plain `async fn`: with options, [`Db::options`] starts a builder that
     /// ends in the same verb.
+    ///
+    /// Every invalid setting fails with `Error::Config` naming it, before any
+    /// connection opens; a server that can't be reached fails with
+    /// `Error::Connect`.
     pub async fn connect() -> Result<Db> {
-        unimplemented!("step 10")
+        Db::options().connect().await
     }
 
     /// Opens only the named profile, `[pools.<name>]`, which must exist:
     /// `Db::connect_as("jobs").await?`.
-    #[expect(unused_variables, reason = "step 10 implements it")]
     pub async fn connect_as(name: &str) -> Result<Db> {
-        unimplemented!("step 10")
+        Db::options().connect_as(name).await
     }
 
     /// Opens a pool on `url`, with `morm.toml`'s pool settings:
-    /// `Db::connect_to(url).await?`.
-    #[expect(unused_variables, reason = "step 10 implements it")]
+    /// `Db::connect_to(url).await?`. The connection comes from the URL alone,
+    /// `sslmode` among it, apart from `search_path` and `pooler`, which a URL
+    /// can't carry and come from `[database]`.
     pub async fn connect_to(url: &str) -> Result<Db> {
-        unimplemented!("step 10")
+        Db::options().connect_to(url).await
     }
 
     /// Starts a pool's options set in code, such as `.min(n)` and `.max(n)`
@@ -470,7 +486,10 @@ impl Db {
     /// `Db::options().min(10).max(90).connect_to(url).await?`, or
     /// `.connect()` or `.connect_as(name)`. Nothing is awaited until then.
     pub fn options() -> ConnectOptions {
-        ConnectOptions { _private: () }
+        ConnectOptions {
+            min: None,
+            max: None,
+        }
     }
 
     /// Keeps one pool connection, for session state, until it's released:
@@ -588,6 +607,21 @@ impl Db {
     pub fn pool_stats(&self) -> PoolStats {
         unimplemented!("step 11")
     }
+
+    /// The pool this `Db` opened: its connection and settings, as config
+    /// loading resolved them and the options set them. Not public API: for
+    /// tests, until step 11's `pool_stats()` shows the settings in force.
+    #[doc(hidden)]
+    pub fn __opened(&self) -> &Opened {
+        &self.session.opened
+    }
+
+    /// The connection opened at the call. Not public API: for tests, until
+    /// step 14 runs queries through `Conn::run`.
+    #[doc(hidden)]
+    pub fn __client(&self) -> &tokio_postgres::Client {
+        &self.session.client
+    }
 }
 
 /// `Db::options()`: a pool's options set in code, before it opens.
@@ -600,8 +634,67 @@ impl Db {
 /// `max` as `[pool]` does (R-0333, R-0334), and step 11 applies them; step 11
 /// adds `.recycle_when(..)` (R-0640). Each adds the fields it sets.
 pub struct ConnectOptions {
-    // Steps 10 and 11 give it its fields.
-    _private: (),
+    // Set in code, over every other source (R-0062). Step 11 adds its own.
+    min: Option<u32>,
+    max: Option<u32>,
+}
+
+impl ConnectOptions {
+    /// Sets the pool's `min`, over `morm.toml` and `MORM_POOL_MIN`.
+    pub fn min(mut self, n: u32) -> Self {
+        self.min = Some(n);
+        self
+    }
+
+    /// Sets the pool's `max`, over `morm.toml` and `MORM_POOL_MAX`.
+    pub fn max(mut self, n: u32) -> Self {
+        self.max = Some(n);
+        self
+    }
+
+    /// Opens the pool `morm.toml` describes, `[database]` and `[pool]`, or
+    /// the profile `MORM_POOL` names, with these options, as
+    /// [`Db::connect`] does.
+    pub async fn connect(self) -> Result<Db> {
+        let config = Config::load()?;
+        let opened = config.open(None)?;
+        self.open(config, opened).await
+    }
+
+    /// Opens only `[pools.<name>]`, which must exist, with these options, as
+    /// [`Db::connect_as`] does.
+    pub async fn connect_as(self, name: &str) -> Result<Db> {
+        let config = Config::load()?;
+        let opened = config.open(Some(name))?;
+        self.open(config, opened).await
+    }
+
+    /// Opens a pool on `url`, with these options, as [`Db::connect_to`]
+    /// does.
+    pub async fn connect_to(self, url: &str) -> Result<Db> {
+        let config = Config::load()?;
+        let opened = config.open_url(url)?;
+        self.open(config, opened).await
+    }
+
+    /// Applies the options, checks the connection's settings and opens it.
+    async fn open(self, config: Config, mut opened: Opened) -> Result<Db> {
+        if let Some(min) = self.min {
+            opened.pool.min = AutoCount::Fixed(min);
+        }
+        if let Some(max) = self.max {
+            opened.pool.max = AutoCount::Fixed(max);
+        }
+        let connector = Connector::new(opened.connection.clone())?;
+        let client = connector.open().await?;
+        Ok(Db {
+            session: Arc::new(Session {
+                config,
+                opened,
+                client,
+            }),
+        })
+    }
 }
 
 impl fmt::Debug for ConnectOptions {
@@ -981,9 +1074,39 @@ mod tests {
     // options builder's .hold() are #[track_caller] functions returning the
     // future, so the location each captures is its caller's line, here, and
     // not a line in morm.
-    #[test]
-    fn a_hold_records_the_callers_file_and_line() {
-        let db = Db { _private: () };
+    /// A `Db` on a client whose server, in memory, answers its login and
+    /// nothing else, for tests that build calls without running them.
+    async fn detached() -> Db {
+        use tokio::io::AsyncWriteExt;
+        let (client_side, mut server_side) = tokio::io::duplex(4096);
+        // AuthenticationOk, then ReadyForQuery.
+        server_side
+            .write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I")
+            .await
+            .unwrap();
+        let (client, connection) = tokio_postgres::Config::new()
+            .user("morm")
+            .connect_raw(client_side, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            let _keep = server_side;
+            let _ = connection.await;
+        });
+        let config = Config::default();
+        let opened = config.open(None).unwrap();
+        Db {
+            session: Arc::new(Session {
+                config,
+                opened,
+                client,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hold_records_the_callers_file_and_line() {
+        let db = detached().await;
         let (plain, line) = (created_at(|| db.hold()), line!());
         assert_eq!((plain.file(), plain.line()), (file!(), line));
         let (options, line) = (created_at(|| db.hold_options().hold()), line!());

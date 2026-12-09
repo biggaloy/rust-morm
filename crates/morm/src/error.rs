@@ -220,7 +220,16 @@ impl fmt::Display for Error {
                 Ok(())
             }
             Error::Config { message } => write!(f, "configuration: {message}"),
-            Error::Connect(e) => write!(f, "connecting failed: {e}"),
+            Error::Connect(e) => {
+                // The driver's own text leaves out its cause, which says what
+                // happened, such as "Connection refused" or which host didn't
+                // offer TLS.
+                write!(f, "connecting failed: {e}")?;
+                match std::error::Error::source(&**e) {
+                    Some(cause) => write!(f, ": {cause}"),
+                    None => Ok(()),
+                }
+            }
             Error::ServerTooOld { version_num } => {
                 write!(
                     f,
@@ -244,6 +253,15 @@ impl std::error::Error for Error {
         match self {
             Error::Connect(e) | Error::Postgres(e) => Some(&**e),
             _ => None,
+        }
+    }
+}
+
+/// Config loading's error, naming the setting, is `Error::Config`.
+impl From<morm_core::config::ConfigError> for Error {
+    fn from(e: morm_core::config::ConfigError) -> Self {
+        Error::Config {
+            message: e.into_message(),
         }
     }
 }
