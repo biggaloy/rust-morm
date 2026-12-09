@@ -3,7 +3,7 @@
 //! back through the generated `Model` impl.
 
 use morm::{HasPk, Model};
-use morm_tests::models::{EventLog, Int8, Line, Order, Text};
+use morm_tests::models::{EventLog, Int8, Purchase, Slot, Text};
 use morm_tests::{connect, simple_rows};
 use tokio_postgres::Client;
 
@@ -42,14 +42,14 @@ async fn the_generated_sql_runs_on_postgres() {
 
     let mut ids = Vec::new();
     for (no, kind) in [(1, "a"), (3, "b"), (2, "c")] {
-        let o = Order {
+        let o = Purchase {
             type_: kind.into(),
             no: Int8(no),
             note: (no == 3).then(|| "three".into()),
             tag: Some("t".into()),
             ..Default::default()
         };
-        let sql = format!("{} {}", Order::INSERT, Order::RETURNING);
+        let sql = format!("{} {}", Purchase::INSERT, Purchase::RETURNING);
         let row = client
             .query_one(&sql, &[&o.type_, &o.no, &o.note, &o.tag])
             .await
@@ -62,35 +62,35 @@ async fn the_generated_sql_runs_on_postgres() {
         ids.push(id);
     }
 
-    let row = client.query_one(Order::GET, &[&ids[1]]).await.unwrap();
-    let got = Order::from_row(&row).unwrap();
+    let row = client.query_one(Purchase::GET, &[&ids[1]]).await.unwrap();
+    let got = Purchase::from_row(&row).unwrap();
     assert_eq!(got.id, ids[1]);
     assert_eq!(got.type_, Text("b".into()));
     assert_eq!(got.note, Some(Text("three".into())));
     assert_eq!(got.twice, Int8(6), "the expr column is computed in SELECT");
     assert_eq!(got.next, Int8(4));
     assert_eq!(got.old, None, "the deprecated column isn't read");
-    let named = Order::from_row_named(&row).unwrap();
+    let named = Purchase::from_row_named(&row).unwrap();
     assert_eq!((named.id, named.twice), (got.id, got.twice));
 
     let sql = format!(
         "SELECT {} FROM {} {}",
-        Order::SELECT,
-        Order::TABLE,
-        Order::ORDER_BY
+        Purchase::SELECT,
+        Purchase::TABLE,
+        Purchase::ORDER_BY
     );
     let rows = client.query(&sql, &[]).await.unwrap();
     let nos: Vec<Int8> = rows
         .iter()
-        .map(|r| Order::from_row(r).unwrap().no)
+        .map(|r| Purchase::from_row(r).unwrap().no)
         .collect();
     assert_eq!(nos, [Int8(3), Int8(2), Int8(1)], "ordering = \"-no, type\"");
 
-    let deleted = client.execute(Order::DELETE, &[&ids[0]]).await.unwrap();
+    let deleted = client.execute(Purchase::DELETE, &[&ids[0]]).await.unwrap();
     assert_eq!(deleted, 1);
     assert!(
         client
-            .query_opt(Order::GET, &[&ids[0]])
+            .query_opt(Purchase::GET, &[&ids[0]])
             .await
             .unwrap()
             .is_none()
@@ -102,25 +102,25 @@ async fn the_generated_sql_runs_on_postgres() {
 #[tokio::test]
 async fn a_composite_key_and_a_kept_case_name_run_on_postgres() {
     let client = connect().await;
-    schema(&client, "morm_step04_line").await;
+    schema(&client, "morm_step04_slot").await;
     // "userID" and userid are different columns: morm never folds one into
     // the other.
     simple_rows(
         &client,
-        "CREATE TABLE \"line\" (\"order\" int8, \"no\" int8, \"userID\" text NOT NULL,
+        "CREATE TABLE \"slot\" (\"order\" int8, \"no\" int8, \"userID\" text NOT NULL,
             userid text, PRIMARY KEY (\"order\", \"no\"))",
     )
     .await;
     client
-        .execute(Line::INSERT, &[&Int8(7), &Int8(1), &Text("U".into())])
+        .execute(Slot::INSERT, &[&Int8(7), &Int8(1), &Text("U".into())])
         .await
         .unwrap();
     let row = client
-        .query_one(Line::GET, &[&Int8(7), &Int8(1)])
+        .query_one(Slot::GET, &[&Int8(7), &Int8(1)])
         .await
         .unwrap();
-    assert_eq!(Line::from_row(&row).unwrap().user_id, Text("U".into()));
-    let unquoted = simple_rows(&client, "SELECT userid FROM line").await;
+    assert_eq!(Slot::from_row(&row).unwrap().user_id, Text("U".into()));
+    let unquoted = simple_rows(&client, "SELECT userid FROM slot").await;
     assert_eq!(
         unquoted[0].get(0),
         None,
@@ -128,13 +128,13 @@ async fn a_composite_key_and_a_kept_case_name_run_on_postgres() {
     );
     assert_eq!(
         client
-            .execute(Line::DELETE, &[&Int8(7), &Int8(1)])
+            .execute(Slot::DELETE, &[&Int8(7), &Int8(1)])
             .await
             .unwrap(),
         1
     );
     fn key<M: HasPk>() {}
-    key::<Line>();
+    key::<Slot>();
     let _: <EventLog as Model>::Pk = ();
-    simple_rows(&client, "DROP SCHEMA morm_step04_line CASCADE").await;
+    simple_rows(&client, "DROP SCHEMA morm_step04_slot CASCADE").await;
 }

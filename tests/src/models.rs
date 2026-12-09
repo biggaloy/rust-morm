@@ -79,7 +79,7 @@ newtype!(Text, String, "text", TEXT, TEXT_ARRAY);
 /// of column step 04 builds.
 // covers: R-0119
 #[model(table = "order", ordering = "-no, type", was = "orders")]
-pub struct Order {
+pub struct Purchase {
     #[col(pk, identity)]
     pub id: Int8,
     #[col(name = "type", sql = "varchar(20)", was = "kind")]
@@ -99,8 +99,8 @@ pub struct Order {
 }
 
 /// A composite key, and a column whose name keeps its case.
-#[model(table = "line")]
-pub struct Line {
+#[model(table = "slot")]
+pub struct Slot {
     #[col(pk)]
     pub order: Int8,
     #[col(pk)]

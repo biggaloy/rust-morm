@@ -1,0 +1,31 @@
+error[E0277]: the trait bound `Invoice: std::default::Default` is not satisfied
+  --> ui/fail/model_no_default.rs:17:11
+   |
+17 |         ..Default::default()
+   |           ^^^^^^^^^^^^^^^^^^ the trait `std::default::Default` is not implemented for `Invoice`
+   |
+help: consider annotating `Invoice` with `#[derive(Default)]`
+   |
+ 7 + #[derive(Default)]
+ 8 | #[model(no_default)]
+   |
+
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+  --> ui/fail/model_no_default.rs:19:13
+   |
+19 |     let _ = Invoice::new(Int8(1));
+   |             ^^^^^^^^^^^^--------- argument #2 of type `Text` is missing
+   |
+note: associated function defined here
+  --> ui/fail/model_no_default.rs:7:1
+   |
+ 7 | #[model(no_default)]
+   | ^^^^^^^^^^^^^^^^^^^^
+...
+11 |     pub customer: Text,
+   |         --------------
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: provide the argument
+   |
+19 |     let _ = Invoice::new(Int8(1), /* Text */);
+   |                                 ++++++++++++
