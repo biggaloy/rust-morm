@@ -301,9 +301,11 @@ pub trait Conn: Send + Sync {
 // Registering a value type (owner decision, "Step 03's question 16"): stable Rust can't have a
 // blanket impl for every Into<T> value beside one for a reference to such a value, so the
 // hidden IntoField<T> (into_field(self), and to_field(&self) where Self: Clone) is implemented
-// once per value type, by the hidden macro morm::field_value!(T), converting with Into. A generic
-// type names its lifetimes, type parameters and const parameters in that order, then an optional
-// where clause with the bounds on its declaration: field_value!(impl<T> W<T>),
+// once per value type, by the hidden macro morm::field_value!(T), converting with Into. The macro
+// writes that bound as for<'m> Self: Clone, so a type that isn't Clone registers and converts by
+// value; by reference it needs Clone, as any type does (owner decision, "Step 03's question 17").
+// A generic type names its lifetimes, type parameters and const parameters in that order, then an
+// optional where clause with the bounds on its declaration: field_value!(impl<T> W<T>),
 // field_value!(impl<T> Json<T> where T: Serialize), field_value!(impl<const N: usize> Fixed<N>),
 // field_value!(impl<'a, T, const N: usize> X<'a, T, N> where T: Clone) (review 3's S3-10).
 // Beside those, morm has &W for every registered W, which copies or clones it, so a plain key
