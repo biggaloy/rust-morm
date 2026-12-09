@@ -306,7 +306,8 @@ pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
 // db.isolation(..), db.retry(n) and each per-transaction setting start a TxOptions, and
 // they chain in any order
 // Opening a pool and holding a connection (owner decision, "Step 03's questions 10 to 12"): a
-// call with no options is a plain async fn, not a builder, so nothing is boxed; with options, a
+// call with no options is a plain async fn (db.hold() a #[track_caller] fn returning the future,
+// below), not a builder, so nothing is boxed; with options, a
 // builder that isn't a future and ends in the verb itself, each ending returning
 // impl Future<Output = Result<..>> + Send:
 //   Db::options().min(10).max(90).connect_to(url).await?, or .connect() or .connect_as(name)

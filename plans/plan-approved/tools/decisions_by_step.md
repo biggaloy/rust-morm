@@ -105,7 +105,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-1277, R-1282, T-0325; spans: 8 here; 1 explained below)
 - in text: A `servers` pool setting (IDs here: R-0060, R-1273, R-1290, T-0320; spans: 14 here; 2 explained below)
 - in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0114, R-0333, R-0334; spans: 9 here; `F.price` in 03, 15, 17, 18; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0114, R-0333, R-0334; spans: 10 here; `F.price` in 03, 15, 17, 18; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0333, R-0334; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
 
@@ -117,7 +117,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
 - in text: A `servers` pool setting (names the step; spans: 11 here; `# WARNING:` in 10, 14, 50; `MORM_POOL_SERVERS` in 10, 14, 20, 50; `servers = "several"` in 10, 14, 20, 50; 2 explained below)
 - in text: The thirtieth review's fix (2026-11-27) (IDs here: R-0975; spans: 3 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0640; spans: 9 here; `F.price` in 03, 15, 17, 18; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0640; spans: 10 here; `F.price` in 03, 15, 17, 18; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0640; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0647; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 
@@ -246,7 +246,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 second review, EF1 to EF9 (IDs here: T-0304; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
 - in text: Step 03's questions (2026-12-09) (names the step; spans: 11 here)
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0116, R-0335; spans: 3 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-1222, T-0283; spans: 10 here; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-1222, T-0283; spans: 11 here; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-1222, T-0283; spans: 11 here; `Db::connect()` in 03, 10, 11, 12, 14)
 
 ## Step 16: Raw SQL, related rows and keyset pages
@@ -266,7 +266,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0350; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0340; spans: 3 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0340; spans: 10 here; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-0340; spans: 11 here; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0340; spans: 11 here; `Db::connect()` in 03, 10, 11, 12, 14)
 
 ## Step 18: Updates and deletes
@@ -275,7 +275,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: Step 02 third review, DJ3 (IDs here: T-0286; spans: 15 here)
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0381, R-0384; spans: 3 here)
-- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-1227; spans: 10 here; `db.hold().await` in 03, 12; 3 explained below)
+- in text: Step 03's questions 10 to 12 (2026-12-09) (IDs here: R-1227; spans: 11 here; 3 explained below)
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-1227; spans: 11 here; `Db::connect()` in 03, 10, 11, 12, 14)
 
 ## Step 19: Upsert
