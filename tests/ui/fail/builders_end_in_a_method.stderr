@@ -13,15 +13,15 @@ help: remove the `.await`
 8 +     conn.insert(one)?;
   |
 
-error[E0277]: `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>` is not a future
+error[E0277]: `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk> + morm::query::IntoKey<<Order as Model>::Pk>>` is not a future
  --> ui/fail/builders_end_in_a_method.rs:9:33
   |
 9 |     conn.delete::<Order>(Id(1)).await?;
-  |                                 ^^^^^ `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>` is not a future
+  |                                 ^^^^^ `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk> + morm::query::IntoKey<<Order as Model>::Pk>>` is not a future
   |
-  = help: the trait `Future` is not implemented for `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>`
-  = note: morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>> must be a future or must implement `IntoFuture` to be awaited
-  = note: required for `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk>>` to implement `IntoFuture`
+  = help: the trait `Future` is not implemented for `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk> + morm::query::IntoKey<<Order as Model>::Pk>>`
+  = note: morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk> + morm::query::IntoKey<<Order as Model>::Pk>> must be a future or must implement `IntoFuture` to be awaited
+  = note: required for `morm::query::Delete<'_, C, Order, impl KeyArg<<Order as Model>::Pk> + morm::query::IntoKey<<Order as Model>::Pk>>` to implement `IntoFuture`
 help: remove the `.await`
   |
 9 -     conn.delete::<Order>(Id(1)).await?;

@@ -21,7 +21,7 @@ help: the following other types implement trait `morm::cap::Set`
 note: required by a bound in `Changes::<M>::set`
  --> $WORKSPACE/crates/morm/src/hooks.rs
   |
-  |     pub fn set<T, C>(&mut self, column: Column<M, T, C>, value: T)
+  |     pub fn set<T, C, V>(&mut self, column: Column<M, T, C>, value: V)
   |            --- required by a bound in this associated function
 ...
   |         C: cap::Set,

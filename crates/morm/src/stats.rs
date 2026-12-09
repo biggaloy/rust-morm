@@ -107,3 +107,29 @@ pub struct HoldStat {
     /// How long it has been held.
     pub age: Duration,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_pool_counts_nothing() {
+        let stats = PoolStats::default();
+        assert_eq!((stats.busy, stats.idle, stats.size), (0, 0, 0));
+        assert!(stats.holds.is_empty());
+        assert_eq!((stats.deadlocks, stats.retries), (0, 0));
+        #[cfg(feature = "outbox")]
+        assert_eq!(
+            (
+                stats.outbox_pending,
+                stats.outbox_failed,
+                stats.outbox_oldest_pending_age
+            ),
+            (0, 0, None)
+        );
+        let hold = HoldStat {
+            age: Duration::from_secs(1),
+        };
+        assert_eq!(hold.clone().age, Duration::from_secs(1));
+    }
+}

@@ -16,8 +16,8 @@ use crate::model::{HasPk, Model};
 use crate::param::{Fits, Param, Params};
 use crate::query::{
     AsSql, Delete, DeleteAll, DeleteBy, DeleteIds, DeleteQ, DeleteWhere, GetAllBy, GetQ, Insert,
-    InsertMany, InsertStream, IntoKey, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns, SqlQuery,
-    Update, UpdateAll, UpdateEach, UpdateQ, Upsert, UpsertMany, one_value,
+    InsertMany, InsertStream, IntoKey, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns,
+    SqlQuery, Update, UpdateAll, UpdateEach, UpdateQ, Upsert, UpsertMany, one_value,
 };
 use crate::stats::PoolStats;
 

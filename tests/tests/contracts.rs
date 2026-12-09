@@ -9,9 +9,9 @@ use std::time::Duration;
 use morm::convert::{Field, Free};
 use morm::{
     Bits, Cache, Change, Changes, Column, Committed, Condition, Conn, ConnectOptions, Db, Error,
-    FieldError, Fits, Held, HoldOptions, Hook, Hooks, Isolation, List, Mask, MaskBits, Model,
-    Overrides, Param, Params, PkValue, PoolStats, Query, Sql, SqlType, Target, Timestamp, Tx,
-    UniqueKey, Upserted,
+    FieldError, Fits, Held, HoldOptions, HoldStat, Hook, Hooks, Isolation, List, Mask, MaskBits,
+    Model, Overrides, Param, Params, PkValue, PoolStats, Query, Sql, SqlType, Target, Timestamp,
+    Tx, UniqueKey, Upserted,
 };
 use morm_tests::connect;
 use morm_tests::contracts::*;
@@ -486,7 +486,28 @@ fn errors_match_with_a_wildcard_and_the_small_types_hold() {
         size_of::<Error>()
     );
     assert_eq!(Upserted::Unchanged, Upserted::Unchanged);
+    // Every counter the plan names is a field (review 1's S3-1): the pool's
+    // (R-0647), the holds (R-0700), locks' (R-0474) and the stale-session
+    // machine's; the outbox's (R-0515), with the outbox feature, are checked
+    // in morm's own unit test.
     let stats = PoolStats::default();
+    let pool = (
+        stats.wait_time,
+        stats.busy,
+        stats.idle,
+        stats.waiting,
+        stats.size,
+    );
+    assert_eq!(pool, (Duration::ZERO, 0, 0, 0, 0));
+    let holds: &[HoldStat] = &stats.holds;
+    assert!(holds.iter().map(|h| h.age).sum::<Duration>() == Duration::ZERO);
+    let locks = (
+        stats.deadlocks,
+        stats.retries,
+        stats.lock_timeouts,
+        stats.nested_connection_errors,
+    );
+    assert_eq!(locks, (0, 0, 0, 0));
     assert_eq!((stats.stale_statements, stats.marker), (0, None));
     assert_eq!(Timestamp::from_unix_micros(5).unix_micros(), 5);
 }
@@ -741,6 +762,125 @@ async fn a_list_in_a_comp_binds_with_the_columns_list_cast() {
     };
     // 2 and 8: above 1, and neither 7 nor 9.
     assert_eq!(count(&conn, &q).await.unwrap(), 2);
+}
+
+// Owner decision, "Step 03's question 13": morm::List compiles where one
+// value is bound, so each such call checks is_list() first and returns
+// Error::ListOutsideComp naming itself before anything is sent. The checks
+// step 03 builds run here on a real connection: get, get_by (a List wrapped
+// in Some too, review 1's S3-4), a key tuple with a List in it, and a
+// Condition's .by. tx.get_for_update has the same check, type-checked below
+// (Tx has no constructor until step 17). The hidden markers the later steps
+// check are tested too: KeyArg's for tx.lock, Params' for sql!'s values
+// through db.sql() and db.raw(), Fits' for get_all_by, delete_by and the
+// builders' .by and .qc.
+#[tokio::test]
+async fn a_list_where_one_value_is_bound_is_refused_before_anything_is_sent() {
+    use morm::query::{KeyArg, one_value};
+
+    fn refused<T: std::fmt::Debug>(result: morm::Result<T>) -> &'static str {
+        match result {
+            Err(Error::ListOutsideComp { call }) => call,
+            other => panic!("expected ListOutsideComp, got {other:?}"),
+        }
+    }
+    static IDS: [i32; 2] = [7, 9];
+
+    let conn = conn().await;
+    let ids = vec![7_i32, 9];
+    let codes = [Code("a".into()), Code("b".into())];
+    // Each stub returns its error before reaching its step's statement, which
+    // would panic: nothing is sent.
+    assert_eq!(refused(conn.get::<Order>(List(&ids)).await), "get");
+    assert_eq!(refused(conn.get::<Line>((1_i32, List(&ids))).await), "get");
+    assert_eq!(
+        refused(conn.get_by(Order::F.id, &List(&ids)).await),
+        "get_by"
+    );
+    assert_eq!(
+        refused(conn.get_by(Order::F.note, &Some(List(&codes[..]))).await),
+        "get_by"
+    );
+    let err = conn.get_by(Order::F.id, &List(&ids)).await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "`get_by` binds one value, so it can't take `morm::List`; a list belongs only in a \
+         `get_where` or `delete_where` comp"
+    );
+
+    // A List wrapped in an Option is still a list; None is one value, NULL.
+    let some: &dyn Fits<Option<Code>> = &Some(List(&codes[..]));
+    let none: &dyn Fits<Option<Code>> = &None::<List<'_, [Code]>>;
+    assert!(some.is_list());
+    assert!(!none.is_list());
+
+    // Keys: one value, or a tuple with a List anywhere in it.
+    assert!(KeyArg::<Id>::is_list(&List(&ids)));
+    assert!(!KeyArg::<Id>::is_list(&7_i32));
+    assert!(KeyArg::<(Id, Id)>::is_list(&(Id(1), List(&ids))));
+    assert!(!KeyArg::<(Id, Id)>::is_list(&(Id(1), 2_i32)));
+
+    // A Condition's .by keeps the mark, and every statement that renders it
+    // calls check() first; .any takes a list.
+    let by_list = Condition::<Order>::new().by(Order::F.id, List(&IDS[..]));
+    assert_eq!(refused(by_list.check()), "by");
+    let by_some = Condition::<Order>::new().by(Order::F.note, Some(List(&NO_CODES[..])));
+    assert_eq!(refused(by_some.check()), "by");
+    let plain = Condition::<Order>::new()
+        .by(Order::F.id, 7_i32)
+        .any(Order::F.id, vec![1_i32, 2]);
+    assert!(plain.check().is_ok());
+
+    // sql!'s values: a List bound as one value through a field is marked, so
+    // db.sql() and db.raw() refuse it; free values, a list bound with [] and
+    // Params written by hand aren't.
+    let n = Id(1);
+    let list = List(&ids);
+    let with_list = (Free(&n), Field::<Id, _>::new(&list, &Type::INT8));
+    assert!(with_list.has_list());
+    let without = (
+        Free(&n),
+        Field::<Id, _>::new(&7_i32, &Type::INT8),
+        morm::convert::FieldList::<Id, _>::new(&ids, &Type::INT8_ARRAY),
+    );
+    assert!(!without.has_list());
+    assert!(!OneId(&Id(1)).has_list());
+    assert!(!().has_list());
+
+    assert!(one_value("get", false).is_ok());
+    assert_eq!(refused(one_value("get", true)), "get");
+}
+
+static NO_CODES: [Code; 0] = [];
+
+// Owner decision, "Step 03's S3-2": a write by key takes a value that fits
+// the key and converts into the key type with Into, element by element for a
+// composite key, so the hooks' Target holds M::Pk; Changes::set converts the
+// same way and keeps the field's own type.
+#[test]
+fn writes_by_key_and_set_convert_into_the_fields_type() {
+    use morm::query::IntoKey;
+
+    assert_eq!(IntoKey::<Id>::into_key(7_i32), Id(7));
+    assert_eq!(IntoKey::<Id>::to_key(&7_i32), Id(7));
+    assert_eq!(IntoKey::<Id>::into_key(Id(3)), Id(3));
+    assert_eq!(
+        IntoKey::<(Id, Id)>::into_key((Id(1), 2_i32)),
+        (Id(1), Id(2))
+    );
+    assert_eq!(IntoKey::<(Id, Id)>::to_key(&(1_i32, 2_i32)), (Id(1), Id(2)));
+    let target: Target<Order> = Target::Id(7_i32.into_key());
+    assert!(matches!(target, Target::Id(Id(7))));
+    let ids = [1_i32, 2];
+    let target: Target<Line> = Target::Ids(ids.iter().map(|&i| (i, i).to_key()).collect());
+    assert!(matches!(&target, Target::Ids(keys) if keys[1] == (Id(2), Id(2))));
+
+    let mut changes = Changes::<Order>::new();
+    changes.set(Order::F.note, Code("n".into()));
+    assert!(matches!(
+        changes.get(Order::F.note),
+        Some(Change::Value(Some(Code(n)))) if n == "n"
+    ));
 }
 
 #[test]

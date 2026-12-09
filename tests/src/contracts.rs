@@ -85,6 +85,15 @@ impl Fits<Id> for i32 {
     }
 }
 
+// A key newtype says what converts into it, so a write by key takes an i32
+// too (IntoKey, owner decision "Step 03's S3-2"). A morm::List fits, element
+// by element, but converts into nothing, so a write by key refuses it.
+impl From<i32> for Id {
+    fn from(v: i32) -> Self {
+        Id(v.into())
+    }
+}
+
 impl FitsList<Id> for Vec<i32> {
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
         self[..].encode(carrier, out)
@@ -148,6 +157,21 @@ impl Fits<Code> for Code {
 impl Fits<Code> for str {
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
         <&str as ToSql>::to_sql_checked(&self, carrier, out)
+    }
+}
+
+// What converts into a code, for Changes::set and `.set`.
+impl From<&str> for Code {
+    fn from(v: &str) -> Self {
+        Code(v.into())
+    }
+}
+
+// A list of codes, bound with [] through a Code field.
+impl FitsList<Code> for [Code] {
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
+        let texts: Vec<&str> = self.iter().map(|c| c.0.as_str()).collect();
+        texts.to_sql_checked(carrier, out)
     }
 }
 
