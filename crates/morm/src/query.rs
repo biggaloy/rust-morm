@@ -174,6 +174,8 @@ impl<K: SqlType + PkValue, V: IntoField<K> + Clone> IntoKey<K> for V {
             field's type with `Into`, or a reference to one: morm registers its own types and \
             each derive its type, and a type with a hand-written `impl morm::SqlType` adds \
             `morm::field_value!(Type);` beside it",
+    note = "a reference to a registered type converts by cloning the value, so that type has to \
+            be `Clone`",
     note = "a `morm::List` belongs only in `get_where`'s and `delete_where`'s condition"
 )]
 pub trait IntoField<T>: Send + Sync + Sized {
@@ -212,6 +214,10 @@ pub trait IntoField<T>: Send + Sync + Sized {
 ///
 /// morm::field_value!(Sku);
 /// ```
+///
+/// A type that isn't `Clone` registers too, and is a `.set` value by value; a
+/// reference to it, and a key in a write by key, need `Clone` (owner
+/// decision, "Step 03's question 17").
 ///
 /// A generic type names its parameters first, as an `impl` header does:
 /// lifetimes, then type parameters, then const parameters. Bounds go in an
@@ -295,9 +301,12 @@ macro_rules! field_value {
                 ::core::convert::Into::into(self)
             }
 
+            // `for<'m>` keeps the bound from being trivially false for a
+            // concrete type that isn't Clone, so it still registers and
+            // converts by value; only this method needs Clone.
             fn to_field(&self) -> __MormField
             where
-                Self: ::core::clone::Clone,
+                for<'m> Self: ::core::clone::Clone,
             {
                 ::core::convert::Into::into(::core::clone::Clone::clone(self))
             }

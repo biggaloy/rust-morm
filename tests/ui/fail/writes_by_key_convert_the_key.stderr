@@ -127,6 +127,7 @@ error[E0277]: `List<'_, [Code]>` isn't a value morm can convert into a field of 
    |
    = help: the trait `morm::query::IntoField<Code>` is not implemented for `List<'_, [Code]>`
    = note: a write by key and `.set` take a registered value type that converts into the field's type with `Into`, or a reference to one: morm registers its own types and each derive its type, and a type with a hand-written `impl morm::SqlType` adds `morm::field_value!(Type);` beside it
+   = note: a reference to a registered type converts by cloning the value, so that type has to be `Clone`
    = note: a `morm::List` belongs only in `get_where`'s and `delete_where`'s condition
    = help: the following other types implement trait `morm::query::IntoField<T>`:
              `&'s [E]` implements `morm::query::IntoField<T>`

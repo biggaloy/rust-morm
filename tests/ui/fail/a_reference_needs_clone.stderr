@@ -1,0 +1,55 @@
+error[E0277]: `&Plain` isn't a value morm can convert into a field of type `Code`
+  --> ui/fail/a_reference_needs_clone.rs:32:33
+   |
+32 |     changes.set(Order::F.code, &plain);
+   |             ---                 ^^^^^ not a registered value type, or a reference to one
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = note: a write by key and `.set` take a registered value type that converts into the field's type with `Into`, or a reference to one: morm registers its own types and each derive its type, and a type with a hand-written `impl morm::SqlType` adds `morm::field_value!(Type);` beside it
+   = note: a reference to a registered type converts by cloning the value, so that type has to be `Clone`
+   = note: a `morm::List` belongs only in `get_where`'s and `delete_where`'s condition
+help: the trait `morm::query::IntoField<Code>` is not implemented for `&Plain`
+      but it is implemented for `Plain`
+  --> ui/fail/a_reference_needs_clone.rs:27:1
+   |
+27 | morm::field_value!(Plain);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Plain`, found `&Plain`
+   = note: required for `&Plain` to implement `morm::query::IntoField<Code>`
+note: required by a bound in `Changes::<M>::set`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn set<T, C, V>(&mut self, column: Column<M, T, C>, value: V)
+   |            --- required by a bound in this associated function
+...
+   |         V: Fits<T> + IntoField<T>,
+   |                      ^^^^^^^^^^^^ required by this bound in `Changes::<M>::set`
+   = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `morm::field_value` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `Plain` with `#[derive(Clone)]`
+   |
+13 + #[derive(Clone)]
+14 | struct Plain(i64);
+   |
+
+error[E0277]: the trait bound `Plain: Clone` is not satisfied
+  --> ui/fail/a_reference_needs_clone.rs:33:41
+   |
+33 |     let _ = IntoField::<Code>::to_field(&plain);
+   |             --------------------------- ^^^^^^ the trait `Clone` is not implemented for `Plain`
+   |             |
+   |             required by a bound introduced by this call
+   |
+note: required by a bound in `morm::query::IntoField::to_field`
+  --> $WORKSPACE/crates/morm/src/query.rs
+   |
+   |     fn to_field(&self) -> T
+   |        -------- required by a bound in this associated function
+   |     where
+   |         Self: Clone;
+   |               ^^^^^ required by this bound in `IntoField::to_field`
+help: consider annotating `Plain` with `#[derive(Clone)]`
+   |
+13 + #[derive(Clone)]
+14 | struct Plain(i64);
+   |
