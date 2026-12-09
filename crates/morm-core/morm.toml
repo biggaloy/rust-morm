@@ -1,0 +1,305 @@
+# morm.toml: every setting morm reads, each at its default.
+#
+# Every value in this file is the default. Copied next to an app unchanged, as
+# morm.toml, it loads with no error and gives exactly the config no file gives,
+# so a line can be changed or deleted with nothing else lost. Change only what
+# you need.
+#
+# morm refuses every key it doesn't read, in any table: a misspelt or misplaced
+# key stops the app at startup with Error::Config, naming the key and its
+# table. This file is where to check a key's spelling and its table.
+#
+# Precedence: the defaults, then this file, then environment variables, then
+# code. A value written as "${VAR}" is read from that environment variable when
+# it's set, and leaves the setting unset when it isn't, so the default, or the
+# part of a URL, applies. Each connection field a URL can also carry is written
+# that way, so this file never moves an app off the database its DATABASE_URL
+# names: a value written in [database] overrides that part of DATABASE_URL, and
+# morm warns about it at startup.
+#
+# Each setting's comment says what it does, then gives its default, its allowed
+# values or range, and its environment variable, or that it has none.
+
+[database]
+
+# The database URL. The separate fields below override its parts wherever each is set.
+# Default: none. Allowed: a postgres:// or postgresql:// URL. Variable: DATABASE_URL.
+url = "${DATABASE_URL}"
+
+# A Unix socket directory, starting with /, or a hostname using TCP; several, comma-separated, are tried in order. Arch and Manjaro usually use /run/postgresql.
+# Default: "/var/run/postgresql". Example: "/var/run/postgresql". Allowed: a socket directory starting with / or a hostname, or several, comma-separated. Variable: MORM_DB_HOST.
+host = "${MORM_DB_HOST}"
+
+# The port; the socket file is <host>/.s.PGSQL.<port>, so it matters for a socket too.
+# Default: 5432. Example: 5432. Allowed: a port from 1 to 65535, or one per host, comma-separated. Variable: MORM_DB_PORT.
+port = "${MORM_DB_PORT}"
+
+# The database name. Required, here, in its variable or in the URL.
+# Default: none. Example: "app". Allowed: any text. Variable: MORM_DB_NAME.
+name = "${MORM_DB_NAME}"
+
+# The user. Required; no password is needed with peer auth on a Unix socket.
+# Default: none. Example: "app". Allowed: any text. Variable: MORM_DB_USER.
+user = "${MORM_DB_USER}"
+
+# The password: keep it in the environment, or set MORM_DB_PASSWORD_FILE to a file holding it. Never logged.
+# Default: none. Example: "${MORM_DB_PASSWORD}". Allowed: any text, never logged. Variable: MORM_DB_PASSWORD.
+password = "${MORM_DB_PASSWORD}"
+
+# TLS for a TCP host; a Unix socket never uses TLS, whatever this says. Every mode but disable and prefer needs morm's tls feature for a TCP host.
+# Default: "require". Example: "require". Allowed: "disable", "prefer", "require", "verify-ca" or "verify-full". Variable: MORM_DB_SSLMODE.
+# WARNING: "disable" or "prefer" can leave a TCP connection unencrypted, so passwords and data cross the network in the clear. Set "disable" only for a server reached over a network you trust that offers no TLS; read the README notice on sslmode first.
+sslmode = "${MORM_DB_SSLMODE}"
+
+# The CA certificate file verify-ca and verify-full check the server against; with require, setting it checks the chain too.
+# Default: none. Allowed: a file or directory path. Variable: MORM_DB_SSLROOTCERT.
+sslrootcert = "${MORM_DB_SSLROOTCERT}"
+
+# A client certificate file, for a server that asks for one.
+# Default: none. Allowed: a file or directory path. Variable: MORM_DB_SSLCERT.
+sslcert = "${MORM_DB_SSLCERT}"
+
+# The client certificate's key file.
+# Default: none. Allowed: a file or directory path. Variable: MORM_DB_SSLKEY.
+sslkey = "${MORM_DB_SSLKEY}"
+
+# "read-write" finds the primary among several hosts.
+# Default: "any". Example: "any". Allowed: "any", "read-write" or "read-only". Variable: MORM_DB_TARGET_SESSION_ATTRS.
+target_session_attrs = "${MORM_DB_TARGET_SESSION_ATTRS}"
+
+# The longest an open may take on each host, TLS and login included.
+# Default: "5s". Example: "5s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_DB_CONNECT_TIMEOUT.
+connect_timeout = "${MORM_DB_CONNECT_TIMEOUT}"
+
+# Shows in pg_stat_activity; "auto" is the binary's name.
+# Default: "auto". Example: "auto". Allowed: any text. Variable: MORM_DB_APPLICATION_NAME.
+application_name = "${MORM_DB_APPLICATION_NAME}"
+
+# Set on every connection, so another role can't shadow a table or function through a schema earlier in the path.
+# Default: "public". Allowed: any text. Variable: MORM_DB_SEARCH_PATH.
+search_path = "public"
+
+# "transaction" when connecting through PgBouncer in transaction mode.
+# Default: "none". Allowed: "none" or "transaction". Variable: MORM_DB_POOLER.
+pooler = "none"
+
+# The owner role, so the app can run with fewer privileges. With no url and no
+# user set, there's none.
+[database.migration]
+
+# The owner role's full URL, so the app can run with fewer privileges.
+# Default: none. Allowed: a postgres:// or postgresql:// URL. Variable: MORM_MIGRATION_URL.
+url = "${MORM_MIGRATION_URL}"
+
+# The owner role's user, on [database]'s host and database when no url is set.
+# Default: none. Allowed: any text. Variable: MORM_MIGRATION_USER.
+user = "${MORM_MIGRATION_USER}"
+
+# The owner role's password, or MORM_MIGRATION_PASSWORD_FILE naming a file holding it. Never logged.
+# Default: none. Allowed: any text, never logged. Variable: MORM_MIGRATION_PASSWORD.
+password = "${MORM_MIGRATION_PASSWORD}"
+
+# Optional: the database server, which SQL can't report. It describes no server
+# until its variables are set.
+[server]
+
+# The database server's memory, which SQL can't report; unset describes no server.
+# Default: none. Example: "8G". Allowed: a size with a unit, K, M, G or T, such as "512M" or "8G". Variable: MORM_SERVER_RAM.
+ram = "${MORM_SERVER_RAM}"
+
+# The database server's CPU cores; [pool] min's "auto" is 2 x this, or of this machine if unset.
+# Default: none. Example: 4. Allowed: a whole number, 1 or more. Variable: MORM_SERVER_CORES.
+cores = "${MORM_SERVER_CORES}"
+
+# The pool. MORM_POOL_* variables apply to the pool this process opens at
+# startup, this one or the profile MORM_POOL names.
+[pool]
+
+# Connections kept open; "auto" is 2 x [server] cores, or of this machine if unset. A [pools.<name>] profile's min defaults to 1, not to this.
+# Default: "auto". Allowed: "auto" or a whole number, 1 or more. Variable: MORM_POOL_MIN.
+min = "auto"
+
+# The most connections; "auto" is 10 x min.
+# Default: "auto". Allowed: "auto" or a whole number, 1 or more. Variable: MORM_POOL_MAX.
+max = "auto"
+
+# App processes sharing this database.
+# Default: 1. Allowed: a whole number, 1 or more. Variable: MORM_POOL_PROCESSES.
+processes = 1
+
+# The pool shrinks to 1 connection after this long idle.
+# Default: "5m". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_IDLE_TIMEOUT.
+idle_timeout = "5m"
+
+# Then it closes the last one.
+# Default: "1h". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_LAST_IDLE_TIMEOUT.
+last_idle_timeout = "1h"
+
+# Queries before a connection is replaced; 0 is no limit.
+# Default: 50000. Allowed: a whole number, 0 or more. Variable: MORM_POOL_MAX_QUERIES.
+max_queries = 50000
+
+# The longest a connection lives.
+# Default: "off". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more, or "off". Variable: MORM_POOL_MAX_LIFETIME.
+max_lifetime = "off"
+
+# Warn about a db.hold() connection held longer than this.
+# Default: "1h". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_HOLD_WARN_AFTER.
+hold_warn_after = "1h"
+
+# The longest wait for a connection; it can't be off.
+# Default: "5s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_WAIT_TIMEOUT.
+wait_timeout = "5s"
+
+# The most db.hold() connections at once; "auto" is max / 4, at least 1.
+# Default: "auto". Allowed: "auto" or a whole number, 1 or more. Variable: MORM_POOL_MAX_HOLDS.
+max_holds = "auto"
+
+# The longest wait for one lock.
+# Default: "5s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_LOCK_TIMEOUT.
+lock_timeout = "5s"
+
+# The longest single statement.
+# Default: "off". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more, or "off". Variable: MORM_POOL_STATEMENT_TIMEOUT.
+statement_timeout = "off"
+
+# Prepared compile-time statements per connection; 0 turns the cache off.
+# Default: 256. Allowed: a whole number, 0 or more. Variable: MORM_POOL_STATEMENT_CACHE.
+statement_cache = 256
+
+# Prepared runtime-built statements per connection; 0 turns the cache off.
+# Default: 128. Allowed: a whole number, 0 or more. Variable: MORM_POOL_SHAPE_CACHE.
+shape_cache = 128
+
+# db.close() waits this long.
+# Default: "30s". Allowed: a duration with a unit, ms, s, m, h or d, 0s or more. Variable: MORM_POOL_SHUTDOWN_TIMEOUT.
+shutdown_timeout = "30s"
+
+# Postgres's plan_cache_mode for morm's statements.
+# Default: "auto". Allowed: "auto", "force_custom_plan" or "force_generic_plan". Variable: MORM_POOL_PLAN_CACHE_MODE.
+plan_cache_mode = "auto"
+
+# The longest db.transaction.
+# Default: "30s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_TRANSACTION_TIMEOUT.
+transaction_timeout = "30s"
+
+# Postgres ends a session idle in a transaction this long.
+# Default: "1m". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT.
+idle_in_transaction_session_timeout = "1m"
+
+# How often Postgres checks that the client is still there during a long query.
+# Default: "5s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_CLIENT_CONNECTION_CHECK_INTERVAL.
+client_connection_check_interval = "5s"
+
+# Warn about a transaction open longer than this.
+# Default: "1s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_POOL_TX_WARN_AFTER.
+tx_warn_after = "1s"
+
+# Checks at pool start that the database matches the models.
+# Default: "on". Allowed: "on" or "off". Variable: MORM_POOL_CHECK_SCHEMA.
+# WARNING: "off" starts the app against a schema that may not match its models, so a wrong column type or a missing column fails at the first query that meets it, or reads wrong data, instead of stopping the start. Read the README notice on check_schema first.
+check_schema = "on"
+
+# One window for pool-wide stale repairs, the epoch, the pooler cool-down.
+# Default: "60s". Allowed: a duration with a unit, ms, s, m, h or d, from 1s to 10m. Variable: MORM_POOL_STALE_COOLDOWN.
+stale_cooldown = "60s"
+
+# Cool-down entries per pool; it matters only behind a pooler.
+# Default: 64. Allowed: a whole number from 1 to 4096. Variable: MORM_POOL_STALE_COOLDOWN_MAX.
+stale_cooldown_max = 64
+
+# How long a pending entry keeps a stale statement fresh.
+# Default: "60s". Allowed: a duration with a unit, ms, s, m, h or d, from 0s to 10m, or "off". Variable: MORM_POOL_STALE_PENDING_EXPIRY.
+# WARNING: "off" or "0s" turns pending checks off: every bad enum value a cached statement meets inside a transaction then returns Error::SchemaChanged in place of its 22P02, at every call, and a statement left stale fails inside transactions more often. Read the README notice "The stale-session settings change how fast stale state heals and what it costs, and two of them can turn a check off" first.
+stale_pending_expiry = "60s"
+
+# Pending entries per pool.
+# Default: 64. Allowed: a whole number from 0 to 4096. Variable: MORM_POOL_STALE_PENDING_MAX.
+# WARNING: 0 turns pending checks off, as stale_pending_expiry = "off" does, with the same costs. Read the README notice "The stale-session settings change how fast stale state heals and what it costs, and two of them can turn a check off" first.
+stale_pending_max = 64
+
+# How many servers the pool reaches: "auto" counts a read_only pool, or a host list without target_session_attrs = "read-write", as several.
+# Default: "auto". Allowed: "auto", "several" or "one". Variable: MORM_POOL_SERVERS.
+# WARNING: "one" on a pool that reaches several servers, such as standbys or a host list, lets the statement generation move back and forth while their generations differ, clearing caches and replacing connections each time. Read the README notice beside read_only and host lists, "A pool that can reach more than one server never moves morm's statement generation back", first.
+servers = "auto"
+
+# [pools.<name>] profiles: named pools, each a full connection profile. Any
+# [database] field and any [pool] setting can be set in one; its unset
+# connection fields come from [database], and its unset pool settings from
+# [pool], except min, which defaults to 1. Db::connect_as("<name>") or
+# MORM_POOL=<name> opens only that profile, and db.pool("<name>") adds it
+# beside the default pool. A [pools.<name>.server] table describes the server
+# of a pool on a different server, as [server] does.
+#
+# Each profile adds a pool, so these examples are commented out: uncomment one
+# to turn it on.
+#
+# A profile's own key, read_only: a pool of read replicas.
+# Default: false. Example: true. Allowed: true or false. Variable: none.
+#
+# [pools.replica]                  # a read replica
+# host = "db-replica.internal"
+# read_only = true
+#
+# [pools.replica.server]           # a pool on a different server describes that server
+# ram = "16G"
+# cores = 8
+#
+# [pools.jobs]                     # optional named profile
+# user = "app_jobs"                # any [database] field can be set here
+# password = "${MORM_JOBS_PASSWORD}"
+# min = 1
+# max = 4
+
+# The transactional outbox.
+[outbox]
+
+# Events claimed at once.
+# Default: 100. Allowed: a whole number, 1 or more. Variable: MORM_OUTBOX_BATCH.
+batch = 100
+
+# How often the worker looks for events.
+# Default: "1s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_OUTBOX_POLL_INTERVAL.
+poll_interval = "1s"
+
+# A crashed worker's events return after this.
+# Default: "60s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_OUTBOX_LEASE.
+lease = "60s"
+
+# Deliveries tried before an event is marked failed.
+# Default: 10. Allowed: a whole number, 1 or more. Variable: MORM_OUTBOX_MAX_ATTEMPTS.
+max_attempts = 10
+
+# How long delivered events are kept.
+# Default: "7d". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_OUTBOX_RETENTION.
+retention = "7d"
+
+# Used by the tracing and metrics features.
+[telemetry]
+
+# The share of queries that get a span: 0 is none, 1 all.
+# Default: 0.01. Allowed: a number from 0 to 1. Variable: MORM_TELEMETRY_SPAN_SAMPLE.
+span_sample = 0.01
+
+# Always report queries slower than this, pool wait included.
+# Default: "250ms". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more, or "off". Variable: MORM_TELEMETRY_SLOW_QUERY.
+slow_query = "250ms"
+
+# How often metrics are published.
+# Default: "10s". Allowed: a duration with a unit, ms, s, m, h or d, 1ms or more. Variable: MORM_TELEMETRY_METRICS_INTERVAL.
+metrics_interval = "10s"
+
+# Migrations, for morm-admin.
+[migrations]
+
+# The migrations directory.
+# Default: "morm-migrations". Allowed: a file or directory path. Variable: MORM_MIGRATIONS_DIR.
+dir = "morm-migrations"
+
+# The oldest Postgres major version the migrations must run on.
+# Default: 15. Allowed: a whole number, 15 or more. Variable: none.
+min_postgres = 15
+
+# A Postgres where makemigrations may CREATE DATABASE; never staging or production.
+# Default: none. Allowed: a postgres:// or postgresql:// URL. Variable: MORM_SCRATCH_URL.
+scratch_url = "${MORM_SCRATCH_URL}"
