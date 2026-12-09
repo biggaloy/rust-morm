@@ -64,27 +64,34 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-4 Decisions; 0 read, 4 in text.
+7 Decisions; 0 read, 7 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (names the step)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127, R-0169, R-0170; spans: 3 here)
-- in text: Step 04's questions (2026-12-10) (IDs here: R-0127, R-0169; spans: 4 here)
+- in text: Step 04's questions (2026-12-10) (IDs here: R-0127, R-0169; spans: 4 here; `__CHK_{table}_{name}__` in 06)
+- in text: Step 04's review 1 (2026-12-10) (names the step; spans: 8 here; 1 explained below)
+- in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-0127, R-0367; spans: 6 here; `__CHK_{table}_{name}__` in 06)
+- in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-0127, R-0169, R-0170, R-0367; spans: 2 here)
 
 ## Step 05: Type inference and decoding
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 14, 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 14, 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0186; spans: 12 here; `42P18` in 02; `Type::UNKNOWN` in 02, 20; `UNKNOWN` in 02, 20; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0201; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
+- in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-0190; spans: 6 here; `__CHK_{table}_{name}__` in 06)
 
 ## Step 06: Bases, indexes and constraint names
 
-1 Decisions; 0 read, 1 in text.
+4 Decisions; 0 read, 4 in text.
 
-- in text: Step 04's questions (2026-12-10) (names the step; spans: 4 here)
+- in text: Step 04's questions (2026-12-10) (IDs here: R-0326; spans: 5 here)
+- in text: Step 04's review 1 (2026-12-10) (IDs here: R-0326; spans: 6 here; `db_set` in 04; `no_default` in 04; 1 explained below)
+- in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-0326; spans: 7 here)
+- in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-0326; spans: 2 here)
 
 ## Step 07: Views, input, patch and secret
 
@@ -103,7 +110,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-24 Decisions; 0 read, 24 in text.
+25 Decisions; 0 read, 25 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -129,6 +136,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
 - in text: Step 03's fix round 4 landed (2026-12-09) (names the step; spans: 11 here)
 - in text: Step 03 approved and merged (2026-12-09) (names the step)
+- in text: Step 10 built (2026-12-10) (names the step; spans: 4 here)
 
 ## Step 11: `morm::Pool`
 
@@ -171,7 +179,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-12 Decisions; 0 read, 12 in text.
+14 Decisions; 0 read, 14 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -185,10 +193,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's question 16 (2026-12-09) (names the step; spans: 6 here)
 - in text: Step 03's fix round 7 landed (2026-12-09) (IDs here: T-0334; spans: 4 here)
 - in text: Step 04 built (2026-12-10) (names the step; spans: 2 here; `flatten` in 04)
+- in text: Step 04's review 1 choices (2026-12-10) (names the step; spans: 6 here; `__CHK_{table}_{name}__` in 06)
+- in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-1213; spans: 1 here; `flatten` in 04, 06)
 
 ## Step 14: Statement caches and fragments
 
-76 Decisions; 0 read, 76 in text.
+77 Decisions; 0 read, 77 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -264,6 +274,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 7 landed (2026-12-09) (names the step; spans: 4 here)
 - in text: Step 03's fix round 8 landed (2026-12-09) (names the step; spans: 3 here)
 - in text: Step 03's fix round 9 landed (2026-12-09) (names the step; spans: 1 here)
+- in text: Step 04's fix round 1 landed (2026-12-10) (names the step; spans: 1 here; `flatten` in 04, 06)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 3 here)
 
@@ -837,7 +848,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 56: Enums, domains and composite types in Rust
 
-10 Decisions; 0 read, 10 in text.
+11 Decisions; 0 read, 11 in text.
 
 - in text: Third review corrections (IDs here: R-0961, R-0979, R-0980, R-1055, R-1056, T-0150, T-0180, T-0182; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (IDs here: R-1055; spans: 1 here; `down_map` in 51, 58)
@@ -849,6 +860,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1241; spans: 3 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 50, 59; `standard_conforming_strings = on` in 14, 59)
 - in text: The EZ fix round's five open questions (2026-11-25) (IDs here: R-0977; spans: 3 here; `verify` in 14, 20, 38, 41, 44, 50, 52, 58)
 - in text: Step 03's fix round 7 landed (2026-12-09) (IDs here: T-0335; spans: 4 here)
+- in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-1055; spans: 6 here; `__CHK_{table}_{name}__` in 06)
 
 ## Step 57: Managed objects: enums, domains, composite types and sequences
 
