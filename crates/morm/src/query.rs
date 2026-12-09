@@ -1,16 +1,36 @@
 //! What the public query entry points take and return: the argument traits
-//! (`KeyArg`, `AsSql`, `SetColumns`) and one builder per entry point that
-//! returns one.
+//! (`KeyArg`, `AsSql`, `SetColumns`, `UpdateOnly`) and one builder per entry
+//! point that returns one.
 //!
 //! Step 03 froze each builder's name and type parameters, and stores what its
 //! entry point was given. The step named on each builder adds its methods, how
 //! it runs, and any typestate, as type parameters with defaults after these, so
 //! the entry point's signature stays as frozen.
+//!
+//! No builder is awaited directly, and none implements `IntoFuture`: each ends
+//! in an inherent method returning `impl Future<Output = Result<..>> + Send`,
+//! so nothing is boxed and a repeated call allocates nothing (owner decision,
+//! "Step 03's API questions"). The names, by kind of call:
+//!
+//! - `.run()` ends a write or a statement: `insert`, `insert_many`,
+//!   `insert_stream`, `upsert`, `upsert_many`, every `update` and `delete`
+//!   form, a statement through `sql`, and `tx.lock`.
+//! - A read ends in one of the list and single-result calls: `.fetch()`,
+//!   `.fetch_ref()`, `.fetch_json()`, `.fetch_raw()`, `.stream()`,
+//!   `.stream_json()`, `.fetch_one()`, `.fetch_opt()`, `.fetch_val()`,
+//!   `.exists()`, `.count()` or `.fetch_page()`, on `select`, `raw`, `sql` and
+//!   `get_all_by`; `.one()` on `get_q`; `.fetch()` on `load_related`.
+//!
+//! An entry point with no options returns its future at once: `get`,
+//! `get_by`, `get_where`, `tx.get_for_update`, `tx.advisory_lock`, `tx.emit`.
 
+use std::future::Future;
 use std::marker::PhantomData;
 
-use crate::column::Column;
-use crate::column::cap;
+use crate::Result;
+use crate::column::{Column, UniqueKey, cap};
+use crate::conn::Conn;
+use crate::hooks::{Hooks, Upserted};
 use crate::model::PkValue;
 use crate::param::{Fits, Params, Sql, SqlType};
 
@@ -99,19 +119,52 @@ column_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9 T10 C10);
 column_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9 T10 C10 T11 C11);
 column_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9 T10 C10 T11 C11 T12 C12);
 
+/// The columns `.update_only` narrows an upsert's `DO UPDATE SET` list to: a
+/// tuple of 1 to 12 columns of `M`, each of which takes `.set()`, as
+/// `(F.price, F.stock)` or `(F.price,)` (owner decision, "Step 03's API
+/// questions"). Every column is its own type, so they can't share an array.
+///
+/// morm implements it; it isn't meant to be implemented by hand. Step 19 adds
+/// how the columns are read.
+#[diagnostic::on_unimplemented(
+    message = "`.update_only` takes a tuple of `{M}`'s columns",
+    label = "write a tuple, such as `(F.price, F.stock)` or `(F.price,)`",
+    note = "each column must take `.set()`"
+)]
+pub trait UpdateOnly<M>: Send + Sync {}
+
+macro_rules! update_only_tuples {
+    ($($field:ident $cap:ident)+) => {
+        impl<M, $($field, $cap: cap::Set),+> UpdateOnly<M> for ($(Column<M, $field, $cap>,)+) {}
+    };
+}
+
+update_only_tuples!(T1 C1);
+update_only_tuples!(T1 C1 T2 C2);
+update_only_tuples!(T1 C1 T2 C2 T3 C3);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9 T10 C10);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9 T10 C10 T11 C11);
+update_only_tuples!(T1 C1 T2 C2 T3 C3 T4 C4 T5 C5 T6 C6 T7 C7 T8 C8 T9 C9 T10 C10 T11 C11 T12 C12);
+
 // Covariant in M, and Send and Sync whatever M is.
 type Of<M> = PhantomData<fn() -> M>;
 
 macro_rules! builder {
     (
         $(#[$doc:meta])*
-        $name:ident<$life:lifetime, C $(, $param:ident)*>, step $step:literal {
+        $name:ident<$life:lifetime, C $(, $param:ident $(: ?$sized:ident)?)*>, step $step:literal {
             $($field:ident: $ty:ty),* $(,)?
         }
     ) => {
         $(#[$doc])*
         #[expect(dead_code, reason = $step)]
-        pub struct $name<$life, C: ?Sized $(, $param)*> {
+        pub struct $name<$life, C: ?Sized $(, $param $(: ?$sized)?)*> {
             pub(crate) conn: &$life C,
             $(pub(crate) $field: $ty,)*
         }
@@ -121,6 +174,15 @@ macro_rules! builder {
 builder! {
     /// `conn.get_q::<M>()`: the `by`/`any` builder for one row.
     GetQ<'c, C, M>, step "step 15 builds it" { model: Of<M> }
+}
+
+builder! {
+    /// `conn.get_all_by(M::F.col, &value)`: the rows whose column equals a
+    /// value, a list.
+    GetAllBy<'a, C, M, T, Cap, V: ?Sized>, step "step 15 builds it" {
+        column: Column<M, T, Cap>,
+        value: &'a V,
+    }
 }
 
 builder! {
@@ -134,13 +196,38 @@ builder! {
 }
 
 builder! {
+    /// `conn.load_related(M::F.col, &parents, |p| p.key)`: the rows of `M`
+    /// whose column holds one of the parents' keys, in one query.
+    LoadRelated<'a, C, M, T, Cap, P, F>, step "step 16 builds it" {
+        column: Column<M, T, Cap>,
+        parents: &'a [P],
+        key: F,
+    }
+}
+
+builder! {
     /// `conn.sql(query)`: an `sql!` query with no model.
     SqlQuery<'c, C, Q>, step "step 16 builds it" { query: Q }
+}
+
+impl<'c, C: Conn + ?Sized, Q: AsSql> SqlQuery<'c, C, Q> {
+    /// Runs the statement and returns the number of rows it affected or
+    /// returned (R-0412).
+    pub fn run(self) -> impl Future<Output = Result<u64>> + Send + 'c {
+        async { unimplemented!("step 16") }
+    }
 }
 
 builder! {
     /// `conn.insert(&mut row)`.
     Insert<'a, C, M>, step "step 17 builds it" { row: &'a mut M }
+}
+
+impl<'a, C: Conn + ?Sized, M: Hooks> Insert<'a, C, M> {
+    /// Inserts the row and fills it in place from `RETURNING` (R-0340).
+    pub fn run(self) -> impl Future<Output = Result<()>> + Send + 'a {
+        async { unimplemented!("step 17") }
+    }
 }
 
 builder! {
@@ -153,14 +240,56 @@ builder! {
     InsertStream<'c, C, M, S>, step "step 17 builds it" { rows: S, model: Of<M> }
 }
 
-builder! {
-    /// `conn.upsert(&mut row, target)`.
-    Upsert<'a, C, M, U>, step "step 19 builds it" { row: &'a mut M, target: U }
+/// `conn.upsert(&mut row, target)`. `L` is what `.update_only` was given, or
+/// `()` for every column the row supplies.
+#[expect(dead_code, reason = "step 19 builds it")]
+pub struct Upsert<'a, C: ?Sized, M, U, L = ()> {
+    pub(crate) conn: &'a C,
+    pub(crate) row: &'a mut M,
+    pub(crate) target: U,
+    pub(crate) update_only: L,
 }
 
-builder! {
-    /// `conn.upsert_many(&mut rows, target)`.
-    UpsertMany<'a, C, M, U>, step "step 19 builds it" { rows: &'a mut [M], target: U }
+/// `conn.upsert_many(&mut rows, target)`. `L` is as on [`Upsert`].
+#[expect(dead_code, reason = "step 19 builds it")]
+pub struct UpsertMany<'a, C: ?Sized, M, U, L = ()> {
+    pub(crate) conn: &'a C,
+    pub(crate) rows: &'a mut [M],
+    pub(crate) target: U,
+    pub(crate) update_only: L,
+}
+
+impl<'a, C: ?Sized, M, U> Upsert<'a, C, M, U> {
+    /// Narrows the `DO UPDATE SET` list to these columns, a tuple:
+    /// `.update_only((F.price, F.stock))` (R-0378).
+    pub fn update_only<L: UpdateOnly<M>>(self, columns: L) -> Upsert<'a, C, M, U, L> {
+        Upsert {
+            conn: self.conn,
+            row: self.row,
+            target: self.target,
+            update_only: columns,
+        }
+    }
+}
+
+impl<'a, C: Conn + ?Sized, M: Hooks, U: UniqueKey<M>, L> Upsert<'a, C, M, U, L> {
+    /// Inserts the row, or updates the row it conflicts with, fills it in
+    /// place, and says which happened (R-0370).
+    pub fn run(self) -> impl Future<Output = Result<Upserted>> + Send + 'a {
+        async { unimplemented!("step 19") }
+    }
+}
+
+impl<'a, C: ?Sized, M, U> UpsertMany<'a, C, M, U> {
+    /// As [`Upsert::update_only`].
+    pub fn update_only<L: UpdateOnly<M>>(self, columns: L) -> UpsertMany<'a, C, M, U, L> {
+        UpsertMany {
+            conn: self.conn,
+            rows: self.rows,
+            target: self.target,
+            update_only: columns,
+        }
+    }
 }
 
 builder! {
@@ -192,6 +321,25 @@ builder! {
 builder! {
     /// `conn.delete_ids::<M>(&ids)`: rows by primary key, `= ANY($1)`.
     DeleteIds<'a, C, M, K>, step "step 18 builds it" { ids: &'a [K], model: Of<M> }
+}
+
+builder! {
+    /// `conn.delete_by(M::F.col, &value)`: the rows whose column equals a
+    /// value.
+    DeleteBy<'a, C, M, T, Cap, V: ?Sized>, step "step 18 builds it" {
+        column: Column<M, T, Cap>,
+        value: &'a V,
+    }
+}
+
+builder! {
+    /// `conn.delete_where(M::F.col, comp, values)`: the rows whose column
+    /// meets `comp`, its values bound through the column.
+    DeleteWhere<'a, C, M, T, Cap>, step "step 18 builds it" {
+        column: Column<M, T, Cap>,
+        comp: &'static str,
+        values: &'a [&'a dyn Fits<T>],
+    }
 }
 
 builder! {

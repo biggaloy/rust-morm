@@ -9,15 +9,15 @@ use futures_core::Stream;
 use tokio_postgres::Row;
 
 use crate::Result;
-use crate::column::UniqueKey;
+use crate::column::{Column, UniqueKey, cap};
 use crate::groups::{GroupMask, Sudo};
 use crate::hooks::Hooks;
 use crate::model::{HasPk, Model};
-use crate::param::{Param, Params};
+use crate::param::{Fits, Param, Params};
 use crate::query::{
-    AsSql, Delete, DeleteAll, DeleteIds, DeleteQ, GetQ, Insert, InsertMany, InsertStream, KeyArg,
-    Lock, Raw, Select, SetColumns, SqlQuery, Update, UpdateAll, UpdateEach, UpdateQ, Upsert,
-    UpsertMany,
+    AsSql, Delete, DeleteAll, DeleteBy, DeleteIds, DeleteQ, DeleteWhere, GetAllBy, GetQ, Insert,
+    InsertMany, InsertStream, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns, SqlQuery,
+    Update, UpdateAll, UpdateEach, UpdateQ, Upsert, UpsertMany,
 };
 use crate::stats::PoolStats;
 
@@ -53,6 +53,44 @@ pub trait Conn: Send + Sync {
         async { unimplemented!("step 15") }
     }
 
+    /// One row of `M` by any column, `M` taken from the column:
+    /// `db.get_by(User::F.email, &email)`. The value binds through the column.
+    #[expect(unused_variables, reason = "step 15 implements it")]
+    fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+        &self,
+        column: Column<M, T, Cap>,
+        value: &V,
+    ) -> impl Future<Output = Result<Option<M>>> + Send {
+        async { unimplemented!("step 15") }
+    }
+
+    /// One row of `M` by any comparison on a column, `M` taken from the
+    /// column: `db.get_where(Product::F.price, "BETWEEN $1 AND $2", &[&lo, &hi])`.
+    /// `comp` is `&'static str`, and each value binds through the column.
+    #[expect(unused_variables, reason = "step 15 implements it")]
+    fn get_where<'v, M: Model, T, Cap: cap::By>(
+        &self,
+        column: Column<M, T, Cap>,
+        comp: &'static str,
+        values: &'v [&'v dyn Fits<T>],
+    ) -> impl Future<Output = Result<Option<M>>> + Send {
+        async { unimplemented!("step 15") }
+    }
+
+    /// The rows of `M` whose column equals a value, a list, `M` taken from the
+    /// column: `db.get_all_by(Order::F.user_id, &7).limit(50).fetch()`.
+    fn get_all_by<'a, M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+        &'a self,
+        column: Column<M, T, Cap>,
+        value: &'a V,
+    ) -> GetAllBy<'a, Self, M, T, Cap, V> {
+        GetAllBy {
+            conn: self,
+            column,
+            value,
+        }
+    }
+
     /// One row of `M` by the `by`/`any` builder:
     /// `db.get_q::<Hist>().by(F.owner_id, &1)`.
     fn get_q<M: Model>(&self) -> GetQ<'_, Self, M> {
@@ -77,6 +115,30 @@ pub trait Conn: Send + Sync {
             conn: self,
             query,
             model: PhantomData,
+        }
+    }
+
+    /// The rows of `M` related to a list of parents, in one query, `M` taken
+    /// from the column: `db.load_related(OrderItem::F.order_id, &orders, |o| o.id)`.
+    /// Each parent's key binds through the column.
+    fn load_related<'a, M, T, Cap, P, K, F>(
+        &'a self,
+        column: Column<M, T, Cap>,
+        parents: &'a [P],
+        key: F,
+    ) -> LoadRelated<'a, Self, M, T, Cap, P, F>
+    where
+        M: Model,
+        Cap: cap::By,
+        P: Sync,
+        K: Fits<T>,
+        F: Fn(&P) -> K + Send + Sync,
+    {
+        LoadRelated {
+            conn: self,
+            column,
+            parents,
+            key,
         }
     }
 
@@ -120,6 +182,7 @@ pub trait Conn: Send + Sync {
             conn: self,
             row,
             target,
+            update_only: (),
         }
     }
 
@@ -133,6 +196,7 @@ pub trait Conn: Send + Sync {
             conn: self,
             rows,
             target,
+            update_only: (),
         }
     }
 
@@ -200,6 +264,37 @@ pub trait Conn: Send + Sync {
             conn: self,
             ids,
             model: PhantomData,
+        }
+    }
+
+    /// Deletes the rows of `M` whose column equals a value, `M` taken from the
+    /// column: `db.delete_by(Product::F.vendor_id, &7)`.
+    fn delete_by<'a, M: Hooks, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+        &'a self,
+        column: Column<M, T, Cap>,
+        value: &'a V,
+    ) -> DeleteBy<'a, Self, M, T, Cap, V> {
+        DeleteBy {
+            conn: self,
+            column,
+            value,
+        }
+    }
+
+    /// Deletes the rows of `M` whose column meets `comp`, `M` taken from the
+    /// column: `db.delete_where(Log::F.created_at, "< $1", &[&cutoff])`. Each
+    /// value binds through the column.
+    fn delete_where<'a, M: Hooks, T, Cap: cap::By>(
+        &'a self,
+        column: Column<M, T, Cap>,
+        comp: &'static str,
+        values: &'a [&'a dyn Fits<T>],
+    ) -> DeleteWhere<'a, Self, M, T, Cap> {
+        DeleteWhere {
+            conn: self,
+            column,
+            comp,
+            values,
         }
     }
 
@@ -350,6 +445,15 @@ impl Db {
         F: AsyncFnOnce(&Tx) -> Result<T>,
     {
         unimplemented!("step 17")
+    }
+
+    /// Opens the named pool `[pools.<name>]` beside this one, checking its
+    /// settings at the call, and returns its handle, which startup code keeps:
+    /// `let replica = db.pool("replica").await?;`. A setting that can't be
+    /// used, or an unknown name, is `Error::Config`.
+    #[expect(unused_variables, reason = "step 11 implements it")]
+    pub async fn pool(&self, name: &str) -> Result<Db> {
+        unimplemented!("step 11")
     }
 
     /// A second connection on this task, on purpose: queries on it aren't
