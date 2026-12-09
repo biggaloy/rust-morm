@@ -32,10 +32,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 03: Freeze the contracts
 
-2 Decisions; 0 read, 2 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 55 approved and merged (2026-12-04) (names the step)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
+- in text: The context budget, merged (2026-12-04) (names the step; spans: 1 here; 1 explained below)
 
 ## Step 04: `#[model]`, names and types
 
@@ -141,7 +142,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-67 Decisions; 0 read, 67 in text.
+68 Decisions; 0 read, 68 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -208,6 +209,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The context budget, after PR #5's review (2026-12-04) (names the step; spans: 1 here)
 - in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
 - in text: Step 14's budget (2026-12-04) (names the step)
+- in text: The context budget, merged (2026-12-04) (names the step; spans: 1 here; 1 explained below)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 3 here)
 
@@ -231,7 +233,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 3 Decisions; 0 read, 3 in text.
 
-- in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 6 here; `expand` in 41, 50)
+- in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0350; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `delete_where` in 10, 12, 13, 14, 20, 41, 45; `get_where` in 10, 12, 13, 14, 15, 20, 41, 45; `tx.transaction_timeout` in 14, 20; 2 explained below)
 
@@ -371,7 +373,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
 - in text: CF to CI, a partition's key and identity (IDs here: R-1175; spans: 5 here; `import` in 33, 34, 39, 41, 44, 50)
-- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-1132, T-0274; spans: 8 here; `db_set` in 41, 50; `expand` in 41, 50)
+- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-1132, T-0274; spans: 9 here; `db_set` in 41, 50)
 
 ## Step 31: `lint`
 
@@ -768,7 +770,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Fourth review corrections (IDs here: R-0991, R-1059, T-0185; spans: 1 here; `down_map` in 51, 58)
 - in text: Composite dependents split (IDs here: R-1059, T-0185; spans: 1 here)
 - in text: Fifth review corrections (IDs here: R-1059, T-0185; spans: 1 here)
-- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-0966, T-0145; spans: 8 here; `db_set` in 41, 50; `expand` in 41, 50)
+- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-0966, T-0145; spans: 9 here; `db_set` in 41, 50)
 
 ## Step 58: Managed enums: removing values and inverses
 
