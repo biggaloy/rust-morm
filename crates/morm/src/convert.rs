@@ -41,12 +41,26 @@ impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> {
             None => Ok(IsNull::Yes),
         }
     }
+
+    // A list stays a list when it's wrapped: Some(List(..)) is bound, or
+    // refused, as List(..) is; None is NULL, one value.
+    fn is_list(&self) -> bool {
+        self.as_ref().is_some_and(Fits::is_list)
+    }
 }
 
 /// One value of a query, with the carrier it's declared and encoded as.
 pub trait Arg: Send + Sync {
     /// The value, as the driver takes it, and its carrier.
     fn arg(&self) -> (&(dyn ToSql + Sync), Type);
+
+    /// Whether the value is a [`List`](crate::List) bound as one value
+    /// through a field, as `sql!`'s `${v: M::F.field}` can't refuse at compile
+    /// time: `true` only for a [`Field`] holding one. Not public API.
+    #[doc(hidden)]
+    fn is_list(&self) -> bool {
+        false
+    }
 }
 
 /// A free value: encoded by its own `ToSql`, as its own carrier.
@@ -99,6 +113,10 @@ impl<'a, T, V: Fits<T> + ?Sized> Field<'a, T, V> {
 impl<T, V: Fits<T> + ?Sized> Arg for Field<'_, T, V> {
     fn arg(&self) -> (&(dyn ToSql + Sync), Type) {
         (self, self.carrier.clone())
+    }
+
+    fn is_list(&self) -> bool {
+        self.value.is_list()
     }
 }
 

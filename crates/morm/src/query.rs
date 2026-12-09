@@ -26,10 +26,26 @@
 //!
 //! An entry point with no options returns its future at once: `get`,
 //! `get_by`, `get_where`, `tx.get_for_update`, `tx.advisory_lock`, `tx.emit`.
+//!
+//! A [`List`](crate::List) belongs only in `get_where`'s and `delete_where`'s
+//! comp (owner decision, "Step 03's question 13"). Where one value is bound
+//! and a list still compiles, the call checks the value's `is_list()` first
+//! and returns [`Error::ListOutsideComp`] naming itself before anything is
+//! sent: `get`, `get_by` and `tx.get_for_update` now; the ending of
+//! `get_all_by`, `get_q`'s and `select`'s `.by` and `.qc` (step 15), of
+//! `load_related` for each key and of `raw` and `sql` for `sql!`'s
+//! `${v: M::F.field}` through [`Params`]' hidden `has_list` (step 16), of
+//! `delete_by`, `.version(v)` and `update_q`'s and `delete_q`'s `.by` (step
+//! 18), and of `tx.lock` (step 22); and every statement that renders a
+//! [`Condition`](crate::Condition) calls its hidden `check()`. A write by key
+//! (`update`, `delete`, `delete_ids`) and `.set` take a value that converts
+//! with `Into` ([`IntoKey`], and `impl Into<T>` for `.set`), so a list doesn't
+//! compile there.
 
 use std::marker::PhantomData;
 
 use crate::column::{Column, cap};
+use crate::error::{Error, Result};
 use crate::model::PkValue;
 use crate::param::{Fits, Params, Sql, SqlType};
 
@@ -39,14 +55,93 @@ use crate::param::{Fits, Params, Sql, SqlType};
 ///
 /// morm implements it for every value that fits; it isn't meant to be
 /// implemented by hand. Step 15 adds how a key value binds.
-pub trait KeyArg<K: PkValue>: Send + Sync {}
+pub trait KeyArg<K: PkValue>: Send + Sync {
+    /// Whether the value, or one element of a tuple, is a
+    /// [`List`](crate::List), which a key refuses with
+    /// [`Error::ListOutsideComp`] before anything is sent (owner decision,
+    /// "Step 03's question 13"). Not public API.
+    #[doc(hidden)]
+    fn is_list(&self) -> bool;
+}
 
-impl<K: SqlType + PkValue, V: Fits<K> + Send> KeyArg<K> for V {}
+impl<K: SqlType + PkValue, V: Fits<K> + Send> KeyArg<K> for V {
+    fn is_list(&self) -> bool {
+        Fits::is_list(self)
+    }
+}
 
 macro_rules! key_tuples {
     ($($key:ident $value:ident)+) => {
-        impl<$($key: PkValue, $value: KeyArg<$key>),+> KeyArg<($($key,)+)> for ($($value,)+) {}
+        impl<$($key: PkValue, $value: KeyArg<$key>),+> KeyArg<($($key,)+)> for ($($value,)+) {
+            #[allow(non_snake_case, reason = "the bindings are the type parameters' names")]
+            fn is_list(&self) -> bool {
+                let ($($value,)+) = self;
+                $($value.is_list())||+
+            }
+        }
+
+        impl<$($key: PkValue, $value: IntoKey<$key>),+> IntoKey<($($key,)+)> for ($($value,)+) {
+            #[allow(non_snake_case, reason = "the bindings are the type parameters' names")]
+            fn into_key(self) -> ($($key,)+) {
+                let ($($value,)+) = self;
+                ($($value.into_key(),)+)
+            }
+
+            #[allow(non_snake_case, reason = "the bindings are the type parameters' names")]
+            fn to_key(&self) -> ($($key,)+) {
+                let ($($value,)+) = self;
+                ($($value.to_key(),)+)
+            }
+        }
     };
+}
+
+/// A key value that converts to the key type `K` without loss, with Rust's
+/// standard `Into`, element by element for a composite key: what a write by
+/// key (`update`, `delete`, `delete_ids`) takes beside [`KeyArg`], so the
+/// update and delete hooks always get the model's own key type in their
+/// [`Target`](crate::Target). An `i32` becomes an `i64`; an `i64` doesn't
+/// become an `i32`, and a [`List`](crate::List) doesn't convert, so it doesn't
+/// compile there (owner decision, "Step 03's S3-2"). A key newtype implements
+/// `From` for what it accepts.
+///
+/// morm implements it for every `Into<K> + Clone` value; not public API.
+/// Step 18 converts with it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a write by key takes a value that converts into the key type `{K}`",
+    label = "`{Self}` doesn't convert into `{K}` with `Into`",
+    note = "the update and delete hooks get the model's own key type, so the key must convert \
+            without loss: pass a `{K}`, or implement `From` on the key type"
+)]
+pub trait IntoKey<K: PkValue>: Send + Sync + Sized {
+    /// The value as the model's key type.
+    fn into_key(self) -> K;
+    /// The same, for a key in a slice, as `delete_ids` takes them.
+    fn to_key(&self) -> K;
+}
+
+impl<K: SqlType + PkValue, V: Into<K> + Clone + Send + Sync> IntoKey<K> for V {
+    fn into_key(self) -> K {
+        self.into()
+    }
+
+    fn to_key(&self) -> K {
+        self.clone().into()
+    }
+}
+
+/// Refuses a [`List`](crate::List) where one value is bound: every such call
+/// checks the value's `is_list()` first and returns
+/// [`Error::ListOutsideComp`] naming itself, before anything is sent (owner
+/// decision, "Step 03's question 13"). Not public API.
+#[doc(hidden)]
+pub fn one_value(call: &'static str, is_list: bool) -> Result<()> {
+    if is_list {
+        Err(Error::ListOutsideComp { call })
+    } else {
+        Ok(())
+    }
 }
 
 key_tuples!(A VA B VB);

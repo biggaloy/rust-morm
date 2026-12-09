@@ -243,17 +243,21 @@ impl<M: Model> Changes<M> {
         }
     }
 
-    /// Sets `column` to `value`, replacing an earlier change to it.
-    pub fn set<T, C>(&mut self, column: Column<M, T, C>, value: T)
+    /// Sets `column` to `value`, replacing an earlier change to it. The value
+    /// must fit the field and convert to its type with `Into`, as an `i32`
+    /// for an `i64` field, and is kept as the field's own type, which
+    /// [`get`](Changes::get) returns (owner decision, "Step 03's S3-2").
+    pub fn set<T, C, V>(&mut self, column: Column<M, T, C>, value: V)
     where
         T: Fits<T> + Send + 'static,
         C: cap::Set,
+        V: Fits<T> + Into<T>,
     {
         self.put(
             column.name(),
             column.cast(),
             column.carrier(),
-            Some(Box::new(Owned::<T, T>::new(value))),
+            Some(Box::new(Owned::<T, T>::new(value.into()))),
         );
     }
 
@@ -370,6 +374,8 @@ impl<M: Model> fmt::Debug for Changes<M> {
 /// updates and deletes take it, and a [`Target::Filter`] holds it.
 pub struct Condition<M: Model> {
     clauses: Vec<Clause>,
+    // A `.by` value was a List, which `check` refuses.
+    list: bool,
     model: PhantomData<fn() -> M>,
 }
 
@@ -386,17 +392,23 @@ impl<M: Model> Condition<M> {
     pub const fn new() -> Self {
         Condition {
             clauses: Vec::new(),
+            list: false,
             model: PhantomData,
         }
     }
 
-    /// Adds `column = value`.
+    /// Adds `column = value`. `value` is one value: a
+    /// [`List`](crate::List) compiles here, but the statement that runs the
+    /// condition refuses it with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent; [`any`](Condition::any) takes a list.
     pub fn by<T, C, V>(mut self, column: Column<M, T, C>, value: V) -> Self
     where
         T: 'static,
         C: cap::By,
         V: Fits<T> + Send + 'static,
     {
+        self.list |= value.is_list();
         self.clauses.push(Clause {
             column: column.name(),
             cast: column.cast(),
@@ -427,6 +439,15 @@ impl<M: Model> Condition<M> {
     /// Whether the condition has no clause, so every row matches.
     pub fn is_empty(&self) -> bool {
         self.clauses.is_empty()
+    }
+
+    /// What every statement that renders a condition calls first: refuses a
+    /// [`List`](crate::List) given to [`by`](Condition::by) with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) naming `by`
+    /// (owner decision, "Step 03's question 13"). Not public API.
+    #[doc(hidden)]
+    pub fn check(&self) -> Result<()> {
+        crate::query::one_value("by", self.list)
     }
 
     /// Each clause as a statement binds it: the column, its cast and carrier,

@@ -16,8 +16,8 @@ use crate::model::{HasPk, Model};
 use crate::param::{Fits, Param, Params};
 use crate::query::{
     AsSql, Delete, DeleteAll, DeleteBy, DeleteIds, DeleteQ, DeleteWhere, GetAllBy, GetQ, Insert,
-    InsertMany, InsertStream, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns, SqlQuery, Update,
-    UpdateAll, UpdateEach, UpdateQ, Upsert, UpsertMany,
+    InsertMany, InsertStream, IntoKey, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns, SqlQuery,
+    Update, UpdateAll, UpdateEach, UpdateQ, Upsert, UpsertMany, one_value,
 };
 use crate::stats::PoolStats;
 
@@ -44,24 +44,35 @@ pub trait Conn: Send + Sync {
         S: RowSink;
 
     /// One row of `M` by primary key: `db.get::<User>(5)`, or a tuple for a
-    /// composite key. Each value binds through its key column.
-    #[expect(unused_variables, reason = "step 15 implements it")]
+    /// composite key. Each value binds through its key column. A
+    /// [`List`](crate::List) as the key is refused with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent.
     fn get<M: HasPk>(
         &self,
         id: impl KeyArg<M::Pk>,
     ) -> impl Future<Output = Result<Option<M>>> + Send {
-        async { unimplemented!("step 15") }
+        async move {
+            one_value("get", id.is_list())?;
+            unimplemented!("step 15")
+        }
     }
 
     /// One row of `M` by any column, `M` taken from the column:
-    /// `db.get_by(User::F.email, &email)`. The value binds through the column.
+    /// `db.get_by(User::F.email, &email)`. The value binds through the column;
+    /// a [`List`](crate::List) is refused with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent.
     #[expect(unused_variables, reason = "step 15 implements it")]
     fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
         &self,
         column: Column<M, T, Cap>,
         value: &V,
     ) -> impl Future<Output = Result<Option<M>>> + Send {
-        async { unimplemented!("step 15") }
+        async move {
+            one_value("get_by", value.is_list())?;
+            unimplemented!("step 15")
+        }
     }
 
     /// One row of `M` by any comparison on a column, `M` taken from the
@@ -81,7 +92,10 @@ pub trait Conn: Send + Sync {
     }
 
     /// The rows of `M` whose column equals a value, a list, `M` taken from the
-    /// column: `db.get_all_by(Order::F.user_id, &7).limit(50).fetch()`.
+    /// column: `db.get_all_by(Order::F.user_id, &7).limit(50).fetch()`. The
+    /// value is one value: its ending refuses a [`List`](crate::List) with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent (step 15).
     fn get_all_by<'a, M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
         &'a self,
         column: Column<M, T, Cap>,
@@ -112,7 +126,11 @@ pub trait Conn: Send + Sync {
     }
 
     /// An `sql!` query whose rows are read into `M`, a model or view:
-    /// `db.raw::<Product>(sql!(..))`.
+    /// `db.raw::<Product>(sql!(..))`. Its ending refuses a
+    /// [`List`](crate::List) bound as one value through a field, as `sql!`'s
+    /// `${v: M::F.field}`, with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) naming `sql!`
+    /// before anything is sent (step 16), as [`sql`](Conn::sql)'s does.
     fn raw<M: Model>(&self, query: impl AsSql) -> Raw<'_, Self, M, impl AsSql> {
         Raw {
             conn: self,
@@ -123,7 +141,10 @@ pub trait Conn: Send + Sync {
 
     /// The rows of `M` related to a list of parents, in one query, `M` taken
     /// from the column: `db.load_related(OrderItem::F.order_id, &orders, |o| o.id)`.
-    /// Each parent's key binds through the column.
+    /// Each parent's key binds through the column; its ending refuses a key
+    /// that's a [`List`](crate::List) with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent (step 16).
     fn load_related<'a, M, T, Cap, P, K, F>(
         &'a self,
         column: Column<M, T, Cap>,
@@ -146,7 +167,11 @@ pub trait Conn: Send + Sync {
     }
 
     /// Any statement, from `sql!`, with no model, hooks or validation:
-    /// `db.sql(&q)` or `db.sql(q)`.
+    /// `db.sql(&q)` or `db.sql(q)`. Its ending refuses a
+    /// [`List`](crate::List) bound as one value through a field, as `sql!`'s
+    /// `${v: M::F.field}`, with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) naming `sql!`
+    /// before anything is sent (step 16).
     fn sql<Q: AsSql>(&self, query: Q) -> SqlQuery<'_, Self, Q> {
         SqlQuery { conn: self, query }
     }
@@ -203,11 +228,14 @@ pub trait Conn: Send + Sync {
         }
     }
 
-    /// Updates one row of `M` by primary key: `db.update::<Product>(42)`.
+    /// Updates one row of `M` by primary key: `db.update::<Product>(42)`. The
+    /// key must fit the key's field and convert to `M::Pk` with `Into`, so the
+    /// update hooks get the model's own key type: an `i32` on an `int8` key
+    /// becomes an `i64`, and a [`List`](crate::List) doesn't compile.
     fn update<M: Hooks + HasPk>(
         &self,
-        id: impl KeyArg<M::Pk>,
-    ) -> Update<'_, Self, M, impl KeyArg<M::Pk>> {
+        id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+    ) -> Update<'_, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>> {
         Update {
             conn: self,
             id,
@@ -246,11 +274,12 @@ pub trait Conn: Send + Sync {
         }
     }
 
-    /// Deletes one row of `M` by primary key: `db.delete::<Product>(42)`.
+    /// Deletes one row of `M` by primary key: `db.delete::<Product>(42)`. The
+    /// key converts to `M::Pk` as [`update`](Conn::update)'s does.
     fn delete<M: Hooks + HasPk>(
         &self,
-        id: impl KeyArg<M::Pk>,
-    ) -> Delete<'_, Self, M, impl KeyArg<M::Pk>> {
+        id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+    ) -> Delete<'_, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>> {
         Delete {
             conn: self,
             id,
@@ -259,10 +288,11 @@ pub trait Conn: Send + Sync {
     }
 
     /// Deletes rows of `M` by primary key: `db.delete_ids::<Product>(&[1, 2])`.
+    /// Each key converts to `M::Pk` as [`update`](Conn::update)'s does.
     fn delete_ids<'a, M: Hooks + HasPk>(
         &'a self,
-        ids: &'a [impl KeyArg<M::Pk>],
-    ) -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk>> {
+        ids: &'a [impl KeyArg<M::Pk> + IntoKey<M::Pk>],
+    ) -> DeleteIds<'a, Self, M, impl KeyArg<M::Pk> + IntoKey<M::Pk>> {
         DeleteIds {
             conn: self,
             ids,
@@ -271,7 +301,10 @@ pub trait Conn: Send + Sync {
     }
 
     /// Deletes the rows of `M` whose column equals a value, `M` taken from the
-    /// column: `db.delete_by(Product::F.vendor_id, &7)`.
+    /// column: `db.delete_by(Product::F.vendor_id, &7)`. The value is one
+    /// value: its ending refuses a [`List`](crate::List) with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent (step 18).
     fn delete_by<'a, M: Hooks, T, Cap: cap::By, V: Fits<T> + ?Sized>(
         &'a self,
         column: Column<M, T, Cap>,
@@ -335,7 +368,8 @@ pub struct Query<'q, P: ?Sized> {
     pub uncounted: bool,
 }
 
-/// Which statement cache a statement is kept in.
+/// Which statement cache a statement is kept in. Not public API.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cache {
     /// `statement_cache`: SQL fixed at compile time.
@@ -427,8 +461,9 @@ impl Db {
         unimplemented!("step 10")
     }
 
-    /// Starts a pool's options set in code, such as `.min(n)`, `.max(n)` and
-    /// `.recycle_when(..)` (step 11), ending in the verb that opens it:
+    /// Starts a pool's options set in code, such as `.min(n)` and `.max(n)`
+    /// (step 10) and `.recycle_when(..)` (step 11), ending in the verb that
+    /// opens it:
     /// `Db::options().min(10).max(90).connect_to(url).await?`, or
     /// `.connect()` or `.connect_as(name)`. Nothing is awaited until then.
     pub fn options() -> ConnectOptions {
@@ -544,8 +579,9 @@ impl Db {
 /// the pool, `.connect()`, `.connect_as(name)` or `.connect_to(url)`, each
 /// returning `impl Future<Output = Result<Db>> + Send`, so nothing is boxed
 /// (owner decision, "Step 03's questions 10 to 12"). Step 10 writes those
-/// three methods; step 11 adds the pool settings, `.min(n)`, `.max(n)` and
-/// `.recycle_when(..)`, and the fields they set.
+/// three methods and `.min(n)` and `.max(n)`, which set the pool's `min` and
+/// `max` as `[pool]` does (R-0333, R-0334), and step 11 applies them; step 11
+/// adds `.recycle_when(..)` (R-0640). Each adds the fields it sets.
 pub struct ConnectOptions {
     // Steps 10 and 11 give it its fields.
     _private: (),
@@ -811,14 +847,19 @@ impl Tx {
     }
 
     /// One row of `M` by primary key, locked with `FOR UPDATE` while it's
-    /// read, for read-then-write logic. Only on `tx`.
-    #[expect(unused_variables, reason = "step 20 implements it")]
+    /// read, for read-then-write logic. Only on `tx`. A
+    /// [`List`](crate::List) as the key is refused with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent.
     pub async fn get_for_update<M: HasPk>(&self, id: impl KeyArg<M::Pk>) -> Result<Option<M>> {
+        one_value("get_for_update", id.is_list())?;
         unimplemented!("step 20")
     }
 
     /// Locks rows of `M` by primary key, in key order: `tx.lock::<Account>(&[from, to])`.
-    /// Only on `tx`.
+    /// Only on `tx`. Its ending refuses a key that's a [`List`](crate::List)
+    /// with [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
+    /// anything is sent (step 22).
     pub fn lock<'a, M: HasPk>(
         &'a self,
         ids: &'a [impl KeyArg<M::Pk>],

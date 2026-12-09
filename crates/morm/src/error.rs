@@ -93,6 +93,14 @@ pub enum Error {
         /// The field, when one is known.
         field: Option<&'static str>,
     },
+    /// A [`List`](crate::List) was given where one value is bound, such as to
+    /// `get_by` or as a key, and refused before anything was sent. A list
+    /// belongs only in `get_where`'s or `delete_where`'s comp (owner decision,
+    /// "Step 03's question 13").
+    ListOutsideComp {
+        /// The call that refused it, such as `"get_by"`.
+        call: &'static str,
+    },
     /// A keyset page's order can't be paged on.
     InvalidOrder,
     /// A keyset page's cursor isn't one this query made.
@@ -185,6 +193,11 @@ impl fmt::Display for Error {
             Error::ReadOnly => f.write_str("the transaction or server is read-only"),
             Error::OutOfRange { field } => with_field(f, "a value is out of range", *field),
             Error::InvalidText { field } => with_field(f, "a text value can't be stored", *field),
+            Error::ListOutsideComp { call } => write!(
+                f,
+                "`{call}` binds one value, so it can't take `morm::List`; a list belongs only \
+                 in a `get_where` or `delete_where` comp"
+            ),
             Error::InvalidOrder => f.write_str("this order can't be paged on"),
             Error::InvalidCursor => f.write_str("the cursor isn't one this query made"),
             Error::Decimal { field } => {
@@ -389,6 +402,11 @@ mod tests {
             (
                 Error::OutOfRange { field: Some("qty") },
                 "a value is out of range (`qty`)",
+            ),
+            (
+                Error::ListOutsideComp { call: "get_by" },
+                "`get_by` binds one value, so it can't take `morm::List`; a list belongs only \
+                 in a `get_where` or `delete_where` comp",
             ),
             (
                 Error::Forbidden { field: None },

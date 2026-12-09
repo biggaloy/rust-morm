@@ -27,7 +27,7 @@ pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sud
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
-pub use stats::PoolStats;
+pub use stats::{HoldStat, PoolStats};
 pub use types::{Range, Timestamp, Uuid};
 pub use values::{OrDefault, Patch, WriteOnly};
 

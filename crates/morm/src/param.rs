@@ -281,6 +281,16 @@ pub trait Params: Send + Sync {
     /// Each value with its carrier, for `query_typed_raw` or a prepared
     /// statement, from an array iterator, with nothing collected.
     fn bind(&self) -> impl ExactSizeIterator<Item = (&(dyn ToSql + Sync), Type)> + Send;
+
+    /// Whether a value bound as one value through a field is a [`List`], which
+    /// `db.sql()` and `db.raw()` refuse with
+    /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) naming `sql!`
+    /// before anything is sent (owner decision, "Step 03's question 13").
+    /// `false` for values set by hand. Not public API.
+    #[doc(hidden)]
+    fn has_list(&self) -> bool {
+        false
+    }
 }
 
 macro_rules! params_tuple {
@@ -291,6 +301,12 @@ macro_rules! params_tuple {
                 let ($($name,)*) = self;
                 let values: [(&(dyn ToSql + Sync), Type); _] = [$($name.arg()),*];
                 values.into_iter()
+            }
+
+            #[allow(non_snake_case, reason = "the bindings are the type parameters' names")]
+            fn has_list(&self) -> bool {
+                let ($($name,)*) = self;
+                false $(|| $name.is_list())*
             }
         }
     };

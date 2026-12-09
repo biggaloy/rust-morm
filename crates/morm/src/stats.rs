@@ -3,14 +3,59 @@
 
 use std::time::Duration;
 
-/// A snapshot of the pool's counters. Each counts since the pool started,
-/// unless it says it's a size or a setting.
+/// A snapshot of the pool's counters, from `db.pool_stats()`. Each counts
+/// since the pool started, unless it says it's a size, a setting or a list.
 ///
-/// `#[non_exhaustive]`: the step that adds a counter adds a field, which
-/// breaks no code reading the others.
+/// Every counter the plan names is a field here now, so steps that run side by
+/// side, such as the outbox (step 27) filling its three and telemetry (step 47)
+/// publishing them, share one frozen shape. Each field names the step that
+/// fills it; until then it stays at its default. `#[non_exhaustive]`, so
+/// another field can be added later without breaking code that reads these.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PoolStats {
+    // The pool (R-0647, step 11): plain atomic counters, always on.
+    /// The total time tasks have waited for a connection.
+    pub wait_time: Duration,
+    /// Connections checked out now.
+    pub busy: usize,
+    /// Connections open and free now.
+    pub idle: usize,
+    /// Tasks waiting for a connection now.
+    pub waiting: usize,
+    /// Connections the pool has open now, busy or idle: its size.
+    pub size: usize,
+
+    // Held connections (R-0647 step 11, R-0700 step 12).
+    /// Each connection held now by `db.hold()`, oldest first. Its length is
+    /// the number of holds.
+    pub holds: Vec<HoldStat>,
+
+    // Locks and timeouts (R-0474, step 22).
+    /// Deadlocks reported (`40P01`).
+    pub deadlocks: u64,
+    /// Transactions and single statements run again after a serialization
+    /// failure, a deadlock or `SchemaChanged`.
+    pub retries: u64,
+    /// Locks not granted within `lock_timeout` (`55P03`).
+    pub lock_timeouts: u64,
+    /// Second connections refused on a task with `NestedConnection`.
+    pub nested_connection_errors: u64,
+
+    // The outbox (R-0515, step 27), from the worker's last poll; compiled out
+    // with the outbox.
+    /// Events waiting to be delivered.
+    #[cfg(feature = "outbox")]
+    pub outbox_pending: u64,
+    /// Events marked `failed` after `max_attempts`, kept.
+    #[cfg(feature = "outbox")]
+    pub outbox_failed: u64,
+    /// How long the oldest pending event has waited, or `None` when none is
+    /// pending or the worker hasn't polled yet.
+    #[cfg(feature = "outbox")]
+    pub outbox_oldest_pending_age: Option<Duration>,
+
+    // Stale statements and sessions (SD, MA, MB, steps 11 and 14).
     /// Connections replaced because their statement generation was stale.
     pub replaced_stale_generation: u64,
     /// Cached statements found stale and evicted.
@@ -51,4 +96,14 @@ pub struct PoolStats {
     /// The `stale_pending_max` setting in force: how many pending entries the
     /// pool holds; `0` turns them off.
     pub stale_pending_max: usize,
+}
+
+/// One connection held by `db.hold()`, in [`PoolStats::holds`] (R-0700, step
+/// 12). `#[non_exhaustive]`: where the hold was created is added once the
+/// owner settles how it's captured (step 03's question 14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HoldStat {
+    /// How long it has been held.
+    pub age: Duration,
 }
