@@ -322,10 +322,8 @@ pub(crate) fn literal(sql: &str) -> Option<Literal> {
         let mut out = String::with_capacity(inner.len());
         let mut chars = inner.chars().peekable();
         while let Some(c) = chars.next() {
-            if c == '\'' {
-                if chars.next() != Some('\'') {
-                    return None;
-                }
+            if c == '\'' && chars.next() != Some('\'') {
+                return None;
             }
             out.push(c);
         }

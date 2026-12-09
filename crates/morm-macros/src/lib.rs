@@ -21,7 +21,7 @@ use crate::ir::{Kind, StructIr};
 /// Makes a plain struct a model: one table's row type, with everything it
 /// needs generated at compile time.
 ///
-/// ```ignore
+/// ```text
 /// #[morm::model(table = "products", ordering = "name, -price")]
 /// pub struct Product {
 ///     #[col(pk)]

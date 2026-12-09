@@ -5,7 +5,7 @@
 //! out as one literal. It writes the pieces instead, and these `const fn`s join
 //! them while the user's crate compiles:
 //!
-//! ```ignore
+//! ```text
 //! const PARTS: &[&str] = &["(($1::", <i64 as SqlType>::CAST, "))"];
 //! const LEN: usize = join_len(PARTS);
 //! const BYTES: &[u8] = &join::<LEN>(PARTS);
