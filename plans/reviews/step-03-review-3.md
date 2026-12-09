@@ -124,4 +124,5 @@ All sound, and none contradicts the plan or a decision:
   - "174 Decisions" against main's INDEX was true when written. Main now has 175, also with 0 gaps.
 - **For the owner's awareness, not a finding:**
   - Under S3-2 and still now, `.set` on an `Option` field takes `None`, `Some(v)`, `v`, `&v` and `&Some(v)` of the field's own type. It refuses a `Some` of a value that converts, such as `Some("x")` on an `Option<Code>` or `Some(3_i32)` on an `Option<i64>`, because Rust's `Option<V>` doesn't convert element by element.
+  - My probe confirmed it: `Some("x")` fails with "`Option<Code>: From<Option<&str>>` is not satisfied", and `Some(Code::from("x"))` compiles.
   - Choice 64 explains why: an element-wise impl would make a bare `None` fail to infer, and the decision lists `None`. The value can be converted first, as in `Some(Code::from("x"))`.
