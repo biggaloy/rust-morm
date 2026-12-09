@@ -1,6 +1,6 @@
 # Contracts
 
-What parallel steps share. Signatures here are the starting point, taken from the approved plan. Steps 02 and 55 correct them from the proofs, and step 03 freezes them as compiling Rust. After step 03, changing anything here follows "Changing the plan" in `rules.md`.
+What parallel steps share. Signatures here are the starting point, taken from the approved plan. Steps 02 and 55 corrected them from the proofs, and step 03 froze them as compiling Rust, in `crates/`. Changing anything here now follows "Changing the plan" in `rules.md`.
 
 ## Crates
 
@@ -25,8 +25,10 @@ What parallel steps share. Signatures here are the starting point, taken from th
 
 ## Shared types
 
+Frozen in step 03: this matches the code in `crates/`, whose doc comments give the rest. Hidden items are for macros and later steps.
+
 ```rust
-// Implemented by #[model] and #[view]
+// morm. Implemented by #[model] and #[view]
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 pub trait Model: Sized + Send + Sync + 'static {
@@ -41,25 +43,30 @@ pub trait Model: Sized + Send + Sync + 'static {
     // statement chose once, from the column's real type, when it was prepared
     fn from_row_as(row: &tokio_postgres::Row, decoders: &Decoders<Self>) -> Result<Self>;
 }
-// One statement's choice: each field's column position and the decoder for its real type,
-// kept with the statement in its cache entry
+// One statement's choice, per field: its column's position and real type, kept with the
+// statement in its cache entry (hidden from_slots; slot(i), slots())
 pub struct Decoders<M: Model> { /* private */ }
+pub struct DecodeSlot { pub column: usize, pub ty: tokio_postgres::types::Type }
 pub trait HasPk: Model {}             // absent on models with no primary key
-pub trait PkValue: Send + Sync + 'static {}   // one Param, or a tuple for a composite key
+// One Param, or a tuple for a composite key: for (), tuples of 2 to 12, and each scalar
+// key type beside its SqlType
+pub trait PkValue: Send + Sync + 'static {}
 
 // Product::F.<field>. Cap is a zero-sized marker type generated for that one column, so
-// every column is its own type (proof 8). Capability traits implemented on the marker
-// let a column refuse .set(), .by() or set_expr.
-// The macro writes the column's typing as constants, with const fn accessors, so sql! can
+// every column is its own type (proof 8). morm::cap's traits on the marker let a column
+// take .set() (Set), .by() and .any() (By) or set_expr (SetExpr). The macro writes the column's typing as constants, with const fn accessors, so sql! can
 // concatenate them at compile time (DH2, proof 9): cast and cast_list, the column's type,
 // an explicit `sql` included, with no length, precision or scale and then with [] (char(n)
 // as bpchar, bit(n) as varbit, an enum, domain, composite or citext by its name, quoted as
 // morm's DDL quotes it); and carrier and list_carrier, the built-in types the parameter is
 // declared as in Parse and encoded as (text for an enum, composite, citext or extension
-// type; a domain's base type's carrier for a domain). A parameter bound through a field
-// (builders, F, sql!'s ${v: M::F.field}, model inserts and updates) is written into the
-// SQL as ($n::cast) and declared as the carrier, so Postgres never infers its type
-pub struct Column<M, T, Cap> { /* name, cast, cast_list, carrier, list_carrier, marker data */ }
+// type; a domain's base type's carrier for a domain), as &'static Type. A parameter bound
+// through a field (builders, F, sql!'s ${v: M::F.field}, model inserts and updates) is
+// written into the SQL as ($n::cast) and declared as the carrier, so Postgres never infers
+// its type
+pub struct Column<M, T, Cap> { /* private */ }  // Copy; hidden const fn new(..); const fn
+                                                // name(), cast(), cast_list(), carrier(), list_carrier()
+pub mod cap { pub trait Set {} pub trait By {} pub trait SetExpr {} }
 
 // A Rust type's own SQL type (DH2, DH3): the cast morm writes for a free parameter, and the
 // built-in carrier it's declared and encoded as. Every type with no fixed OID (PgEnum,
@@ -72,8 +79,8 @@ pub struct Column<M, T, Cap> { /* name, cast, cast_list, carrier, list_carrier, 
 // of one) may also sit on a SQL type morm doesn't know, carried as text. PgEnum, PgDomain,
 // PgComposite and TextEnum have no text form and sit only on their own types (DJ5). Every
 // integer type, unsigned and NonZero* included, carries every wider integer column and
-// numeric, and u128 also uuid; Vec<T> carries each of T's types with [] (DJ1, R-1213).
-// #[model] checks a field's `sql` against them in a const
+// numeric, and u128 also uuid; Vec<T> carries each of T's types with [] (DJ1, R-1213), from
+// T's CARRIES_LIST. #[model] checks a field's `sql` against them in a const
 // assertion, so a type alias resolves, and the error names the field, its type and the
 // `sql`. A user type implements it to be a field or a free parameter (steps 13 and 56)
 pub trait SqlType {
@@ -82,6 +89,7 @@ pub trait SqlType {
     const CARRIER: tokio_postgres::types::Type;
     const LIST_CARRIER: tokio_postgres::types::Type;
     const CARRIES: &'static [&'static str];
+    const CARRIES_LIST: &'static [&'static str];   // each of CARRIES with []
     const TEXT_FORM: bool;
     // EA, EF2: the cast written after a result column of this type in every column list morm
     // writes, as "col"::text, or "" for none, so the driver never looks a type up with named
@@ -97,17 +105,22 @@ pub trait SqlType {
     // over either, T::CAST_LIST (such as "int4[]") for a PgDomain over a built-in T, and ""
     // for every other type. Vec<T> and &[T] take T::READ_AS_LIST as their READ_AS
     const READ_AS_LIST: &'static str;
+    const LABELS: &'static [&'static str] = &[];   // an enum's labels, in order
+    fn is_null(&self) -> bool { false }             // Option overrides it
 }
+// For &T and Option<T>, T's constants; for Vec<T> and [T], T's list ones as their own. A
+// list of lists has none: using one is a compile error
 // A parameter, object safe for &dyn Param in runtime fragments (R-0723), with a blanket
 // impl from SqlType: Option<T> and &T take T's cast and carrier, Vec<T> and &[T] T's list
-// ones. Every carrier is built in, so every parameter goes in binary format, from
-// &[&dyn Param] into query_typed_raw or a prepared statement through an iterator, with
-// nothing boxed or collected
+// ones; a type that isn't an SqlType may implement it by hand. Every carrier is built in,
+// so every parameter goes in binary format, from &[&dyn Param] into query_typed_raw or a
+// prepared statement through an iterator, with nothing boxed or collected
 pub trait Param: tokio_postgres::types::ToSql + Sync {
     fn cast(&self) -> &'static str;
     fn carrier(&self) -> tokio_postgres::types::Type;
     fn is_null(&self) -> bool;
 }
+impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
 // Proof 13 (step 55) and EA: a PgEnum's ToSql accepts only the text carrier and writes the
 // label; its FromSql accepts only text, because every enum result column is read as ::text,
 // and never reads a variant list. A PgComposite's ToSql writes its text form into a text
@@ -127,7 +140,9 @@ pub trait Fits<T>: Sync {
         -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
 }
 pub trait FitsList<T>: Sync { /* the same, element by element, as the column's list carrier */ }
-// What sql! returns (DJ3): the static text with every cast written in, its registration,
+// K's Option half, which the orphan rule leaves to morm; T's crate writes Fits<Option<T>> for T
+impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> { .. }
+// What sql! returns (DJ3): the text with every cast written in, where sql! was written,
 // and P, that query's own set of values, a tuple the compiler fills in at each sql!, each
 // value a borrow tagged with its carrier (through its field by Fits, free by SqlType), so
 // nothing is boxed or allocated. sql! writes it as nested struct literals (hence the
@@ -137,13 +152,16 @@ pub trait FitsList<T>: Sync { /* the same, element by element, as the column's l
 // `-> Sql<'a, impl Params>`. db.sql() and db.raw() are generic over P and take a Sql or a
 // reference to one (B). sql_unchecked(String, &[&dyn Param]) is the visible escape hatch,
 // with the scanner's casts. Proven on rustc 1.99.1 (proofs.md, DJ3)
-pub struct Sql<'a, P> { /* #[doc(hidden)] pub text, registration, params: P, PhantomData<&'a ()> */ }
-// One sql! query's values: implemented for flat tuples of carrier-tagged borrows, from 0 to
-// 64 values; sql! refuses a 65th at compile time, naming the limit (DK6). Send + Sync
-// (DK3): Sync so a &Sql held across an .await keeps the future Send, and Send so a Sql
-// taken by value does, as Conn's entry points, declared + Send for every P, need under
-// &impl Conn in a hook. bind() hands each value to query_typed_raw or a prepared statement
-// from an array iterator, with nothing collected (64 values proven on rustc 1.99.1, DK6)
+pub struct Sql<'a, P> { /* hidden pub: text: Cow<'static, str>, site: Option<&'static
+    SqlSite>, params: P, borrows: PhantomData<&'a ()> */ }   // text(), site(), params()
+pub struct SqlSite { pub file: &'static str, pub line: u32, pub column: u32 }
+// One sql! query's values: implemented for flat tuples of 0 to 64 convert::Arg values;
+// sql! refuses a 65th at compile time, naming the limit (DK6).
+// Send + Sync (DK3): Sync so a &Sql held across an .await keeps the future Send, and Send
+// so a Sql taken by value does, as Conn's entry points, declared + Send for every P, need
+// under &impl Conn in a hook. bind() hands each value to query_typed_raw or a prepared
+// statement from an array iterator, with nothing collected (64 values proven on rustc
+// 1.99.1, DK6)
 pub trait Params: Send + Sync {
     fn bind(&self) -> impl ExactSizeIterator<Item = (&(dyn tokio_postgres::types::ToSql + Sync), tokio_postgres::types::Type)> + Send;
 }
@@ -158,6 +176,9 @@ pub trait Params: Send + Sync {
 // pool whose session reports another zone (DI1, step 41), so raw SQL converts times as
 // these encodings do. Step 03 freezes the
 // layer's shape; step 13 builds the conversions and the refusal (R-1207, R-1208, T-0278)
+// morm::convert: Arg, for Free(&v), Field::<T, V>::new(&v, carrier) and FieldList, the
+// borrows a query holds; OwnedArg, for Owned<T, V> and OwnedList<T, V>, the values Changes
+// and Condition keep
 
 // Product::UK.<name>, and columns that are unique keys. Implemented for a unique
 // column's Column type and for Key<M, K>, one per expression, partial or composite key
@@ -166,23 +187,37 @@ pub struct Key<M, K>(/* marker */);
 
 pub enum Patch<T> { Missing, Set(T) }
 pub enum OrDefault<T> { Default, Set(T) }
-pub struct WriteOnly<T>(/* private */);
+pub struct WriteOnly<T>(/* private */);        // new(T); no Debug
 
-pub struct Bits<const N: usize>([u64; N]);
-// What generic code needs from a mask of any size: implemented for every Bits<N> and ().
-// morm::groups! emits its mask as its own newtype over Bits<N>, not an alias, so a group
-// from another groups! is a type error (proof 3)
+pub struct Bits<const N: usize>(/* private [u64; N] */);
+// What generic code needs from a mask of any size: implemented for every Bits<N> and ()
+// (which panics on set). morm::groups! emits its mask as its own
+// newtype over Bits<N>, not an alias, so a group from another groups! is a type error
+// (proof 3)
 pub trait MaskBits: Copy + Send + Sync + 'static { const EMPTY: Self; fn set(&mut self, bit: u16); fn has(&self, bit: u16) -> bool; }
-pub struct Mask<M: Model> { global: M::Global, scoped: M::Scoped }
+pub struct Mask<M: Model> { global: M::Global, scoped: M::Scoped }   // EMPTY, global(), scoped()
 // morm::groups! emits `G` as both a struct, one GlobalGroup<Mask> field per group, and
 // `pub const G: G`, so one `use crate::groups::G;` brings in both, plus
 // `impl GlobalGroups for G { type Mask = Mask; }`. #[model] fills Model::Global from the
 // G in scope: `type Global = <G as GlobalGroups>::Mask;`, and each group's bit from
 // `G.<name>`. A model that names no global group gets `type Global = ()` (proof 3, DF5)
 pub trait GlobalGroups { type Mask: MaskBits; }
+pub struct GlobalGroup<K> { /* bit */ }        // hidden const fn new(bit); const fn bit()
 
-// Connection-like: db, a held connection, or tx
-pub trait Conn: Send + Sync { fn tx(&self) -> Option<&Tx>; /* every query entry point */ }
+// Connection-like: db, a held connection, or tx. Every query entry point is built on run,
+// the internal one: a statement through the caches, each row to a sink while the
+// connection is held; uncounted is the loop detector's flag (proof 11, DD, R-0785)
+pub trait Conn: Send + Sync {
+    fn tx(&self) -> Option<&Tx>;
+    #[doc(hidden)]
+    fn run<P: Params + ?Sized, S: RowSink>(&self, query: Query<'_, P>, sink: S) -> impl Future<Output = Result<S::Output>> + Send;
+}
+pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
+pub enum Cache { Statement, Shape, None }
+pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
+pub struct Db { /* private */ }                // Conn
+pub struct Tx { /* private */ }                // Conn, tx() is Some(self)
+pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
 
 // Transactions (proof 4, DA, DF2). Every option goes before the closure, on one prefix
 // builder, and the closure is always last, because a postfix modifier needs a named or
@@ -195,8 +230,8 @@ impl Db {
     pub async fn transaction<F, T>(&self, f: F) -> Result<T> where F: AsyncFnOnce(&Tx) -> Result<T>;
     pub fn isolation(&self, i: Isolation) -> TxOptions<'_, Once>;
     pub fn retry(&self, n: u32) -> TxOptions<'_, Retry>;
-    // and one starter per per-transaction setting: statement_timeout, lock_timeout,
-    // transaction_timeout
+    // and statement_timeout(d), lock_timeout(d), transaction_timeout(d) -> TxOptions<'_, Once>;
+    // hidden confirmed_transaction(f), the internal transaction with confirmed commit
 }
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures
@@ -238,8 +273,9 @@ impl Tx {
 // impl without the attribute doesn't compile. #[morm::hooks] refuses a macro call among
 // the impl's items and a hand-written OVERRIDES. Overrides<M> has no public constructor
 // or constant and is typed by its model; the macros build it through a #[doc(hidden)]
-// morm::__private::overrides(&[Hook::..]). Generic code asks M::OVERRIDES.has(Hook::..)
-// and calls only those hooks (proof 5, DB, DF3)
+// morm::__private::overrides(&[Hook::..]). Generic
+// code asks M::OVERRIDES.has(Hook::..) and calls only those hooks (proof 5,
+// DB, DF3)
 pub struct Overrides<M: ?Sized>(/* private */);
 pub enum Hook { Validate, PreInsert, PostInsert, ValidateChanges, PreUpdate, PostUpdate, PreDelete, PostDelete, AfterCommit }
 pub trait Hooks: Model {
@@ -254,8 +290,14 @@ pub trait Hooks: Model {
     fn post_delete(target: &Target<Self>, affected: u64, db: &impl Conn) -> impl Future<Output = Result<()>> + Send { async { Ok(()) } }
     fn after_commit(event: Committed<Self>) -> impl Future<Output = Result<()>> + Send { async { Ok(()) } }
 }
-pub enum Target<M: Model> { Id(M::Pk), Ids(Vec<M::Pk>), Filter(/* condition */), All }
+pub enum Target<M: Model> { Id(M::Pk), Ids(Vec<M::Pk>), Filter(Condition<M>), All }
+// The by/any builder: Condition::new().by(M::F.a, v).any(M::F.b, list), AND-joined, each
+// value bound through its field and owned, so a Target outlives its statement
+pub struct Condition<M: Model> { /* private */ }
 pub enum Change<'a, T> { Value(&'a T), Expr }
+// An update's changes: set(column, value), set_expr(column), get(column), contains, remove,
+// columns(), len(), is_empty()
+pub struct Changes<M: Model> { /* private */ }
 pub enum Committed<M: Model> {
     Inserted(Vec<M>),
     Copied { count: u64 },
@@ -266,16 +308,28 @@ pub enum Committed<M: Model> {
 pub enum Upserted { Inserted, Updated, Unchanged }
 // db.upsert returns Upserted; db.upsert_many returns counts
 
+// #[non_exhaustive]; each variant's fields are fixed, so a user's crate can build one
 pub enum Error {
     Unique { constraint: String, field: Option<&'static str> },
-    ForeignKey, NotNull, Check, Serialization, Deadlock, LockTimeout,
+    ForeignKey { constraint: String },
+    NotNull { column: String },
+    Check { constraint: String },
+    Serialization, Deadlock, LockTimeout,
                                                // Serialization also: a FATAL 40001 recovery conflict on a hot standby that
                                                // ended the connection inside a transaction, before COMMIT (SG, step 20)
     TransactionTimeout, TransactionAborted, CommitUnknown, NestedConnection,
-    PoolerMode, NotFound, EmptyPatch, Conflict, Forbidden, Validation,
-    PoolBusy, ConnectionLost, ReadOnly, OutOfRange, InvalidText,
+    PoolerMode { feature: &'static str },      // what was asked for
+    NotFound, EmptyPatch, Conflict,
+    Forbidden { field: Option<&'static str> }, // None: the whole model
+    Validation(Box<ValidationErrors>),         // FieldError { field, code, message }
+    PoolBusy,
+    ConnectionLost { recovery_conflict: bool },
                                                // ConnectionLost on a held connection names a recovery conflict when one ended it (SG, step 12)
-    InvalidOrder, InvalidCursor, Decimal,
+    ReadOnly,
+    OutOfRange { field: Option<&'static str> },
+    InvalidText { field: Option<&'static str> },
+    InvalidOrder, InvalidCursor,
+    Decimal { field: Option<&'static str> },
     SchemaChanged,                             // a stale statement or session inside a transaction or on a held connection, after a type swap
                                                // or a column type change, or, with no schema change, a cached statement's 0A000 on a
                                                // search_path switch or its 22P02 from enum_in for a bad enum value (R-1245's first and
@@ -290,37 +344,46 @@ pub enum Error {
                                                // session; on the transient XX000 "could not open relation with OID", which doesn't repeat;
                                                // and behind PgBouncer with pending entries off, on row D1. Otherwise the server's error is
                                                // returned as Error::Postgres, so .retry(n) stops (the stale-session machine, MA, MB, EQ3)
-    UnknownEnumValue,                          // a label this binary's enum doesn't have, with the type and label
-    SchemaMismatch,                            // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong
-    Config, Connect, ServerTooOld, Postgres,   // config, connecting, a server below 15, any other database error
-    // payloads settled in step 03
+    UnknownEnumValue { type_name: &'static str, label: String },  // a label this binary's enum doesn't have
+    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong:    Config { message: Cow<'static, str> },     // naming the setting
+    Connect(Box<tokio_postgres::Error>),
+    ServerTooOld { version_num: u32 },         // the server's server_version_num, below 150000
+    Postgres(Box<tokio_postgres::Error>),      // any other database error
 }
+
+// Types, before step 13 adds their encodings
+pub struct Timestamp { /* private: microseconds since 1970-01-01 00:00:00 UTC */ }  // from_unix_micros, unix_micros
+pub use uuid::Uuid;
+pub enum Range<T> { Empty, Bounds { lower: std::ops::Bound<T>, upper: std::ops::Bound<T> } }
+pub struct PoolStats { .. }                    // #[non_exhaustive], pub counters (table below)
 ```
+
+The `morm-core` and `morm-macros` items are listed in the table below, each in its module; a `#[non_exhaustive]` struct there gets its fields from the step named.
 
 ## Defined in step 03
 
-These are shared by steps that can run side by side, so each is written and frozen before any of them starts:
+These are shared by steps that can run side by side, so step 03 froze each before any of them starts. An entry point a later step fills in panics with `unimplemented!("step NN")`; that step removes it.
 
 | Item | Lives in | Shared by |
 |---|---|---|
-| `Db`, `Tx` and every `Conn` entry point | `morm` | All runtime steps |
-| `Changes<M>` | `morm` | Updates, hooks |
-| The `by`/`any` filter builder | `morm` | Reads, updates |
-| The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `morm` | Pool, statements, every query step |
-| Macro field IR: the parsed form of `#[model]`, `#[col]` and `#[view]` | `morm-macros` | All model steps |
-| The conversion layer between a field and its column | `morm` | Models, types, reads, writes |
+| `Db`, `Tx` and every `Conn` entry point | `morm`: transactions, settings and `set_local` step 20, `run` step 14 on `Db` and 17 on `Tx` | All runtime steps |
+| `Changes<M>` | `morm::Changes` | Updates, hooks |
+| The `by`/`any` filter builder | `morm::Condition` | Reads, updates |
+| The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden) | Pool, statements, every query step |
+| Macro field IR: the parsed form of `#[model]`, `#[col]` and `#[view]` | `morm-macros`'s `ir` module | All model steps |
+| The conversion layer between a field and its column | `morm::convert`, `Fits` and `FitsList` impls; step 13 builds the conversions | Models, types, reads, writes |
 | `SqlType`, the trait that gives a column and a free parameter its cast, carrier and the column types it carries without loss (DH2, DH3), and, for an enum, its labels as a constant; `Param`, `Fits`, `FitsList`, `Sql<'a, P>` and `Params` | `morm` | Models, types, statements, reads, writes, manifest |
-| The cast-name function: a column type to its cast, with no length, precision or scale (`char(n)` to `bpchar`, `bit(n)` to `varbit`), which `#[model]` and `sql!` call at compile time | `morm-core` | Macros, types, statements, `check_schema` |
-| `ModelMeta`, the metadata every model emits | `morm-core` | Models, manifest, migrations |
-| The name function, with the 63-byte rule | `morm-core` | Macros, migrations |
-| The connection budget function, implemented in step 11 | `morm-core` | Pool, `doctor`, `size` |
+| The cast-name function: a column type to its cast, with no length, precision or scale (`char(n)` to `bpchar`, `bit(n)` to `varbit`), which `#[model]` and `sql!` call at compile time | `morm_core::cast::cast_name`, step 04 | Macros, types, statements, `check_schema` |
+| `ModelMeta`, the metadata every model emits | `morm_core::meta` | Models, manifest, migrations |
+| The name function, with the 63-byte rule | `morm_core::names`: `fit_name` step 04, `object_name` step 06 | Macros, migrations |
+| The connection budget function, implemented in step 11 | `morm_core::budget`, fields from step 11 | Pool, `doctor`, `size` |
 | `Timestamp`, re-exported `Uuid`, `Range<T>` as types | `morm` | Bases and inference, before `types` adds their encoding |
-| The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `morm` | Inserts, updates, upsert, transactions |
-| `PoolStats`, with every counter the plan names, including connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm` | Pool, hold-pooler, locks, outbox, telemetry |
-| The internal warning sink: stderr now, `tracing` when enabled | `morm-core` | Every step that warns |
-| Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function | `morm-macros` | Model steps, `manifest`, `rolling` |
-| The config structs | `morm-core` | `morm`, `morm-migrate`, `morm-admin` |
-| The SQL text scanner, which renumbers each `$n` in a fragment and writes its cast as `($n::cast)` (DH2) | `morm-core` | Statements, `sql!` |
+| The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `Db::confirmed_transaction` (hidden) | Inserts, updates, upsert, transactions |
+| `PoolStats`, with every counter the plan names, including connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats`; the four settings are step 03's open question | Pool, hold-pooler, locks, outbox, telemetry |
+| The internal warning sink: stderr now, `tracing` when enabled | `morm_core::warn` | Every step that warns |
+| Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function | `morm-macros`'s `expand` module | Model steps, `manifest`, `rolling` |
+| The config structs | `morm_core::config`, fields from step 10 | `morm`, `morm-migrate`, `morm-admin` |
+| The SQL text scanner, which renumbers each `$n` in a fragment and writes its cast as `($n::cast)` (DH2) | `morm_core::scan`, step 14 | Statements, `sql!` |
 
 `Op`, the typed migration operation, is defined in step 30. Migration steps run one at a time, so it needs no earlier freeze.
 
