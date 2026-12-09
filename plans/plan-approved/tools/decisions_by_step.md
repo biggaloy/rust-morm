@@ -978,6 +978,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - `Db::connect(url).await`: the Decision's example of a plain call; step 10 writes `Db::connect().await` and `connect_to(url)` (R-0333)
 - `Db::options().max_conns(10).connect(url).await`: the Decision's example; step 10 writes it with the plan's option names, `Db::options().min(10).max(90).connect_to(url).await` (R-0333)
 - `connect_to(..)`: in steps 10 to 12 as `connect_to(url)`
+- `db.delete::<User>(&id)`: question 15's example, open as PR #7's question 16 (how a reference converts); the fix round that builds it writes it into `contracts.md` and removes this entry
+- `.set(F.price, &price)`: question 15's example, open as PR #7's question 16 (how a reference converts); the fix round that builds it writes it into `contracts.md` and removes this entry
 
 ## Code spans in no step the Decision binds, and why
 
