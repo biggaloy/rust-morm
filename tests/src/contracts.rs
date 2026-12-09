@@ -17,9 +17,9 @@ use futures_util::StreamExt;
 use morm::convert::{Field, Free, OwnedArg};
 use morm::{
     Bits, Cache, Change, Changes, Column, Committed, Conn, Decoders, Error, FieldError, Fits,
-    FitsList, GlobalGroup, GlobalGroups, HasPk, Hook, Hooks, Key, MaskBits, Model, Overrides,
-    Param, Params, PkValue, Query, Result, RowSink, Sql, SqlSite, SqlType, Target, Tx, UniqueKey,
-    ValidationErrors, cap,
+    FitsList, GlobalGroup, GlobalGroups, GroupMask, HasPk, Hook, Hooks, Key, MaskBits, Model,
+    Overrides, Param, Params, PkValue, Query, Result, RowSink, Sql, SqlSite, SqlType, Target, Tx,
+    UniqueKey, ValidationErrors, cap,
 };
 use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Row};
@@ -265,6 +265,9 @@ impl MaskBits for AppMask {
         self.0.has(bit)
     }
 }
+
+// What groups! emits so the app's mask is a db.groups(..) argument.
+impl GroupMask for AppMask {}
 
 /// The app's global groups, a struct and a constant of the same name.
 #[allow(non_snake_case, reason = "groups! emits G as a type and a constant")]

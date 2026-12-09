@@ -1,0 +1,29 @@
+error[E0599]: no method named `get_for_update` found for reference `&Db` in the current scope
+ --> ui/fail/tx_only_calls.rs:7:16
+  |
+7 |     let _ = db.get_for_update::<Order>(Id(1));
+  |                ^^^^^^^^^^^^^^ method not found in `&Db`
+
+error[E0599]: no method named `lock` found for reference `&Db` in the current scope
+ --> ui/fail/tx_only_calls.rs:8:16
+  |
+8 |     let _ = db.lock::<Order>(&[Id(1)]);
+  |                ^^^^ method not found in `&Db`
+
+error[E0599]: no method named `advisory_lock` found for reference `&Db` in the current scope
+ --> ui/fail/tx_only_calls.rs:9:16
+  |
+9 |     let _ = db.advisory_lock(&["billing"]);
+  |                ^^^^^^^^^^^^^ method not found in `&Db`
+
+error[E0599]: no method named `get_for_update` found for reference `&C` in the current scope
+  --> ui/fail/tx_only_calls.rs:13:18
+   |
+13 |     let _ = conn.get_for_update::<Order>(Id(1));
+   |                  ^^^^^^^^^^^^^^ method not found in `&C`
+
+error[E0599]: no method named `advisory_lock` found for reference `&C` in the current scope
+  --> ui/fail/tx_only_calls.rs:14:18
+   |
+14 |     let _ = conn.advisory_lock(&["billing"]);
+   |                  ^^^^^^^^^^^^^ method not found in `&C`

@@ -12,7 +12,9 @@ use serde_json::Value;
 const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     (
         "morm",
-        // Step 03: bytes for the encoders' BytesMut, uuid for morm::Uuid.
+        // Step 03: bytes for the encoders' BytesMut, uuid for morm::Uuid,
+        // futures-core for insert_stream's Stream, serde (outbox only) for
+        // tx.emit's Serialize.
         &[
             "morm-core",
             "morm-macros",
@@ -20,6 +22,8 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "deadpool",
             "bytes",
             "uuid",
+            "futures-core",
+            "serde",
         ],
     ),
     ("morm-core", &[]),

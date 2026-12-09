@@ -550,6 +550,95 @@ fn queries_on_any_conn<C: Conn>(conn: &C) -> impl Future<Output = morm::Result<u
     conn.run(query, Count(None))
 }
 
+fn send<T: Send>(value: T) -> T {
+    value
+}
+
+// Every public query entry point on Conn, as a hook's `db: &impl Conn` calls
+// it: each value fits its field (an i32 on an Id key, a tuple of them on a
+// composite key, Code and str), and what each returns is Send, so a handler
+// can await it inside tokio::spawn.
+fn entry_points_on_any_conn<C: Conn>(conn: &C, rows: &mut [Order], one: &mut Line) {
+    drop(send(conn.get::<Order>(Id(1))));
+    drop(send(conn.get::<Order>(1_i32)));
+    drop(send(conn.get::<Line>((1_i32, Id(2)))));
+    let _ = send(conn.get_q::<Order>());
+    let _ = send(conn.select::<Line>());
+    let _ = send(conn.select::<Event>());
+    let q = select_count("event");
+    let _ = send(conn.raw::<Order>(&q));
+    let _ = send(conn.raw::<Event>(select_count("event")));
+    let _ = send(conn.sql(&q));
+    let _ = send(conn.sql(select_count("event")));
+    let _ = send(conn.update::<Order>(7_i32));
+    let _ = send(conn.update::<Line>((Id(1), 2_i32)));
+    let _ = send(conn.update_q::<Event>());
+    let _ = send(conn.update_each::<Order>(rows, &[Order::F.note]));
+    let _ = send(conn.update_each::<Order>(rows, (Order::F.code, Order::F.note)));
+    let _ = send(conn.update_each::<Order>(rows, Order::F.code));
+    let _ = send(conn.update_all::<Event>());
+    let _ = send(conn.delete::<Order>(Id(1)));
+    let _ = send(conn.delete_ids::<Order>(&[1, 2, 3]));
+    let _ = send(conn.delete_ids::<Line>(&[(Id(1), Id(2))]));
+    let _ = send(conn.delete_q::<Event>());
+    let _ = send(conn.delete_all::<Event>());
+    let _ = send(conn.insert_stream::<Event>(futures_util::stream::iter(Vec::<Event>::new())));
+    let _ = send(conn.insert(one));
+    let _ = send(conn.upsert(one, Line::UK.code_on_open_lines));
+    let _ = send(conn.insert_many(rows));
+    let _ = send(conn.upsert_many(rows, Order::F.code));
+}
+
+// The calls only `tx` and only `db` have. Type-checked, not run: Db has no
+// constructor until step 11, and Tx none until step 17.
+fn entry_points_on_tx_and_db(db: &'static Db) {
+    tokio::spawn(async move {
+        db.transaction(async |tx: &Tx| {
+            let _: Option<Order> = tx.get_for_update::<Order>(1_i32).await?;
+            let _ = send(tx.lock::<Order>(&[Id(1), Id(2)]));
+            let _ = send(tx.lock::<Line>(&[(1_i32, 2_i32)]));
+            tx.advisory_lock(&["billing", "reports"]).await?;
+            let _ = send(tx.select::<Order>());
+            Ok(())
+        })
+        .await?;
+        let _ = send(db.extra_conn().select::<Order>());
+        let _ = send(db.groups(G.admin).select::<Order>());
+        let _ = send(db.groups(AppMask(Bits::EMPTY)).select::<Line>());
+        let _ = send(db.groups(Mask::<Order>::EMPTY).select::<Order>());
+        drop(send(db.sudo().get::<Order>(Id(1))));
+        let stats: PoolStats = db.pool_stats();
+        let _ = stats.stale_pending_expiry;
+        db.close().await;
+        Ok::<(), Error>(())
+    });
+}
+
+#[tokio::test]
+async fn the_query_entry_points_take_their_arguments_and_build_on_any_conn() {
+    // Building a builder or a future runs nothing, so this runs on a real
+    // connection; awaiting them is each one's step.
+    let conn = conn().await;
+    let mut rows = vec![Order {
+        id: Id(1),
+        code: Code("a".into()),
+        note: None,
+    }];
+    let mut one = Line {
+        order: Id(1),
+        line: Id(1),
+        code: Code("b".into()),
+    };
+    entry_points_on_any_conn(&conn, &mut rows, &mut one);
+    let _ = entry_points_on_tx_and_db as fn(&'static Db);
+    let _ = entry_points_on_any_conn::<Db>;
+    let _ = entry_points_on_any_conn::<Tx>;
+    fn conn_send_sync<C: Conn>() {}
+    conn_send_sync::<morm::ExtraConn<'static>>();
+    conn_send_sync::<morm::Groups<'static, morm::Sudo>>();
+    conn_send_sync::<morm::Groups<'static, Mask<Order>>>();
+}
+
 #[test]
 fn the_frozen_entry_points_type_check() {
     // Referenced, not run: Db has no constructor until step 11.
