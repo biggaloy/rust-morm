@@ -45,7 +45,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ```rust
 db.retry(3).transaction(async |tx| {
-    tx.lock::<Account>(&[from, to]).await?;             // same order every time
+    tx.lock::<Account>(&[from, to]).run().await?;       // same order every time
     tx.update::<Account>(from).set_expr(F.balance, "balance - $1", &amount).run().await?;
     tx.update::<Account>(to).set_expr(F.balance, "balance + $1", &amount).run().await?;
     Ok(())
@@ -78,7 +78,7 @@ tx.advisory_lock(&["billing", "reports"]).await?;
 
 - **R-0470** `lock_timeout`, `idle_in_transaction_session_timeout` and `client_connection_check_interval` are connection startup parameters, so they add no round trip. All exist on every supported version, which matters because an unknown startup parameter fails the connection. With `pooler = "transaction"` they aren't sent (section 11).
 - **R-0471** **`transaction_timeout` covers only `db.transaction`.** Postgres's setting also applies to single statements and would break long queries, so it's sent as `SET LOCAL`, pipelined with `BEGIN`, on Postgres 17+. It ends the connection, and the pool replaces it. Postgres 15 and 16 use a client-side timer, which cancels the query and discards the connection.
-- **R-0472** `.lock_timeout("30s")` and `.transaction_timeout("5m")` raise a limit for one transaction.
+- **R-0472** `.lock_timeout(Duration::from_secs(30))` and `.transaction_timeout(Duration::from_mins(5))` raise a limit for one transaction.
 - **R-0473** **Cancelled requests:** when a future is dropped mid-query, as when a client disconnects, a queued rollback isn't enough, because the running query keeps its locks. morm spawns a cancel using the same TLS settings, and discards the connection. `client_connection_check_interval` is the backstop if the runtime is shutting down.
 - **R-0474** **Visibility:** `pool_stats()` counts deadlocks, retries, lock timeouts and `NestedConnection` errors.
 
@@ -108,3 +108,4 @@ tx.advisory_lock(&["billing", "reports"]).await?;
 | T-0058 | integration | `skip_locked` with rival workers |
 | T-0100 | integration | `tx.lock` with and without `.for_key_change()` against child inserts |
 | T-0104 | integration | every `pooler = "transaction"` rule and the skipped limit check behind a real PgBouncer, in the `pooler` job, among them that a session through PgBouncer in transaction mode, logging in as a role left at a non-UTC zone such as `Europe/Berlin`, on a server whose own zone is another, reports `TimeZone` as `UTC` in every transaction, also after another client's `SET timezone` on the same server connection, and shows the binary's `application_name` in `pg_stat_activity`, on every PgBouncer and Postgres pair the `pooler` job runs, PgBouncer 1.20.1, 1.22 and 1.26.1 against Postgres 15 to 18, as step 12 sets the job up; on 1.22 and 1.26.1, each set to `max_prepared_statements = 200`, the statement caches are on and cached statements run through PgBouncer's prepared statement support; and on 1.20.1, with `statement_cache = 0` and `shape_cache = 0`, every statement runs through `query_typed`; each instance runs at least three server connections, and each test that relies on reaching several of them asserts that its clients reached at least two server sessions, counted by `pg_backend_pid()` |
+| T-0333 | integration | **A list where one key is bound, in `tx.lock`, on Postgres 15–18:** `tx.lock::<M>(&[List(&ids)])`, and a composite key whose tuple holds a `List`, return `Error::ListOutsideComp` naming `lock` before anything is sent, and the transaction still runs its next statement; with plain keys the same call takes its locks |

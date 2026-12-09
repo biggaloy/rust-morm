@@ -1,0 +1,41 @@
+error[E0308]: mismatched types
+ --> ui/fail/types_keep_models_apart.rs:9:25
+  |
+9 |     let _: Mask<Line> = Mask::<Order>::EMPTY;
+  |            ----------   ^^^^^^^^^^^^^^^^^^^^ expected `Mask<Line>`, found `Mask<Order>`
+  |            |
+  |            expected due to this
+  |
+  = note: expected struct `Mask<Line>`
+             found struct `Mask<Order>`
+
+error[E0308]: mismatched types
+  --> ui/fail/types_keep_models_apart.rs:10:30
+   |
+10 |     let _: Overrides<Line> = Order::OVERRIDES;
+   |            ---------------   ^^^^^^^^^^^^^^^^ expected `Overrides<Line>`, found `Overrides<Order>`
+   |            |
+   |            expected due to this
+   |
+   = note: expected struct `Overrides<Line>`
+              found struct `Overrides<Order>`
+
+error[E0277]: the trait bound `Event: HasPk` is not satisfied
+  --> ui/fail/types_keep_models_apart.rs:11:14
+   |
+11 |     by_key::<Event>();
+   |              ^^^^^ the trait `HasPk` is not implemented for `Event`
+   |
+help: the following other types implement trait `HasPk`
+  --> src/contracts.rs
+   |
+   | impl HasPk for Order {}
+   | ^^^^^^^^^^^^^^^^^^^^ `Order`
+...
+   | impl HasPk for Line {}
+   | ^^^^^^^^^^^^^^^^^^^ `Line`
+note: required by a bound in `by_key`
+  --> ui/fail/types_keep_models_apart.rs:6:14
+   |
+ 6 | fn by_key<M: HasPk>() {}
+   |              ^^^^^ required by this bound in `by_key`

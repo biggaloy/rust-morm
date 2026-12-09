@@ -124,9 +124,9 @@ Owned elsewhere, and quoted so this step needs no other file. Nothing here needs
 > **Named pools** are full connection profiles. Any `[database]` field can be set in `[pools.<name>]`, so a job can log in as another role or reach another host. Unset connection fields come from `[database]`, and unset pool settings from `[pool]`, except `min`, which defaults to 1. A separate process can open only its own profile, so job settings live in the same file:
 >
 > ```rust
-> let db = morm::Db::connect().await?;                       // reads morm.toml: [database], [pool]
-> let db = morm::Db::connect_as("jobs").await?;              // reads morm.toml: [pools.jobs]
-> let db = morm::Db::connect_to(url).min(10).max(90).await?; // or set values in code
+> let db = morm::Db::connect().await?;                                 // reads morm.toml: [database], [pool]
+> let db = morm::Db::connect_as("jobs").await?;                        // reads morm.toml: [pools.jobs]
+> let db = morm::Db::options().min(10).max(90).connect_to(url).await?; // or set values in code
 > ```
 >
 > - Suggestions cover `[server]`, `[pool]` `min`, `max` and `processes`, plus `max_connections`, `shared_buffers`, `effective_cache_size`, `work_mem` and `maintenance_work_mem`.
@@ -223,7 +223,7 @@ db.release(held).await;      // or held.release().await
 | R-0697 | Postgres restarts, or a hot standby's replay ends the session over a recovery conflict | Every session ends, or that one does. The next use of `held` returns `ConnectionLost`, and the slot is freed. morm's connection task keeps the error that closed the connection, and when it was a `FATAL` with SQLSTATE `40001`, as replay sends a standby session that sits in a transaction holding a table it must change, `ConnectionLost` names the recovery conflict, because the session's state is gone. Owner decision SG |
 
 - **R-0698** **Held connections are closed on release, never reused.** They can carry `LISTEN`, temp tables, `SET` values or advisory locks, and reusing one could leak that state into the next query. The slot is free immediately, and the pool opens a clean connection when needed.
-- **R-0699** **Reconnecting:** `db.hold().on_connect(...)` re-applies session state after a lost connection. `held.listen()` channels re-subscribe automatically.
+- **R-0699** **Reconnecting:** `db.hold_options().on_connect(...).hold()` re-applies session state after a lost connection. `held.listen()` channels re-subscribe automatically.
 - **R-0700** **Forgotten holds:** `#[must_use]` warns if a guard is discarded straight away. Rust can't force an explicit `release`, so Drop is the safety net. `pool_stats()` lists each hold with its age and where it was created, and `hold_warn_after` logs a warning. It only warns, because long-running holds are allowed.
 
 **R-0702** **Limit:** one app process has one budget, so several processes or hosts must be sized together against `max_connections`. One multi-threaded Tokio process is the recommended deployment.

@@ -121,9 +121,9 @@ Owned elsewhere, and quoted so this step needs no other file. Nothing here needs
 > **Named pools** are full connection profiles. Any `[database]` field can be set in `[pools.<name>]`, so a job can log in as another role or reach another host. Unset connection fields come from `[database]`, and unset pool settings from `[pool]`, except `min`, which defaults to 1. A separate process can open only its own profile, so job settings live in the same file:
 >
 > ```rust
-> let db = morm::Db::connect().await?;                       // reads morm.toml: [database], [pool]
-> let db = morm::Db::connect_as("jobs").await?;              // reads morm.toml: [pools.jobs]
-> let db = morm::Db::connect_to(url).min(10).max(90).await?; // or set values in code
+> let db = morm::Db::connect().await?;                                 // reads morm.toml: [database], [pool]
+> let db = morm::Db::connect_as("jobs").await?;                        // reads morm.toml: [pools.jobs]
+> let db = morm::Db::options().min(10).max(90).connect_to(url).await?; // or set values in code
 > ```
 >
 > - Suggestions cover `[server]`, `[pool]` `min`, `max` and `processes`, plus `max_connections`, `shared_buffers`, `effective_cache_size`, `work_mem` and `maintenance_work_mem`.
@@ -167,7 +167,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 - **R-0638** **`min` is not a floor.** It only sets the warm start. Connections reopen on demand, and the first query after a full idle period pays the connection cost.
 - **R-0639** **Limits never interrupt work.** `max_queries` and `max_lifetime` are checked only when a connection returns to the pool.
-- **R-0640** **Custom rules:** `Db::connect().recycle_when(|c| c.queries > 50_000 || c.age > hours(6))`.
+- **R-0640** **Custom rules:** `Db::options().recycle_when(|c| c.queries > 50_000 || c.age > hours(6)).connect()`.
 - **R-0641** **Cores:** Postgres doesn't report its core count over SQL. The default uses `[server] cores`, or the machine running the app when that's unset. If the database is elsewhere, set `[server]`.
 - **R-0642** **Failover:** on a pool that isn't `read_only`, a connection that returns `25006` (read-only transaction, after a primary switch) or an admin shutdown error is discarded, not reused. With several hosts and `target_session_attrs = "read-write"`, replacements find the new primary.
 - **R-0643** **Queues:** a request that can't get a connection waits up to `wait_timeout`, then returns `PoolBusy`. Waits are never infinite.

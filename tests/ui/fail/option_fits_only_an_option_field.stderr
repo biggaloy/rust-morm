@@ -1,0 +1,8 @@
+error[E0599]: the associated function or constant `new` exists for struct `morm::convert::Field<'_, Code, Option<Code>>`, but its trait bounds were not satisfied
+ --> ui/fail/option_fits_only_an_option_field.rs:8:42
+  |
+8 |     let _ = Field::<Code, Option<Code>>::new(&value, Order::F.code.carrier());
+  |                                          ^^^ associated function or constant cannot be called on `morm::convert::Field<'_, Code, Option<Code>>` due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `Option<Code>: Fits<Code>`

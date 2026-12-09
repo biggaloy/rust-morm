@@ -98,6 +98,11 @@ SPANS = {   # spans of Decisions that aren't in the plan text, and why that's ri
     "autosave/": "power-cut safety binds agents and the coordinator, not a step's build",
     "autosave/<worktree>": "power-cut safety binds agents and the coordinator, not a step's build",
     "core.fsync=all": "power-cut safety: a setting of the owner's local repo, not a step's build",
+    "Db::connect(url).await": "the Decision's example of a plain call; step 10 writes `Db::connect().await` and `connect_to(url)` (R-0333)",
+    "Db::options().max_conns(10).connect(url).await": "the Decision's example; step 10 writes it with the plan's option names, `Db::options().min(10).max(90).connect_to(url).await` (R-0333)",
+    "connect_to(..)": "in steps 10 to 12 as `connect_to(url)`",
+    "impl Into<T>": "S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` "
+                    "(`contracts.md`)",
 }
 UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "`morm-core` added": "`contracts.md` lists `morm-core` and what it holds; step 01 built the crate",

@@ -1,0 +1,149 @@
+error[E0277]: a write by key takes a value that converts into the key type `morm_tests::contracts::Id`
+  --> ui/fail/writes_by_key_convert_the_key.rs:12:34
+   |
+12 |     let _ = conn.update::<Order>(List(ids));
+   |                  ------          ^^^^^^^^^ `List<'_, Vec<i32>>` doesn't convert into `morm_tests::contracts::Id`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `morm::query::IntoField<morm_tests::contracts::Id>` is not implemented for `List<'_, Vec<i32>>`
+   = note: the update and delete hooks get the model's own key type, so the key must convert without loss: pass a `morm_tests::contracts::Id`, or a value that converts into it, as itself or by reference (each element of a composite key alike), or implement `From` on the key type; a type with a hand-written `impl morm::SqlType` also needs `morm::field_value!(Type);` beside it
+   = help: the following other types implement trait `morm::query::IntoField<T>`:
+             `&'s [E]` implements `morm::query::IntoField<T>`
+             `&'s str` implements `morm::query::IntoField<T>`
+             `&W` implements `morm::query::IntoField<T>`
+             `Box<str>` implements `morm::query::IntoField<__MormField>`
+             `Code` implements `morm::query::IntoField<__MormField>`
+             `Cow<'a, str>` implements `morm::query::IntoField<__MormField>`
+             `IpAddr` implements `morm::query::IntoField<__MormField>`
+             `NonZero<i128>` implements `morm::query::IntoField<__MormField>`
+           and $N others
+   = note: required for `List<'_, Vec<i32>>` to implement `morm::query::IntoKey<morm_tests::contracts::Id>`
+note: required by a bound in `update`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn update<M: Hooks + HasPk>(
+   |        ------ required by a bound in this associated function
+   |         &self,
+   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+   |                                  ^^^^^^^^^^^^^^ required by this bound in `Conn::update`
+
+error[E0277]: a write by key takes a value that converts into the key type `morm_tests::contracts::Id`
+  --> ui/fail/writes_by_key_convert_the_key.rs:13:34
+   |
+13 |     let _ = conn.delete::<Order>(List(ids));
+   |                  ------          ^^^^^^^^^ `List<'_, Vec<i32>>` doesn't convert into `morm_tests::contracts::Id`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `morm::query::IntoField<morm_tests::contracts::Id>` is not implemented for `List<'_, Vec<i32>>`
+   = note: the update and delete hooks get the model's own key type, so the key must convert without loss: pass a `morm_tests::contracts::Id`, or a value that converts into it, as itself or by reference (each element of a composite key alike), or implement `From` on the key type; a type with a hand-written `impl morm::SqlType` also needs `morm::field_value!(Type);` beside it
+   = help: the following other types implement trait `morm::query::IntoField<T>`:
+             `&'s [E]` implements `morm::query::IntoField<T>`
+             `&'s str` implements `morm::query::IntoField<T>`
+             `&W` implements `morm::query::IntoField<T>`
+             `Box<str>` implements `morm::query::IntoField<__MormField>`
+             `Code` implements `morm::query::IntoField<__MormField>`
+             `Cow<'a, str>` implements `morm::query::IntoField<__MormField>`
+             `IpAddr` implements `morm::query::IntoField<__MormField>`
+             `NonZero<i128>` implements `morm::query::IntoField<__MormField>`
+           and $N others
+   = note: required for `List<'_, Vec<i32>>` to implement `morm::query::IntoKey<morm_tests::contracts::Id>`
+note: required by a bound in `delete`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn delete<M: Hooks + HasPk>(
+   |        ------ required by a bound in this associated function
+   |         &self,
+   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+   |                                  ^^^^^^^^^^^^^^ required by this bound in `Conn::delete`
+
+error[E0277]: a write by key takes a value that converts into the key type `morm_tests::contracts::Id`
+  --> ui/fail/writes_by_key_convert_the_key.rs:14:38
+   |
+14 |     let _ = conn.delete_ids::<Order>(&[List(ids)]);
+   |                  ----------          ^^^^^^^^^^^^ `List<'_, Vec<i32>>` doesn't convert into `morm_tests::contracts::Id`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `morm::query::IntoField<morm_tests::contracts::Id>` is not implemented for `List<'_, Vec<i32>>`
+   = note: the update and delete hooks get the model's own key type, so the key must convert without loss: pass a `morm_tests::contracts::Id`, or a value that converts into it, as itself or by reference (each element of a composite key alike), or implement `From` on the key type; a type with a hand-written `impl morm::SqlType` also needs `morm::field_value!(Type);` beside it
+   = help: the following other types implement trait `morm::query::IntoField<T>`:
+             `&'s [E]` implements `morm::query::IntoField<T>`
+             `&'s str` implements `morm::query::IntoField<T>`
+             `&W` implements `morm::query::IntoField<T>`
+             `Box<str>` implements `morm::query::IntoField<__MormField>`
+             `Code` implements `morm::query::IntoField<__MormField>`
+             `Cow<'a, str>` implements `morm::query::IntoField<__MormField>`
+             `IpAddr` implements `morm::query::IntoField<__MormField>`
+             `NonZero<i128>` implements `morm::query::IntoField<__MormField>`
+           and $N others
+   = note: required for `List<'_, Vec<i32>>` to implement `morm::query::IntoKey<morm_tests::contracts::Id>`
+note: required by a bound in `delete_ids`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn delete_ids<'a, M: Hooks + HasPk>(
+   |        ---------- required by a bound in this associated function
+   |         &'a self,
+   |         ids: &'a [impl KeyArg<M::Pk> + IntoKey<M::Pk>],
+   |                                        ^^^^^^^^^^^^^^ required by this bound in `Conn::delete_ids`
+
+error[E0277]: a write by key takes a value that converts into the key type `(morm_tests::contracts::Id, morm_tests::contracts::Id)`
+  --> ui/fail/writes_by_key_convert_the_key.rs:15:33
+   |
+15 |     let _ = conn.update::<Line>((Id(1), List(ids)));
+   |                  ------         ^^^^^^^^^^^^^^^^^^ `(morm_tests::contracts::Id, List<'_, Vec<i32>>)` doesn't convert into `(morm_tests::contracts::Id, morm_tests::contracts::Id)`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `morm::query::IntoKey<(morm_tests::contracts::Id, morm_tests::contracts::Id)>` is not implemented for `(morm_tests::contracts::Id, List<'_, Vec<i32>>)`
+   = note: the update and delete hooks get the model's own key type, so the key must convert without loss: pass a `(morm_tests::contracts::Id, morm_tests::contracts::Id)`, or a value that converts into it, as itself or by reference (each element of a composite key alike), or implement `From` on the key type; a type with a hand-written `impl morm::SqlType` also needs `morm::field_value!(Type);` beside it
+   = help: the following other types implement trait `morm::query::IntoKey<K>`:
+             `(VA, VB)` implements `morm::query::IntoKey<(A, B)>`
+             `(VA, VB, VC)` implements `morm::query::IntoKey<(A, B, C)>`
+             `(VA, VB, VC, VD)` implements `morm::query::IntoKey<(A, B, C, D)>`
+             `(VA, VB, VC, VD, VE)` implements `morm::query::IntoKey<(A, B, C, D, E)>`
+             `(VA, VB, VC, VD, VE, VF)` implements `morm::query::IntoKey<(A, B, C, D, E, F)>`
+             `(VA, VB, VC, VD, VE, VF, VG)` implements `morm::query::IntoKey<(A, B, C, D, E, F, G)>`
+             `(VA, VB, VC, VD, VE, VF, VG, VH)` implements `morm::query::IntoKey<(A, B, C, D, E, F, G, H)>`
+             `(VA, VB, VC, VD, VE, VF, VG, VH, VI)` implements `morm::query::IntoKey<(A, B, C, D, E, F, G, H, I)>`
+           and $N others
+note: required by a bound in `update`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn update<M: Hooks + HasPk>(
+   |        ------ required by a bound in this associated function
+   |         &self,
+   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+   |                                  ^^^^^^^^^^^^^^ required by this bound in `Conn::update`
+
+error[E0277]: `List<'_, [Code]>` isn't a value morm can convert into a field of type `Code`
+  --> ui/fail/writes_by_key_convert_the_key.rs:17:32
+   |
+17 |     changes.set(Order::F.code, List(codes));
+   |             ---                ^^^^^^^^^^^ not a registered value type, or a reference to one
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = help: the trait `morm::query::IntoField<Code>` is not implemented for `List<'_, [Code]>`
+   = note: a write by key and `.set` take a registered value type that converts into the field's type with `Into`, or a reference to one: morm registers its own types and each derive its type, and a type with a hand-written `impl morm::SqlType` adds `morm::field_value!(Type);` beside it
+   = note: a reference to a registered type converts by cloning the value, so that type has to be `Clone`
+   = note: a `morm::List` belongs only in `get_where`'s and `delete_where`'s condition
+   = help: the following other types implement trait `morm::query::IntoField<T>`:
+             `&'s [E]` implements `morm::query::IntoField<T>`
+             `&'s str` implements `morm::query::IntoField<T>`
+             `&W` implements `morm::query::IntoField<T>`
+             `Box<str>` implements `morm::query::IntoField<__MormField>`
+             `Code` implements `morm::query::IntoField<__MormField>`
+             `Cow<'a, str>` implements `morm::query::IntoField<__MormField>`
+             `IpAddr` implements `morm::query::IntoField<__MormField>`
+             `NonZero<i128>` implements `morm::query::IntoField<__MormField>`
+           and $N others
+note: required by a bound in `Changes::<M>::set`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn set<T, C, V>(&mut self, column: Column<M, T, C>, value: V)
+   |            --- required by a bound in this associated function
+...
+   |         V: Fits<T> + IntoField<T>,
+   |                      ^^^^^^^^^^^^ required by this bound in `Changes::<M>::set`

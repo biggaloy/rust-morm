@@ -41,7 +41,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Crates and tools / Configuration: `morm.toml`
 
-**R-0116** **Read replicas** work through a named pool: `db.pool("replica").select::<Order>()...`. You choose which queries go there. A replica can lag behind the primary, so a read straight after a write belongs on `db`.
+**R-0116** **Read replicas** work through a named pool, opened once and kept: `let replica = db.pool("replica").await?;`, then `replica.select::<Order>()...`. You choose which queries go there. A replica can lag behind the primary, so a read straight after a write belongs on `db`.
 
 ### Models / Type inference
 
@@ -61,9 +61,9 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ```rust
 db.get::<User>(5).await?;                                  // by PK, Option<User>
-db.get_by::<User>(F.email, &email).await?;                 // any column
-db.get_where::<Product>(F.price, "BETWEEN $1 AND $2", &[&dec!(5), &dec!(2000)]).await?;   // any comparison
-db.get_all_by::<Order>(F.user_id, &7).limit(50).await?;    // many rows
+db.get_by(User::F.email, &email).await?;                   // any column
+db.get_where(Product::F.price, "BETWEEN $1 AND $2", &[&dec!(5), &dec!(2000)]).await?;   // any comparison
+db.get_all_by(Order::F.user_id, &7).limit(50).fetch().await?;   // many rows
 
 // several columns: one builder shared by get, update, delete, count, exists
 db.get_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").one().await?;
@@ -72,7 +72,7 @@ db.get_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").one().await?;
 - **R-0337** `comp` is `&'static str`, so it can't come from a request.
 - **R-0338** The statement is cached on first use, keyed by model, column and the `comp` pointer, so repeats allocate nothing.
 - **R-0339** Composite PKs take tuples.
-- **R-1222** **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` and a composite key's tuple bind each value through its column: the SQL casts it to the column's type from the `F` constant, it's declared as the column's carrier, and it must fit the field at compile time. `comp` in `get_where` is bound through the comp's field too, so its values are `&[&dyn Fits<T>]` for the field's type `T`, and a list in the comp, as in `<> ALL($1)`, gets the column's list cast. A comp whose value has another type, such as `> now() - $1` with an interval, is a compile error, and belongs in `.q()` with a free value. A `.q()` value is free: it's cast to its own type. Owner decision DH2, choice G.
+- **R-1222** **Reads bind through the field.** `get`, `get_by`, `get_all_by`, `.by`, `.any`, `.qc` and a composite key's tuple bind each value through its column: the SQL casts it to the column's type from the `F` constant, it's declared as the column's carrier, and it must fit the field at compile time. `comp` in `get_where` is bound through the comp's field too, so its values are `&[&dyn Fits<T>]` for the field's type `T`, and a list in the comp, as in `<> ALL($1)`, is passed as `morm::List(&ids)` and gets the column's list cast. A bare list there doesn't compile, so a list of values and an array value can't be confused. A comp whose value has another type, such as `> now() - $1` with an interval, is a compile error, and belongs in `.q()` with a free value. A `.q()` value is free: it's cast to its own type. Owner decision DH2, choice G.
 
 ### Reading and writing / Lists
 
@@ -137,7 +137,7 @@ let products: Vec<Product> = db.raw::<Product>(sql!("SELECT * FROM products WHER
 |---|---|---|
 | T-0009 | trybuild | list with no limit |
 | T-0021 | trybuild | non-static `q()`, and `db.sql()` given anything but `sql!` |
-| T-0283 | trybuild | **Values that don't fit their field:** a `.by`, `.any` or `.qc` value of another type, an `i64` for an `i32` field, and a `get_where` comp value of another type, such as an interval for a `timestamptz` field, each a compile error; and one that compiles: a `get_where` whose comp holds a field-bound value and a list, awaited inside `tokio::spawn` |
+| T-0283 | trybuild | **Values that don't fit their field:** a `.by`, `.any` or `.qc` value of another type, an `i64` for an `i32` field, and a `get_where` comp value of another type, such as an interval for a `timestamptz` field, and a bare list in a `get_where` comp, each a compile error; and one that compiles: a `get_where` whose comp holds a field-bound value and a list passed as `morm::List(&ids)`, awaited inside `tokio::spawn` |
 | T-0033 | integration | every get form |
 | T-0035 | integration | views through every read |
 | T-0063 | integration | `order_by_allowed` |
@@ -146,3 +146,4 @@ let products: Vec<Product> = db.raw::<Product>(sql!("SELECT * FROM products WHER
 | T-0083 | integration | `.limit()` sharing one statement across values |
 | T-0105 | integration | `.tag()` in server logs and its character filtering |
 | T-0304 | integration | **Enum and composite reads behind PgBouncer with no prepared statements, in the `pooler` job:** through 1.20.1, and through the 1.26.1 instance with `max_prepared_statements = 0`, morm's caches off on both, the two configurations where the driver's own named statements reach different server connections, each in front of Postgres 15 to 18 with at least three server connections, eight clients each run `get`, a list and `filter_cols` 50 times on a model with an enum, an enum array, a composite, a composite array, a domain over an enum, a list of a `PgDomain` over `integer` and a `String` on `citext`, reaching at least two server sessions, counted by `pg_backend_pid()`; every read decodes, none fails, and `pg_prepared_statements` on every server session shows no statement the driver prepared to look a type up |
+| T-0330 | integration | **A list where one value is bound, in reads, on Postgres 15–18:** `get_all_by`, and `.by` and `.qc` on `get_q` and on `select`, each given a `morm::List(&ids)`, and a `Some(morm::List(&ids))` on an `Option` field, return `Error::ListOutsideComp` naming the call (`get_all_by`, `by`, `qc`) before anything is sent, and with one value in the list's place each runs and gives the right rows |

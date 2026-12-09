@@ -1,0 +1,310 @@
+error[E0277]: the trait bound `Event: HasPk` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:8:27
+  |
+8 |     let _ = conn.update::<Event>(Id(1));
+  |                  ------   ^^^^^ the trait `HasPk` is not implemented for `Event`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+help: the following other types implement trait `HasPk`
+ --> src/contracts.rs
+  |
+  | impl HasPk for Order {}
+  | ^^^^^^^^^^^^^^^^^^^^ `Order`
+...
+  | impl HasPk for Line {}
+  | ^^^^^^^^^^^^^^^^^^^ `Line`
+note: required by a bound in `update`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn update<M: Hooks + HasPk>(
+  |                          ^^^^^ required by this bound in `Conn::update`
+
+error[E0277]: the trait bound `(): SqlType` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:8:34
+  |
+8 |     let _ = conn.update::<Event>(Id(1));
+  |                  ------          ^^^^^ the trait `SqlType` is not implemented for `()`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `SqlType`:
+            &T
+            Code
+            Option<T>
+            State
+            Vec<T>
+            [T]
+            morm_tests::contracts::Id
+  = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
+note: required by a bound in `update`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn update<M: Hooks + HasPk>(
+  |        ------ required by a bound in this associated function
+  |         &self,
+  |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+  |                  ^^^^^^^^^^^^^ required by this bound in `Conn::update`
+
+error[E0277]: the trait bound `morm_tests::contracts::Id: KeyArg<()>` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:8:34
+  |
+8 |     let _ = conn.update::<Event>(Id(1));
+  |                  ------          ^^^^^ the trait `Fits<()>` is not implemented for `morm_tests::contracts::Id`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+help: the trait `Fits<()>` is not implemented for `morm_tests::contracts::Id`
+      but trait `Fits<morm_tests::contracts::Id>` is implemented for it
+ --> src/contracts.rs
+  |
+  | impl Fits<Id> for Id {
+  | ^^^^^^^^^^^^^^^^^^^^
+  = help: for that trait implementation, expected `morm_tests::contracts::Id`, found `()`
+  = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
+note: required by a bound in `update`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn update<M: Hooks + HasPk>(
+  |        ------ required by a bound in this associated function
+  |         &self,
+  |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+  |                  ^^^^^^^^^^^^^ required by this bound in `Conn::update`
+
+error[E0277]: the trait bound `(): From<morm_tests::contracts::Id>` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:8:34
+  |
+8 |     let _ = conn.update::<Event>(Id(1));
+  |                  ------          ^^^^^ the trait `From<morm_tests::contracts::Id>` is not implemented for `()`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `From<T>`:
+            `(T,)` implements `From<[T; 1]>`
+            `(T, T)` implements `From<[T; 2]>`
+            `(T, T, T)` implements `From<[T; 3]>`
+            `(T, T, T, T)` implements `From<[T; 4]>`
+            `(T, T, T, T, T)` implements `From<[T; 5]>`
+            `(T, T, T, T, T, T)` implements `From<[T; 6]>`
+            `(T, T, T, T, T, T, T)` implements `From<[T; 7]>`
+            `(T, T, T, T, T, T, T, T)` implements `From<[T; 8]>`
+          and $N others
+  = note: required for `morm_tests::contracts::Id` to implement `Into<()>`
+  = note: required for `morm_tests::contracts::Id` to implement `morm::query::IntoField<()>`
+  = note: required for `morm_tests::contracts::Id` to implement `morm::query::IntoKey<()>`
+note: required by a bound in `update`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn update<M: Hooks + HasPk>(
+  |        ------ required by a bound in this associated function
+  |         &self,
+  |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+  |                                  ^^^^^^^^^^^^^^ required by this bound in `Conn::update`
+
+error[E0277]: the trait bound `Event: HasPk` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:9:27
+  |
+9 |     let _ = conn.delete::<Event>(Id(1));
+  |                  ------   ^^^^^ the trait `HasPk` is not implemented for `Event`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+help: the following other types implement trait `HasPk`
+ --> src/contracts.rs
+  |
+  | impl HasPk for Order {}
+  | ^^^^^^^^^^^^^^^^^^^^ `Order`
+...
+  | impl HasPk for Line {}
+  | ^^^^^^^^^^^^^^^^^^^ `Line`
+note: required by a bound in `delete`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn delete<M: Hooks + HasPk>(
+  |                          ^^^^^ required by this bound in `Conn::delete`
+
+error[E0277]: the trait bound `(): SqlType` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:9:34
+  |
+9 |     let _ = conn.delete::<Event>(Id(1));
+  |                  ------          ^^^^^ the trait `SqlType` is not implemented for `()`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `SqlType`:
+            &T
+            Code
+            Option<T>
+            State
+            Vec<T>
+            [T]
+            morm_tests::contracts::Id
+  = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
+note: required by a bound in `delete`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn delete<M: Hooks + HasPk>(
+  |        ------ required by a bound in this associated function
+  |         &self,
+  |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+  |                  ^^^^^^^^^^^^^ required by this bound in `Conn::delete`
+
+error[E0277]: the trait bound `morm_tests::contracts::Id: KeyArg<()>` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:9:34
+  |
+9 |     let _ = conn.delete::<Event>(Id(1));
+  |                  ------          ^^^^^ the trait `Fits<()>` is not implemented for `morm_tests::contracts::Id`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+help: the trait `Fits<()>` is not implemented for `morm_tests::contracts::Id`
+      but trait `Fits<morm_tests::contracts::Id>` is implemented for it
+ --> src/contracts.rs
+  |
+  | impl Fits<Id> for Id {
+  | ^^^^^^^^^^^^^^^^^^^^
+  = help: for that trait implementation, expected `morm_tests::contracts::Id`, found `()`
+  = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
+note: required by a bound in `delete`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn delete<M: Hooks + HasPk>(
+  |        ------ required by a bound in this associated function
+  |         &self,
+  |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+  |                  ^^^^^^^^^^^^^ required by this bound in `Conn::delete`
+
+error[E0277]: the trait bound `(): From<morm_tests::contracts::Id>` is not satisfied
+ --> ui/fail/entry_point_bounds.rs:9:34
+  |
+9 |     let _ = conn.delete::<Event>(Id(1));
+  |                  ------          ^^^^^ the trait `From<morm_tests::contracts::Id>` is not implemented for `()`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `From<T>`:
+            `(T,)` implements `From<[T; 1]>`
+            `(T, T)` implements `From<[T; 2]>`
+            `(T, T, T)` implements `From<[T; 3]>`
+            `(T, T, T, T)` implements `From<[T; 4]>`
+            `(T, T, T, T, T)` implements `From<[T; 5]>`
+            `(T, T, T, T, T, T)` implements `From<[T; 6]>`
+            `(T, T, T, T, T, T, T)` implements `From<[T; 7]>`
+            `(T, T, T, T, T, T, T, T)` implements `From<[T; 8]>`
+          and $N others
+  = note: required for `morm_tests::contracts::Id` to implement `Into<()>`
+  = note: required for `morm_tests::contracts::Id` to implement `morm::query::IntoField<()>`
+  = note: required for `morm_tests::contracts::Id` to implement `morm::query::IntoKey<()>`
+note: required by a bound in `delete`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn delete<M: Hooks + HasPk>(
+  |        ------ required by a bound in this associated function
+  |         &self,
+  |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+  |                                  ^^^^^^^^^^^^^^ required by this bound in `Conn::delete`
+
+error[E0277]: this column can't be written with `.set()`
+  --> ui/fail/entry_point_bounds.rs:10:45
+   |
+10 |     let _ = conn.update_each::<Order>(rows, Order::F.id);
+   |                  -----------                ^^^^^^^^^^^ `OrderId` doesn't allow `.set()`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `morm::cap::Set` is not implemented for `OrderId`
+help: the following other types implement trait `morm::cap::Set`
+  --> src/contracts.rs
+   |
+   | impl cap::Set for marker::OrderCode {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderCode`
+   | impl cap::By for marker::OrderNote {}
+   | impl cap::Set for marker::OrderNote {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderNote`
+...
+   | impl cap::Set for marker::LineCode {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `LineCode`
+   = note: required for `Column<Order, morm_tests::contracts::Id, OrderId>` to implement `SetColumns<Order>`
+note: required by a bound in `update_each`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn update_each<'a, M: Hooks + HasPk>(
+   |        ----------- required by a bound in this associated function
+...
+   |         columns: impl SetColumns<M>,
+   |                       ^^^^^^^^^^^^^ required by this bound in `Conn::update_each`
+
+error[E0277]: `Column<Event, Code, EventCode>` is not a unique key of `Event`
+  --> ui/fail/entry_point_bounds.rs:11:37
+   |
+11 |     let _ = conn.upsert(&mut event, Event::F.code);
+   |                  ------             ^^^^^^^^^^^^^ the trait `UniqueKey<Event>` is not implemented for `Column<Event, Code, EventCode>`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: declare the column unique on the model, or name a key from `Event::UK`
+help: the trait `UniqueKey<Order>` is implemented for `Column<Order, Code, OrderCode>`
+  --> src/contracts.rs
+   |
+   | impl UniqueKey<Order> for Column<Order, Code, marker::OrderCode> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `upsert`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn upsert<'a, M: Hooks, U: UniqueKey<M>>(
+   |                                ^^^^^^^^^^^^ required by this bound in `Conn::upsert`
+
+error[E0277]: a write by key takes a value that converts into the key type `morm_tests::contracts::Id`
+  --> ui/fail/entry_point_bounds.rs:12:34
+   |
+12 |     let _ = conn.delete::<Order>("one");
+   |                  ------          ^^^^^ `&str` doesn't convert into `morm_tests::contracts::Id`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `morm::query::IntoField<morm_tests::contracts::Id>` is not implemented for `&str`
+   = note: the update and delete hooks get the model's own key type, so the key must convert without loss: pass a `morm_tests::contracts::Id`, or a value that converts into it, as itself or by reference (each element of a composite key alike), or implement `From` on the key type; a type with a hand-written `impl morm::SqlType` also needs `morm::field_value!(Type);` beside it
+help: the trait `morm::query::IntoField<T>` is conditionally implemented for `&str`
+  --> $WORKSPACE/crates/morm/src/query.rs
+   |
+   | / impl<'s, T> IntoField<T> for &'s str
+   | | where
+   | |     &'s str: Into<T>,
+   | |______________-------^
+   |                |
+   |                unsatisfied requirement introduced here: `&str: Into<morm_tests::contracts::Id>`
+   = note: required for `&str` to implement `morm::query::IntoKey<morm_tests::contracts::Id>`
+note: required by a bound in `delete`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn delete<M: Hooks + HasPk>(
+   |        ------ required by a bound in this associated function
+   |         &self,
+   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+   |                                  ^^^^^^^^^^^^^^ required by this bound in `Conn::delete`
+
+error[E0277]: the trait bound `&str: KeyArg<morm_tests::contracts::Id>` is not satisfied
+  --> ui/fail/entry_point_bounds.rs:12:34
+   |
+12 |     let _ = conn.delete::<Order>("one");
+   |                  ------          ^^^^^ the trait `Fits<morm_tests::contracts::Id>` is not implemented for `str`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+help: the trait `Fits<morm_tests::contracts::Id>` is not implemented for `str`
+      but trait `Fits<Code>` is implemented for it
+  --> src/contracts.rs
+   |
+   | impl Fits<Code> for str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Code`, found `morm_tests::contracts::Id`
+   = note: required for `&str` to implement `Fits<morm_tests::contracts::Id>`
+   = note: required for `&str` to implement `KeyArg<morm_tests::contracts::Id>`
+note: required by a bound in `delete`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn delete<M: Hooks + HasPk>(
+   |        ------ required by a bound in this associated function
+   |         &self,
+   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
+   |                  ^^^^^^^^^^^^^ required by this bound in `Conn::delete`

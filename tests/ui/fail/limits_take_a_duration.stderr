@@ -1,0 +1,41 @@
+error[E0308]: mismatched types
+ --> ui/fail/limits_take_a_duration.rs:7:29
+  |
+7 |     let _ = db.lock_timeout("30s");
+  |                ------------ ^^^^^ expected `Duration`, found `&str`
+  |                |
+  |                arguments to this method are incorrect
+  |
+note: method defined here
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     pub fn lock_timeout(&self, d: Duration) -> TxOptions<'_, Once> {
+  |            ^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+ --> ui/fail/limits_take_a_duration.rs:8:45
+  |
+8 |     let _ = db.retry(1).transaction_timeout("5m");
+  |                         ------------------- ^^^^ expected `Duration`, found `&str`
+  |                         |
+  |                         arguments to this method are incorrect
+  |
+note: method defined here
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     pub fn transaction_timeout(mut self, d: Duration) -> Self {
+  |            ^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+ --> ui/fail/limits_take_a_duration.rs:9:34
+  |
+9 |     let _ = tx.statement_timeout("1s").await;
+  |                ----------------- ^^^^ expected `Duration`, found `&str`
+  |                |
+  |                arguments to this method are incorrect
+  |
+note: method defined here
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     pub async fn statement_timeout(&self, d: Duration) -> Result<()> {
+  |                  ^^^^^^^^^^^^^^^^^

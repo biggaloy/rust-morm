@@ -1,0 +1,5 @@
+error[E0599]: no method named `select` found for opaque type `impl Future<Output = Result<Db, morm::Error>>` in the current scope
+ --> ui/fail/pool_opens_at_the_call.rs:8:32
+  |
+8 |     let _ = db.pool("replica").select::<Order>();
+  |                                ^^^^^^ method not found in `impl Future<Output = Result<Db, morm::Error>>`

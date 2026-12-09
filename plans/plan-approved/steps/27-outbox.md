@@ -139,7 +139,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 morm::pg_outbox!();                                    // declares the table, tracked by migrations
 
 db.transaction(async |tx| {
-    tx.insert(&mut order).await?;
+    tx.insert(&mut order).run().await?;
     tx.emit("order_placed", &OrderPlaced { id: order.id }).await?;
     Ok(())
 }).await?;

@@ -109,6 +109,9 @@ READS = {
 N_PGB = "Notices on PgBouncer and schema changes made outside morm"
 N_SERVERS = "Notices on the stale-session settings, several servers and `tx.set_local`"
 N_HELD = "Notices on raw SQL and held connections"
+# A part a step file splits at a `#` line inside a code block, which budget.py and a session read as a heading.
+CFG = "Either a URL, or the separate fields below. Separate fields override URL parts."   # step 10's rules, after its morm.toml
+ROW = "[derive(morm::Row)]"                   # step 16's raw SQL requirements, after `#[derive(morm::Row)]` in R-0412's example
 
 # step number -> other steps' files it reads, (step, None) for the whole file or (step, part) for the part
 # from that heading to the next, one entry per part (INDEX Decisions, "Cross-step reads (2026-12-04)"). A step reads another's
@@ -117,15 +120,39 @@ N_HELD = "Notices on raw SQL and held connections"
 # mention of another step against these lists, and says why each step it names but doesn't read needs
 # none of its text. A part is named where everything relied on sits in it.
 STEPS = {
+    # Step 03 freezes the public query entry points steps 15 to 27 add to Conn, Db and Tx, and PoolStats's
+    # four stale-session settings (INDEX Decisions, "Step 03's questions (2026-12-09)"), and opening a pool and
+    # holding a connection ("Step 03's questions 10 to 12"): the parts that define them.
+    "03": [("10", "Reading and writing / Connecting"),  # Db::connect, connect_as, connect_to and their options (R-0333, R-0334)
+           ("11", "Performance and memory / Dynamic size"),  # .recycle_when(..), a pool option (R-0640)
+           ("12", "Performance and memory / `db.hold()`"),   # db.hold() and .on_connect(..) (R-0689, R-0699)
+           ("14", "Managed enums"),                   # R-1262: the four stale-session settings, for PoolStats
+           ("15", "Crates and tools / Configuration: `morm.toml`"),  # db.pool(name) (R-0116)
+           ("15", "Reading and writing / Get"),       # get, get_by, get_where, get_all_by, get_q
+           ("15", "Reading and writing / Lists"),     # select, raw
+           ("16", "Reading and writing / Related rows"),            # load_related
+           ("16", "Reading and writing / Raw SQL, with no model"),  # db.sql
+           ("16", ROW),                               # db.sql and db.raw take sql!'s output (R-0415)
+           ("17", "Reading and writing / Insert and update"),       # insert, insert_many, insert_stream, upsert, update forms
+           ("18", "Reading and writing / Delete"),    # the delete forms
+           ("19", "Reading and writing / Insert and update"),       # upsert and upsert_many targets
+           ("20", "Reading and writing / Get"),       # tx.get_for_update
+           ("21", "Reading and writing / Deadlocks"), # db.extra_conn()
+           ("22", "Reading and writing / Deadlocks"), # tx.lock, tx.advisory_lock, per-transaction limits, pool_stats()
+           ("25", "Performance and memory / `db.hold()`"),          # db.close()
+           ("26", "Views and groups / Groups: granular field access"),  # db.groups(mask), db.sudo()
+           ("26", "Views and groups / Masks"),        # what db.groups() takes
+           ("27", "Hooks / Outbox: events that must not be lost")],  # tx.emit, tx.emit_keyed
     "10": [("29", None), ("33", None), ("42", None),  # morm-migrate, morm-admin and init's morm-mgr carry TLS "as step N says"
            ("50", N_SERVERS)],                        # the refusal of servers = "one" names step 50's README notice (R-1288)
     "12": [("01", None)],                             # changes step 01's ci.yml, scripts and repo_policy tests, tagged with its CI requirement
     "13": [("05", None),                              # "as step 05 lets it widen", step 05's fit check
            ("41", None),                              # step 41's check_schema and its hold on narrowings, which the scale check relies on
            ("56", None)],                             # step 56's READ_AS and READ_AS_LIST; CARRIES "as step 56 says"
-    "14": [("10", None),                              # host lists merged and config loading "as step 10 says"
+    "14": [("10", CFG),                               # host lists merged (R-0062) and config loading (R-1275) "as step 10 says"
            ("11", None),                              # step 11's connection generation, which *replace* raises
-           ("12", None),                              # errors on a held connection "as steps 12 and 20 say"; the standby job
+           ("12", "Performance and memory / Behind a pooler"),  # the standby job (R-1244) and the pooler rules
+           ("12", "Performance and memory / `db.hold()`"),     # errors on a held connection "as steps 12 and 20 say" (R-0697)
            ("20", None),                              # the rows inside a transaction; 14 and 20 read each other (owner, option a)
            ("21", None),                              # step 21's nested-connection check
            ("41", "Migrations / Rolling deploys"),    # the start read "as step 41's check does", folded into its startup statement

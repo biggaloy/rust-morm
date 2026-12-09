@@ -1,0 +1,11 @@
+error[E0599]: no method named `isolation` found for reference `&Tx` in the current scope
+ --> ui/fail/tx_has_no_isolation_or_retry.rs:7:16
+  |
+7 |     let _ = tx.isolation(Isolation::Serializable);
+  |                ^^^^^^^^^ method not found in `&Tx`
+
+error[E0599]: no method named `retry` found for reference `&Tx` in the current scope
+ --> ui/fail/tx_has_no_isolation_or_retry.rs:8:16
+  |
+8 |     let _ = tx.retry(3);
+  |                ^^^^^ method not found in `&Tx`

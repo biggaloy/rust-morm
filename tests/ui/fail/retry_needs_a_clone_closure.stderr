@@ -1,0 +1,29 @@
+error[E0277]: the trait bound `&mut String: Clone` is not satisfied in `{async closure@$DIR/ui/fail/retry_needs_a_clone_closure.rs:9:22: 9:38}`
+  --> ui/fail/retry_needs_a_clone_closure.rs:9:22
+   |
+ 9 |           .transaction(async |_tx: &Tx| {
+   |  __________-----------_^
+   | |          |
+   | |          required by a bound introduced by this call
+10 | |             log.push('x');
+11 | |             Ok(())
+12 | |         })
+   | |_________^ unsatisfied trait bound
+   |
+   = help: within `{async closure@$DIR/ui/fail/retry_needs_a_clone_closure.rs:9:22: 9:38}`, the trait `Clone` is not implemented for `&mut String`
+help: the trait `Clone` is implemented for `String`
+  --> $RUST/alloc/src/string.rs
+   = note: `Clone` is implemented for `&String`, but not for `&mut String`
+note: required because it's used within this closure
+  --> ui/fail/retry_needs_a_clone_closure.rs:9:22
+   |
+ 9 |         .transaction(async |_tx: &Tx| {
+   |                      ^^^^^^^^^^^^^^^^
+note: required by a bound in `TxOptions::<'_, Retry>::transaction`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     pub async fn transaction<F, T>(self, f: F) -> Result<T>
+   |                  ----------- required by a bound in this associated function
+   |     where
+   |         F: AsyncFnOnce(&Tx) -> Result<T> + Clone,
+   |                                            ^^^^^ required by this bound in `TxOptions::<'_, Retry>::transaction`

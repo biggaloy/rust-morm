@@ -58,13 +58,13 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ```rust
 db.transaction(async |tx| {
-    tx.insert(&mut p).await?;
+    tx.insert(&mut p).run().await?;
     Ok(())
 }).await?;
 
 db.isolation(Serializable).retry(3).transaction(async |tx| {   // runs again on 40001 or 40P01
     let mut order = Order { user_id, ..Default::default() };   // built inside
-    tx.insert(&mut order).await?;
+    tx.insert(&mut order).run().await?;
     Ok(())
 }).await?;
 ```

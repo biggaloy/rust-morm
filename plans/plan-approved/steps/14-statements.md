@@ -22,9 +22,10 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `../proofs.md` › Owner decisions on step 55
 - `../proofs.md` › The xid wraparound probe step 14's stale-session test cites
 - `../proofs.md` › The stale-session state machine: evidence
-- `10-config.md`
+- `10-config.md` › Either a URL, or the separate fields below. Separate fields override URL parts.
 - `11-pool.md`
-- `12-hold-pooler.md`
+- `12-hold-pooler.md` › Performance and memory / Behind a pooler
+- `12-hold-pooler.md` › Performance and memory / `db.hold()`
 - `20-transactions.md`
 - `21-pool-deadlocks.md`
 - `41-rolling.md` › Migrations / Rolling deploys

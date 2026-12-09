@@ -1,0 +1,7 @@
+error[E0451]: fields `hooks` and `model` of struct `Overrides` are private
+ --> ui/fail/overrides_cant_be_written_by_hand.rs:7:34
+  |
+7 |     let _ = Overrides::<Order> { hooks: 0, model: std::marker::PhantomData };
+  |                                  ^^^^^     ^^^^^ private field
+  |                                  |
+  |                                  private field

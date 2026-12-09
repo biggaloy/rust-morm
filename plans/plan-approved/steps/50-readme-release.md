@@ -175,6 +175,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 | R-0888 | `db.groups(mask)`, `db.sudo()` | Your callers may see or change different fields |
 | R-0889 | `Numeric` | Your values can exceed 28 digits, or be `NaN` or `Infinity` |
 | R-1218 | `impl morm::SqlType` | A field or a free parameter has a Rust type morm doesn't map, and you declare the SQL type it's sent as and the column types it carries without loss |
+| R-1296 | `morm::field_value!(T)` | You wrote `impl morm::SqlType` by hand and want the type as a key in `update`, `delete` or `delete_ids`, or as a `.set` value, by value or by reference; add this one line beside the impl, or the compiler refuses it there. morm's own types and the derives need no line |
 | R-1239 | `-> Sql<'a, impl morm::Params>` | A function builds a query that its caller runs, such as a filter shared by several handlers |
 | R-0890 | `q_unchecked`, `sql_unchecked` | You must build SQL at runtime, and you will handle injection safety yourself |
 | R-0891 | `recycle_when` | You need your own rule for replacing connections |
@@ -403,6 +404,12 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 > **On a hot standby, a migration can end a transaction.** Replaying a migration's DDL on a standby, such as an `ALTER TABLE`, waits up to the standby's `max_standby_streaming_delay` behind a session sitting in a transaction that read an affected table, and then Postgres ends that session with `40001`, so the standby lags meanwhile. morm returns `Error::Serialization` inside the transaction, which `.retry(n)` runs again on a fresh connection, and `Error::CommitUnknown` if the connection was found closed at `COMMIT`. A `db.hold()` connection gets `ConnectionLost`, naming the recovery conflict, and loses its session state.
 >
 > **What to do.** Don't sit in a transaction on a `read_only` pool, and give `.retry(n)` to transactions that run there.
+
+**R-1295** The README shows this notice loudly, beside `db.extra_conn()`'s line in the Extra calls table, R-0873's:
+
+> **`db.extra_conn()` turns off the check that stops a task holding two connections.** Inside a transaction closure or a `stream()` loop, a query on `db` would take a second connection while the task already holds one, so morm refuses it with `NestedConnection`. `db.extra_conn()` takes that second connection anyway, unchecked. Its queries run outside your transaction: they commit on their own and don't roll back with it, they don't see its uncommitted rows, and a write to a row your transaction has written or locked waits on your own transaction until `lock_timeout`, then fails with `LockTimeout`.
+>
+> **When it's right:** a write that must survive a rollback, such as an audit row, or a query beside an open stream. **What you give up:** the protection against pool deadlocks. When every connection is held by tasks that each wait for a second one, none of them can go on: each waits up to `wait_timeout`, 5 seconds by default, then gets `PoolBusy`, and other requests wait for a connection meanwhile. **How to proceed:** use it only for those cases, keep what runs on it short and away from rows your transaction touches, and size the pool's `max` for two connections per task in the busiest code that calls it. Where the work can wait until the transaction ends or the stream is read, do it then on plain `db`, which needs no second connection.
 
 #### Notices on enums
 

@@ -245,12 +245,12 @@ let db = morm::Db::connect_as("jobs").await?;   // opens only [pools.jobs]
 **R-0333**
 
 ```rust
-let db = morm::Db::connect().await?;                       // reads morm.toml: [database], [pool]
-let db = morm::Db::connect_as("jobs").await?;              // reads morm.toml: [pools.jobs]
-let db = morm::Db::connect_to(url).min(10).max(90).await?; // or set values in code
+let db = morm::Db::connect().await?;                                 // reads morm.toml: [database], [pool]
+let db = morm::Db::connect_as("jobs").await?;                        // reads morm.toml: [pools.jobs]
+let db = morm::Db::options().min(10).max(90).connect_to(url).await?; // or set values in code
 ```
 
-**R-0334** `connect` honours `MORM_POOL`, so a process can switch profile without a code change. `connect_as` names the profile in code and fails if it doesn't exist. Both return a builder, so `.min()` and `.max()` work there too.
+**R-0334** `connect` honours `MORM_POOL`, so a process can switch profile without a code change. `connect_as` names the profile in code and fails if it doesn't exist. Each of `connect`, `connect_as` and `connect_to` is a plain `async fn`; `.min()` and `.max()` work with each through `Db::options()`, a builder that ends in the same verb, as in `Db::options().max(4).connect_as("jobs").await?`.
 
 ## Test obligations
 

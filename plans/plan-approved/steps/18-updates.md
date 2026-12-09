@@ -34,13 +34,13 @@ Every way of changing and removing rows.
 Owned elsewhere, and quoted so this step needs no other file. Nothing here needs a test in this step.
 
 > ```rust
-> db.insert(&mut p).await?;                                  // INSERT ... RETURNING, fills p in place
-> db.insert_many(&mut rows).await?;                          // UNNEST, COPY above a threshold
-> db.upsert(&mut p, F.sku).await?;                           // ON CONFLICT
+> db.insert(&mut p).run().await?;                            // INSERT ... RETURNING, fills p in place
+> db.insert_many(&mut rows).run().await?;                    // UNNEST, COPY above a threshold
+> db.upsert(&mut p, F.sku).run().await?;                     // ON CONFLICT
 >
 > db.update::<Product>(42).set(F.price, dec!(34)).run().await?;       // no fetch needed
 > db.update_q::<Product>().by(F.vendor_id, &7).set(F.active, false).run().await?;
-> db.update_each::<Product>(&rows, &[F.price]).await?;                // per-row values, one statement
+> db.update_each::<Product>(&rows, F.price).run().await?;             // per-row values, one statement
 > db.update::<Product>(42).set_expr(F.stock, "stock - $1", &n).run().await?;  // atomic math in SQL
 > ```
 >
@@ -95,10 +95,10 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 **R-0381**
 
 ```rust
-db.delete::<Product>(42).await?;                           // one row
-db.delete_ids::<Product>(&[1, 2, 3]).await?;               // many ids, = ANY($1)
-db.delete_by::<Product>(F.vendor_id, &7).await?;           // any column
-db.delete_where::<Log>(F.created_at, "< $1", &[&cutoff]).await?;
+db.delete::<Product>(42).run().await?;                     // one row
+db.delete_ids::<Product>(&[1, 2, 3]).run().await?;         // many ids, = ANY($1)
+db.delete_by(Product::F.vendor_id, &7).run().await?;       // any column
+db.delete_where(Log::F.created_at, "< $1", &[&cutoff]).run().await?;
 db.delete_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").any(F.key, &keys).run().await?;
 ```
 
@@ -109,12 +109,12 @@ db.delete_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").any(F.key, &keys).ru
 **R-0384**
 
 ```rust
-db.delete_where::<Log>(F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms(50).await?;
+db.delete_where(Log::F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_ms(50).run().await?;
 ```
 
 **R-0385** Each batch is its own statement and commits on its own, so the whole operation isn't atomic, it can stop partway, and running it again continues. It needs a primary key, and it exists only on `db`, not `tx`. It returns the total count.
 
-**R-1227** **Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it gets the column's list cast. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G.
+**R-1227** **Updates and deletes bind through the field.** `.set()`, `.apply()`, `update_each`, `.version()`, `delete_ids`, `delete_by` and the `by`/`any` builder on `update_q` and `delete_q` bind each value through its column, cast to the column's type and declared as its carrier. `comp` in `delete_where` is bound through the comp's field, with values of `&[&dyn Fits<T>]`, as `get_where`'s is, and a list in it, passed as `morm::List(&ids)`, gets the column's list cast; a bare list there doesn't compile. `set_expr`'s value is free, cast to its own type, as in `stock - ($1::int4)`. Owner decision DH2, choice G.
 
 ### Performance and memory / Query path
 
@@ -147,3 +147,4 @@ db.delete_where::<Log>(F.created_at, "< $1", &[&cutoff]).in_batches(5000).pause_
 | T-0082 | integration | `.version()` conflicts |
 | T-0087 | integration | array columns on every `insert_many` and `update_each` path with property tests on escaping for each element type |
 | T-0286 | integration | **The parameter matrix through morm's own paths, on Postgres 15–18:** with the session's `TimeZone` not UTC, which morm's own connections never are, so the test sets it by hand: `SET TimeZone = 'Asia/Dhaka'` through `sql_unchecked` on a `db.hold()` connection, which every call below then runs on, every Rust type against its default column and each column an explicit `sql` gives it (`citext`, `varchar(n)`, `char(n)`, `json`, `jsonb`, `timestamp` from an instant, `timestamptz` from a naive time, wider integers, `double precision` from `f32`, `cidr`, arrays, an enum and a domain) is bound through the field by `.by`, `.any`, `.qc`, `get_where`, `insert`, `insert_many` on its `UNNEST` path, `update().set()`, `update_each`, `delete_where` and `sql!`'s `${v: M::F.field}` and `${v: M::F.field[]}` through `db.sql()`, and each gives the same right answer as straight binding, and the same answer again when the matrix runs on a pool connection, in UTC. The same values free, through `sql!`'s `${v: T}`, `.q()` and `set_expr`, get Postgres's answer for their own cast. Each call runs at least twice, so a later run goes through a cached statement, and once on its first use through `query_typed`, with the same answer each time, and the SQL sent holds each parameter's cast. Array values include an element with `\`, an empty string, the string `{}`, the string `NULL`, a quote and a real `NULL` |
+| T-0332 | integration | **A list where one value is bound, in updates and deletes, on Postgres 15–18:** `delete_by`, `.version(v)` on an `update` and on a `delete` by key, and `.by` on `update_q` and on `delete_q`, each given a `morm::List(&ids)`, and a `Some(morm::List(&ids))` where the field is an `Option`, return `Error::ListOutsideComp` naming the call (`delete_by`, `version`, `by`) before anything is sent, the `.by` ones through the `Condition`'s `check()`, and no row changes; with one value in the list's place each runs and changes the right rows |

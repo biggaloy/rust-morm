@@ -1,0 +1,35 @@
+error[E0107]: method takes 4 generic arguments but 1 generic argument was supplied
+ --> ui/fail/column_calls_take_no_turbofish.rs:7:18
+  |
+7 |     let _ = conn.get_by::<Order>(Order::F.code, "a");
+  |                  ^^^^^^   ----- supplied 1 generic argument
+  |                  |
+  |                  expected 4 generic arguments
+  |
+note: method defined here, with 4 generic parameters: `M`, `T`, `Cap`, `V`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+  |        ^^^^^^ -         -  ---           -
+help: add missing generic arguments
+  |
+7 |     let _ = conn.get_by::<Order, T, Cap, V>(Order::F.code, "a");
+  |                                +++++++++++
+
+error[E0107]: method takes 3 generic arguments but 1 generic argument was supplied
+ --> ui/fail/column_calls_take_no_turbofish.rs:8:18
+  |
+8 |     let _ = conn.delete_where::<Order>(Order::F.id, "< $1", &[&5_i32]);
+  |                  ^^^^^^^^^^^^   ----- supplied 1 generic argument
+  |                  |
+  |                  expected 3 generic arguments
+  |
+note: method defined here, with 3 generic parameters: `M`, `T`, `Cap`
+ --> $WORKSPACE/crates/morm/src/conn.rs
+  |
+  |     fn delete_where<'a, M: Hooks, T, Cap: cap::By>(
+  |        ^^^^^^^^^^^^     -         -  ---
+help: add missing generic arguments
+  |
+8 |     let _ = conn.delete_where::<Order, T, Cap>(Order::F.id, "< $1", &[&5_i32]);
+  |                                      ++++++++

@@ -12,10 +12,23 @@ use serde_json::Value;
 const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     (
         "morm",
-        &["morm-core", "morm-macros", "tokio-postgres", "deadpool"],
+        // Step 03: bytes for the encoders' BytesMut, uuid for morm::Uuid,
+        // futures-core for insert_stream's Stream, serde (outbox only) for
+        // tx.emit's Serialize.
+        &[
+            "morm-core",
+            "morm-macros",
+            "tokio-postgres",
+            "deadpool",
+            "bytes",
+            "uuid",
+            "futures-core",
+            "serde",
+        ],
     ),
     ("morm-core", &[]),
-    ("morm-macros", &["morm-core"]),
+    // Step 03: the proc-macro toolkit for the field IR.
+    ("morm-macros", &["morm-core", "proc-macro2", "quote", "syn"]),
     ("morm-migrate", &["morm-core", "tokio-postgres"]),
     ("morm-admin", &["morm-core", "morm-migrate"]),
 ];

@@ -1,0 +1,31 @@
+error[E0277]: the trait bound `Vec<i32>: Fits<morm_tests::contracts::Id>` is not satisfied
+ --> ui/fail/a_list_in_a_comp_is_wrapped_in_list.rs:9:57
+  |
+9 |     let _ = conn.get_where(Order::F.id, "<> ALL($1)", &[ids]);
+  |                                                         ^^^ the trait `Fits<morm_tests::contracts::Id>` is not implemented for `Vec<i32>`
+  |
+help: the following other types implement trait `Fits<T>`
+ --> src/contracts.rs
+  |
+  | impl Fits<Id> for Id {
+  | ^^^^^^^^^^^^^^^^^^^^ `morm_tests::contracts::Id`
+...
+  | impl Fits<Id> for i32 {
+  | ^^^^^^^^^^^^^^^^^^^^^ `i32`
+  = note: required for the cast from `&Vec<i32>` to `&dyn Fits<morm_tests::contracts::Id>`
+
+error[E0277]: the trait bound `Vec<i32>: Fits<morm_tests::contracts::Id>` is not satisfied
+  --> ui/fail/a_list_in_a_comp_is_wrapped_in_list.rs:10:68
+   |
+10 |     let _ = conn.delete_where(Line::F.line, "= ANY($1)", &[&0_i32, ids]);
+   |                                                                    ^^^ the trait `Fits<morm_tests::contracts::Id>` is not implemented for `Vec<i32>`
+   |
+help: the following other types implement trait `Fits<T>`
+  --> src/contracts.rs
+   |
+   | impl Fits<Id> for Id {
+   | ^^^^^^^^^^^^^^^^^^^^ `morm_tests::contracts::Id`
+...
+   | impl Fits<Id> for i32 {
+   | ^^^^^^^^^^^^^^^^^^^^^ `i32`
+   = note: required for the cast from `&Vec<i32>` to `&dyn Fits<morm_tests::contracts::Id>`

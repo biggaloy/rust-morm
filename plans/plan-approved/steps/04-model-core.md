@@ -136,7 +136,7 @@ pub struct Product {
 
 ```rust
 let mut p = Product { vendor_id: 1, sku: "A-1".into(), name: "Lamp".into(), ..Default::default() };
-db.insert(&mut p).await?;        // fills id and timestamps in place
+db.insert(&mut p).run().await?;  // fills id and timestamps in place
 ```
 
 - **R-0211** `p.price = dec!(34)` is allowed, because it only changes your local copy. Nothing reaches the database without an explicit `update`.
