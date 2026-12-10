@@ -1422,6 +1422,54 @@ fn a_search_path_holding_a_control_character_is_refused_wherever_it_comes_from()
     assert_eq!(c.database.search_path, "\"$user\", public");
 }
 
+// covers: R-0109, R-1234
+#[test]
+fn a_search_path_postgres_cant_read_as_a_list_is_refused_wherever_it_comes_from() {
+    // Postgres's list syntax refuses each, so straight to Postgres the open
+    // would fail, and behind PgBouncer step 41's comparison would have no
+    // list to compare (S10-16).
+    for (value, toml, what) in [
+        ("app,,public", "\"app,,public\"", "is empty"),
+        ("app,", "\"app,\"", "is empty"),
+        ("\"unterminated", "'\"unterminated'", "nothing closes it"),
+        ("a b", "\"a b\"", "other than a comma"),
+        ("\"a\"b", "'\"a\"b'", "other than a comma"),
+    ] {
+        let e = load_err(&format!("[database]\nsearch_path = {toml}\n"), &[]);
+        assert!(e.contains("[database] search_path"), "{e}");
+        assert!(e.contains("Postgres can't read it as a list"), "{e}");
+        assert!(e.contains(what), "{e}");
+        let e = load(None, &[("MORM_DB_SEARCH_PATH", value)]).unwrap_err();
+        assert!(e.message().contains("MORM_DB_SEARCH_PATH"), "{e}");
+        assert!(e.message().contains("`search_path` in [database]"), "{e}");
+        assert!(e.message().contains(what), "{e}");
+        let e = load_err(&format!("[pools.jobs]\nsearch_path = {toml}\n"), &[]);
+        assert!(e.contains("[pools.jobs] search_path"), "{e}");
+        assert!(e.contains(what), "{e}");
+        let e = load_err(
+            "[database]\nsearch_path = \"${APP_SEARCH_PATH}\"\n",
+            &[("APP_SEARCH_PATH", value)],
+        );
+        assert!(e.contains("APP_SEARCH_PATH"), "{e}");
+        assert!(e.contains(what), "{e}");
+    }
+    // What Postgres reads is accepted, the shipped default, a quoted name,
+    // and a non-ASCII one, which is set just after login (S10-15).
+    for value in [
+        "public",
+        "\"$user\", public",
+        "  APP ,Public ",
+        "\"a, b\", \"x\"\"y\"",
+        "città, public",
+        "xà-cTimeZone=America/Lima",
+    ] {
+        let c = load_ok(None, &[("MORM_DB_SEARCH_PATH", value)]);
+        assert_eq!(c.database.search_path, value);
+    }
+    let c = load_ok(Some("[database]\nsearch_path = \"città\"\n"), &[]);
+    assert_eq!(c.database.search_path, "città");
+}
+
 // covers: R-0064, R-0061
 #[test]
 fn a_file_that_cant_be_read_names_morm_config_only_when_it_named_the_file() {

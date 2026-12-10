@@ -57,9 +57,10 @@ pub enum Kind {
     Text,
     /// Any text, never logged or shown.
     Secret,
-    /// A `search_path`: schema names, comma-separated, with no control
-    /// character, which Postgres would read as the end of the value in the
-    /// `options` startup parameter (S10-1).
+    /// A `search_path`: schema names, comma-separated, as Postgres's list
+    /// syntax reads them (`config::search_path`), with no control character,
+    /// which Postgres would read as the end of the value in the `options`
+    /// startup parameter (R-0109).
     SearchPath,
     /// A file or directory path.
     Path,
@@ -342,7 +343,7 @@ pub const SETTINGS: &[Setting] = &[
         Some("\"public\""),
         Some("MORM_DB_SEARCH_PATH"),
         Kind::SearchPath,
-        "Set on every connection, so another role can't shadow a table or function through a schema earlier in the path. With pooler = \"transaction\" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.",
+        "Set on every connection, so another role can't shadow a table or function through a schema earlier in the path: at login, or just after it, one round trip more, for a value holding a non-ASCII character. With pooler = \"transaction\" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.",
     ),
     row(
         Database,
@@ -731,7 +732,9 @@ pub fn allowed(kind: Kind) -> String {
         Kind::Text => "any text".into(),
         Kind::Secret => "any text, never logged".into(),
         Kind::SearchPath => {
-            "schema names, comma-separated, with no tab, newline or other control character".into()
+            "schema names, comma-separated, a name holding a space, comma or capital in double \
+             quotes, with no tab, newline or other control character"
+                .into()
         }
         Kind::Path => "a file or directory path".into(),
         Kind::Hosts => {
@@ -855,7 +858,10 @@ pub(crate) fn parse(kind: Kind, raw: &Raw) -> Result<Parsed, String> {
                      and let the rest change other settings; a schema name needs none",
                     u32::from(c)
                 )),
-                None => Ok(Parsed::Text(s.to_owned())),
+                None => match super::search_path::parse(s) {
+                    Ok(_) => Ok(Parsed::Text(s.to_owned())),
+                    Err(e) => Err(e.to_string()),
+                },
             },
             None => Err("it's text, in quotes".into()),
         },

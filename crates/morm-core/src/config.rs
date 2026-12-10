@@ -12,6 +12,7 @@
 //! one by hand, and a later step's fields break no code written against it.
 
 mod file;
+pub mod search_path;
 pub mod settings;
 mod url;
 

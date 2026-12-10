@@ -118,17 +118,34 @@ impl Connector {
             config.password(password.expose());
         }
         let open = async {
-            #[cfg(feature = "tls")]
-            if mode != SslMode::Disable
-                && let Some(tls) = &self.tls
-            {
-                let (client, connection) = config.connect(tls.maker()).await?;
+            let client = async {
+                #[cfg(feature = "tls")]
+                if mode != SslMode::Disable
+                    && let Some(tls) = &self.tls
+                {
+                    let (client, connection) = config.connect(tls.maker()).await?;
+                    tokio::spawn(connection);
+                    return Ok::<_, tokio_postgres::Error>(client);
+                }
+                let (client, connection) = config.connect(NoTls).await?;
                 tokio::spawn(connection);
-                return Ok::<_, tokio_postgres::Error>(client);
+                Ok(client)
             }
-            let (client, connection) = config.connect(NoTls).await?;
-            tokio::spawn(connection);
-            Ok(client)
+            .await?;
+            if let Some(path) = search_path_after_login(c) {
+                // Before anything else runs on the connection. The value is a
+                // bound parameter, so it never becomes SQL, and set_config
+                // reads it as the startup parameter would have, as one list
+                // (R-0109). Qualified, so no schema on the role's own path can
+                // stand in for the function.
+                client
+                    .query_typed(
+                        "SELECT pg_catalog.set_config('search_path', $1, false)",
+                        &[(&path, tokio_postgres::types::Type::TEXT)],
+                    )
+                    .await?;
+            }
+            Ok::<_, tokio_postgres::Error>(client)
         };
         match tokio::time::timeout(c.connect_timeout, open).await {
             Ok(Ok(client)) => Ok(client),
@@ -155,19 +172,38 @@ impl Connector {
     }
 }
 
-/// The `options` startup parameter: `TimeZone=UTC` always (R-1205), and
-/// `search_path` straight to Postgres (R-0109). Behind PgBouncer in
+/// Whether `search_path` goes in the `options` startup parameter: straight
+/// to Postgres, and only when it's ASCII. Postgres splits `options` at every
+/// byte its C library's `isspace()` counts as a space under the database's
+/// `LC_CTYPE`, and some locales count `0xA0` or `0x85`, bytes inside a
+/// character such as `à` or `Ņ`, so a non-ASCII value could end early there
+/// and the rest set other settings, `TimeZone` among them (R-1205). Escaping
+/// can't help: the backslash would have to sit inside the character.
+fn search_path_at_login(c: &Connection) -> bool {
+    c.pooler == Pooler::None && c.search_path.is_ascii()
+}
+
+/// The `search_path` to set just after login, before anything else runs: a
+/// non-ASCII one, straight to Postgres (R-0109). Behind PgBouncer in
+/// transaction mode none is sent; it goes on the role (R-0670).
+fn search_path_after_login(c: &Connection) -> Option<&str> {
+    (c.pooler == Pooler::None && !c.search_path.is_ascii()).then_some(c.search_path.as_str())
+}
+
+/// The `options` startup parameter: `TimeZone=UTC` always (R-1205), and an
+/// ASCII `search_path` straight to Postgres (R-0109). Behind PgBouncer in
 /// transaction mode `TimeZone` is the one setting sent there, as R-1205 says.
 fn options(c: &Connection) -> String {
     let mut options = String::from("-c TimeZone=UTC");
-    if c.pooler == Pooler::None {
+    if search_path_at_login(c) {
         options.push_str(" -c search_path=");
         for ch in c.search_path.chars() {
-            // Postgres splits options at every whitespace character, and a
-            // backslash before one, or before a backslash, keeps it inside the
-            // value. The loader refuses a control character in search_path
-            // (S10-1); escaping every whitespace character here too means
-            // none can end the value early, whatever built the connection.
+            // Every character here is ASCII, and an ASCII byte is a space to
+            // Postgres only if it's ASCII whitespace. A backslash before one,
+            // or before a backslash, keeps it inside the value. The loader
+            // refuses a control character in search_path; escaping every
+            // whitespace character here too means none can end the value
+            // early, whatever built the connection.
             if ch.is_ascii_whitespace() || ch == '\u{b}' || ch == '\\' {
                 options.push('\\');
             }
@@ -270,6 +306,35 @@ mod tests {
             "-c TimeZone=UTC",
             "behind PgBouncer, TimeZone alone"
         );
+        assert_eq!(search_path_after_login(&c), None);
+    }
+
+    // covers: R-0109, R-1205, R-1206
+    #[test]
+    fn a_non_ascii_search_path_is_never_in_the_startup_packet() {
+        // Each holds a byte, 0xA0 or 0x85, that some C libraries' isspace()
+        // counts as a space under some locales (S10-15).
+        for path in [
+            "xà-cTimeZone=America/Lima",
+            "public\u{a0}-cTimeZone=America/Lima",
+            "xŅ-cstatement_timeout=7ms",
+            "città, public",
+        ] {
+            let mut c = connection(&format!("[database]\nsearch_path = \"{path}\"\n"));
+            assert_eq!(c.search_path, path);
+            assert_eq!(options(&c), "-c TimeZone=UTC", "{path:?}");
+            assert_eq!(search_path_after_login(&c), Some(path));
+            // Built by hand, past the loader, the same.
+            c.search_path = format!("{path} -c statement_timeout=1");
+            assert_eq!(options(&c), "-c TimeZone=UTC", "{path:?}");
+            assert_eq!(search_path_after_login(&c), Some(c.search_path.as_str()));
+            // Behind PgBouncer, neither: the role's applies.
+            c.pooler = Pooler::Transaction;
+            assert_eq!(options(&c), "-c TimeZone=UTC");
+            assert_eq!(search_path_after_login(&c), None);
+        }
+        let c = connection("[database]\nsearch_path = \"app, public\"\n");
+        assert_eq!(search_path_after_login(&c), None, "ASCII goes at login");
     }
 
     // covers: R-0111
