@@ -849,6 +849,56 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
 
 // covers: R-0109
 #[tokio::test]
+async fn a_reset_returns_a_non_ascii_search_path_to_the_roles_and_the_shipped_file_says_so() {
+    // A value sent at login is the session's reset value too; one set just
+    // after login isn't (S10-21).
+    let mut s = scene().await;
+    let e = endpoints();
+    let admin = connect().await;
+    simple_rows(&admin, "create schema if not exists \"città\"").await;
+    let role = shadowed_role().await;
+    simple_rows(
+        &admin,
+        &format!("grant usage on schema \"città\" to {role}"),
+    )
+    .await;
+    let file = socket(e, "").replace(
+        &format!("user = \"{}\"", e.user),
+        &format!("user = \"{role}\""),
+    );
+    for reset in ["reset search_path", "reset all", "discard all"] {
+        for (value, after) in [
+            ("app, public", "app, public"),
+            ("città, public", "\"shadow, public\""),
+        ] {
+            s.file(&format!("{file}search_path = \"{value}\"\n"));
+            let db = Db::connect().await.unwrap();
+            assert_eq!(one(db.__client(), "show search_path").await, value);
+            simple_rows(db.__client(), reset).await;
+            assert_eq!(
+                one(db.__client(), "show search_path").await,
+                after,
+                "{value:?} after {reset}"
+            );
+            assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+        }
+    }
+    // The shipped file's comment on search_path says so, and what to do.
+    let shipped = include_str!("../../crates/morm-core/morm.toml");
+    for phrase in [
+        "isn't the session's reset value",
+        "RESET search_path, RESET ALL or DISCARD ALL",
+        "set the role's to the same value, or use ASCII schema names",
+    ] {
+        assert!(
+            shipped.contains(phrase),
+            "the shipped file lacks {phrase:?}"
+        );
+    }
+}
+
+// covers: R-0109
+#[tokio::test]
 async fn the_list_syntax_check_refuses_what_the_server_refuses_and_nothing_else() {
     let mut s = scene().await;
     let e = endpoints();
