@@ -167,3 +167,54 @@ pub struct Parcel {
     #[col(default = "-5")]
     pub weight: Int8,
 }
+
+/// A set flattened under a prefix of its own, `dest`, that was `shipping`
+/// before, beside text defaults Postgres stores as written (S4-12, S4-14).
+// covers: R-0169, R-0185, R-0775
+#[model(table = "shipment")]
+pub struct Shipment {
+    #[col(pk, identity)]
+    pub id: Int8,
+    #[col(flatten, name = "dest", was = "shipping")]
+    pub to: Address,
+    #[col(sql = "char(3)", default = "'ab '")]
+    pub code: Text,
+    #[col(sql = "character varying(5)", default = "'abc'")]
+    pub note: Text,
+}
+
+/// A `real`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Float4(pub f32);
+
+/// A `double precision`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Float8(pub f64);
+
+newtype!(Float4, f32, "float4", FLOAT4, FLOAT4_ARRAY);
+newtype!(Float8, f64, "float8", FLOAT8, FLOAT8_ARRAY);
+
+// A float type morm doesn't own rounds a literal as its float does, so the
+// check is by value (S4-11).
+macro_rules! float_default_literal {
+    ($($ty:ident($inner:ty)),*) => {$(
+        impl morm::__private::DefaultLiteral for $ty {
+            const BELOW_ZERO: u128 = <$inner as morm::__private::DefaultLiteral>::BELOW_ZERO;
+            const ABOVE_ZERO: u128 = <$inner as morm::__private::DefaultLiteral>::ABOVE_ZERO;
+            const DECIMAL: morm::__private::Digits =
+                <$inner as morm::__private::DefaultLiteral>::DECIMAL;
+            const ROUNDS: morm::__private::Rounds =
+                <$inner as morm::__private::DefaultLiteral>::ROUNDS;
+
+            fn int(negative: bool, magnitude: u128) -> Self {
+                $ty(<$inner as morm::__private::DefaultLiteral>::int(negative, magnitude))
+            }
+
+            fn decimal(text: &'static str) -> Self {
+                $ty(<$inner as morm::__private::DefaultLiteral>::decimal(text))
+            }
+        }
+    )*};
+}
+
+float_default_literal!(Float4(f32), Float8(f64));

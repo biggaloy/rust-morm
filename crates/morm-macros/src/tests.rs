@@ -6,8 +6,9 @@ use quote::quote;
 use crate::attribute;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    Literal, Number, fits_scale, literal, numeric_scale, parse, quote_ident, snake_case,
+    Literal, Number, changed_on_the_way_in, fits_scale, literal, parse, quote_ident, snake_case,
 };
+use crate::sql_type::{Family, Stores, stores};
 
 fn expand(args: TokenStream, item: TokenStream) -> String {
     attribute(Kind::Model, args, item).to_string()
@@ -676,10 +677,51 @@ fn numeric_defaults_go_through_default_literal() {
         "delta : < Dec as :: morm :: __private :: DefaultLiteral > :: int (true , 3u128)",
         "big : < i32 as :: morm :: __private :: DefaultLiteral > :: int (false , 1000u128)",
         "const _ : () = :: core :: assert ! (:: morm :: __private :: takes_decimal :: < Dec > \
-         (2u32 , 1u32 , 3u32) , \"`default = \\\"12.50\\\"` isn't held exactly by `price`'s type",
-        "takes_int :: < Dec > (true , 3u128) , \"`default = \\\"-3\\\"` doesn't fit `delta`'s type",
+         (2u32 , 1u32 , 3u32 , :: morm :: __private :: FloatFit { f32 : true , f64 : true }) , \
+         \"`default = \\\"12.50\\\"` isn't held exactly by `price`'s type",
+        "takes_int :: < Dec > (true , 3u128 , :: morm :: __private :: FloatFit { f32 : true , \
+         f64 : true }) , \"`default = \\\"-3\\\"` doesn't fit `delta`'s type",
     ] {
         assert!(out.contains(v), "missing {v} in {out}");
+    }
+}
+
+// covers: T-0001, R-0367, R-0775
+#[test]
+fn a_float_literal_is_checked_by_its_value() {
+    // S4-11: whether the literal rounds to a finite float, not zero unless
+    // it is, as Postgres's float4in and float8in decide. Each row is what
+    // Postgres 18.6 and 17.11 did with the literal as a `real` and a
+    // `double precision` default: stored, or refused as out of range.
+    for (lit, f32, f64) in [
+        ("1.5e-45", true, true),
+        ("8e-46", true, true),
+        ("7e-46", false, true),
+        ("1e-46", false, true),
+        ("340282346638528859811704183484516925440", true, true),
+        ("3.4028235e38", true, true),
+        ("340282356779733661637539395458142568448", false, true),
+        ("-1e39", false, true),
+        ("1e308", false, true),
+        ("1.7e308", false, true),
+        ("1.8e308", false, false),
+        ("1e-320", false, true),
+        ("2.5e-324", false, true),
+        ("2.4e-324", false, false),
+        ("0.0", true, true),
+        ("-0", true, true),
+    ] {
+        let out = expand(
+            quote!(),
+            quote!(
+                struct P {
+                    #[col(default = #lit)]
+                    x: f64,
+                }
+            ),
+        );
+        let fit = format!("FloatFit {{ f32 : {f32} , f64 : {f64} }}");
+        assert!(out.contains(&fit), "{lit}: missing {fit} in {out}");
     }
 }
 
@@ -817,25 +859,77 @@ fn a_write_only_field_is_refused() {
 // covers: T-0001, R-0775
 #[test]
 fn numeric_scales_are_read_from_sql() {
-    for (sql, scale) in [
-        ("numeric(12,2)", Some(2)),
-        ("NUMERIC ( 12 , 2 )", Some(2)),
-        ("pg_catalog.numeric(12,2)", Some(2)),
-        ("\"numeric\"(12,2)", Some(2)),
-        ("decimal(6,3)", Some(3)),
-        ("numeric(4)", Some(0)),
-        ("numeric(5,-2)", Some(-2)),
-        ("numeric(3,5)", Some(5)),
-        ("numeric", None),
-        ("numeric(12,2)[]", None),
-        ("numeric(a,2)", None),
-        ("numeric(12,2,1)", None),
-        ("numerics(12,2)", None),
-        ("float8", None),
-        ("int8", None),
-        ("varchar(12)", None),
+    use Stores::{AsWritten, Numeric, Unread};
+    // Every spelling Postgres 17.11 and 18.6 took for numeric(12,2), and
+    // each type modifier form they read as 2 (S4-11).
+    for sql in [
+        "numeric(12,2)",
+        "NUMERIC ( 12 , 2 )",
+        "decimal(12,2)",
+        "dec(12,2)",
+        "DEC(12,2)",
+        "\"numeric\"(12,2)",
+        "pg_catalog.numeric(12,2)",
+        "\"pg_catalog\".numeric(12,2)",
+        "\"pg_catalog\".\"numeric\"(12,2)",
+        "pg_catalog.\"numeric\"(12,2)",
+        "pg_catalog . numeric (12,2)",
+        "numeric/*x /* nested */ y*/(12,2)",
+        "numeric -- a comment\n(12,2)",
+        "U&\"numeric\"(12,2)",
+        "U&\"\\006eumeric\"(12,2)",
+        "U&\"!006eumeric\" UESCAPE '!'(12,2)",
+        "numeric('12','2')",
+        "numeric(12, ' 2 ')",
+        "numeric(12,' +2')",
+        "numeric(12,E'2')",
+        "numeric(12,E'\\x32')",
+        "numeric(12,$q$2$q$)",
+        "numeric(12,$$2$$)",
+        "numeric(12,0x2)",
+        "numeric(12,0o2)",
+        "numeric(12,0b10)",
+        "numeric(1_2,2)",
+        "numeric(12,'0x2')",
+        "numeric(012,02)",
+        "numeric(12, - -2)",
     ] {
-        assert_eq!(numeric_scale(sql), scale, "{sql}");
+        assert_eq!(stores(sql), Numeric(2), "{sql}");
+    }
+    for (sql, read) in [
+        ("decimal(6,3)", Numeric(3)),
+        ("numeric(4)", Numeric(0)),
+        ("dec(5)", Numeric(0)),
+        ("numeric(5,-2)", Numeric(-2)),
+        ("numeric(12,'-2')", Numeric(-2)),
+        ("numeric(3,5)", Numeric(5)),
+        ("numeric(12,'1_0')", Numeric(10)),
+        // No scale, an array, or not numeric: Postgres keeps the literal.
+        ("numeric", AsWritten),
+        ("dec", AsWritten),
+        ("pg_catalog.numeric", AsWritten),
+        ("numeric(12,2)[]", AsWritten),
+        ("numeric(12,2) array", AsWritten),
+        ("numeric(12,2) ARRAY[3]", AsWritten),
+        ("numerics(12,2)", AsWritten),
+        ("\"NUMERIC\"(12,2)", AsWritten),
+        ("\"decimal\"(12,2)", AsWritten),
+        ("pg_catalog.decimal(12,2)", AsWritten),
+        ("float8", AsWritten),
+        ("float(1)", AsWritten),
+        ("int8", AsWritten),
+        // A numeric whose modifiers morm can't read.
+        ("numeric(a,2)", Unread(Family::Numeric)),
+        ("numeric(12.0,2)", Unread(Family::Numeric)),
+        ("numeric(12,+2)", Unread(Family::Numeric)),
+        ("numeric(12,2,1)", Unread(Family::Numeric)),
+        ("numeric(12,U&'2')", Unread(Family::Numeric)),
+        ("numeric(12,'2'\n'0')", Unread(Family::Numeric)),
+        ("numeric(12,2", Unread(Family::Numeric)),
+        ("numeric(12,2) not null", Unread(Family::Numeric)),
+        ("numeric()", Unread(Family::Numeric)),
+    ] {
+        assert_eq!(stores(sql), read, "{sql}");
     }
     let n = |s: &str| match literal(s) {
         Some(Literal::Number(n)) => n,
@@ -924,6 +1018,150 @@ fn a_literal_default_past_the_scale_is_refused() {
         ),
     );
     assert!(!out.contains("compile_error"), "{out}");
+}
+
+// covers: T-0001, R-0775
+#[test]
+fn text_lengths_are_read_from_sql() {
+    use Stores::{AsWritten, Char, Unread, Varchar};
+    // Every spelling Postgres 17.11 and 18.6 took for char(n) and
+    // varchar(n) (S4-12).
+    for (sql, read) in [
+        ("char(3)", Char(3)),
+        ("CHARACTER(3)", Char(3)),
+        ("nchar(3)", Char(3)),
+        ("national character(3)", Char(3)),
+        ("national char(3)", Char(3)),
+        ("national/**/char(2)", Char(2)),
+        ("bpchar(3)", Char(3)),
+        ("\"bpchar\"(3)", Char(3)),
+        ("pg_catalog.bpchar(3)", Char(3)),
+        ("\"pg_catalog\".bpchar(0x2)", Char(2)),
+        ("bpchar(' 3')", Char(3)),
+        ("char", Char(1)),
+        ("character", Char(1)),
+        ("nchar", Char(1)),
+        ("varchar(3)", Varchar(3)),
+        ("character varying(3)", Varchar(3)),
+        ("character/**/varying(3)", Varchar(3)),
+        ("char varying(3)", Varchar(3)),
+        ("nchar varying(3)", Varchar(3)),
+        ("national character varying(3)", Varchar(3)),
+        ("\"varchar\"(3)", Varchar(3)),
+        ("\"varchar\"('3')", Varchar(3)),
+        ("pg_catalog.varchar(3)", Varchar(3)),
+        ("varchar(1_0)", Varchar(10)),
+        // No length, an array, or another type: Postgres keeps the string.
+        ("varchar", AsWritten),
+        ("character varying", AsWritten),
+        ("bpchar", AsWritten),
+        ("pg_catalog.bpchar", AsWritten),
+        ("char(3)[]", AsWritten),
+        ("varchar(3) array", AsWritten),
+        ("\"char\"", AsWritten),
+        ("pg_catalog.char", AsWritten),
+        ("\"character\"(3)", AsWritten),
+        ("text", AsWritten),
+        ("citext", AsWritten),
+        // A length morm can't read.
+        ("varchar(n)", Unread(Family::Text)),
+        ("char(3", Unread(Family::Text)),
+        ("varchar(3) collate \"C\"", Unread(Family::Text)),
+    ] {
+        assert_eq!(stores(sql), read, "{sql}");
+    }
+}
+
+// covers: T-0001, R-0775
+#[test]
+fn a_quoted_default_char_or_varchar_would_change_is_refused() {
+    // On Postgres 18.6 and 17.11, char(3) stores 'a' as 'a  ' and 'abc   '
+    // as 'abc', varchar(3) stores 'abc   ' as 'abc', and both refuse 'abcd'.
+    let lit = |s: &str| literal(s).unwrap();
+    let why = |sql: &str, s: &str| changed_on_the_way_in(sql, &lit(s));
+    let pads = why("char(3)", "'a'").unwrap();
+    assert!(
+        pads.starts_with(
+            "is 1 character, and `char(3)` pads it with spaces to 3, so Postgres \
+             would store 'a  '"
+        ),
+        "{pads}"
+    );
+    assert!(
+        why("char(3)", "'abc   '")
+            .unwrap()
+            .contains("would cut it to 3")
+    );
+    assert!(why("char", "'ab'").is_some(), "bare char is char(1)");
+    assert!(why("character", "''").is_some());
+    assert!(why("char(2)", "'it''s'").is_some());
+    assert!(
+        why("varchar(3)", "'abc   '")
+            .unwrap()
+            .contains("more than the 3")
+    );
+    assert!(why("national character varying(3)", "'abcd'").is_some());
+    assert!(
+        why("varchar(n)", "'a'")
+            .unwrap()
+            .contains("whose length morm can't read")
+    );
+    // Characters, not bytes, are counted, and what Postgres keeps passes.
+    for (sql, s) in [
+        ("char(3)", "'a  '"),
+        ("char(3)", "'ééé'"),
+        ("char(3)", "'   '"),
+        ("char", "'a'"),
+        ("varchar(3)", "'abc'"),
+        ("varchar(3)", "'a'"),
+        ("varchar(2)", "'é '"),
+        ("varchar", "'abc   '"),
+        ("bpchar", "'a  '"),
+        ("text", "'a  '"),
+        ("char(3)", "1"),
+    ] {
+        assert_eq!(why(sql, s), None, "{s} on {sql}");
+    }
+    // At the default, on any field, as the scale check is.
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "char(3)", default = "'a'")]
+                code: Option<String>,
+            }
+        ),
+    );
+    assert!(
+        e.starts_with("`default = \"'a'\"` on `code` is 1 character, and `char(3)` pads it"),
+        "{e}"
+    );
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "dec(12,2)", default = "1.005")]
+                n: Option<Cents>,
+            }
+        ),
+    );
+    assert!(
+        e.contains("doesn't fit `dec(12,2)`, which keeps 2 digits"),
+        "{e}"
+    );
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "numeric(12, x)", default = "1")]
+                n: Option<Cents>,
+            }
+        ),
+    );
+    assert!(
+        e.contains("whose precision and scale morm can't read"),
+        "{e}"
+    );
 }
 
 /// The fields of `Address`, as its macro hands them back.
@@ -1037,7 +1275,28 @@ fn flattened_names_are_checked_like_any_other() {
                     Ship: Address,
                 }
             ),
-            "column name `Ship_city` has an uppercase letter",
+            "the flattened field's prefix `Ship` has an uppercase letter",
+        ),
+        (
+            quote!(__flatten(s, #a)),
+            quote!(
+                struct P {
+                    #[col(flatten, name = "Ship")]
+                    s: Address,
+                }
+            ),
+            "the flattened field's prefix `Ship` has an uppercase letter",
+        ),
+        (
+            quote!(__flatten(shipping, #a)),
+            quote!(
+                struct P {
+                    ship_city: String,
+                    #[col(flatten, name = "ship")]
+                    shipping: Address,
+                }
+            ),
+            "two columns are named `ship_city`: `ship_city` and `shipping.city`",
         ),
         (
             quote!(__flatten(shipping, #a)),
@@ -1058,7 +1317,17 @@ fn flattened_names_are_checked_like_any_other() {
                     shipping: Address,
                 }
             ),
-            "`flatten` stands alone",
+            "`flatten` takes only `name` and `was` beside it",
+        ),
+        (
+            quote!(__flatten(shipping, #a)),
+            quote!(
+                struct P {
+                    #[col(flatten, keep_case)]
+                    shipping: Address,
+                }
+            ),
+            "`flatten` takes only `name` and `was` beside it",
         ),
         (
             quote!(),
@@ -1130,6 +1399,103 @@ fn flattened_names_are_checked_like_any_other() {
         e.contains("is `Address` a `#[morm::columns]` struct?"),
         "{e}"
     );
+}
+
+// covers: T-0001, R-0169, R-0183, R-0185
+#[test]
+fn a_flattened_field_takes_a_prefix_and_its_old_one() {
+    // S4-14 (b): `name` beside `flatten` is the columns' prefix, and `was`
+    // the prefix they had, so renaming the field can be a rename.
+    let a = address();
+    let out = expand(
+        quote!(__flatten(ship_to, #a)),
+        quote!(
+            struct Order {
+                #[col(pk)]
+                id: i64,
+                #[col(flatten, was = "shipping")]
+                ship_to: Address,
+            }
+        ),
+    );
+    let has = |out: &str, s: &str| assert!(out.contains(s), "missing {s} in {out}");
+    has(&out, "name : \"ship_to_city\" , field : \"ship_to.city\"");
+    // Each column's old name under the old prefix, and the set's own `was`
+    // under both prefixes.
+    has(
+        &out,
+        "name : \"ship_to_city\" , field : \"ship_to.city\" , sql_type",
+    );
+    has(&out, "was : & [\"shipping_city\"]");
+    has(
+        &out,
+        "was : & [\"ship_to_postcode\" , \"shipping_postcode\" , \"shipping_zip\"]",
+    );
+    has(&out, "was : & [\"shipping_floor\"]");
+    // F and the Rust paths keep the field's name; the columns take the
+    // prefix.
+    let out = expand(
+        quote!(__flatten(shipping, #a)),
+        quote!(
+            struct Order {
+                #[col(pk)]
+                id: i64,
+                #[col(flatten, name = "ship")]
+                shipping: Address,
+            }
+        ),
+    );
+    has(&out, "Column :: new (\"ship_city\" ,");
+    has(&out, "name : \"ship_zip\" , field : \"shipping.code\"");
+    has(&out, "was : & [\"ship_postcode\"]");
+    has(&out, "pub shipping : __OrderColumns_shipping");
+    has(&out, "row . try_get (\"ship_city\")");
+    // The old prefix through the length check; it may have uppercase
+    // letters, as any old name may.
+    let long = "s".repeat(60);
+    let e = errors(
+        quote!(__flatten(shipping, #a)),
+        quote!(
+            struct P {
+                #[col(flatten, was = #long)]
+                shipping: Address,
+            }
+        ),
+    );
+    assert!(e.iter().any(|e| e.contains("is 65 bytes")), "{e:?}");
+    assert!(
+        errors(
+            quote!(__flatten(shipping, #a)),
+            quote!(
+                struct P {
+                    #[col(flatten, was = "Shipping")]
+                    shipping: Address,
+                }
+            ),
+        )
+        .is_empty()
+    );
+    // The prefix through the 63-byte check, on its own and with a column.
+    let e = errors(
+        quote!(__flatten(s, #a)),
+        quote!(
+            struct P {
+                #[col(flatten, name = #long)]
+                s: Address,
+            }
+        ),
+    );
+    assert!(e.iter().any(|e| e.contains("is 65 bytes")), "{e:?}");
+    let e = one_error(
+        quote!(__flatten(s, #a)),
+        quote!(
+            struct P {
+                #[col(flatten, name = "")]
+                s: Address,
+            }
+        ),
+    );
+    assert!(e.contains("`name` can't be empty"), "{e}");
 }
 
 fn format_ident(s: &str) -> proc_macro2::Ident {

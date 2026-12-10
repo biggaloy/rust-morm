@@ -28,6 +28,7 @@ use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Token, Type};
 
 use crate::expand::Feature;
 use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
+use crate::sql_type::{Family, Stores, stores};
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
@@ -76,6 +77,10 @@ pub(crate) const SET_KEYS: &[&str] = &[
     "help",
     "was",
 ];
+
+/// The `#[col]` keys a `#[col(flatten)]` field takes: `name`, its columns'
+/// prefix, and `was`, the prefix it had (S4-14).
+const FLATTEN_KEYS: &[&str] = &["flatten", "name", "was"];
 
 /// Postgres's limit on a name, in bytes: a longer one is silently cut.
 const MAX_NAME_BYTES: usize = morm_core::names::MAX_NAME_BYTES;
@@ -176,8 +181,8 @@ pub(crate) struct ColDef {
     pub(crate) comment: Option<String>,
     pub(crate) auto_now: bool,
     pub(crate) db_set: bool,
-    /// The column's previous name.
-    pub(crate) was: Option<String>,
+    /// The column's previous names.
+    pub(crate) was: Vec<String>,
 }
 
 /// A SQL default the macro reads into `Default` and `new` (R-0367).
@@ -365,6 +370,26 @@ fn check_name(name: &str, keep_case: bool, what: &str, span: Span) -> syn::Resul
     Ok(())
 }
 
+/// Refuses a flattened field's prefix that breaks the name rules on its
+/// own (S4-14): `keep_case` doesn't go beside `flatten`, so a prefix is
+/// lowercase only, whatever its set's columns allow.
+fn check_prefix(prefix: &str, span: Span) -> syn::Result<()> {
+    check_name(prefix, true, "flattened field's prefix", span)?;
+    if prefix.chars().any(char::is_uppercase) {
+        return Err(syn::Error::new(
+            span,
+            format!(
+                "the flattened field's prefix `{prefix}` has an uppercase letter: its columns \
+                 are named `{prefix}_<column>`, and names are lowercase only, because Postgres \
+                 folds unquoted names to lowercase. Write it in lowercase, or give the field \
+                 `name = \"{}\"` beside `flatten`",
+                prefix.to_lowercase()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The `Meta` for `key` among `metas`, refusing it twice.
 fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
     let mut found = None;
@@ -459,30 +484,83 @@ fn holds_write_only(ty: &Type) -> bool {
             .any(|w| wrapped(ty, w).is_some_and(holds_write_only))
 }
 
-/// The scale of a `numeric(p, s)` or `decimal(p, s)` column, `0` for
-/// `numeric(p)`, and `None` for any other type, `numeric` with no precision
-/// and arrays among them. Postgres rounds a value to this many digits after
-/// the point, or to a multiple of `10^-s` when it's below zero.
-pub(crate) fn numeric_scale(sql: &str) -> Option<i64> {
-    let s = sql.trim().to_ascii_lowercase();
-    let s = s.strip_prefix("pg_catalog.").unwrap_or(&s).trim_start();
-    let rest = ["numeric", "\"numeric\"", "decimal"]
-        .iter()
-        .find_map(|name| s.strip_prefix(name))?;
-    let inner = rest.trim().strip_prefix('(')?.strip_suffix(')')?;
-    let mut parts = inner.split(',').map(str::trim);
-    let precision = parts.next()?;
-    let scale = parts.next().unwrap_or("0");
-    let number = |t: &str| {
-        let digits = t.strip_prefix(['-', '+']).unwrap_or(t);
-        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| t.parse::<i64>().ok())
-            .flatten()
-    };
-    if parts.next().is_some() || number(precision).is_none() {
-        return None;
+/// `1 character`, `3 characters`.
+fn characters(n: usize) -> String {
+    if n == 1 {
+        "1 character".to_owned()
+    } else {
+        format!("{n} characters")
     }
-    number(scale)
+}
+
+/// Why Postgres would store `lit` differently from how it's written, in a
+/// column of type `sql`, or `None` when it stores it as written (R-0775).
+pub(crate) fn changed_on_the_way_in(sql: &str, lit: &Literal) -> Option<String> {
+    let differs = "and the model's default wouldn't be what the database holds";
+    match (stores(sql), lit) {
+        (Stores::Numeric(scale), Literal::Number(n)) if !fits_scale(n, scale) => {
+            let keeps = if scale >= 0 {
+                format!("keeps {scale} digits after the point")
+            } else {
+                let zeros = usize::try_from(scale.unsigned_abs()).unwrap_or(usize::MAX);
+                format!("keeps only multiples of 1{}", "0".repeat(zeros))
+            };
+            Some(format!(
+                "doesn't fit `{sql}`, which {keeps}, so Postgres would store it rounded {differs}. \
+                 Write the default as Postgres stores it, or give the column a scale that holds it"
+            ))
+        }
+        // Postgres counts characters, not bytes, in a UTF-8 database.
+        (Stores::Char(n), Literal::Str(s)) => {
+            let count = s.chars().count();
+            let n_chars = usize::try_from(n).unwrap_or(0);
+            if count == n_chars {
+                return None;
+            }
+            let what = if count < n_chars {
+                let padded = format!("{s}{}", " ".repeat(n_chars - count));
+                format!(
+                    "pads it with spaces to {n}, so Postgres would store '{}'",
+                    padded.replace('\'', "''")
+                )
+            } else {
+                format!(
+                    "holds {n}, so Postgres would cut it to {n} if only spaces are past them, \
+                     or refuse it"
+                )
+            };
+            Some(format!(
+                "is {}, and `{sql}` {what}, {differs}. Write the default as Postgres stores \
+                 it, exactly {}, padded with spaces",
+                characters(count),
+                characters(n_chars)
+            ))
+        }
+        (Stores::Varchar(n), Literal::Str(s)) => {
+            let count = s.chars().count();
+            let most = usize::try_from(n).unwrap_or(0);
+            (count > most).then(|| {
+                format!(
+                    "is {}, more than the {n} `{sql}` holds, so Postgres would cut it to {n} \
+                     if only spaces are past them, or refuse it, {differs}. Write the default \
+                     in at most {}",
+                    characters(count),
+                    characters(most)
+                )
+            })
+        }
+        (Stores::Unread(Family::Numeric), Literal::Number(_)) => Some(format!(
+            "is on `{sql}`, a `numeric` whose precision and scale morm can't read, so it can't \
+             tell whether Postgres would store the default rounded. Write the type with integer \
+             modifiers, as `numeric(12, 2)`"
+        )),
+        (Stores::Unread(Family::Text), Literal::Str(_)) => Some(format!(
+            "is on `{sql}`, a `char` or `varchar` whose length morm can't read, so it can't tell \
+             whether Postgres would pad or cut the default. Write the type with an integer \
+             length, as `varchar(20)`"
+        )),
+        _ => None,
+    }
 }
 
 /// Whether Postgres keeps `n` as it is in a column of `scale`: no more
@@ -654,6 +732,12 @@ enum Site<'a> {
     Flat {
         /// The flattened field.
         field: &'a Ident,
+        /// Its columns' prefix: `name` beside `flatten`, or the field's name.
+        prefix: &'a str,
+        /// Where the prefix is written.
+        prefix_span: Span,
+        /// The prefix it had, from `was` beside `flatten`.
+        old: Option<&'a str>,
         /// The set's type.
         path: &'a syn::Path,
         /// Which of the model's flattened fields it is.
@@ -700,15 +784,16 @@ fn parse_col(
         .to_owned();
     let (own, name_span) = name_opt.unwrap_or((field_name.clone(), span));
     let (name, path, name_span) = match site {
-        Site::Flat { field: flat, .. } => {
-            let prefix = flat.to_string();
-            let prefix = prefix.strip_prefix("r#").unwrap_or(&prefix).to_owned();
-            (
-                format!("{prefix}_{own}"),
-                format!("{prefix}.{field_name}"),
-                flat.span(),
-            )
-        }
+        Site::Flat {
+            field: flat,
+            prefix,
+            prefix_span,
+            ..
+        } => (
+            format!("{prefix}_{own}"),
+            format!("{}.{field_name}", bare(flat)),
+            *prefix_span,
+        ),
         _ => (own.clone(), field_name.clone(), name_span),
     };
     if let Err(err) = check_name(&name, keep_case, "column", name_span) {
@@ -731,18 +816,38 @@ fn parse_col(
     let help = e.check(text(metas, "help")).flatten().map(|(s, _)| s);
     let auto_now = e.check(flag(metas, "auto_now")).unwrap_or(false);
     let db_set = e.check(flag(metas, "db_set")).unwrap_or(false);
-    let was = e
-        .check(text(metas, "was"))
-        .flatten()
-        .map(|(old, old_span)| match site {
-            Site::Flat { field: flat, .. } => {
-                let prefix = flat.to_string();
-                let prefix = prefix.strip_prefix("r#").unwrap_or(&prefix).to_owned();
-                (format!("{prefix}_{old}"), flat.span())
+    let own_was = e.check(text(metas, "was")).flatten();
+    // The column's old names. A flattened column's are its set's `was` under
+    // the prefix, and under the old prefix too, and its name under the old
+    // prefix (S4-14).
+    let mut was: Vec<(String, Span)> = Vec::new();
+    match site {
+        Site::Flat {
+            prefix,
+            prefix_span,
+            old,
+            ..
+        } => {
+            if let Some((w, _)) = &own_was {
+                was.push((format!("{prefix}_{w}"), *prefix_span));
+                if let Some(old) = old {
+                    was.push((format!("{old}_{w}"), *prefix_span));
+                }
             }
-            _ => (old, old_span),
-        });
-    if let Some((old, old_span)) = &was {
+            if let Some(old) = old {
+                was.push((format!("{old}_{own}"), *prefix_span));
+            }
+        }
+        _ => was.extend(own_was),
+    }
+    let mut seen = Vec::new();
+    was.retain(|(w, _)| {
+        *w != name && !seen.contains(w) && {
+            seen.push(w.clone());
+            true
+        }
+    });
+    for (old, old_span) in &was {
         // An old name may have uppercase letters: it's what the table has.
         e.check(check_name(old, true, "column", *old_span));
     }
@@ -839,27 +944,16 @@ fn parse_col(
     let literal = default
         .as_ref()
         .and_then(|(d, s)| literal(d).map(|l| (l, *s)));
-    // R-0775: Postgres rounds a literal past the column's scale, so the
-    // model's literal would differ from what it stores.
-    if let (Some(sql), Some((Literal::Number(n), d_span))) = (&sql, &literal)
-        && let Some(scale) = numeric_scale(sql)
-        && !fits_scale(n, scale)
+    // R-0775: Postgres rounds a number past a `numeric`'s scale, and pads
+    // or cuts a string to a `char(n)`'s length or past a `varchar(n)`'s, so
+    // the model's literal would differ from what it stores.
+    if let (Some(sql), Some((lit, d_span))) = (&sql, &literal)
+        && let Some(why) = changed_on_the_way_in(sql, lit)
     {
-        let keeps = if scale >= 0 {
-            format!("keeps {scale} digits after the point")
-        } else {
-            let zeros = usize::try_from(scale.unsigned_abs()).unwrap_or(usize::MAX);
-            format!("keeps only multiples of 1{}", "0".repeat(zeros))
-        };
         let written = default.as_ref().map_or("", |(d, _)| d.as_str());
         e.push(syn::Error::new(
             *d_span,
-            format!(
-                "`default = \"{written}\"` on `{path}` doesn't fit `{sql}`, which {keeps}, so \
-                 Postgres would store it rounded and the model's default wouldn't be what the \
-                 database holds. Write the default as Postgres stores it, or give the column \
-                 a scale that holds it"
-            ),
+            format!("`default = \"{written}\"` on `{path}` {why}"),
         ));
     }
     // R-0367, R-0775: a non-Option field is always sent, so a default
@@ -930,7 +1024,7 @@ fn parse_col(
         comment,
         auto_now,
         db_set,
-        was: was.map(|(w, _)| w),
+        was: was.into_iter().map(|(w, _)| w).collect(),
     })
 }
 
@@ -1068,14 +1162,15 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
         }
         let mut ok = true;
         for meta in &field.col {
-            if !key(meta).is_some_and(|k| k == "flatten") {
+            let k = key(meta);
+            if !k.is_some_and(|k| FLATTEN_KEYS.iter().any(|f| k == f)) {
                 ok = false;
                 errors.push(syn::Error::new_spanned(
                     meta,
-                    "`flatten` stands alone: the set's columns take their options on the \
-                     `#[morm::columns]` struct's fields",
+                    "`flatten` takes only `name` and `was` beside it: the set's columns take \
+                     their options on the `#[morm::columns]` struct's fields",
                 ));
-            } else if !matches!(meta, Meta::Path(_)) {
+            } else if k.is_some_and(|k| k == "flatten") && !matches!(meta, Meta::Path(_)) {
                 ok = false;
                 errors.push(syn::Error::new_spanned(
                     meta,
@@ -1083,9 +1178,30 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
                 ));
             }
         }
+        // S4-14: the columns' prefix is `name`, or the field's own name, and
+        // `was` is the prefix it had, so renaming the field can be a rename.
+        let (prefix, prefix_span) = match errors.check(text(&field.col, "name")).flatten() {
+            Some((p, span)) => (p, span),
+            None => (bare(&field.ident), field.ident.span()),
+        };
+        if let Err(err) = check_prefix(&prefix, prefix_span) {
+            ok = false;
+            errors.push(err);
+        }
+        let old = errors.check(text(&field.col, "was")).flatten();
+        if let Some((old, span)) = &old {
+            // An old prefix may have uppercase letters: it's what the table has.
+            if let Err(err) = check_name(old, true, "flattened field's old prefix", *span) {
+                ok = false;
+                errors.push(err);
+            }
+        }
         let Some(path) = errors.check(flatten_path(field)) else {
             continue;
         };
+        if !ok {
+            continue;
+        }
         let Some(set) = flattened.remove(&field.ident.to_string()) else {
             errors.push(syn::Error::new_spanned(
                 &field.ty,
@@ -1110,6 +1226,9 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
         for (position, inner) in set.iter().enumerate() {
             let site = Site::Flat {
                 field: &field.ident,
+                prefix: &prefix,
+                prefix_span,
+                old: old.as_ref().map(|(o, _)| o.as_str()),
                 path,
                 index,
                 position,
@@ -1412,14 +1531,27 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
     let ty = value_ty(col);
     let written = col.default.as_deref().unwrap_or_default().trim();
     let field = &col.path;
+    // S4-11: a float's check is by value. The literal rounded to each
+    // float, as Postgres's `float4in` and `float8in` round it, must be
+    // finite, and not zero unless the literal is.
+    let text = n.text();
+    let zero = n.whole.is_empty() && n.fraction.is_empty();
+    let as_f32 = text
+        .parse::<f32>()
+        .is_ok_and(|v| v.is_finite() && (zero || v != 0.0));
+    let as_f64 = text
+        .parse::<f64>()
+        .is_ok_and(|v| v.is_finite() && (zero || v != 0.0));
+    let fit = quote!(::morm::__private::FloatFit { f32: #as_f32, f64: #as_f64 });
     let check = match n.magnitude() {
         Some(m) => {
             let negative = n.negative;
             let message = format!(
-                "`default = \"{written}\"` doesn't fit `{field}`'s type: it holds no such integer"
+                "`default = \"{written}\"` doesn't fit `{field}`'s type: it holds no such \
+                 integer, or for a float, the number is past its range"
             );
             quote!(::core::assert!(
-                ::morm::__private::takes_int::<#ty>(#negative, #m),
+                ::morm::__private::takes_int::<#ty>(#negative, #m, #fit),
                 #message
             ))
         }
@@ -1427,10 +1559,11 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             let (whole, scale, total) = n.digits();
             let message = format!(
                 "`default = \"{written}\"` isn't held exactly by `{field}`'s type: it holds \
-                 too few digits, before or after the point"
+                 too few digits, before or after the point, or for a float, the number is past \
+                 its range or so small it would be zero"
             );
             quote!(::core::assert!(
-                ::morm::__private::takes_decimal::<#ty>(#whole, #scale, #total),
+                ::morm::__private::takes_decimal::<#ty>(#whole, #scale, #total, #fit),
                 #message
             ))
         }
@@ -1515,7 +1648,8 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
         let default = opt_str(c.default.as_ref());
         let identity = c.identity;
         let generated = opt_str(c.generated.as_ref());
-        let was = names_slice(c.was.as_ref());
+        let was = &c.was;
+        let was = quote!(&[#(#was),*]);
         let comment = opt_str(c.comment.as_ref());
         quote!(#meta::ColumnMeta {
             name: #name,

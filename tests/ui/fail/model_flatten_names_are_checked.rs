@@ -2,7 +2,8 @@
 // A flattened column is named `<field>_<column>`, and that name goes through
 // the same checks as any other: 63 bytes, lowercase, and one name per
 // column across the model. A set's fields take only the options that make
-// sense in any model, and `flatten` stands alone.
+// sense in any model, and `flatten` takes only `name`, the columns' prefix,
+// which is lowercase only, and `was` beside it.
 use morm::{columns, model};
 use morm_tests::models::{Address, Int8, Text};
 
@@ -37,6 +38,23 @@ pub struct WithOptions {
     #[col(pk)]
     pub id: Int8,
     #[col(flatten, sql = "text")]
+    pub shipping: Address,
+}
+
+#[model]
+pub struct UpperPrefix {
+    #[col(pk)]
+    pub id: Int8,
+    #[col(flatten, name = "Ship")]
+    pub shipping: Address,
+}
+
+#[model]
+pub struct PrefixClash {
+    #[col(pk)]
+    pub id: Int8,
+    pub ship_city: Text,
+    #[col(flatten, name = "ship")]
     pub shipping: Address,
 }
 

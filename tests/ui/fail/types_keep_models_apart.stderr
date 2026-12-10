@@ -31,6 +31,7 @@ error[E0277]: the trait bound `Event: HasPk` is not satisfied
              Order
              Parcel
              Purchase
+             Shipment
              Slot
 note: required by a bound in `by_key`
   --> ui/fail/types_keep_models_apart.rs:6:14

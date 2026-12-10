@@ -1,10 +1,10 @@
-error[E0080]: evaluation panicked: `default = "9223372036854775808"` doesn't fit `too_big`'s type: it holds no such integer
+error[E0080]: evaluation panicked: `default = "9223372036854775808"` doesn't fit `too_big`'s type: it holds no such integer, or for a float, the number is past its range
   --> ui/fail/model_numeric_default_must_fit.rs:13:21
    |
 13 |     #[col(default = "9223372036854775808")]
    |                     ^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `default = "1.5"` isn't held exactly by `half`'s type: it holds too few digits, before or after the point
+error[E0080]: evaluation panicked: `default = "1.5"` isn't held exactly by `half`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
   --> ui/fail/model_numeric_default_must_fit.rs:17:21
    |
 17 |     #[col(default = "1.5")]
@@ -19,19 +19,19 @@ error[E0277]: `Moment` can't take a numeric literal `default`
    = help: the trait `morm::__private::DefaultLiteral` is not implemented for `Moment`
    = note: Rust's integers and floats take one, and so do `Decimal` and `morm::Numeric`; for another type, write the column's default without a literal, as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it
    = help: the following other types implement trait `morm::__private::DefaultLiteral`:
+             Float4
+             Float8
              Int8
              f32
              f64
              i128
              i16
              i32
-             i64
-             i8
            and $N others
 note: required by a bound in `morm::__private::takes_int`
   --> $WORKSPACE/crates/morm/src/model_support.rs
    |
-   | pub const fn takes_int<T: DefaultLiteral>(negative: bool, magnitude: u128) -> bool {
+   | pub const fn takes_int<T: DefaultLiteral>(negative: bool, magnitude: u128, fit: FloatFit) -> bool {
    |                           ^^^^^^^^^^^^^^ required by this bound in `takes_int`
 
 error[E0277]: `Moment` can't take a numeric literal `default`
@@ -43,12 +43,12 @@ error[E0277]: `Moment` can't take a numeric literal `default`
    = help: the trait `morm::__private::DefaultLiteral` is not implemented for `Moment`
    = note: Rust's integers and floats take one, and so do `Decimal` and `morm::Numeric`; for another type, write the column's default without a literal, as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it
    = help: the following other types implement trait `morm::__private::DefaultLiteral`:
+             Float4
+             Float8
              Int8
              f32
              f64
              i128
              i16
              i32
-             i64
-             i8
            and $N others

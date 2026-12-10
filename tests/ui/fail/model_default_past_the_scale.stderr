@@ -21,3 +21,27 @@ error: `default = "0.0005"` on `fee` doesn't fit `decimal(6,3)`, which keeps 3 d
    |
 20 |     #[col(sql = "decimal(6,3)", default = "0.0005")]
    |                                           ^^^^^^^^
+
+error: `default = "1.005"` on `dec` doesn't fit `dec(12,2)`, which keeps 2 digits after the point, so Postgres would store it rounded and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, or give the column a scale that holds it
+  --> ui/fail/model_default_past_the_scale.rs:25:40
+   |
+25 |     #[col(sql = "dec(12,2)", default = "1.005")]
+   |                                        ^^^^^^^
+
+error: `default = "1.005"` on `quoted_schema` doesn't fit `"pg_catalog".numeric(12,2)`, which keeps 2 digits after the point, so Postgres would store it rounded and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, or give the column a scale that holds it
+  --> ui/fail/model_default_past_the_scale.rs:27:59
+   |
+27 |     #[col(sql = "\"pg_catalog\".numeric(12,2)", default = "1.005")]
+   |                                                           ^^^^^^^
+
+error: `default = "1.005"` on `string_scale` doesn't fit `numeric(12, '2')`, which keeps 2 digits after the point, so Postgres would store it rounded and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, or give the column a scale that holds it
+  --> ui/fail/model_default_past_the_scale.rs:29:47
+   |
+29 |     #[col(sql = "numeric(12, '2')", default = "1.005")]
+   |                                               ^^^^^^^
+
+error: `default = "1"` on `unread` is on `numeric(12, two)`, a `numeric` whose precision and scale morm can't read, so it can't tell whether Postgres would store the default rounded. Write the type with integer modifiers, as `numeric(12, 2)`
+  --> ui/fail/model_default_past_the_scale.rs:32:47
+   |
+32 |     #[col(sql = "numeric(12, two)", default = "1")]
+   |                                               ^^^

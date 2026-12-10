@@ -13,6 +13,7 @@
 mod expand;
 mod ir;
 mod model_core;
+mod sql_type;
 
 use proc_macro::TokenStream;
 
@@ -51,9 +52,12 @@ use crate::ir::{Kind, StructIr};
 /// fields), and every `deprecated` field, is filled with its type's
 /// `Default`, so its type needs one; `morm::Timestamp`'s is the epoch. A
 /// field wrapped in `morm::OrDefault<T>` takes `T`'s nullability, and starts
-/// as `OrDefault::Default`. A literal default with more digits after the
-/// point than a `numeric(p, s)` column's scale is a compile error, because
-/// Postgres would store it rounded. A `morm::WriteOnly<T>` field is a compile
+/// as `OrDefault::Default`, which `new` never takes. A literal default
+/// Postgres would store changed is a compile error: a number past a
+/// `numeric(p, s)` column's scale, which Postgres rounds, and a quoted string
+/// a `char(n)` column would pad or cut, or a `varchar(n)` column would cut,
+/// in any spelling of the type. A float takes a literal in its range, by
+/// value. A `morm::WriteOnly<T>` field is a compile
 /// error: a model reads every field, so a write-only one belongs in a view.
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
@@ -83,7 +87,10 @@ pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 ///
 /// Each column is named `<field>_<column>`, checked as any column name is,
-/// and reached as `Order::F.shipping.city`. A set's fields take `sql`,
+/// and reached as `Order::F.shipping.city`. Beside `flatten`, `name = ".."`
+/// gives the columns another prefix than the field's name, and `was = ".."`
+/// the prefix they had, a rename hint for each column. A set's fields take
+/// `sql`,
 /// `default`, `not_null`, `name`, `keep_case`, `help` and `was`. It
 /// generates `Debug` and `Serialize` for the set, and a hidden constructor
 /// the model builds it with, so its fields' types and visibility are the

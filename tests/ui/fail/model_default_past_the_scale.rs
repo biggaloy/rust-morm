@@ -21,6 +21,16 @@ pub struct Price {
     pub fee: Option<Int8>,
     #[col(sql = "numeric(12,2)", default = "1.500")]
     pub fits: Option<Int8>,
+    // Every spelling Postgres takes for numeric(p, s) is read (S4-11).
+    #[col(sql = "dec(12,2)", default = "1.005")]
+    pub dec: Option<Int8>,
+    #[col(sql = "\"pg_catalog\".numeric(12,2)", default = "1.005")]
+    pub quoted_schema: Option<Int8>,
+    #[col(sql = "numeric(12, '2')", default = "1.005")]
+    pub string_scale: Option<Int8>,
+    // One whose scale morm can't read is refused rather than missed.
+    #[col(sql = "numeric(12, two)", default = "1")]
+    pub unread: Option<Int8>,
 }
 
 fn main() {}

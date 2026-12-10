@@ -6,7 +6,7 @@
 //! build) the file is empty.
 #![cfg(morm_mgr)]
 
-use morm_tests::models::{Parcel, Purchase};
+use morm_tests::models::{Parcel, Purchase, Shipment};
 
 // covers: R-0223
 #[test]
@@ -38,4 +38,15 @@ fn morm_mgr_reads_the_metadata_of_a_model_in_another_crate() {
     assert!(col("billing_zip").nullable);
     assert_eq!(col("shipping_city").comment, Some("The city."));
     assert_eq!(col("shipping_floor").default, Some("1"));
+    // A prefix of its own and the one it had (S4-14): each column's old
+    // names are its name and its set's `was` under the old prefix, and its
+    // set's `was` under the new one.
+    let meta = Shipment::__MORM_META;
+    let col = |n: &str| *meta.columns.iter().find(|c| c.name == n).unwrap();
+    assert_eq!(col("dest_city").field, "to.city");
+    assert_eq!(col("dest_city").was, ["shipping_city"]);
+    assert_eq!(
+        col("dest_zip").was,
+        ["dest_postcode", "shipping_postcode", "shipping_zip"]
+    );
 }

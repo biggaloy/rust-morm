@@ -1,4 +1,4 @@
-// covers: R-0169, T-0336, R-0216
+// covers: R-0169, T-0336, R-0216, R-0183, R-0185
 //! One `#[morm::columns]` set, from another crate, flattened twice into one
 //! model and once into another: the embeddings' columns are prefixed with
 //! their fields' names, so they don't collide, and each column in `F` is its
@@ -56,6 +56,18 @@ pub struct Warehouse {
     pub at: Address,
 }
 
+/// A depot whose address columns keep an older prefix, `site`, and were
+/// `place` before that: `name` and `was` beside `flatten`.
+#[model]
+pub struct Depot {
+    /// The key.
+    #[col(pk)]
+    pub id: Int8,
+    /// Where it is.
+    #[col(flatten, name = "site", was = "place")]
+    pub at: Address,
+}
+
 fn same<C>(_: C, _: C) {}
 
 fn main() {
@@ -69,6 +81,8 @@ fn main() {
         names,
         ["shipping_city", "billing_city", "size_width", "at_city"]
     );
+    assert_eq!(Depot::F.at.code.name(), "site_zip");
+    assert!(<Depot as Model>::SELECT.contains("\"site_city\", \"site_zip\", \"site_floor\""));
     assert!(<Order as Model>::SELECT.contains("\"shipping_zip\", \"shipping_floor\", \"billing_city\""));
     // One column's type is its own: shipping's city isn't billing's.
     let city: Column<Order, Text, _> = Order::F.shipping.city;
