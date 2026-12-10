@@ -58,9 +58,11 @@ pub enum Kind {
     /// Any text, never logged or shown.
     Secret,
     /// A `search_path`: schema names, comma-separated, as Postgres's list
-    /// syntax reads them (`config::search_path`), with no control character,
-    /// which Postgres would read as the end of the value in the `options`
-    /// startup parameter (R-0109).
+    /// syntax reads them (`config::search_path`), with no ASCII control
+    /// character (U+0000 to U+001F, or U+007F), which Postgres would read as
+    /// the end of the value in the `options` startup parameter (R-0109). A C1
+    /// control character, such as U+0085, is allowed: a value holding one is
+    /// non-ASCII, so it's set just after login, never in `options`.
     SearchPath,
     /// A file or directory path.
     Path,
@@ -343,7 +345,7 @@ pub const SETTINGS: &[Setting] = &[
         Some("\"public\""),
         Some("MORM_DB_SEARCH_PATH"),
         Kind::SearchPath,
-        "Set on every connection, so another role can't shadow a table or function through a schema earlier in the path: at login, or just after it, one round trip more, for a value holding a non-ASCII character. With pooler = \"transaction\" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.",
+        "Set on every connection, so another role can't shadow a table or function through a schema earlier in the path: at login, or just after it, one round trip more, for a value holding a non-ASCII character. Set just after login, it isn't the session's reset value: RESET search_path, RESET ALL or DISCARD ALL in your own SQL puts that connection back on the role's search_path, so set the role's to the same value, or use ASCII schema names. With pooler = \"transaction\" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.",
     ),
     row(
         Database,
@@ -733,7 +735,8 @@ pub fn allowed(kind: Kind) -> String {
         Kind::Secret => "any text, never logged".into(),
         Kind::SearchPath => {
             "schema names, comma-separated, a name holding a space, comma or capital in double \
-             quotes, with no tab, newline or other control character"
+             quotes, with no tab, newline or other ASCII control character (U+0000 to U+001F, \
+             or U+007F)"
                 .into()
         }
         Kind::Path => "a file or directory path".into(),
@@ -854,7 +857,7 @@ pub(crate) fn parse(kind: Kind, raw: &Raw) -> Result<Parsed, String> {
                 // whitespace character, so a tab or a newline would end the
                 // value there and start another setting.
                 Some(c) => Err(format!(
-                    "it holds a control character, U+{:04X}, which would end the value early \
+                    "it holds an ASCII control character, U+{:04X}, which would end the value early \
                      and let the rest change other settings; a schema name needs none",
                     u32::from(c)
                 )),

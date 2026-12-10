@@ -847,7 +847,7 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
     assert_eq!(one(db.__client(), "show search_path").await, "app, public");
 }
 
-// covers: R-0109, R-1234
+// covers: R-0109
 #[tokio::test]
 async fn the_list_syntax_check_refuses_what_the_server_refuses_and_nothing_else() {
     let mut s = scene().await;
@@ -906,6 +906,82 @@ async fn the_list_syntax_check_refuses_what_the_server_refuses_and_nothing_else(
             );
             s.unset("MORM_DB_SEARCH_PATH");
         }
+    }
+}
+
+// covers: R-0109
+#[tokio::test]
+async fn two_long_names_sharing_their_first_63_bytes_stay_two_outside_utf8() {
+    // Postgres cuts a name at 63 bytes of the database's encoding, so in
+    // LATIN1 and EUC_JP a name longer than 63 bytes of UTF-8 is kept whole,
+    // and two that share those bytes are two schemas. The shared parser keeps
+    // names whole, so it never reads them as one (S10-19), and step 41's
+    // comparison can't pass a session on the other.
+    let mut s = scene().await;
+    let e = endpoints();
+    let admin = connect().await;
+    for (encoding, letter, count) in [("LATIN1", "à", 40), ("EUC_JP", "漢", 25)] {
+        let name = format!("morm_s10_{}", encoding.to_lowercase());
+        simple_rows(
+            &admin,
+            &format!("drop database if exists {name} with (force)"),
+        )
+        .await;
+        simple_rows(
+            &admin,
+            &format!("create database {name} encoding '{encoding}' locale 'C' template template0"),
+        )
+        .await;
+        let (x, y) = (letter.repeat(count) + "x", letter.repeat(count) + "y");
+        assert!(x.len() > 63);
+        assert_eq!(x.as_bytes()[..63], y.as_bytes()[..63]);
+        let on = morm_tests::connect_to(&format!(
+            "host={} port={} user={} dbname={name}",
+            e.socket.0.display(),
+            e.socket.1,
+            e.user
+        ))
+        .await;
+        simple_rows(
+            &on,
+            &format!("create schema \"{x}\"; create schema \"{y}\""),
+        )
+        .await;
+        assert_eq!(
+            one(
+                &on,
+                &format!("select count(*) from pg_namespace where nspname in ('{x}', '{y}')")
+            )
+            .await,
+            "2",
+            "{encoding} keeps both names whole"
+        );
+        s.file(&format!(
+            "[database]\nhost = \"{}\"\nport = {}\nuser = \"{}\"\nname = \"{name}\"\n\
+             search_path = \"{x}\"\n",
+            e.socket.0.display(),
+            e.socket.1,
+            e.user
+        ));
+        let db = Db::connect().await.unwrap();
+        let session = one(db.__client(), "show search_path").await;
+        assert_eq!(session, x, "{encoding}");
+        assert_eq!(
+            one(db.__client(), "select current_schemas(false)::text").await,
+            format!("{{{x}}}"),
+            "{encoding}: the session resolves to the whole name"
+        );
+        let read = morm_core::config::search_path::parse(&session).unwrap();
+        assert_eq!(read[0].name, x, "{encoding}: read whole");
+        assert_eq!(read, morm_core::config::search_path::parse(&x).unwrap());
+        assert_ne!(
+            read,
+            morm_core::config::search_path::parse(&y).unwrap(),
+            "{encoding}: the other schema's name differs"
+        );
+        drop(db);
+        drop(on);
+        simple_rows(&admin, &format!("drop database {name} with (force)")).await;
     }
 }
 

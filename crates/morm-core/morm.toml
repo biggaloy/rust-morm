@@ -80,8 +80,8 @@ connect_timeout = "${MORM_DB_CONNECT_TIMEOUT}"
 # Default: "auto". Example: "auto". Allowed: any text. Variable: MORM_DB_APPLICATION_NAME.
 application_name = "${MORM_DB_APPLICATION_NAME}"
 
-# Set on every connection, so another role can't shadow a table or function through a schema earlier in the path: at login, or just after it, one round trip more, for a value holding a non-ASCII character. With pooler = "transaction" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.
-# Default: "public". Allowed: schema names, comma-separated, a name holding a space, comma or capital in double quotes, with no tab, newline or other control character. Variable: MORM_DB_SEARCH_PATH.
+# Set on every connection, so another role can't shadow a table or function through a schema earlier in the path: at login, or just after it, one round trip more, for a value holding a non-ASCII character. Set just after login, it isn't the session's reset value: RESET search_path, RESET ALL or DISCARD ALL in your own SQL puts that connection back on the role's search_path, so set the role's to the same value, or use ASCII schema names. With pooler = "transaction" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.
+# Default: "public". Allowed: schema names, comma-separated, a name holding a space, comma or capital in double quotes, with no tab, newline or other ASCII control character (U+0000 to U+001F, or U+007F). Variable: MORM_DB_SEARCH_PATH.
 search_path = "public"
 
 # "transaction" when connecting through PgBouncer in transaction mode.

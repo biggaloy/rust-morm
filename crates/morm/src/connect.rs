@@ -201,7 +201,7 @@ fn options(c: &Connection) -> String {
             // Every character here is ASCII, and an ASCII byte is a space to
             // Postgres only if it's ASCII whitespace. A backslash before one,
             // or before a backslash, keeps it inside the value. The loader
-            // refuses a control character in search_path; escaping every
+            // refuses an ASCII control character in search_path; escaping every
             // whitespace character here too means none can end the value
             // early, whatever built the connection.
             if ch.is_ascii_whitespace() || ch == '\u{b}' || ch == '\\' {

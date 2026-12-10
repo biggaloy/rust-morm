@@ -7,26 +7,31 @@
 //! through: names separated by commas, the spaces around each ignored; an
 //! unquoted name runs to the next comma or space and is folded to lower case;
 //! a double-quoted name is kept as written, with `""` for a quote; no name may
-//! be empty unless quoted, and no quote may be left open. Each name is cut to
-//! 63 bytes, as Postgres cuts an identifier.
+//! be empty unless quoted, and no quote may be left open.
+//!
+//! Names are kept whole, never cut to 63 bytes. Postgres cuts an identifier at
+//! 63 bytes of the database's encoding, which this can't know: in `LATIN1` or
+//! `EUC_JP` a name longer than 63 bytes of UTF-8 can be kept whole. Cutting at
+//! 63 bytes of UTF-8 could make two different names read as one, so step 41's
+//! comparison could pass a session on another schema; read whole, a
+//! difference only ever refuses, loudly.
 //!
 //! Only ASCII letters are folded. That is what Postgres does in a database
 //! whose encoding takes several bytes for a character, `UTF8` among them. In
 //! a database with a one-byte encoding, such as `LATIN1`, Postgres also folds
 //! an unquoted non-ASCII letter as the database's locale says, which this
-//! can't know; [`Schema::quoted`] says which names that could touch.
+//! can't know; [`Schema::quoted`] says which names that could touch. So a
+//! schema name holding a non-ASCII letter with capitals is written in double
+//! quotes, in the case the schema is stored in, as R-1234 tells users: such a
+//! name then reads the same in every encoding.
 
 use std::fmt;
-
-/// The longest name Postgres keeps, in bytes: `NAMEDATALEN - 1`.
-pub const NAME_MAX: usize = 63;
 
 /// One schema name of a `search_path`, as Postgres reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schema {
     /// The name: unquoted, with its ASCII letters folded to lower case;
-    /// quoted, as written, with `""` read as one quote; cut to
-    /// [`NAME_MAX`] bytes.
+    /// quoted, as written, with `""` read as one quote; never cut.
     pub name: String,
     /// Whether it was written in double quotes.
     pub quoted: bool,
@@ -112,10 +117,7 @@ pub fn parse(text: &str) -> Result<Vec<Schema>, ListError> {
                 quoted: false,
             }
         };
-        list.push(Schema {
-            name: cut(schema.name),
-            quoted: schema.quoted,
-        });
+        list.push(schema);
         rest = rest.trim_start_matches(is_space);
         if let Some(after) = rest.strip_prefix(',') {
             rest = after.trim_start_matches(is_space);
@@ -125,18 +127,6 @@ pub fn parse(text: &str) -> Result<Vec<Schema>, ListError> {
             return Err(ListError::NoComma);
         }
     }
-}
-
-/// `name` cut to [`NAME_MAX`] bytes, at a character's boundary.
-fn cut(mut name: String) -> String {
-    if name.len() > NAME_MAX {
-        let mut end = NAME_MAX;
-        while !name.is_char_boundary(end) {
-            end -= 1;
-        }
-        name.truncate(end);
-    }
-    name
 }
 
 #[cfg(test)]
@@ -155,7 +145,7 @@ mod tests {
         list.iter().map(|n| ((*n).to_owned(), false)).collect()
     }
 
-    // covers: R-0109, R-1234
+    // covers: R-0109
     #[test]
     fn a_list_reads_as_postgres_reads_it() {
         assert_eq!(names("public"), plain(&["public"]));
@@ -178,13 +168,18 @@ mod tests {
         assert_eq!(names("CittÀ"), plain(&["cittÀ"]));
         assert_eq!(names(""), plain(&[]));
         assert_eq!(names("   "), plain(&[]));
-        // Cut to 63 bytes, at a character's boundary.
+        // Never cut: two names sharing their first 63 bytes stay two names,
+        // as Postgres keeps them in a database whose encoding holds them in
+        // fewer bytes (S10-19).
         let long = "a".repeat(62) + "àb";
-        assert_eq!(names(&long), plain(&[&"a".repeat(62)]));
-        assert_eq!(names(&"x".repeat(70)), plain(&[&"x".repeat(63)]));
+        assert_eq!(names(&long), plain(&[&long]));
+        assert_eq!(names(&"x".repeat(70)), plain(&[&"x".repeat(70)]));
+        let (x, y) = ("à".repeat(40) + "x", "à".repeat(40) + "y");
+        assert_eq!(x.as_bytes()[..63], y.as_bytes()[..63]);
+        assert_ne!(parse(&x), parse(&y));
     }
 
-    // covers: R-0109, R-1234
+    // covers: R-0109
     #[test]
     fn what_postgres_refuses_is_refused() {
         for (text, e) in [

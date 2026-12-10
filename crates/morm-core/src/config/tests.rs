@@ -1420,9 +1420,16 @@ fn a_search_path_holding_a_control_character_is_refused_wherever_it_comes_from()
     assert_eq!(c.database.search_path, "app, public");
     let c = load_ok(None, &[("MORM_DB_SEARCH_PATH", "\"$user\", public")]);
     assert_eq!(c.database.search_path, "\"$user\", public");
+    // Only ASCII control characters are refused (S10-18): a C1 one, such as
+    // U+0085, makes the value non-ASCII, so it's set just after login, never
+    // in options, and is allowed.
+    let c = load_ok(Some("[database]\nsearch_path = \"x\\u0085y\"\n"), &[]);
+    assert_eq!(c.database.search_path, "x\u{85}y");
+    let c = load_ok(None, &[("MORM_DB_SEARCH_PATH", "x\u{85}y")]);
+    assert_eq!(c.database.search_path, "x\u{85}y");
 }
 
-// covers: R-0109, R-1234
+// covers: R-0109
 #[test]
 fn a_search_path_postgres_cant_read_as_a_list_is_refused_wherever_it_comes_from() {
     // Postgres's list syntax refuses each, so straight to Postgres the open
