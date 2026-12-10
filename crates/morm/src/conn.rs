@@ -401,15 +401,14 @@ pub trait RowSink: Send {
 
 /// The database: a pool of connections, each query on one checked out for it.
 pub struct Db {
-    // Until step 11 gives it the pool: the config it opened from and the one
-    // connection opened at the call.
+    // The interim Db `contracts.md` records under `impl Db`: the opened
+    // pool's settings and one connection opened at the call, which the pool
+    // replaces.
     session: Arc<Session>,
 }
 
 /// What `Db::connect` opened.
 struct Session {
-    #[expect(dead_code, reason = "step 11 opens db.pool(name) from it")]
-    config: Config,
     opened: Opened,
     client: tokio_postgres::Client,
 }
@@ -609,15 +608,17 @@ impl Db {
     }
 
     /// The pool this `Db` opened: its connection and settings, as config
-    /// loading resolved them and the options set them. Not public API: for
-    /// tests, until step 11's `pool_stats()` shows the settings in force.
+    /// loading resolved them and the options set them. Not public API: a
+    /// hidden accessor for morm's tests, which `contracts.md` records under
+    /// `impl Db` with what later steps do with it.
     #[doc(hidden)]
     pub fn __opened(&self) -> &Opened {
         &self.session.opened
     }
 
-    /// The connection opened at the call. Not public API: for tests, until
-    /// step 14 runs queries through `Conn::run`.
+    /// The connection opened at the call. Not public API: a hidden accessor
+    /// for morm's tests to read a session's settings, which `contracts.md`
+    /// records under `impl Db` with what later steps do with it.
     #[doc(hidden)]
     pub fn __client(&self) -> &tokio_postgres::Client {
         &self.session.client
@@ -657,28 +658,25 @@ impl ConnectOptions {
     /// [`Db::connect`] does.
     pub async fn connect(self) -> Result<Db> {
         let config = Config::load()?;
-        let opened = config.open(None)?;
-        self.open(config, opened).await
+        self.open(config.open(None)?).await
     }
 
     /// Opens only `[pools.<name>]`, which must exist, with these options, as
     /// [`Db::connect_as`] does.
     pub async fn connect_as(self, name: &str) -> Result<Db> {
         let config = Config::load()?;
-        let opened = config.open(Some(name))?;
-        self.open(config, opened).await
+        self.open(config.open(Some(name))?).await
     }
 
     /// Opens a pool on `url`, with these options, as [`Db::connect_to`]
     /// does.
     pub async fn connect_to(self, url: &str) -> Result<Db> {
         let config = Config::load()?;
-        let opened = config.open_url(url)?;
-        self.open(config, opened).await
+        self.open(config.open_url(url)?).await
     }
 
     /// Applies the options, checks the connection's settings and opens it.
-    async fn open(self, config: Config, mut opened: Opened) -> Result<Db> {
+    async fn open(self, mut opened: Opened) -> Result<Db> {
         if let Some(min) = self.min {
             opened.pool.min = AutoCount::Fixed(min);
         }
@@ -688,11 +686,7 @@ impl ConnectOptions {
         let connector = Connector::new(opened.connection.clone())?;
         let client = connector.open().await?;
         Ok(Db {
-            session: Arc::new(Session {
-                config,
-                opened,
-                client,
-            }),
+            session: Arc::new(Session { opened, client }),
         })
     }
 }
@@ -1093,14 +1087,9 @@ mod tests {
             let _keep = server_side;
             let _ = connection.await;
         });
-        let config = Config::default();
-        let opened = config.open(None).unwrap();
+        let opened = Config::default().open(None).unwrap();
         Db {
-            session: Arc::new(Session {
-                config,
-                opened,
-                client,
-            }),
+            session: Arc::new(Session { opened, client }),
         }
     }
 

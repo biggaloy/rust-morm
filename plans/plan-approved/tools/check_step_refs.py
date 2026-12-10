@@ -60,6 +60,8 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("10", "55"): (1, _PROOF),
     ("10", "59"): (1, "names step 59's `pgbouncer_admin_urls` connections among every connection the rule "
                       "covers, by the setting's name; the rule is this step's"),
+    ("11", "10"): (2, "names step 10's interim `Db` and its tests, which this step replaces and keeps "
+                      "passing; `contracts.md`, under `impl Db`, states the interim `Db`"),
     ("11", "14"): (1, "says how step 14 uses the connection generation this step builds; this step's text "
                       "states the generation"),
     ("12", "50"): (1, _OWN), ("12", "55"): (1, _PROOF),

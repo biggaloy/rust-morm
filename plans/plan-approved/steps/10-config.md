@@ -33,6 +33,7 @@ Every other owner decision in INDEX's Decisions that binds this step is already 
 - `crates/morm-core/morm.toml`, a real config file with every setting present and set to its default, and its tests
 - Every key and table the config structs don't read refused at load, naming the key and its table
 - `sslmode` defaulting to `require`, applied to TCP connections only, with a Unix socket never negotiating TLS
+- Until the pool replaces it, an interim `Db`: the opened pool's resolved settings and one connection opened at the call, with the hidden test accessors `Db::__opened()` and `Db::__client()`, as `contracts.md` records under `impl Db`
 
 ## End-to-end check
 

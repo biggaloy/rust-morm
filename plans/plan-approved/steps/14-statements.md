@@ -43,6 +43,7 @@ The two bounded caches, shape tracking, `query_typed` fallback, fragment renumbe
 
 - `statement_cache`, `shape_cache`, prepare on second use, built-SQL map, each parameter's carrier and `($n::cast)`, the scanner's casts in fragments, 0A000 and stale type handling, the decoder choice per statement, `$n` renumbering, `.tag()` text, typed error mapping, with an online swap's shadow unique index mapped to its field
 - The stale-session machine as one pure module: its state, the signals, rows A and C outside a transaction, the gate and the events
+- `Db::__client()`, the hidden test accessor `contracts.md` records under `impl Db`, removed: the tests in `tests/tests/config.rs` that read a session's settings, such as `SHOW timezone`, `SHOW search_path` and `pg_stat_ssl`, run them through `Conn::run` instead, and keep passing
 
 ## End-to-end check
 
