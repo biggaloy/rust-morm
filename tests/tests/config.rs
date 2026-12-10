@@ -168,12 +168,33 @@ fn connect_message(result: morm::Result<Db>) -> String {
 // ---------------------------------------------------------------------------
 // The server's settings.
 
-/// The CA certificate, and the server's certificate and key, made once per
-/// run. The server's certificate names 127.0.0.1 alone.
-fn certificates() -> &'static (String, String, String) {
-    static CERTS: OnceLock<(String, String, String)> = OnceLock::new();
+/// The test CA's certificate, and the certificates and keys it signs, made
+/// once per run, all PEM.
+#[cfg_attr(
+    not(feature = "tls"),
+    expect(
+        dead_code,
+        reason = "only the TLS tests check a chain or send a certificate"
+    )
+)]
+struct Certificates {
+    ca: String,
+    /// The server's, naming 127.0.0.1 alone.
+    server: (String, String),
+    /// A client's, for the role `CERT_USER`, its common name.
+    client: (String, String),
+}
+
+/// The role a client certificate logs in as, under `cert` authentication.
+const CERT_USER: &str = "morm_cert_user";
+
+fn certificates() -> &'static Certificates {
+    static CERTS: OnceLock<Certificates> = OnceLock::new();
     CERTS.get_or_init(|| {
-        use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+        use rcgen::{
+            BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
+            KeyPair,
+        };
         let ca_key = KeyPair::generate().unwrap();
         let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -187,7 +208,18 @@ fn certificates() -> &'static (String, String, String) {
             .distinguished_name
             .push(DnType::CommonName, "morm test server");
         let cert = server.signed_by(&key, &issuer).unwrap();
-        (ca_cert.pem(), cert.pem(), key.serialize_pem())
+        let client_key = KeyPair::generate().unwrap();
+        let mut client = CertificateParams::new(Vec::<String>::new()).unwrap();
+        client
+            .distinguished_name
+            .push(DnType::CommonName, CERT_USER);
+        client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let client_cert = client.signed_by(&client_key, &issuer).unwrap();
+        Certificates {
+            ca: ca_cert.pem(),
+            server: (cert.pem(), key.serialize_pem()),
+            client: (client_cert.pem(), client_key.serialize_pem()),
+        }
     })
 }
 
@@ -279,7 +311,7 @@ async fn reload(server: Server, name: &str, done: impl Fn(&str) -> bool) {
 async fn server_ssl(on: bool) {
     let admin = connect().await;
     if on {
-        let (_, cert, key) = certificates();
+        let (cert, key) = &certificates().server;
         write_server_file(&admin, "morm_test_server.crt", cert).await;
         write_server_file(&admin, "morm_test_server.key", key).await;
         system(Server::Target, "ssl_cert_file", "morm_test_server.crt").await;
@@ -385,6 +417,33 @@ async fn an_app_connects_from_environment_variables_alone() {
     s.unset("DATABASE_URL");
     let message = config_message(Db::connect().await);
     assert!(message.contains("MORM_DB_USER"), "{message}");
+}
+
+// covers: R-0065, R-0066, R-0067, R-0068, R-1277, T-0323
+#[cfg(feature = "tls")]
+#[tokio::test]
+async fn with_tls_an_app_connects_over_tls_from_environment_variables_alone() {
+    let mut s = scene().await;
+    let e = endpoints();
+    server_ssl(true).await;
+    // No morm.toml and no MORM_CONFIG, and sslmode set nowhere (S10-6).
+    assert!(!std::path::Path::new("morm.toml").exists());
+    s.set(
+        "DATABASE_URL",
+        &format!("postgres://{}@{}:{}/postgres", e.user, e.tcp.0, e.tcp.1),
+    );
+    let db = Db::connect().await.unwrap();
+    assert!(!on_socket(&db).await);
+    assert!(ssl(&db).await, "DATABASE_URL alone gives TLS");
+    s.unset("DATABASE_URL");
+    s.set("MORM_DB_HOST", &e.tcp.0);
+    s.set("MORM_DB_PORT", &e.tcp.1.to_string());
+    s.set("MORM_DB_USER", &e.user);
+    s.set("MORM_DB_NAME", "postgres");
+    let db = Db::connect().await.unwrap();
+    assert!(!on_socket(&db).await);
+    assert!(ssl(&db).await, "MORM_DB_* alone give TLS");
+    server_ssl(false).await;
 }
 
 // covers: R-1273, R-0065
@@ -574,6 +633,35 @@ async fn an_unknown_key_in_any_table_is_refused_before_any_connection_opens() {
             assert!(message.contains("the morm.toml morm ships"), "{message}");
         }
     }
+    // A misspelt table morm reads inside another is suggested as that table.
+    for (extra, key, table, close) in [
+        (
+            "[database.migratoin]\nuser = \"o\"",
+            "migratoin",
+            "[database]",
+            "[database.migration]",
+        ),
+        (
+            "[pools.x.servr]\ncores = 4",
+            "servr",
+            "[pools.x]",
+            "[pools.x.server]",
+        ),
+    ] {
+        s.file(&unreachable(extra));
+        for result in [Db::connect().await, Db::connect_as("jobs").await] {
+            let message = config_message(result);
+            assert!(
+                message.contains(&format!("unknown key `{key}` in {table}")),
+                "{message}"
+            );
+            assert!(
+                message.contains(&format!("Did you mean {close}?")),
+                "{message}"
+            );
+            assert!(message.contains("the morm.toml morm ships"), "{message}");
+        }
+    }
     s.file(&unreachable("[pol]\nmax = 4"));
     let message = config_message(Db::connect().await);
     assert!(
@@ -633,6 +721,57 @@ async fn search_path_is_set_on_every_connection() {
         one(db.__client(), "show search_path").await,
         "\"$user\", public"
     );
+}
+
+// covers: R-0109, R-1205, R-1206
+#[tokio::test]
+async fn a_search_path_that_would_inject_startup_settings_is_refused_before_connecting() {
+    let mut s = scene().await;
+    let e = endpoints();
+    // Postgres splits the options startup parameter at a tab or a newline,
+    // so these would override TimeZone and set statement_timeout (S10-1).
+    // The server is reachable and the role's own zone isn't UTC, so only the
+    // refusal keeps them out.
+    let role = shadowed_role().await;
+    let file = socket(e, "application_name = \"morm_s10_injection\"\n").replace(
+        &format!("user = \"{}\"", e.user),
+        &format!("user = \"{role}\""),
+    );
+    for (value, code) in [
+        ("public\t-c\tTimeZone=Asia/Dhaka", "U+0009"),
+        ("public\n-c\nstatement_timeout=1ms", "U+000A"),
+        ("public\r-c\rTimeZone=Asia/Dhaka", "U+000D"),
+    ] {
+        let written = value
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r");
+        s.file(&format!("{file}search_path = \"{written}\"\n"));
+        let message = config_message(Db::connect().await);
+        assert!(message.contains("[database] search_path"), "{message}");
+        assert!(message.contains(code), "{message}");
+        s.file(&file);
+        s.set("MORM_DB_SEARCH_PATH", value);
+        let message = config_message(Db::connect().await);
+        assert!(message.contains("MORM_DB_SEARCH_PATH"), "{message}");
+        assert!(message.contains(code), "{message}");
+        s.unset("MORM_DB_SEARCH_PATH");
+    }
+    // Nothing reached the server.
+    assert_eq!(
+        one(
+            &connect().await,
+            "select count(*) from pg_stat_activity where application_name = 'morm_s10_injection'"
+        )
+        .await,
+        "0"
+    );
+    // The same file without it opens a session in UTC, with no timeout.
+    s.file(&file);
+    let db = Db::connect().await.unwrap();
+    assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+    assert_eq!(one(db.__client(), "show statement_timeout").await, "0");
+    assert_eq!(one(db.__client(), "show search_path").await, "public");
 }
 
 // covers: R-0333, R-0334, R-0114, R-0115, R-0087, R-0113, R-0088, R-0101
@@ -733,7 +872,7 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
     assert!(ssl(&db).await);
     // verify-ca and verify-full check the certificate against sslrootcert;
     // verify-full also checks that it names the host, here 127.0.0.1 alone.
-    let ca = s.write("ca.pem", &certificates().0);
+    let ca = s.write("ca.pem", &certificates().ca);
     let root = format!("sslrootcert = \"{}\"\n", ca.display());
     for mode in ["verify-ca", "verify-full", "require"] {
         s.file(&tcp(e, &format!("sslmode = \"{mode}\"\n{root}")));
@@ -748,7 +887,9 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
     );
     let message = connect_message(Db::connect().await);
     assert!(message.contains("TLS"), "{message}");
-    // A certificate from another CA fails verify-ca.
+    // A certificate from another CA fails verify-ca, and require and prefer
+    // with sslrootcert set check the chain too, prefer with no fallback to an
+    // unencrypted connection (S10-5, S10-8).
     let other = {
         use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
         let key = KeyPair::generate().unwrap();
@@ -757,18 +898,133 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
         params.self_signed(&key).unwrap().pem()
     };
     let other = s.write("other-ca.pem", &other);
-    s.file(&tcp(
-        e,
-        &format!(
-            "sslmode = \"verify-ca\"\nsslrootcert = \"{}\"\n",
-            other.display()
-        ),
-    ));
-    connect_message(Db::connect().await);
+    for mode in ["verify-ca", "verify-full", "require", "prefer"] {
+        s.file(&tcp(
+            e,
+            &format!(
+                "sslmode = \"{mode}\"\nsslrootcert = \"{}\"\n",
+                other.display()
+            ),
+        ));
+        let message = connect_message(Db::connect().await);
+        assert!(message.contains("UnknownIssuer"), "{mode}: {message}");
+    }
     // verify-full with no sslrootcert is refused before connecting.
     s.file(&tcp(e, "sslmode = \"verify-full\"\n"));
     let message = config_message(Db::connect().await);
     assert!(message.contains("sslrootcert"), "{message}");
+    server_ssl(false).await;
+}
+
+/// Lets `CERT_USER` log in over TLS by its client certificate alone: the
+/// role, and a `hostssl ... cert` line put first in the server's
+/// `pg_hba.conf` through COPY TO PROGRAM, as the certificates are written.
+/// The line is left in place, once, since it only ever matches that role;
+/// the next reload applies it.
+#[cfg(feature = "tls")]
+async fn cert_auth(admin: &Client) {
+    simple_rows(
+        admin,
+        &format!(
+            "do $$ begin
+               if not exists (select from pg_roles where rolname = '{CERT_USER}') then
+                 create role {CERT_USER} login;
+               end if;
+             end $$"
+        ),
+    )
+    .await;
+    let present = one(
+        admin,
+        &format!("select count(*) from pg_hba_file_rules where '{CERT_USER}' = any(user_name)"),
+    )
+    .await;
+    if present == "0" {
+        let hba = one(admin, "show hba_file").await;
+        simple_rows(
+            admin,
+            &format!(
+                "copy (select 'hostssl all {CERT_USER} 127.0.0.1/32 cert') to program \
+                 '{{ cat; cat \"{hba}\"; }} > \"{hba}.morm\" && cat \"{hba}.morm\" > \"{hba}\" \
+                 && rm \"{hba}.morm\"'"
+            ),
+        )
+        .await;
+    }
+}
+
+// covers: T-0323, R-0073, R-1277
+#[cfg(feature = "tls")]
+#[tokio::test]
+async fn a_client_certificate_logs_in_where_the_server_asks_for_one() {
+    let mut s = scene().await;
+    let e = endpoints();
+    server_ssl(true).await;
+    let admin = connect().await;
+    let certs = certificates();
+    cert_auth(&admin).await;
+    write_server_file(&admin, "morm_test_ca.crt", &certs.ca).await;
+    // Its reload also applies the pg_hba.conf line.
+    system(Server::Target, "ssl_ca_file", "morm_test_ca.crt").await;
+    let ca = s.write("ca.pem", &certs.ca);
+    let cert = s.write("client.crt", &certs.client.0);
+    let key = s.write("client.key", &certs.client.1);
+    let base = tcp(e, &format!("sslrootcert = \"{}\"\n", ca.display())).replace(
+        &format!("user = \"{}\"", e.user),
+        &format!("user = \"{CERT_USER}\""),
+    );
+    let pair = format!(
+        "sslcert = \"{}\"\nsslkey = \"{}\"\n",
+        cert.display(),
+        key.display()
+    );
+    for mode in ["verify-full", "require"] {
+        s.file(&format!("{base}sslmode = \"{mode}\"\n{pair}"));
+        let db = Db::connect().await.unwrap();
+        assert_eq!(one(db.__client(), "select current_user").await, CERT_USER);
+        assert_eq!(
+            one(
+                db.__client(),
+                "select client_dn from pg_stat_ssl where pid = pg_backend_pid()"
+            )
+            .await,
+            format!("/CN={CERT_USER}"),
+            "{mode}"
+        );
+    }
+    // The same through the variables.
+    s.file(&format!("{base}sslmode = \"verify-full\"\n"));
+    s.set("MORM_DB_SSLCERT", cert.to_str().unwrap());
+    s.set("MORM_DB_SSLKEY", key.to_str().unwrap());
+    let db = Db::connect().await.unwrap();
+    assert_eq!(one(db.__client(), "select current_user").await, CERT_USER);
+    s.unset("MORM_DB_SSLCERT");
+    s.unset("MORM_DB_SSLKEY");
+    // Without them the server refuses the login.
+    let message = connect_message(Db::connect().await);
+    assert!(message.contains("certificate"), "{message}");
+    // One without the other is refused before any connection opens: the host
+    // is a TCP port nothing listens on, so an open would fail with
+    // Error::Connect.
+    let nowhere = format!(
+        "[database]\nhost = \"127.0.0.1\"\nport = 1\nuser = \"u\"\nname = \"d\"\n\
+         sslrootcert = \"{}\"\n",
+        ca.display()
+    );
+    for one_of in [
+        format!("sslcert = \"{}\"\n", cert.display()),
+        format!("sslkey = \"{}\"\n", key.display()),
+    ] {
+        s.file(&format!("{nowhere}{one_of}"));
+        let message = config_message(Db::connect().await);
+        assert!(
+            message.contains("sslcert and sslkey go together"),
+            "{message}"
+        );
+    }
+    s.file(&nowhere);
+    connect_message(Db::connect().await);
+    reset(Server::Target, "ssl_ca_file").await;
     server_ssl(false).await;
 }
 
@@ -858,17 +1114,22 @@ async fn without_tls_a_tcp_host_needs_it_and_prefer_warns() {
     }
     s.file(&socket(e, ""));
     Db::connect().await.unwrap();
+    // prefer connects unencrypted with R-0111's warning, against a server
+    // with ssl = on, which shows no TLS is used even when offered, and
+    // against one with ssl = off, as T-0323 says (S10-7).
     s.file(&tcp(e, "sslmode = \"prefer\"\n"));
-    let capture = Capture::start();
-    let db = Db::connect().await.unwrap();
-    let warnings = capture.finish();
-    assert!(!ssl(&db).await);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].contains("can only be unencrypted"),
-        "{warnings:?}"
-    );
-    server_ssl(false).await;
+    for on in [true, false] {
+        server_ssl(on).await;
+        let capture = Capture::start();
+        let db = Db::connect().await.unwrap();
+        let warnings = capture.finish();
+        assert!(!ssl(&db).await, "ssl = {on}");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("can only be unencrypted"),
+            "{warnings:?}"
+        );
+    }
 }
 
 /// A host list holding the second server's socket directory and the target
