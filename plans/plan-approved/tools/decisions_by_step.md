@@ -32,7 +32,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 03: Freeze the contracts
 
-26 Decisions; 0 read, 26 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Step 55 approved and merged (2026-12-04) (names the step)
 - in text: The context budget (2026-12-04) (names the step; spans: 3 here)
@@ -60,12 +60,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's question 17 (2026-12-09) (names the step; spans: 2 here)
 - in text: Step 03's fix round 9 landed (2026-12-09) (names the step; spans: 1 here)
 - in text: Step 03's focused check (2026-12-09) (names the step; spans: 0 here; 1 explained below)
+- in text: Step 03 approved and merged (2026-12-09) (names the step)
 
 ## Step 04: `#[model]`, names and types
 
-1 Decisions; 0 read, 1 in text.
+2 Decisions; 0 read, 2 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
+- in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
 
 ## Step 05: Type inference and decoding
 
@@ -78,8 +80,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-0 Decisions; 0 read, 0 in text.
+1 Decisions; 0 read, 1 in text.
 
+- in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 
 ## Step 07: Views, input, patch and secret
 
@@ -98,7 +101,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -123,6 +126,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0333, R-0334; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (names the step; spans: 5 here; 1 explained below)
 - in text: Step 03's fix round 4 landed (2026-12-09) (names the step; spans: 11 here)
+- in text: Step 03 approved and merged (2026-12-09) (names the step)
 
 ## Step 11: `morm::Pool`
 
@@ -446,7 +450,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
 - in text: CF to CI, a partition's key and identity (IDs here: R-1175; spans: 5 here; `import` in 33, 34, 39, 41, 44, 50)
-- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-1132, T-0274; spans: 9 here; `db_set` in 41, 50)
+- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-1132, T-0274; spans: 10 here)
 
 ## Step 31: `lint`
 
@@ -850,7 +854,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Fourth review corrections (IDs here: R-0991, R-1059, T-0185; spans: 1 here; `down_map` in 51, 58)
 - in text: Composite dependents split (IDs here: R-1059, T-0185; spans: 1 here)
 - in text: Fifth review corrections (IDs here: R-1059, T-0185; spans: 1 here)
-- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-0966, T-0145; spans: 9 here; `db_set` in 41, 50)
+- in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-0966, T-0145; spans: 10 here)
 
 ## Step 58: Managed enums: removing values and inverses
 
@@ -1015,6 +1019,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - `Db::options().max_conns(10).connect(url).await`: the Decision's example; step 10 writes it with the plan's option names, `Db::options().min(10).max(90).connect_to(url).await` (R-0333)
 - `connect_to(..)`: in steps 10 to 12 as `connect_to(url)`
 - `impl Into<T>`: S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` (`contracts.md`)
+- `tests/tests/workspace.rs`: a record of where PRs #8 and #9 conflict, for the coordinator's merge, not a step's build
 
 ## Code spans in no step the Decision binds, and why
 

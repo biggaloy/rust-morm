@@ -178,7 +178,7 @@ Totals: 1301 requirements, 337 test obligations.
 | R-0166 | code | 04 | 395 | \| `not_null` \| `Option<T>` field that is still NOT NULL in the DB (filled by a default) … |
 | R-0167 | code | 06 | 396 | \| `fk = Type::field`, `on_delete`, `on_update` \| typed foreign key, checked at compile t… |
 | R-0168 | code | 04 | 397 | \| `expr` \| read-only computed column; excluded from writes and migrations \| |
-| R-0169 | code | 04 | 398 | \| `flatten` \| embed a reusable column set: the nested struct is declared with `#[morm::c… |
+| R-0169 | code | 04 | 398 | \| `flatten` \| embed a reusable column set: the nested struct is declared with `#[morm::col… |
 | R-0170 | code | 04 | 399 | \| `generated`, `identity` \| generated column, identity column. A generated column is nev… |
 | R-0171 | code | 18 | 399 | - `.set()` on a generated column is a compile error. |
 | R-0172 | code | 18 | 400 | \| `version` \| optimistic locking; a stale update fails with `Conflict` (section 8) \| |
@@ -784,7 +784,7 @@ Totals: 1301 requirements, 337 test obligations.
 | R-0772 | code | 13 | 1597 | \| A rounded `numeric` value \| Error on read and on write \| |
 | R-0773 | code | 46 | 1598 | \| Pool settings that don't fit the server \| `morm-admin size` exits with `1`, so CI can … |
 | R-0774 | code | 16 | 1599 | \| A nullable keyset column \| Compile error \| |
-| R-0775 | code | 04 | 1600 | \| A generated `Default` disagreeing with a SQL default \| Literals are read into `Default… |
+| R-0775 | code | 04 | 1600 | \| A generated `Default` disagreeing with a SQL default \| Literals are read into `Default`;… |
 | R-0776 | code | 18 | 1601 | \| Forgetting to pass a `version` \| Compile error: `.version(v)` or `.ignore_version()` i… |
 | R-0777 | code | 26 | 1602 | \| A mask handle exposing restricted columns \| Reads on a handle fail closed with `Forbid… |
 | R-0778 | code | 19 | 1603 | \| An upsert resetting columns the row didn't supply \| Only supplied columns are in `DO U… |
@@ -1310,7 +1310,7 @@ Totals: 1301 requirements, 337 test obligations.
 | R-1298 | code | 05 | 0 | - **`SqlType` for the inferred types.** Each type R-0186 infers and each integer type in R… |
 | R-1299 | code | 13 | 0 | - **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultL… |
 | R-1300 | code | 04 | 0 | - **A model has no write-only field.** A model reads every field, and `morm::WriteOnly<T>`… |
-| R-1301 | code | 17 | 0 | - **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, c… |
+| R-1301 | code | 17 | 0 | - **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, w… |
 
 ## Test obligations
 

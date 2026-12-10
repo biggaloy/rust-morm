@@ -34,7 +34,7 @@ A model using every option assigned here expands to the expected SQL and metadat
 - Types and decoding (step 05)
 - Indexes and bases (step 06)
 - A column's `check` and the names of generated constraints and indexes (step 06)
-- Reading an `OrDefault<T>` field from a row, and its `Serialize` (step 17)
+- Reading an `OrDefault<T>` field from a row, and its `Serialize` and `Deserialize` (step 17)
 - Running queries through `db`
 
 ## Requirements
@@ -119,7 +119,7 @@ pub struct Product {
 | R-0163 | `pk` | primary key (with `base = "bare"`; several fields make a composite PK) |
 | R-0166 | `not_null` | `Option<T>` field that is still NOT NULL in the DB (filled by a default) |
 | R-0168 | `expr` | read-only computed column; excluded from writes and migrations |
-| R-0169 | `flatten` | embed a reusable column set: the nested struct is declared with `#[morm::columns]`, and a `#[col(flatten)] shipping: Address` field embeds its columns, each named `<field>_<column>` (`shipping_city`) and reached as `F.shipping.city`. Each prefixed name goes through the 63-byte, lowercase and one-name-per-column checks, so two embeddings of one struct don't collide |
+| R-0169 | `flatten` | embed a reusable column set: the nested struct is declared with `#[morm::columns]`, and a `#[col(flatten)] shipping: Address` field embeds its columns, each named `<field>_<column>` (`shipping_city`) and reached as `F.shipping.city`. Each prefixed name goes through the 63-byte, lowercase and one-name-per-column checks, so two embeddings of one struct don't collide. Beside `flatten`, `name = "<prefix>"` names the columns `<prefix>_<column>` instead, the prefix going through the same name checks, and `was = "<old field>"` is the rename hint for the prefix the columns had, the field's old name or its old `name`: each column's previous names are `<old field>_<column>` and its set's own `was` under the old prefix and the new |
 | R-0170 | `generated`, `identity` | generated column, identity column. A generated column is never written |
 | R-0173 | `deprecated` | removes the field from reads and writes while the column remains (rolling deploys) |
 | R-0179 | `help` | description, used in schemas; defaults to the field's `///` doc comment |
@@ -153,13 +153,13 @@ db.insert(&mut p).run().await?;  // fills id and timestamps in place
 
 ### Reading and writing / Insert and update
 
-- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = "true"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrapper `OrDefault<T>` counts as `T` for nullability, `Default` and `new`.
+- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = "true"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error; a float holds the literal rounded to its nearest value, as Postgres rounds it, so for a float one past its range, or so small it would be zero, is the compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrapper `OrDefault<T>` takes `T`'s nullability; `Default` and `new` start it as `OrDefault::Default`, and `new` never takes it as an argument.
 
 ### Hard to misuse
 
 | ID | Mistake | Caught by |
 |---|---|---|
-| R-0775 | A generated `Default` disagreeing with a SQL default | Literals are read into `Default`; other defaults on non-`Option` fields are compile errors, and so is a literal its `numeric(p, s)` column would store rounded: more digits after the point than the scale, or under a negative scale, not a multiple of `10^-s` |
+| R-0775 | A generated `Default` disagreeing with a SQL default | Literals are read into `Default`; other defaults on non-`Option` fields are compile errors, and so is a literal its `numeric(p, s)` column would store rounded: more digits after the point than the scale, or under a negative scale, not a multiple of `10^-s`; and so is a quoted literal its `char(n)` column would pad or cut, or its `varchar(n)` column would cut: one that isn't `n` characters, or is more than `n`. Every spelling Postgres takes for these types counts, `dec(p,s)` and `"pg_catalog".numeric(p, s)` among them, and a literal on one whose precision, scale or length morm can't read is a compile error too |
 
 ## Test obligations
 
@@ -169,4 +169,4 @@ db.insert(&mut p).run().await?;  // fills id and timestamps in place
 | T-0006 | trybuild | `HasPk` |
 | T-0011 | trybuild | a non-literal default on a non-`Option` field |
 | T-0022 | trybuild | uppercase names without `keep_case` |
-| T-0336 | trybuild | **`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside another option, and a type that isn't a `#[morm::columns]` struct each fail |
+| T-0336 | trybuild | **`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside an option other than `name` and `was`, a `name` prefix with an uppercase letter, and a type that isn't a `#[morm::columns]` struct each fail; `flatten` with `name = "<prefix>"` and `was = "<old field>"` compiles, its columns named `<prefix>_<column>`, each with `<old field>_<column>` among its previous names |

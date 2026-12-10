@@ -122,10 +122,14 @@ pub trait Param: tokio_postgres::types::ToSql + Sync {
 }
 impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
 // Hidden (S4-1): a numeric literal `default` reaches a field's type through
-// __private::DefaultLiteral { BELOW_ZERO, ABOVE_ZERO, DECIMAL: Digits; int(negative, magnitude),
-// decimal(text) }, the literal checked at compile time against the consts. Rust's integers and
-// floats implement it, and Decimal and Numeric in step 13
-// #[morm::columns]: a column set #[col(flatten)] embeds, its columns named <field>_<column>.
+// __private::DefaultLiteral { BELOW_ZERO, ABOVE_ZERO, DECIMAL: Digits, ROUNDS: Rounds; int(negative,
+// magnitude), decimal(text) }, the literal checked at compile time against the consts. ROUNDS is
+// Never unless the type rounds as a float does (ToF32, ToF64), when the literal is checked by value
+// instead, through the macro's FloatFit (S4-11). Rust's integers and floats implement it, and
+// Decimal and Numeric in step 13
+// #[morm::columns]: a column set #[col(flatten)] embeds, its columns named <field>_<column>, or
+// <prefix>_<column> with name = "<prefix>" beside flatten; was = "<old prefix>" beside it is the
+// prefix's rename hint.
 // Hidden: a macro_rules! at the set's path handing #[model] its fields (proof 2),
 // __private::FlatColumn<I> for its field types, and __morm_new(..)
 // Proof 13 (step 55) and EA: a PgEnum's ToSql accepts only the text carrier and writes the
@@ -214,8 +218,10 @@ pub trait UniqueKey<M> { const CONFLICT: &'static str; }
 pub struct Key<M, K>(/* marker */);
 
 pub enum Patch<T> { Missing, Set(T) }
-// A model field: #[model] counts it as T, and step 17 gives it FromSql (a read is Set(v)) and
-// Serialize (R-1301)
+// A model field: #[model] takes T's nullability, and Default and new start it as
+// OrDefault::Default, which new never takes. Step 17 gives it FromSql (a read is Set(v)),
+// Serialize and Deserialize; a model's Serialize leaves its key out while it is Default, and
+// a model's Deserialize reads a missing key as Default (R-1301)
 pub enum OrDefault<T> { Default, Set(T) }
 // A view's field only: #[model] and #[morm::columns] refuse one, since a model reads every
 // field and WriteOnly has no reader (R-1300)
