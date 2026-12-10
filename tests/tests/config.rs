@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use morm::{Db, Error};
 use morm_core::warn::Capture;
-use morm_tests::{Endpoints, connect, endpoints, second_socket, simple_rows};
+use morm_tests::{Endpoints, connect, endpoints, second_socket, simple_rows, space_locale};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
 
@@ -772,6 +772,237 @@ async fn a_search_path_that_would_inject_startup_settings_is_refused_before_conn
     assert_eq!(one(db.__client(), "show timezone").await, "UTC");
     assert_eq!(one(db.__client(), "show statement_timeout").await, "0");
     assert_eq!(one(db.__client(), "show search_path").await, "public");
+}
+
+// covers: R-0109
+#[tokio::test]
+async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
+    let mut s = scene().await;
+    let e = endpoints();
+    let admin = connect().await;
+    simple_rows(
+        &admin,
+        "create schema if not exists \"città\"; create schema if not exists \"Ünï\"",
+    )
+    .await;
+    // A role whose own search_path and zone aren't morm's.
+    let role = shadowed_role().await;
+    simple_rows(
+        &admin,
+        &format!("grant usage on schema \"città\", \"Ünï\" to {role}"),
+    )
+    .await;
+    let file = socket(e, "").replace(
+        &format!("user = \"{}\"", e.user),
+        &format!("user = \"{role}\""),
+    );
+    // Unquoted, città is itself; quoted, Ünï keeps its case.
+    let value = "città, \"Ünï\", public";
+    for from_file in [true, false] {
+        if from_file {
+            s.file(&format!(
+                "{file}search_path = \"{}\"\n",
+                value.replace('"', "\\\"")
+            ));
+        } else {
+            s.file(&file);
+            s.set("MORM_DB_SEARCH_PATH", value);
+        }
+        let db = Db::connect().await.unwrap();
+        assert_eq!(one(db.__client(), "show search_path").await, value);
+        assert_eq!(
+            one(db.__client(), "select current_schemas(false)::text").await,
+            "{città,Ünï,public}"
+        );
+        assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+        s.unset("MORM_DB_SEARCH_PATH");
+    }
+    // Text that would set TimeZone if split is one name, and Postgres folds
+    // only its ASCII letters.
+    simple_rows(
+        &admin,
+        &format!(
+            "create schema if not exists \"xÀ-ctimezone=america/lima\"; \
+             grant usage on schema \"xÀ-ctimezone=america/lima\" to {role}"
+        ),
+    )
+    .await;
+    s.file(&file);
+    s.set("MORM_DB_SEARCH_PATH", "xÀ-cTimeZone=America/Lima, public");
+    let db = Db::connect().await.unwrap();
+    assert_eq!(
+        one(db.__client(), "show search_path").await,
+        "xÀ-cTimeZone=America/Lima, public"
+    );
+    assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+    assert_eq!(
+        one(db.__client(), "select current_schemas(false)::text").await,
+        "{xÀ-ctimezone=america/lima,public}"
+    );
+    s.unset("MORM_DB_SEARCH_PATH");
+    // An ASCII one still goes at login, so it's in place for the driver's
+    // own first statement.
+    s.file(&format!("{file}search_path = \"app, public\"\n"));
+    let db = Db::connect().await.unwrap();
+    assert_eq!(one(db.__client(), "show search_path").await, "app, public");
+}
+
+// covers: R-0109, R-1234
+#[tokio::test]
+async fn the_list_syntax_check_refuses_what_the_server_refuses_and_nothing_else() {
+    let mut s = scene().await;
+    let e = endpoints();
+    s.file(&socket(e, ""));
+    let admin = connect().await;
+    for value in [
+        "public",
+        "app, public",
+        "  APP ,\tPublic  ",
+        "\"$user\", public",
+        "$user",
+        "\"a, b\"",
+        "\"a\"\"b\"",
+        "\"\"",
+        "a\"b",
+        "my-schema",
+        "città",
+        "   ",
+        "app,,public",
+        "app,",
+        ",app",
+        "app, ",
+        "\"unterminated",
+        "\"a\"\"",
+        "a b",
+        "\"a\"b",
+        "app public",
+    ] {
+        let ours = morm_core::config::search_path::parse(value).is_ok();
+        let theirs = admin
+            .query_typed(
+                "select pg_catalog.set_config('search_path', $1, false)",
+                &[(&value, tokio_postgres::types::Type::TEXT)],
+            )
+            .await;
+        assert_eq!(
+            ours,
+            theirs.is_ok(),
+            "{value:?}: morm says {ours}, the server {theirs:?}"
+        );
+        if let Err(e) = theirs {
+            assert!(
+                e.as_db_error()
+                    .and_then(|d| d.detail())
+                    .is_some_and(|d| d.contains("List syntax is invalid")),
+                "{value:?}: {e:?}"
+            );
+            // And morm refuses it before any connection opens.
+            s.set("MORM_DB_SEARCH_PATH", value);
+            let message = config_message(Db::connect().await);
+            assert!(message.contains("MORM_DB_SEARCH_PATH"), "{message}");
+            assert!(
+                message.contains("Postgres can't read it as a list"),
+                "{message}"
+            );
+            s.unset("MORM_DB_SEARCH_PATH");
+        }
+    }
+}
+
+// covers: R-0109, R-1205, R-1206
+#[tokio::test]
+async fn a_non_ascii_search_path_cant_set_anything_where_the_locale_splits_options() {
+    let mut s = scene().await;
+    let e = endpoints();
+    let space = space_locale();
+    let (dir, port) = &space.socket;
+    let admin = morm_tests::connect_to(&format!(
+        "host={} port={port} user={} dbname=postgres",
+        dir.display(),
+        e.user
+    ))
+    .await;
+    simple_rows(&admin, "drop database if exists morm_space with (force)").await;
+    simple_rows(
+        &admin,
+        &format!(
+            "create database morm_space encoding 'LATIN1' locale '{}' template template0",
+            space.locale
+        ),
+    )
+    .await;
+    // The server really splits there: the driver, given the value at login,
+    // sets the zone and a timeout, and cuts the path at 0xA0, inside `à`.
+    let raw = |value: &str| {
+        let mut config = tokio_postgres::Config::new();
+        config
+            .host_path(dir)
+            .port(*port)
+            .user(&e.user)
+            .dbname("morm_space")
+            .options(format!("-c TimeZone=UTC -c search_path={value}"));
+        config
+    };
+    let (split, connection) = raw("xà-cTimeZone=America/Lima")
+        .connect(tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    assert_eq!(one(&split, "show timezone").await, "America/Lima");
+    assert_ne!(
+        one(&split, "show search_path").await,
+        "xà-cTimeZone=America/Lima"
+    );
+    let (split, connection) = raw("public\u{a0}-cstatement_timeout=7ms")
+        .connect(tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    assert_eq!(one(&split, "show statement_timeout").await, "7ms");
+    // morm, given the same values from morm.toml and from MORM_DB_SEARCH_PATH,
+    // sets nothing else and takes each path whole.
+    let file = format!(
+        "[database]\nhost = \"{}\"\nport = {port}\nuser = \"{}\"\nname = \"morm_space\"\n",
+        dir.display(),
+        e.user
+    );
+    for value in [
+        "xà-cTimeZone=America/Lima",
+        "public\u{a0}-cstatement_timeout=7ms",
+        "città, public",
+    ] {
+        for from_file in [true, false] {
+            if from_file {
+                s.file(&format!("{file}search_path = \"{value}\"\n"));
+            } else {
+                s.file(&file);
+                s.set("MORM_DB_SEARCH_PATH", value);
+            }
+            let db = Db::connect().await.unwrap();
+            assert_eq!(
+                one(db.__client(), "show timezone").await,
+                "UTC",
+                "{value:?}"
+            );
+            assert_eq!(
+                one(db.__client(), "show statement_timeout").await,
+                "0",
+                "{value:?}"
+            );
+            assert_eq!(one(db.__client(), "show search_path").await, value);
+            s.unset("MORM_DB_SEARCH_PATH");
+        }
+    }
+    // A name the database's encoding can't hold, such as `Ņ` in LATIN1, fails
+    // the open, setting nothing.
+    s.file(&format!(
+        "{file}search_path = \"xŅ-cstatement_timeout=7ms\"\n"
+    ));
+    let message = connect_message(Db::connect().await);
+    assert!(message.contains("LATIN1"), "{message}");
+    drop(s);
+    // The sessions above may still be open.
+    simple_rows(&admin, "drop database morm_space with (force)").await;
 }
 
 // covers: R-0333, R-0334, R-0114, R-0115, R-0087, R-0113, R-0088, R-0101

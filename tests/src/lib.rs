@@ -14,6 +14,10 @@
 //! - `MORM_TEST_SECOND_SOCKET`: with `MORM_TEST_DSN`, a second server of the
 //!   same version, by its Unix socket, as `directory:port`. With no
 //!   `MORM_TEST_DSN`, step 10's tests start one as they start the first.
+//! - `MORM_TEST_SPACE_LOCALE`: with `MORM_TEST_DSN`, the name of a locale the
+//!   server finds, built by `.github/scripts/space_locale.sh`, for step 10's
+//!   `search_path` test. With no `MORM_TEST_DSN`, that test builds one and
+//!   starts a server that finds it.
 //!
 //! A server that can't be reached fails the test. Nothing is skipped.
 
@@ -118,6 +122,53 @@ pub fn second_socket() -> &'static (PathBuf, u16) {
     })
 }
 
+/// A server that knows a locale whose `isspace()` counts bytes `0x85` and
+/// `0xA0` as spaces, which `.github/scripts/space_locale.sh` builds, for step
+/// 10's `search_path` test.
+#[derive(Debug)]
+pub struct SpaceLocale {
+    /// The server's socket directory and port.
+    pub socket: (PathBuf, u16),
+    /// The locale's name, for `CREATE DATABASE ... LOCALE`.
+    pub locale: String,
+}
+
+static SPACE_LOCALE: OnceLock<SpaceLocale> = OnceLock::new();
+
+/// The server and locale for step 10's `search_path` test: with
+/// `MORM_TEST_DSN`, the target server, reached by its socket, and the locale
+/// `MORM_TEST_SPACE_LOCALE` names, which must be installed where the server
+/// finds it (ci.yml builds it in the service container); with no
+/// `MORM_TEST_DSN`, a server started with the locale built for it, under
+/// `LOCPATH`.
+pub fn space_locale() -> &'static SpaceLocale {
+    SPACE_LOCALE.get_or_init(|| match env::var("MORM_TEST_SPACE_LOCALE") {
+        Ok(locale) => SpaceLocale {
+            socket: endpoints().socket.clone(),
+            locale,
+        },
+        Err(_) => {
+            assert!(
+                env::var("MORM_TEST_DSN").is_err(),
+                "with MORM_TEST_DSN, step 10's tests need MORM_TEST_SPACE_LOCALE: the name \
+                 of a locale built by .github/scripts/space_locale.sh where the server finds it"
+            );
+            let locale = "morm_space.ISO-8859-1";
+            // In the server's own directory, deleted with it when the
+            // process exits.
+            let locales = server_dir("space").join("locale");
+            let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../.github/scripts/space_locale.sh");
+            run(Command::new("sh").arg(script).arg(locales.join(locale)));
+            let socket = start_server_with("space", Some(&locales));
+            SpaceLocale {
+                socket,
+                locale: locale.to_owned(),
+            }
+        }
+    })
+}
+
 /// The target for this run, starting a local server on first use if needed.
 pub fn target() -> &'static Target {
     TARGET.get_or_init(|| {
@@ -206,9 +257,20 @@ fn start_local(transport: Transport) -> String {
 /// Starts a throwaway server, stopped and deleted when the process exits,
 /// listening on 127.0.0.1 and on a socket in its directory.
 fn start_server(name: &str) -> (PathBuf, u16) {
+    start_server_with(name, None)
+}
+
+/// The directory of the local server `name`.
+fn server_dir(name: &str) -> PathBuf {
+    env::temp_dir().join(format!("morm-test-{}-{name}", std::process::id()))
+}
+
+/// Starts a throwaway server as `start_server` does, finding locales under
+/// `locpath` too when given.
+fn start_server_with(name: &str, locpath: Option<&std::path::Path>) -> (PathBuf, u16) {
     let bin = env::var_os("MORM_TEST_PG_BIN").map(PathBuf::from);
     let tool = |name: &str| bin.as_deref().map_or(name.into(), |dir| dir.join(name));
-    let dir = env::temp_dir().join(format!("morm-test-{}-{name}", std::process::id()));
+    let dir = server_dir(name);
     fs::create_dir_all(&dir).unwrap();
     let data = dir.join("data");
     let log = dir.join("postgres.log");
@@ -217,7 +279,11 @@ fn start_server(name: &str) -> (PathBuf, u16) {
     run(Command::new(tool("initdb"))
         .args(["--auth=trust", "--username=morm", "--encoding=UTF8", "-D"])
         .arg(&data));
-    run(Command::new(tool("pg_ctl"))
+    let mut pg_ctl = Command::new(tool("pg_ctl"));
+    if let Some(locpath) = locpath {
+        pg_ctl.env("LOCPATH", locpath);
+    }
+    run(pg_ctl
         .args(["start", "-w", "-D"])
         .arg(&data)
         .arg("-l")
