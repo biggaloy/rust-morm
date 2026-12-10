@@ -1,10 +1,11 @@
-//! TLS for TCP connections, with the `tls` feature (R-0048): rustls, with ring
-//! as its crypto provider, behind `tokio-postgres`'s TLS traits. The
+//! TLS for TCP connections, with the `tls` feature (R-0048): rustls, with
+//! aws-lc-rs as its crypto provider, behind `tokio-postgres`'s TLS traits. The
 //! connector and its certificates load only for a connection whose `sslmode`
 //! asks for TLS on a TCP host; a Unix socket never uses it (R-1277).
 //!
-//! `require` encrypts without checking the certificate, as libpq does, unless
-//! `sslrootcert` is set, which checks the chain as `verify-ca` does;
+//! `require` and `prefer` encrypt without checking the certificate, as libpq
+//! does, unless `sslrootcert` is set, which checks the chain as `verify-ca`
+//! does, with no fallback to an unencrypted connection when it fails;
 //! `verify-ca` checks the chain against `sslrootcert`; `verify-full` also
 //! checks that the certificate names the host.
 

@@ -1171,6 +1171,36 @@ fn every_key_morm_doesnt_read_is_refused_naming_it_and_its_table() {
         assert!(e.contains("the morm.toml morm ships"), "{e}");
         assert!(e.contains("crates/morm-core/morm.toml"), "{e}");
     }
+    // A misspelt table morm reads inside another is suggested as a table
+    // (S10-3), and so is a profile written under [pool].
+    for (file, key, table, close) in [
+        (
+            "[database.migratoin]\nuser = \"o\"\n",
+            "migratoin",
+            "[database]",
+            "[database.migration]",
+        ),
+        (
+            "[pools.jobs.servr]\ncores = 4\n",
+            "servr",
+            "[pools.jobs]",
+            "[pools.jobs.server]",
+        ),
+        ("[pool.jobs]\nmax = 4\n", "jobs", "[pool]", "[pools.jobs]"),
+    ] {
+        let e = load_err(file, &[]);
+        assert!(
+            e.contains(&format!("unknown key `{key}` in {table}")),
+            "{e}"
+        );
+        assert!(
+            e.contains(&format!("did you mean {close}?"))
+                || e.contains(&format!("Did you mean {close}?")),
+            "{e}"
+        );
+        assert!(!e.contains("Did you mean `"), "not a setting: {e}");
+        assert!(e.contains("the morm.toml morm ships"), "{e}");
+    }
     let e = load_err("[pol]\nmax = 4\n", &[]);
     assert!(
         e.contains("unknown table `pol` at the top of the file"),
@@ -1390,6 +1420,41 @@ fn a_search_path_holding_a_control_character_is_refused_wherever_it_comes_from()
     assert_eq!(c.database.search_path, "\"$user\", public");
 }
 
+// covers: R-0064, R-0061
+#[test]
+fn a_file_that_cant_be_read_names_morm_config_only_when_it_named_the_file() {
+    let dir = std::env::temp_dir().join(format!("morm-read-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.to_str().unwrap();
+    // ./morm.toml that exists but can't be read, here a directory, with
+    // MORM_CONFIG unset (S10-9).
+    let e = read_file(path, false).unwrap_err();
+    assert!(
+        e.message().starts_with(&format!("{path} can't be read: ")),
+        "{e}"
+    );
+    assert!(!e.message().contains("MORM_CONFIG"), "{e}");
+    let e = read_file(path, true).unwrap_err();
+    assert!(
+        e.message()
+            .starts_with(&format!("MORM_CONFIG names {path}, which can't be read: ")),
+        "{e}"
+    );
+    // Missing: no file unless MORM_CONFIG named it.
+    let missing = dir.join("missing.toml");
+    let missing = missing.to_str().unwrap();
+    assert_eq!(read_file(missing, false).unwrap(), None);
+    let e = read_file(missing, true).unwrap_err();
+    assert!(e.message().contains("MORM_CONFIG names"), "{e}");
+    let file = dir.join("morm.toml");
+    std::fs::write(&file, "[pool]\nmax = 4\n").unwrap();
+    assert_eq!(
+        read_file(file.to_str().unwrap(), false).unwrap().as_deref(),
+        Some("[pool]\nmax = 4\n")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // covers: R-0064
 #[test]
 fn a_bad_file_names_its_path_and_line_without_quoting_it() {
@@ -1597,6 +1662,33 @@ fn placeholders_fill_in_anywhere_in_a_string() {
     );
     let e = load_err("[database]\nuser = \"${1X}\"\n", &[]);
     assert!(e.contains("doesn't name a variable"), "{e}");
+}
+
+// covers: R-0061, R-1273
+#[test]
+fn a_value_written_in_the_file_cant_hold_a_literal_placeholder_start() {
+    // S10-12 (b): the message for an unclosed `${` says so and where such a
+    // value goes; the password itself is never repeated.
+    let e = load_err("[database]\npassword = \"a${b\"\n", &[]);
+    assert!(e.contains("[database] password"), "{e}");
+    assert!(e.contains("can't hold a literal `${`"), "{e}");
+    assert!(e.contains("environment variable"), "{e}");
+    assert!(!e.contains("a${b"), "{e}");
+    // A variable's value is used as it is, `${` and all.
+    let c = load_ok(
+        Some("[database]\npassword = \"${APP_PASSWORD}\"\n"),
+        &[("APP_PASSWORD", "a${b}c")],
+    );
+    assert_eq!(c.database.password.unwrap().expose(), "a${b}c");
+    let c = load_ok(None, &[("MORM_DB_PASSWORD", "x${Y")]);
+    assert_eq!(c.database.password.unwrap().expose(), "x${Y");
+    // The shipped file's header says so.
+    let header: String = SHIPPED
+        .lines()
+        .take_while(|l| l.starts_with('#') || l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(header.contains("can't hold a literal \"${\""), "{header}");
 }
 
 #[test]

@@ -212,7 +212,7 @@ impl Reader<'_> {
         for (key, value) in table {
             self.refused_by_name(key, header)?;
             let Some(setting) = tables.iter().find_map(|t| settings::find(*t, key)) else {
-                return Err(self.unknown_key(key, tables, header));
+                return Err(self.unknown_key(key, value.is_table(), tables, header));
             };
             let at = format!("{}: {header} {key}", self.path);
             let fv = match value {
@@ -246,16 +246,34 @@ impl Reader<'_> {
         Ok(out)
     }
 
-    fn unknown_key(&self, key: &str, tables: &[Table], header: &str) -> ConfigError {
+    /// `table` is whether the unknown key holds a table, such as
+    /// `[database.migratoin]`.
+    fn unknown_key(&self, key: &str, table: bool, tables: &[Table], header: &str) -> ConfigError {
         let mut message = format!(
             "{}: unknown key `{key}` in {header}; morm refuses every key it doesn't read",
             self.path
         );
+        // The tables morm reads inside this one: [database.migration] and
+        // each profile's [pools.<name>.server].
+        let inner: &[&str] = if header == "[database]" {
+            &["migration"]
+        } else if tables.contains(&Table::Profile) {
+            &["server"]
+        } else {
+            &[]
+        };
         let here = SETTINGS
             .iter()
             .filter(|s| tables.contains(&s.table))
             .map(|s| s.key);
-        if let Some(close) = closest(key, here) {
+        let inside = header.trim_start_matches('[').trim_end_matches(']');
+        if table && let Some(close) = closest(key, inner.iter().copied()) {
+            message.push_str(&format!(". Did you mean [{inside}.{close}]?"));
+        } else if table && header == "[pool]" {
+            message.push_str(&format!(
+                ". A named pool's profile is a table of [pools]: did you mean [pools.{key}]?"
+            ));
+        } else if let Some(close) = closest(key, here) {
             message.push_str(&format!(". Did you mean `{close}`?"));
         } else {
             let elsewhere: Vec<&str> = SETTINGS
@@ -285,6 +303,13 @@ fn literal(raw: Raw, at: String) -> FileValue {
     }
 }
 
+/// The message for a `${` with no closing `}`: a value written in the file
+/// can't hold a literal `${`, as the shipped file's header says (S10-12).
+const LITERAL: &str = "a `${` in it has no closing `}`. Every `${` in a value written in \
+     morm.toml starts a `${VAR}` placeholder, so a value can't hold a literal `${`: put such a \
+     value in an environment variable, its own MORM_* variable or one this setting names as \
+     \"${VAR}\", since a variable's value is used as it is";
+
 /// Fills in every `${VAR}` in `s`. Returns `None` when a variable it names is
 /// unset, which leaves the setting unset (R-0061), and the variables named.
 pub(crate) fn interpolate(s: &str, env: &Env<'_>) -> Result<(Option<String>, Vec<String>), String> {
@@ -295,7 +320,7 @@ pub(crate) fn interpolate(s: &str, env: &Env<'_>) -> Result<(Option<String>, Vec
     while let Some(start) = rest.find("${") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 2..];
-        let end = after.find('}').ok_or("a `${` in it has no closing `}`")?;
+        let end = after.find('}').ok_or(LITERAL)?;
         let name = &after[..end];
         let valid = name
             .chars()

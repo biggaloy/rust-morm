@@ -17,6 +17,11 @@
 # names: a value written in [database] overrides that part of DATABASE_URL, and
 # morm warns about it at startup.
 #
+# Every "${" in a value written here starts a placeholder, so a value in this
+# file can't hold a literal "${". Put such a value, such as a password holding
+# "${", in an environment variable: the setting's own variable, or one its
+# "${VAR}" names. A variable's value is used as it is.
+#
 # Each setting's comment says what it does, then gives its default, its allowed
 # values or range, and its environment variable, or that it has none.
 
@@ -51,7 +56,7 @@ password = "${MORM_DB_PASSWORD}"
 # WARNING: "disable" or "prefer" can leave a TCP connection unencrypted, so passwords and data cross the network in the clear. Set "disable" only for a server reached over a network you trust that offers no TLS; read the README notice on sslmode first.
 sslmode = "${MORM_DB_SSLMODE}"
 
-# The CA certificate file verify-ca and verify-full check the server against; with require, setting it checks the chain too.
+# The CA certificate file verify-ca and verify-full check the server against; with require or prefer, setting it checks the chain too.
 # Default: none. Allowed: a file or directory path. Variable: MORM_DB_SSLROOTCERT.
 sslrootcert = "${MORM_DB_SSLROOTCERT}"
 

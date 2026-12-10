@@ -598,15 +598,7 @@ impl Config {
         let env = |name: &str| std::env::var(name).ok();
         let named = env("MORM_CONFIG").filter(|p| !p.is_empty());
         let path = named.clone().unwrap_or_else(|| "morm.toml".to_owned());
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && named.is_none() => None,
-            Err(e) => {
-                return Err(ConfigError::new(format!(
-                    "MORM_CONFIG names {path}, which can't be read: {e}"
-                )));
-            }
-        };
+        let text = read_file(&path, named.is_some())?;
         let file = text.as_deref().map(|text| File { path: &path, text });
         Config::load_from(file, &env)
     }
@@ -702,6 +694,20 @@ impl Config {
     /// messages.
     pub fn path(&self) -> &str {
         &self.path
+    }
+}
+
+/// Reads the config file at `path`, which `MORM_CONFIG` names when `named`.
+/// A missing file is `None` unless it's named (R-0061); any other failure
+/// names the file, and `MORM_CONFIG` only when it named it.
+fn read_file(path: &str, named: bool) -> Result<Option<String>, ConfigError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !named => Ok(None),
+        Err(e) if named => Err(ConfigError::new(format!(
+            "MORM_CONFIG names {path}, which can't be read: {e}"
+        ))),
+        Err(e) => Err(ConfigError::new(format!("{path} can't be read: {e}"))),
     }
 }
 

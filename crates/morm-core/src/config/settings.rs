@@ -294,7 +294,7 @@ pub const SETTINGS: &[Setting] = &[
         None,
         Some("MORM_DB_SSLROOTCERT"),
         Kind::Path,
-        "The CA certificate file verify-ca and verify-full check the server against; with require, setting it checks the chain too.",
+        "The CA certificate file verify-ca and verify-full check the server against; with require or prefer, setting it checks the chain too.",
     ),
     row(
         Database,
