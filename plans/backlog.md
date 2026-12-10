@@ -37,3 +37,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 04's review 2 (`reviews/step-04-review-2.md`, 2026-12-10), nit
 
 - **S4-15** (PR #8's body, fix round 1 section): the S4-5 bullet and choice 19 still say `WriteOnly` counts as its inner type; fix round 2 made both void. Fix: mark them corrected in place.
+
+### From step 10's review 2 (`reviews/step-10-review-2.md`, 2026-12-10), nit
+
+- **S10-17** (PR #9's body): record refusing an empty `search_path` as a choice; the S10-1 line overstates what `options()` escapes.
