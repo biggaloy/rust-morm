@@ -784,7 +784,7 @@ Totals: 1301 requirements, 337 test obligations.
 | R-0772 | code | 13 | 1597 | \| A rounded `numeric` value \| Error on read and on write \| |
 | R-0773 | code | 46 | 1598 | \| Pool settings that don't fit the server \| `morm-admin size` exits with `1`, so CI can … |
 | R-0774 | code | 16 | 1599 | \| A nullable keyset column \| Compile error \| |
-| R-0775 | code | 04 | 1600 | \| A generated `Default` disagreeing with a SQL default \| Literals are read into `Default`;… |
+| R-0775 | code | 04 | 1600 | \| A generated `Default` disagreeing with a SQL default \| Literals are read into `Default… |
 | R-0776 | code | 18 | 1601 | \| Forgetting to pass a `version` \| Compile error: `.version(v)` or `.ignore_version()` i… |
 | R-0777 | code | 26 | 1602 | \| A mask handle exposing restricted columns \| Reads on a handle fail closed with `Forbid… |
 | R-0778 | code | 19 | 1603 | \| An upsert resetting columns the row didn't supply \| Only supplied columns are in `DO U… |

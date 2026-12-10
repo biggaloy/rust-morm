@@ -125,8 +125,10 @@ impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
 // __private::DefaultLiteral { BELOW_ZERO, ABOVE_ZERO, DECIMAL: Digits, ROUNDS: Rounds; int(negative,
 // magnitude), decimal(text) }, the literal checked at compile time against the consts. ROUNDS is
 // Never unless the type rounds as a float does (ToF32, ToF64), when the literal is checked by value
-// instead, through the macro's FloatFit (S4-11). Rust's integers and floats implement it, and
-// Decimal and Numeric in step 13
+// instead, through the macro's FloatFit (S4-11), and on a real or double precision column, by
+// __private::rounds_as_column(column's Rounds, whether the literal's nearest f32 widened is its
+// nearest f64), so a type of the other float's rounding holds it as the column does (S4-17).
+// Rust's integers and floats implement it, and Decimal and Numeric in step 13
 // #[morm::columns]: a column set #[col(flatten)] embeds, its columns named <field>_<column>, or
 // <prefix>_<column> with name = "<prefix>" beside flatten; was = "<old prefix>" beside it is the
 // prefix's rename hint.
@@ -221,7 +223,8 @@ pub enum Patch<T> { Missing, Set(T) }
 // A model field: #[model] takes T's nullability, and Default and new start it as
 // OrDefault::Default, which new never takes. Step 17 gives it FromSql (a read is Set(v)),
 // Serialize and Deserialize; a model's Serialize leaves its key out while it is Default, and
-// a model's Deserialize reads a missing key as Default (R-1301)
+// a model's Deserialize reads a missing key as Default, and so does a #[morm::columns] set's
+// (R-1301)
 pub enum OrDefault<T> { Default, Set(T) }
 // A view's field only: #[model] and #[morm::columns] refuse one, since a model reads every
 // field and WriteOnly has no reader (R-1300)
