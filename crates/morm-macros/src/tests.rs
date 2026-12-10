@@ -859,7 +859,7 @@ fn a_write_only_field_is_refused() {
 // covers: T-0001, R-0775
 #[test]
 fn numeric_scales_are_read_from_sql() {
-    use Stores::{AsWritten, Numeric, Unread};
+    use Stores::{Float4, Float8, Numeric, NumericAny, Other, Unread};
     // Every spelling Postgres 17.11 and 18.6 took for numeric(12,2), and
     // each type modifier form they read as 2 (S4-11).
     for sql in [
@@ -904,20 +904,21 @@ fn numeric_scales_are_read_from_sql() {
         ("numeric(12,'-2')", Numeric(-2)),
         ("numeric(3,5)", Numeric(5)),
         ("numeric(12,'1_0')", Numeric(10)),
-        // No scale, an array, or not numeric: Postgres keeps the literal.
-        ("numeric", AsWritten),
-        ("dec", AsWritten),
-        ("pg_catalog.numeric", AsWritten),
-        ("numeric(12,2)[]", AsWritten),
-        ("numeric(12,2) array", AsWritten),
-        ("numeric(12,2) ARRAY[3]", AsWritten),
-        ("numerics(12,2)", AsWritten),
-        ("\"NUMERIC\"(12,2)", AsWritten),
-        ("\"decimal\"(12,2)", AsWritten),
-        ("pg_catalog.decimal(12,2)", AsWritten),
-        ("float8", AsWritten),
-        ("float(1)", AsWritten),
-        ("int8", AsWritten),
+        // No scale: Postgres keeps the number.
+        ("numeric", NumericAny),
+        ("dec", NumericAny),
+        ("pg_catalog.numeric", NumericAny),
+        // An array, or not numeric.
+        ("numeric(12,2)[]", Other),
+        ("numeric(12,2) array", Other),
+        ("numeric(12,2) ARRAY[3]", Other),
+        ("numerics(12,2)", Other),
+        ("\"NUMERIC\"(12,2)", Other),
+        ("\"decimal\"(12,2)", Other),
+        ("pg_catalog.decimal(12,2)", Other),
+        ("float8", Float8),
+        ("float(1)", Float4),
+        ("int8", Other),
         // A numeric whose modifiers morm can't read.
         ("numeric(a,2)", Unread(Family::Numeric)),
         ("numeric(12.0,2)", Unread(Family::Numeric)),
@@ -1023,7 +1024,7 @@ fn a_literal_default_past_the_scale_is_refused() {
 // covers: T-0001, R-0775
 #[test]
 fn text_lengths_are_read_from_sql() {
-    use Stores::{AsWritten, Char, Unread, Varchar};
+    use Stores::{Char, KeepsText, Other, Unread, Varchar};
     // Every spelling Postgres 17.11 and 18.6 took for char(n) and
     // varchar(n) (S4-12).
     for (sql, read) in [
@@ -1051,18 +1052,17 @@ fn text_lengths_are_read_from_sql() {
         ("\"varchar\"('3')", Varchar(3)),
         ("pg_catalog.varchar(3)", Varchar(3)),
         ("varchar(1_0)", Varchar(10)),
-        // No length, an array, or another type: Postgres keeps the string.
-        ("varchar", AsWritten),
-        ("character varying", AsWritten),
-        ("bpchar", AsWritten),
-        ("pg_catalog.bpchar", AsWritten),
-        ("char(3)[]", AsWritten),
-        ("varchar(3) array", AsWritten),
-        ("\"char\"", AsWritten),
-        ("pg_catalog.char", AsWritten),
-        ("\"character\"(3)", AsWritten),
-        ("text", AsWritten),
-        ("citext", AsWritten),
+        // No length: Postgres keeps the string (S4-16).
+        ("varchar", KeepsText),
+        ("character varying", KeepsText),
+        ("bpchar", KeepsText),
+        ("pg_catalog.bpchar", KeepsText),
+        // An array, or another type.
+        ("char(3)[]", Other),
+        ("varchar(3) array", Other),
+        ("\"char\"", Other),
+        ("pg_catalog.char", Other),
+        ("\"character\"(3)", Other),
         // A length morm can't read.
         ("varchar(n)", Unread(Family::Text)),
         ("char(3", Unread(Family::Text)),
@@ -1104,7 +1104,7 @@ fn a_quoted_default_char_or_varchar_would_change_is_refused() {
     assert!(
         why("varchar(n)", "'a'")
             .unwrap()
-            .contains("whose length morm can't read")
+            .contains("a text type whose length, or what follows it, morm can't read")
     );
     // Characters, not bytes, are counted, and what Postgres keeps passes.
     for (sql, s) in [
@@ -1118,7 +1118,6 @@ fn a_quoted_default_char_or_varchar_would_change_is_refused() {
         ("varchar", "'abc   '"),
         ("bpchar", "'a  '"),
         ("text", "'a  '"),
-        ("char(3)", "1"),
     ] {
         assert_eq!(why(sql, s), None, "{s} on {sql}");
     }
@@ -1162,6 +1161,368 @@ fn a_quoted_default_char_or_varchar_would_change_is_refused() {
         e.contains("whose precision and scale morm can't read"),
         "{e}"
     );
+}
+
+// covers: T-0001, R-0775, R-0367
+#[test]
+fn float_and_text_types_are_read_from_sql() {
+    use Stores::{Float4, Float8, KeepsText, Other, Unread};
+    // What Postgres 18.6 and 17.11 made of each spelling: `real`, `double
+    // precision`, the types that keep text as written (S4-16, S4-17), and
+    // the spellings each refused, which morm needn't read.
+    for (sql, read) in [
+        ("real", Float4),
+        ("REAL", Float4),
+        ("float4", Float4),
+        ("\"float4\"", Float4),
+        ("pg_catalog.float4", Float4),
+        ("pg_catalog.\"float4\"", Float4),
+        ("\"pg_catalog\".float4", Float4),
+        ("float(1)", Float4),
+        ("float(24)", Float4),
+        ("float(1_0)", Float4),
+        ("float", Float8),
+        ("float(25)", Float8),
+        ("float(53)", Float8),
+        ("float(0x19)", Float8),
+        ("FLOAT ( 30 )", Float8),
+        ("double precision", Float8),
+        ("double /*x*/ precision", Float8),
+        ("float8", Float8),
+        ("Float8", Float8),
+        ("\"float8\"", Float8),
+        ("pg_catalog.float8", Float8),
+        ("U&\"float8\"", Float8),
+        // Refused by Postgres, or an array.
+        ("\"real\"", Other),
+        ("pg_catalog.real", Other),
+        ("\"float\"", Other),
+        ("pg_catalog.float", Other),
+        ("\"double precision\"", Other),
+        ("double", Other),
+        ("float8[]", Other),
+        ("real[]", Other),
+        ("double precision array", Other),
+        ("float(25)[]", Other),
+        ("float(0)", Unread(Family::Float)),
+        ("float(54)", Unread(Family::Float)),
+        ("float('25')", Unread(Family::Float)),
+        ("float(-1)", Unread(Family::Float)),
+        ("float8(3)", Unread(Family::Float)),
+        ("real not null", Unread(Family::Float)),
+        // Text kept as written.
+        ("text", KeepsText),
+        ("TEXT", KeepsText),
+        ("\"text\"", KeepsText),
+        ("pg_catalog.text", KeepsText),
+        ("\"pg_catalog\".\"text\"", KeepsText),
+        ("json", KeepsText),
+        ("\"json\"", KeepsText),
+        ("pg_catalog.json", KeepsText),
+        ("citext", KeepsText),
+        ("\"citext\"", KeepsText),
+        ("public.citext", KeepsText),
+        ("ext.\"citext\"", KeepsText),
+        ("varchar", KeepsText),
+        ("\"varchar\"", KeepsText),
+        ("pg_catalog.varchar", KeepsText),
+        ("national character varying", KeepsText),
+        ("bpchar", KeepsText),
+        ("\"bpchar\"", KeepsText),
+        // Text Postgres reads as a value of its own type first, or an
+        // array.
+        ("jsonb", Other),
+        ("pg_catalog.jsonb", Other),
+        ("hstore", Other),
+        ("\"char\"", Other),
+        ("pg_catalog.char", Other),
+        ("code3", Other),
+        ("public.code3", Other),
+        ("ltree", Other),
+        ("xml", Other),
+        ("\"Text\"", Other),
+        ("pg_catalog.citext_x", Other),
+        ("text[]", Other),
+        ("json array", Other),
+        ("text(3)", Unread(Family::Text)),
+        ("json(2)", Unread(Family::Text)),
+        ("text collate \"C\"", Unread(Family::Text)),
+    ] {
+        assert_eq!(stores(sql), read, "{sql}");
+    }
+}
+
+// covers: T-0001, R-0775
+#[test]
+fn a_literal_of_the_other_kind_is_refused() {
+    // Question 6 (b): a bare number on a text column, or a quoted literal
+    // on a `numeric` column, whatever the field. On Postgres 18.6 and
+    // 17.11, `text default 1.50` stores '1.50', `char(3) default 1` stores
+    // '1  ', and `numeric(12,2) default '1.005'` stores 1.01.
+    let lit = |s: &str| literal(s).unwrap();
+    let why = |sql: &str, s: &str| changed_on_the_way_in(sql, &lit(s));
+    for sql in [
+        "text",
+        "citext",
+        "json",
+        "varchar",
+        "bpchar",
+        "char(3)",
+        "char",
+        "varchar(5)",
+        "character varying(5)",
+        "varchar(n)",
+    ] {
+        let e = why(sql, "1.50").unwrap_or_default();
+        assert!(
+            e.starts_with(&format!("is a bare number on `{sql}`, a text column")),
+            "{sql}: {e}"
+        );
+    }
+    for sql in ["numeric", "numeric(12,2)", "dec(4)", "numeric(12, x)"] {
+        let e = why(sql, "'1.005'").unwrap_or_default();
+        assert!(
+            e.starts_with(&format!(
+                "is a quoted string on `{sql}`, a `numeric` column"
+            )),
+            "{sql}: {e}"
+        );
+    }
+    // Each kind on its own column, booleans, and other types are left to
+    // the other checks.
+    for (sql, s) in [
+        ("numeric", "1.005"),
+        ("text", "'1.50'"),
+        ("text", "true"),
+        ("float8", "0.5"),
+        ("int4", "1"),
+        ("jsonb", "1.50"),
+        ("jsonb", "'{}'"),
+        ("float8", "'0.5'"),
+    ] {
+        assert_eq!(why(sql, s), None, "{s} on {sql}");
+    }
+    // At the default, on an `Option` field too.
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "varchar(5)", default = "1")]
+                code: Option<Code>,
+            }
+        ),
+    );
+    assert!(
+        e.starts_with("`default = \"1\"` on `code` is a bare number on `varchar(5)`"),
+        "{e}"
+    );
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "numeric(12,2)", default = "'1.005'")]
+                price: Option<Cents>,
+            }
+        ),
+    );
+    assert!(
+        e.starts_with("`default = \"'1.005'\"` on `price` is a quoted string on `numeric(12,2)`"),
+        "{e}"
+    );
+}
+
+// covers: T-0001, R-0775, R-0367, T-0011
+#[test]
+fn a_quoted_default_is_read_only_where_postgres_keeps_text() {
+    // S4-16 (a): on Postgres 18.6 and 17.11, `jsonb default '{"b":1,
+    // "a":2}'` stores `{"a": 2, "b": 1}`, `"char" default 'ab'` stores `a`,
+    // `hstore default 'a=>1, b=>x'` stores `"a"=>"1", "b"=>"x"`, and a
+    // domain over char(3) stores 'a' as 'a  ', so a quoted default there is
+    // a non-literal one (R-0367).
+    for (sql, d) in [
+        ("jsonb", r#"'{"b":1,  "a":2}'"#),
+        ("\"char\"", "'ab'"),
+        ("hstore", "'a=>1, b=>x'"),
+        ("code3", "'a'"),
+        ("public.code3", "'abc'"),
+        ("float8", "'0.5'"),
+        ("text[]", "'{a}'"),
+    ] {
+        let e = one_error(
+            quote!(),
+            quote!(
+                struct P {
+                    #[col(sql = #sql, default = #d)]
+                    s: String,
+                }
+            ),
+        );
+        assert!(
+            e.starts_with(&format!(
+                "`default = \"{d}\"` on `s` is a quoted string on `{sql}`, a type Postgres \
+                 may rewrite text of on the way in"
+            )),
+            "{sql}: {e}"
+        );
+        assert!(e.contains("or add `no_default` to the model"), "{e}");
+        // Each way out compiles, and none of them reads the string.
+        let out = expand(
+            quote!(),
+            quote!(
+                struct P {
+                    #[col(sql = #sql, default = #d)]
+                    a: Option<String>,
+                    #[col(sql = #sql, not_null, default = #d)]
+                    b: Option<String>,
+                    #[col(sql = #sql, default = #d)]
+                    c: morm::OrDefault<String>,
+                    #[col(sql = #sql, db_set, default = #d)]
+                    e: String,
+                }
+            ),
+        );
+        assert!(!out.contains("compile_error"), "{sql}: {out}");
+        assert!(!out.contains("From :: from"), "{sql}: {out}");
+        let out = expand(
+            quote!(no_default),
+            quote!(
+                struct P {
+                    #[col(sql = #sql, default = #d)]
+                    s: String,
+                }
+            ),
+        );
+        assert!(
+            out.contains("pub fn new (s : String) -> Self"),
+            "{sql}: {out}"
+        );
+    }
+    // Where Postgres keeps the text, or with no `sql`, the string is read.
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "text", default = "'a  '")]
+                a: String,
+                #[col(sql = "citext", default = "'AbC'")]
+                b: String,
+                #[col(sql = "json", default = r#"'{"b":1,  "a":2}'"#)]
+                c: String,
+                #[col(sql = "varchar", default = "'x  '")]
+                d: String,
+                #[col(sql = "bpchar", default = "'x  '")]
+                e: String,
+                #[col(sql = "char(3)", default = "'abc'")]
+                f: String,
+                #[col(sql = "varchar(5)", default = "'ab'")]
+                g: String,
+                #[col(default = "'z'")]
+                h: String,
+            }
+        ),
+    );
+    for v in [
+        "a : :: core :: convert :: From :: from (\"a  \")",
+        "b : :: core :: convert :: From :: from (\"AbC\")",
+        "c : :: core :: convert :: From :: from (\"{\\\"b\\\":1,  \\\"a\\\":2}\")",
+        "d : :: core :: convert :: From :: from (\"x  \")",
+        "e : :: core :: convert :: From :: from (\"x  \")",
+        "f : :: core :: convert :: From :: from (\"abc\")",
+        "g : :: core :: convert :: From :: from (\"ab\")",
+        "h : :: core :: convert :: From :: from (\"z\")",
+    ] {
+        assert!(out.contains(v), "missing {v} in {out}");
+    }
+    assert!(out.contains("pub fn new () -> Self"), "{out}");
+}
+
+// covers: T-0001, R-0367, R-0775
+#[test]
+fn a_float_on_the_other_floats_column_is_checked_by_both_roundings() {
+    // S4-17: on Postgres 18.6 and 17.11, `float8 default 0.1` stores 0.1,
+    // which isn't `0.1::real::float8`, and `float8 default 16777217` stores
+    // 16777217, where an `f32` holds 16777216. The macro tells the field's
+    // type whether the two roundings agree.
+    let check = |sql: &str, ty: TokenStream, d: &str| {
+        expand(
+            quote!(),
+            quote!(
+                struct P {
+                    #[col(sql = #sql, default = #d)]
+                    x: #ty,
+                }
+            ),
+        )
+    };
+    let call = |rounds: &str, ty: &str, same: bool| {
+        format!(
+            "rounds_as_column :: < {ty} > (:: morm :: __private :: Rounds :: {rounds} , {same})"
+        )
+    };
+    for sql in [
+        "double precision",
+        "float8",
+        "float",
+        "float(53)",
+        "pg_catalog.\"float8\"",
+    ] {
+        let out = check(sql, quote!(f32), "0.1");
+        assert!(out.contains(&call("ToF64", "f32", false)), "{sql}: {out}");
+    }
+    let out = check("double precision", quote!(f32), "0.1");
+    assert!(
+        out.contains(
+            "`default = \\\"0.1\\\"` on `x`: the column is `double precision`, which holds it \
+             as `0.1`, and a field that rounds to `f32` holds it as `0.10000000149011612`, so \
+             the model's default wouldn't be what the database holds. Write the default as an \
+             `f32` holds it, `default = \\\"0.10000000149011612\\\"`, or make the field `f64`"
+        ),
+        "{out}"
+    );
+    let out = check("float8", quote!(Float4), "16777217");
+    assert!(out.contains(&call("ToF64", "Float4", false)), "{out}");
+    assert!(out.contains("default = \\\"16777216\\\""), "{out}");
+    // Where the two agree, or past f32's range, which the range check
+    // refuses on an f32 field.
+    for (d, same) in [
+        ("0.5", true),
+        ("16777216", true),
+        ("0.10000000149011612", true),
+        ("-2.25e3", true),
+        ("0", true),
+        ("1e39", true),
+        ("0.3", false),
+    ] {
+        let out = check("float8", quote!(f32), d);
+        assert!(out.contains(&call("ToF64", "f32", same)), "{d}: {out}");
+    }
+    // A type that rounds to f64 on `real`: Postgres rounds to f32, and
+    // refuses a number past its range.
+    let out = check("real", quote!(Wide), "0.1");
+    assert!(out.contains(&call("ToF32", "Wide", false)), "{out}");
+    assert!(out.contains("make the field `f32`"), "{out}");
+    let out = check("real", quote!(Wide), "1e39");
+    assert!(out.contains(&call("ToF32", "Wide", false)), "{out}");
+    assert!(out.contains("is past the range of `real`"), "{out}");
+    let out = check("float4", quote!(Wide), "0.5");
+    assert!(out.contains(&call("ToF32", "Wide", true)), "{out}");
+    // No float column, or not written into the field: no such check.
+    for (sql, ty, d) in [
+        ("numeric", quote!(f64), "0.1"),
+        ("float8", quote!(Option<f32>), "0.1"),
+    ] {
+        assert!(!check(sql, ty, d).contains("rounds_as_column"), "{sql}");
+    }
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(default = "0.1")]
+                x: f32,
+            }
+        ),
+    );
+    assert!(!out.contains("rounds_as_column"), "{out}");
 }
 
 /// The fields of `Address`, as its macro hands them back.

@@ -58,7 +58,7 @@ pub mod __private {
     pub use crate::hooks::overrides;
     pub use crate::model_support::{
         DefaultForModel, DefaultForUnsent, DefaultLiteral, Digits, FlatColumn, FloatFit, Rounds,
-        Wrapper, takes_decimal, takes_int,
+        Wrapper, rounds_as_column, takes_decimal, takes_int,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
 

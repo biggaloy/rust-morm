@@ -144,6 +144,19 @@ pub const fn takes_decimal<T: DefaultLiteral>(
     whole <= d.whole && scale <= d.scale && total <= d.total
 }
 
+/// Whether `T` holds a literal as the column's own float, `column`, does:
+/// `same` is the macro's answer to whether the literal's nearest `f32`,
+/// widened, is its nearest `f64`. A type that rounds to `f32` on a `double
+/// precision` column, which `f32` may sit on (R-1213), or to `f64` on a
+/// `real` one, holds the literal rounded differently from the column unless
+/// the two roundings agree (S4-17). Any other type is checked as before.
+pub const fn rounds_as_column<T: DefaultLiteral>(column: Rounds, same: bool) -> bool {
+    same || !matches!(
+        (T::ROUNDS, column),
+        (Rounds::ToF32, Rounds::ToF64) | (Rounds::ToF64, Rounds::ToF32)
+    )
+}
+
 macro_rules! int_literal {
     ($($ty:ty),*) => {$(
         impl DefaultLiteral for $ty {
@@ -320,5 +333,19 @@ mod tests {
         assert!(takes_int::<f64>(false, u128::MAX, only_f64));
         assert!(!takes_int::<f32>(false, u128::MAX, only_f64));
         assert!(!takes_int::<f64>(false, 1, NO_FLOAT));
+    }
+
+    // covers: R-0367, R-0775
+    #[test]
+    fn a_float_on_the_other_floats_column_needs_both_roundings_to_agree() {
+        // S4-17: 0.1 on `double precision` is 0.1, and its nearest f32 is
+        // 0.10000000149011612, so an f32 field there can't hold it.
+        assert!(!rounds_as_column::<f32>(Rounds::ToF64, false));
+        assert!(rounds_as_column::<f32>(Rounds::ToF64, true));
+        assert!(!rounds_as_column::<f64>(Rounds::ToF32, false));
+        // Each float on its own column, and a type that doesn't round.
+        assert!(rounds_as_column::<f32>(Rounds::ToF32, false));
+        assert!(rounds_as_column::<f64>(Rounds::ToF64, false));
+        assert!(rounds_as_column::<i64>(Rounds::ToF64, false));
     }
 }

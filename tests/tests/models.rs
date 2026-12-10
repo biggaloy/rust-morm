@@ -17,6 +17,19 @@ pub struct Stop {
     pub at: morm_tests::models::Address,
 }
 
+/// `f32` fields on `double precision` columns, with literal defaults whose
+/// `f32` and `f64` roundings agree (S4-17).
+// covers: R-0367, R-0775
+#[morm::model(table = "gauge")]
+pub struct Gauge {
+    #[col(pk)]
+    pub id: Int8,
+    #[col(sql = "double precision", default = "0.10000000149011612")]
+    pub tenth: morm_tests::models::Float4,
+    #[col(sql = "float8", default = "16777216")]
+    pub big: morm_tests::models::Float4,
+}
+
 /// A schema of its own, so runs on one server don't meet.
 async fn schema(client: &Client, name: &str) {
     for sql in [
@@ -302,4 +315,57 @@ async fn a_prefixed_set_and_text_defaults_run_on_postgres() {
     let got = Shipment::from_row(&row).unwrap();
     assert_eq!((got.code, got.note), (d.code, d.note));
     simple_rows(&client, "DROP SCHEMA morm_step04_shipment CASCADE").await;
+}
+
+// covers: R-0367, R-0775
+#[tokio::test]
+async fn an_f32_default_on_double_precision_runs_on_postgres() {
+    // S4-17: Postgres rounds a `double precision` default to the nearest
+    // f64, so `0.1` there isn't what an f32 holds, and the macro refuses it
+    // on an f32 field; a literal both roundings agree on is the model's.
+    let client = connect().await;
+    schema(&client, "morm_step04_gauge").await;
+    simple_rows(
+        &client,
+        "CREATE TABLE \"gauge\" (
+            \"id\" int8 PRIMARY KEY,
+            \"tenth\" double precision NOT NULL DEFAULT 0.10000000149011612,
+            \"big\" float8 NOT NULL DEFAULT 16777216,
+            \"refused\" float8 NOT NULL DEFAULT 0.1
+        )",
+    )
+    .await;
+    let d = Gauge::new(Int8(1));
+    simple_rows(&client, "INSERT INTO \"gauge\" (\"id\") VALUES (1)").await;
+    // Postgres's own defaults equal the model's f32s, widened as R-1207
+    // sends them; `0.1` wouldn't have.
+    let row = client
+        .query_one(
+            "SELECT \"tenth\" = $1::float4::float8, \"big\" = $2::float4::float8, \
+             \"refused\" = 0.1::real::float8 FROM \"gauge\" WHERE \"id\" = $3",
+            &[&d.tenth, &d.big, &d.id],
+        )
+        .await
+        .unwrap();
+    let same: (bool, bool, bool) = (row.get(0), row.get(1), row.get(2));
+    assert_eq!(same, (true, true, false));
+    // The model's own row, sent, stores the same values.
+    let row = client
+        .query_one(
+            &format!("{} RETURNING \"tenth\", \"big\"", Gauge::INSERT),
+            &[&Int8(2), &d.tenth, &d.big],
+        )
+        .await
+        .unwrap();
+    let sent: (f64, f64) = (row.get(0), row.get(1));
+    let row = client
+        .query_one(
+            "SELECT \"tenth\", \"big\" FROM \"gauge\" WHERE \"id\" = 1",
+            &[],
+        )
+        .await
+        .unwrap();
+    let by_db: (f64, f64) = (row.get(0), row.get(1));
+    assert_eq!(sent, by_db);
+    simple_rows(&client, "DROP SCHEMA morm_step04_gauge CASCADE").await;
 }

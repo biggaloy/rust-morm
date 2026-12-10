@@ -1,0 +1,29 @@
+error: `default = "1.50"` on `note` is a bare number on `text`, a text column, where Postgres stores the number's text as it writes it, which a field's type may not read the same way. Write a text default quoted, as `default = "'1'"`
+  --> ui/fail/model_default_of_the_other_kind.rs:15:35
+   |
+15 |     #[col(sql = "text", default = "1.50")]
+   |                                   ^^^^^^
+
+error: `default = "1"` on `code` is a bare number on `char(3)`, a text column, where Postgres stores the number's text as it writes it, which a field's type may not read the same way. Write a text default quoted, as `default = "'1'"`
+  --> ui/fail/model_default_of_the_other_kind.rs:17:38
+   |
+17 |     #[col(sql = "char(3)", default = "1")]
+   |                                      ^^^
+
+error: `default = "1.50"` on `label` is a bare number on `character varying(5)`, a text column, where Postgres stores the number's text as it writes it, which a field's type may not read the same way. Write a text default quoted, as `default = "'1'"`
+  --> ui/fail/model_default_of_the_other_kind.rs:19:51
+   |
+19 |     #[col(sql = "character varying(5)", default = "1.50")]
+   |                                                   ^^^^^^
+
+error: `default = "'1.005'"` on `price` is a quoted string on `numeric(12,2)`, a `numeric` column, where Postgres reads the text as a number, which a field's type may not read the same way. Write a numeric default bare, as `default = "1.5"`
+  --> ui/fail/model_default_of_the_other_kind.rs:21:44
+   |
+21 |     #[col(sql = "numeric(12,2)", default = "'1.005'")]
+   |                                            ^^^^^^^^^
+
+error: `default = "'1'"` on `count` is a quoted string on `numeric`, a `numeric` column, where Postgres reads the text as a number, which a field's type may not read the same way. Write a numeric default bare, as `default = "1.5"`
+  --> ui/fail/model_default_of_the_other_kind.rs:23:38
+   |
+23 |     #[col(sql = "numeric", default = "'1'")]
+   |                                      ^^^^^

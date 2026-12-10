@@ -34,7 +34,7 @@ error: `default = "'abcd'"` on `national` is 4 characters, more than the 3 `nati
 26 |     #[col(sql = "national character varying(3)", default = "'abcd'")]
    |                                                            ^^^^^^^^
 
-error: `default = "'a'"` on `unread` is on `varchar(n)`, a `char` or `varchar` whose length morm can't read, so it can't tell whether Postgres would pad or cut the default. Write the type with an integer length, as `varchar(20)`
+error: `default = "'a'"` on `unread` is on `varchar(n)`, a text type whose length, or what follows it, morm can't read, so it can't tell whether Postgres would pad, cut or keep the default. Write the type alone, with an integer length where it takes one, as `varchar(20)`
   --> ui/fail/model_text_default_padded_or_cut.rs:28:41
    |
 28 |     #[col(sql = "varchar(n)", default = "'a'")]

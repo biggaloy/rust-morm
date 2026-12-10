@@ -1,19 +1,26 @@
 //! A column's `sql` type, read as Postgres's parser reads it, far enough to
 //! know how Postgres changes a literal default on the way in (R-0775):
 //! `numeric(p, s)` rounds a number to its scale, `char(n)` pads or cuts a
-//! string to `n` characters, and `varchar(n)` cuts one past `n`.
+//! string to `n` characters, `varchar(n)` cuts one past `n`, `real` and
+//! `double precision` round a number to their own float, and every type but
+//! a few keeps a string only after reading it as a value of its own (`jsonb`
+//! normalizes it, the one-byte `"char"` keeps its first byte, a domain
+//! applies its base type's rules).
 //!
 //! Every spelling Postgres takes for these types is read, as Postgres 17.11
 //! and 18.6 took them: the keywords (`numeric`, `decimal`, `dec`, `char`,
-//! `character`, `nchar`, `national character`, `varchar`, `char varying` and
-//! the rest), the names in `pg_catalog` (`"numeric"`, `bpchar`, `varchar`),
-//! quoted or not, with or without `pg_catalog.`, also quoted, and in
-//! `U&"..."` form; comments and any spacing between the tokens; and each
-//! type modifier as an integer in any form Postgres 16 and later take
-//! (`0x10`, `1_000`), negated with `-`, or as a string constant (`'2'`,
-//! `E'2'`, `$$2$$`), which Postgres reads as an integer. A spelling of one
-//! of these types whose modifiers morm can't read is [`Stores::Unread`], so
-//! the macro refuses a literal default on it rather than miss a change.
+//! `character`, `nchar`, `national character`, `varchar`, `char varying`,
+//! `real`, `float`, `double precision` and the rest), the names in
+//! `pg_catalog` (`"numeric"`, `bpchar`, `varchar`, `text`, `json`, `float4`,
+//! `float8`), quoted or not, with or without `pg_catalog.`, also quoted, and
+//! in `U&"..."` form; `citext` in any schema; comments and any spacing
+//! between the tokens; and each type modifier as an integer in any form
+//! Postgres 16 and later take (`0x10`, `1_000`), negated with `-`, or as a
+//! string constant (`'2'`, `E'2'`, `$$2$$`), which Postgres reads as an
+//! integer (`float(p)` takes only an integer). A spelling of one of these
+//! types whose modifiers, or what follows them, morm can't read is
+//! [`Stores::Unread`], so the macro refuses a literal default on it rather
+//! than miss a change.
 
 /// What Postgres does to a literal default on its way into the column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,27 +29,65 @@ pub(crate) enum Stores {
     /// `s` digits after the point, or under a negative scale to a multiple of
     /// `10^-s`.
     Numeric(i64),
+    /// `numeric` with no precision: a number is kept as written.
+    NumericAny,
     /// `char(n)`, `n` 1 when bare: a string is padded with spaces to `n`
     /// characters, or cut to `n` when only spaces are past it.
     Char(i64),
     /// `varchar(n)`: a string is cut to `n` characters when only spaces are
     /// past it.
     Varchar(i64),
-    /// A spelling of `numeric`, `char` or `varchar` whose type modifiers
-    /// morm can't read.
+    /// `text`, `citext`, `json`, and `varchar` and `bpchar` with no length:
+    /// a string is kept exactly as written.
+    KeepsText,
+    /// `real`, `float4`, or `float(1)` to `float(24)`: a number is rounded
+    /// to the nearest `f32`.
+    Float4,
+    /// `double precision`, `float8`, `float`, or `float(25)` to
+    /// `float(53)`: a number is rounded to the nearest `f64`.
+    Float8,
+    /// A spelling of one of the types above whose type modifiers, or what
+    /// follows them, morm can't read.
     Unread(Family),
-    /// Anything else: another type, these types with no length or
-    /// precision (`numeric`, `varchar`, `bpchar`), or an array of them.
-    AsWritten,
+    /// Anything else: another type, such as `jsonb`, the one-byte `"char"`,
+    /// `hstore` or a domain, or an array of any type.
+    Other,
 }
 
-/// Which literals a type of [`Stores::Unread`] changes.
+/// Which family a type of [`Stores::Unread`] is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Family {
-    /// `numeric`: numbers.
+    /// `numeric`.
     Numeric,
-    /// `char` and `varchar`: quoted strings.
+    /// `char`, `varchar`, `bpchar`, `text`, `citext` and `json`.
     Text,
+    /// `real` and `double precision`.
+    Float,
+}
+
+impl Stores {
+    /// A column Postgres keeps a quoted literal in as written, once the
+    /// `char(n)` and `varchar(n)` length check passes (S4-16).
+    pub(crate) fn keeps_text(self) -> bool {
+        matches!(
+            self,
+            Stores::KeepsText | Stores::Char(_) | Stores::Varchar(_)
+        )
+    }
+
+    /// A text column, where a number must be written quoted (question 6).
+    pub(crate) fn is_text(self) -> bool {
+        self.keeps_text() || self == Stores::Unread(Family::Text)
+    }
+
+    /// A `numeric` column, where a number must be written bare (question
+    /// 6).
+    pub(crate) fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            Stores::Numeric(_) | Stores::NumericAny | Stores::Unread(Family::Numeric)
+        )
+    }
 }
 
 /// One token of the type's text.
@@ -69,31 +114,51 @@ enum Tok {
 /// What `sql` does to a literal default.
 pub(crate) fn stores(sql: &str) -> Stores {
     let Some(toks) = tokens(sql) else {
-        return Stores::AsWritten;
+        return Stores::Other;
     };
     let mut p = 0;
     let at = |i: usize| toks.get(i);
-    let name_is =
-        |t: Option<&Tok>, n: &str| matches!(t, Some(Tok::Word(w) | Tok::Quoted(w)) if w == n);
+    let name = |i: usize| match at(i) {
+        Some(Tok::Word(n) | Tok::Quoted(n)) => Some(n.as_str()),
+        _ => None,
+    };
     // What the name is, and whether it's a keyword spelling of char, whose
     // bare form is char(1).
     #[derive(Clone, Copy, PartialEq)]
     enum Kind {
         Numeric,
-        Char { bare_is_one: bool },
+        Char {
+            bare_is_one: bool,
+        },
         Varchar,
+        Keeps,
+        Float4,
+        Float8,
+        /// The keyword `float`, whose precision picks the float.
+        FloatP,
     }
-    let kind = if name_is(at(0), "pg_catalog") && at(1) == Some(&Tok::Punct('.')) {
+    // A name Postgres finds in `pg_catalog`, quoted or not.
+    let catalog = |n: &str| match n {
+        "numeric" => Some(Kind::Numeric),
+        "bpchar" => Some(Kind::Char { bare_is_one: false }),
+        "varchar" => Some(Kind::Varchar),
+        "text" | "json" => Some(Kind::Keeps),
+        "float4" => Some(Kind::Float4),
+        "float8" => Some(Kind::Float8),
+        _ => None,
+    };
+    let kind = if name(0).is_some() && at(1) == Some(&Tok::Punct('.')) {
         p = 3;
-        match at(2) {
-            Some(Tok::Word(n) | Tok::Quoted(n)) => match n.as_str() {
-                "numeric" => Kind::Numeric,
-                "bpchar" => Kind::Char { bare_is_one: false },
-                "varchar" => Kind::Varchar,
-                _ => return Stores::AsWritten,
-            },
-            _ => return Stores::AsWritten,
-        }
+        let found = match (name(0), name(2)) {
+            // `citext` is an extension's, in whatever schema it was made in.
+            (_, Some("citext")) => Some(Kind::Keeps),
+            (Some("pg_catalog"), Some(n)) => catalog(n),
+            _ => None,
+        };
+        let Some(kind) = found else {
+            return Stores::Other;
+        };
+        kind
     } else {
         let word = |i: usize| match at(i) {
             Some(Tok::Word(w)) => Some(w.as_str()),
@@ -108,39 +173,65 @@ pub(crate) fn stores(sql: &str) -> Stores {
                 Kind::Char { bare_is_one: true }
             }
         };
-        match at(0) {
+        let found = match at(0) {
             Some(Tok::Quoted(n)) => {
                 p = 1;
-                match n.as_str() {
-                    "numeric" => Kind::Numeric,
-                    "bpchar" => Kind::Char { bare_is_one: false },
-                    "varchar" => Kind::Varchar,
-                    _ => return Stores::AsWritten,
+                if n == "citext" {
+                    Some(Kind::Keeps)
+                } else {
+                    catalog(n)
                 }
             }
-            Some(Tok::Word(w)) => match w.as_str() {
-                "numeric" | "decimal" | "dec" => {
-                    p = 1;
-                    Kind::Numeric
+            Some(Tok::Word(w)) => {
+                p = 1;
+                match w.as_str() {
+                    "decimal" | "dec" => Some(Kind::Numeric),
+                    "citext" => Some(Kind::Keeps),
+                    "real" => Some(Kind::Float4),
+                    "float" => Some(Kind::FloatP),
+                    "double" if word(1) == Some("precision") => {
+                        p = 2;
+                        Some(Kind::Float8)
+                    }
+                    "char" | "character" | "nchar" => Some(varying(1, &mut p)),
+                    "national" if matches!(word(1), Some("char" | "character")) => {
+                        Some(varying(2, &mut p))
+                    }
+                    n => catalog(n),
                 }
-                "bpchar" => {
-                    p = 1;
-                    Kind::Char { bare_is_one: false }
-                }
-                "varchar" => {
-                    p = 1;
-                    Kind::Varchar
-                }
-                "char" | "character" | "nchar" => varying(1, &mut p),
-                "national" if matches!(word(1), Some("char" | "character")) => varying(2, &mut p),
-                _ => return Stores::AsWritten,
-            },
-            _ => return Stores::AsWritten,
-        }
+            }
+            _ => None,
+        };
+        let Some(kind) = found else {
+            return Stores::Other;
+        };
+        kind
     };
     let family = match kind {
         Kind::Numeric => Family::Numeric,
+        Kind::Float4 | Kind::Float8 | Kind::FloatP => Family::Float,
         _ => Family::Text,
+    };
+    // `float(p)` takes one integer, with no sign and not as a string: 1 to
+    // 24 is `real`, 25 to 53 `double precision`, and Postgres refuses the
+    // rest.
+    let kind = if kind == Kind::FloatP {
+        if at(p) == Some(&Tok::Punct('(')) {
+            let bits = match (at(p + 1), at(p + 2)) {
+                (Some(Tok::Int(bits)), Some(Tok::Punct(')'))) => *bits,
+                _ => return Stores::Unread(family),
+            };
+            p += 3;
+            match bits {
+                1..=24 => Kind::Float4,
+                25..=53 => Kind::Float8,
+                _ => return Stores::Unread(family),
+            }
+        } else {
+            Kind::Float8
+        }
+    } else {
+        kind
     };
     // The type modifiers: `(` each an integer or a string, `,` between, `)`.
     let mut mods = Vec::new();
@@ -175,18 +266,20 @@ pub(crate) fn stores(sql: &str) -> Stores {
     match at(p) {
         None => {}
         // An array: its default isn't one number or one string.
-        Some(Tok::Punct('[')) => return Stores::AsWritten,
-        Some(Tok::Word(w)) if w == "array" => return Stores::AsWritten,
+        Some(Tok::Punct('[')) => return Stores::Other,
+        Some(Tok::Word(w)) if w == "array" => return Stores::Other,
         Some(_) => return Stores::Unread(family),
     }
     match (kind, mods.as_slice()) {
-        (Kind::Numeric, []) => Stores::AsWritten,
+        (Kind::Numeric, []) => Stores::NumericAny,
         (Kind::Numeric, [_]) => Stores::Numeric(0),
         (Kind::Numeric, [_, scale]) => Stores::Numeric(*scale),
         (Kind::Char { bare_is_one: true }, []) => Stores::Char(1),
-        (Kind::Char { bare_is_one: false } | Kind::Varchar, []) => Stores::AsWritten,
+        (Kind::Char { bare_is_one: false } | Kind::Varchar | Kind::Keeps, []) => Stores::KeepsText,
         (Kind::Char { .. }, [n]) => Stores::Char(*n),
         (Kind::Varchar, [n]) => Stores::Varchar(*n),
+        (Kind::Float4, []) => Stores::Float4,
+        (Kind::Float8, []) => Stores::Float8,
         _ => Stores::Unread(family),
     }
 }

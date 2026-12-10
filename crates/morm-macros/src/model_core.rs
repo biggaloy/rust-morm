@@ -497,7 +497,28 @@ fn characters(n: usize) -> String {
 /// column of type `sql`, or `None` when it stores it as written (R-0775).
 pub(crate) fn changed_on_the_way_in(sql: &str, lit: &Literal) -> Option<String> {
     let differs = "and the model's default wouldn't be what the database holds";
-    match (stores(sql), lit) {
+    let stores = stores(sql);
+    // Question 6: a literal of the other kind is refused, rather than read
+    // through Postgres's rules for turning a number into text or text into
+    // a number.
+    match lit {
+        Literal::Number(_) if stores.is_text() => {
+            return Some(format!(
+                "is a bare number on `{sql}`, a text column, where Postgres stores the number's \
+                 text as it writes it, which a field's type may not read the same way. Write a \
+                 text default quoted, as `default = \"'1'\"`"
+            ));
+        }
+        Literal::Str(_) if stores.is_numeric() => {
+            return Some(format!(
+                "is a quoted string on `{sql}`, a `numeric` column, where Postgres reads the \
+                 text as a number, which a field's type may not read the same way. Write a \
+                 numeric default bare, as `default = \"1.5\"`"
+            ));
+        }
+        _ => {}
+    }
+    match (stores, lit) {
         (Stores::Numeric(scale), Literal::Number(n)) if !fits_scale(n, scale) => {
             let keeps = if scale >= 0 {
                 format!("keeps {scale} digits after the point")
@@ -555,10 +576,51 @@ pub(crate) fn changed_on_the_way_in(sql: &str, lit: &Literal) -> Option<String> 
              modifiers, as `numeric(12, 2)`"
         )),
         (Stores::Unread(Family::Text), Literal::Str(_)) => Some(format!(
-            "is on `{sql}`, a `char` or `varchar` whose length morm can't read, so it can't tell \
-             whether Postgres would pad or cut the default. Write the type with an integer \
-             length, as `varchar(20)`"
+            "is on `{sql}`, a text type whose length, or what follows it, morm can't read, so \
+             it can't tell whether Postgres would pad, cut or keep the default. Write the type \
+             alone, with an integer length where it takes one, as `varchar(20)`"
         )),
+        (Stores::Unread(Family::Float), Literal::Number(_)) => Some(format!(
+            "is on `{sql}`, a float whose precision, or what follows it, morm can't read, so it \
+             can't tell how Postgres would round the default. Write the type alone, as `real`, \
+             `double precision` or `float(p)` with an integer `p`"
+        )),
+        _ => None,
+    }
+}
+
+/// A column of one of Postgres's floats, which rounds a number to its own
+/// float on the way in (S4-17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FloatColumn {
+    /// `real`: to the nearest `f32`.
+    Real,
+    /// `double precision`: to the nearest `f64`.
+    Double,
+}
+
+impl FloatColumn {
+    fn name(self) -> &'static str {
+        match self {
+            FloatColumn::Real => "real",
+            FloatColumn::Double => "double precision",
+        }
+    }
+
+    /// The Rust float of the other column.
+    fn other(self) -> &'static str {
+        match self {
+            FloatColumn::Real => "f64",
+            FloatColumn::Double => "f32",
+        }
+    }
+}
+
+/// The float column `sql` names, if it names one.
+pub(crate) fn float_column(sql: &str) -> Option<FloatColumn> {
+    match stores(sql) {
+        Stores::Float4 => Some(FloatColumn::Real),
+        Stores::Float8 => Some(FloatColumn::Double),
         _ => None,
     }
 }
@@ -941,12 +1003,15 @@ fn parse_col(
             format!("primary key `{field_name}` can't be `deprecated`"),
         );
     }
-    let literal = default
+    let mut literal = default
         .as_ref()
         .and_then(|(d, s)| literal(d).map(|l| (l, *s)));
     // R-0775: Postgres rounds a number past a `numeric`'s scale, and pads
     // or cuts a string to a `char(n)`'s length or past a `varchar(n)`'s, so
-    // the model's literal would differ from what it stores.
+    // the model's literal would differ from what it stores; and a literal
+    // of the other kind on a text or `numeric` column is refused (question
+    // 6).
+    let mut refused = false;
     if let (Some(sql), Some((lit, d_span))) = (&sql, &literal)
         && let Some(why) = changed_on_the_way_in(sql, lit)
     {
@@ -955,12 +1020,26 @@ fn parse_col(
             *d_span,
             format!("`default = \"{written}\"` on `{path}` {why}"),
         ));
+        refused = true;
+    }
+    // S4-16: a quoted literal is read as written only on a column that keeps
+    // text as written, or on the type the field's Rust type maps to when
+    // there's no `sql`. On any other type (`jsonb`, the one-byte `"char"`, a
+    // type morm doesn't know, a domain) Postgres may rewrite it on the way
+    // in, so it counts as a non-literal default.
+    let rewritten = match (&sql, &literal) {
+        (Some(sql), Some((Literal::Str(_), _))) if !stores(sql).keeps_text() => Some(sql.clone()),
+        _ => None,
+    };
+    if rewritten.is_some() {
+        literal = None;
     }
     // R-0367, R-0775: a non-Option field is always sent, so a default
     // `Default` and `new` can't reproduce must be refused. An `OrDefault`
     // field's `Default` state sends nothing. A set leaves this to the model,
     // which knows whether it has `no_default`.
     if let Some((d, d_span)) = &default
+        && !refused
         && literal.is_none()
         && !option
         && wrapper != Wrapper::OrDefault
@@ -968,15 +1047,25 @@ fn parse_col(
         && !no_default
         && !matches!(site, Site::Set)
     {
+        let what = match &rewritten {
+            Some(sql) => format!(
+                "is a quoted string on `{sql}`, a type Postgres may rewrite text of on the way \
+                 in (`jsonb` normalizes it, the one-byte `\"char\"` keeps its first byte, a \
+                 domain applies its base type's rules), so morm reads a quoted default only on \
+                 `text`, `citext`, `json`, `varchar`, `bpchar`, `char(n)` and `varchar(n)`, or \
+                 with no `sql`. The generated `Default` and `new` can't agree with it"
+            ),
+            None => "isn't a literal (a number, `true`, `false` or a quoted string), so the \
+                     generated `Default` and `new` can't agree with it"
+                .to_owned(),
+        };
         e.push(syn::Error::new(
             *d_span,
             format!(
-                "`default = \"{d}\"` on `{path}` isn't a literal (a number, `true`, \
-                 `false` or a quoted string), so the generated `Default` and `new` can't \
-                 agree with it, and a non-`Option` field is always sent. Mark the field \
-                 `db_set` if Postgres always sets it, write it as `Option<T>` with \
-                 `not_null` or as `morm::OrDefault<T>`, or add `no_default` to the model, \
-                 so `new` takes it"
+                "`default = \"{d}\"` on `{path}` {what}, and a non-`Option` field is always \
+                 sent. Mark the field `db_set` if Postgres always sets it, write it as \
+                 `Option<T>` with `not_null` or as `morm::OrDefault<T>`, or add `no_default` \
+                 to the model, so `new` takes it"
             ),
         ));
     }
@@ -1568,7 +1657,72 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             ))
         }
     };
-    Some(respan(quote!(const _: () = #check;), *span))
+    // S4-17: on a `real` or `double precision` column, Postgres rounds the
+    // literal to that float, so a type that rounds to the other one must
+    // give the same value: the nearest `f32`, widened, must be the nearest
+    // `f64`. A literal past `f32`'s range is left to the check above on an
+    // `f32` field, and refused here on an `f64` one, as `real` refuses it.
+    let column = col.sql.as_deref().and_then(float_column).map(|column| {
+        let narrow = text
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && (zero || *v != 0.0))
+            .map(f64::from);
+        let wide = text.parse::<f64>().ok();
+        let differs = |narrow: f64| {
+            format!(
+                "the column is `{}`, which holds it as `{}`, and a field that rounds to `{}` \
+                 holds it as `{}`, so the model's default wouldn't be what the database holds",
+                column.name(),
+                match column {
+                    FloatColumn::Real => narrow,
+                    FloatColumn::Double => wide.unwrap_or(narrow),
+                },
+                column.other(),
+                match column {
+                    FloatColumn::Real => wide.unwrap_or(narrow),
+                    FloatColumn::Double => narrow,
+                },
+            )
+        };
+        let (rounds, same, message) = match (column, narrow) {
+            // Past `f32`'s range: the range check refuses it on an `f32`
+            // field, and an `f64` one holds it as `double precision` does.
+            (FloatColumn::Double, None) => (quote!(ToF64), true, String::new()),
+            (FloatColumn::Double, Some(narrow)) => (
+                quote!(ToF64),
+                Some(narrow) == wide,
+                format!(
+                    "`default = \"{written}\"` on `{field}`: {}. Write the default as an `f32` \
+                     holds it, `default = \"{narrow}\"`, or make the field `f64`",
+                    differs(narrow)
+                ),
+            ),
+            (FloatColumn::Real, None) => (
+                quote!(ToF32),
+                false,
+                format!(
+                    "`default = \"{written}\"` on `{field}` is past the range of `real`, the \
+                     column's type, so Postgres refuses it. Write a default within `real`'s \
+                     range"
+                ),
+            ),
+            (FloatColumn::Real, Some(narrow)) => (
+                quote!(ToF32),
+                Some(narrow) == wide,
+                format!(
+                    "`default = \"{written}\"` on `{field}`: {}. Write the default as `real` \
+                     holds it, `default = \"{narrow}\"`, or make the field `f32`",
+                    differs(narrow)
+                ),
+            ),
+        };
+        quote!(const _: () = ::core::assert!(
+            ::morm::__private::rounds_as_column::<#ty>(::morm::__private::Rounds::#rounds, #same),
+            #message
+        );)
+    });
+    Some(respan(quote!(const _: () = #check; #column), *span))
 }
 
 /// `tokens` with every span set to `span`.
