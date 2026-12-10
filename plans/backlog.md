@@ -55,3 +55,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S10-25** (PR #9's body): choice 27 still says the parser cuts names at 63 bytes; the S10-19 bullet overstates the guarantee.
 - **S10-26** (the loader's `search_path` message): says any ASCII control character "would end the value early"; true only for the whitespace controls and NUL.
+
+### From step 04's focused check (`reviews/step-04-check-1.md`, 2026-12-10), nit
+
+- **S4-24** (PR #8's body): choice 39's "a number on another type is read as before" is safe only because no public type reaches it (a domain over `numeric(12,2)` rounds); choice 43 reads as if users may implement the hidden `DefaultLiteral`. Fix: say why it's safe and that the trait isn't for user impls.
