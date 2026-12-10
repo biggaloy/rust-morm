@@ -6,12 +6,20 @@
 - **Crates:** `morm`, `morm-core`
 - **PR approval:** CI and an independent review
 
-Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" first, and nothing else. Everything needed for this step is in those.
+Read `../rules.md`, this file and the sections under "Reads", those of `../contracts.md` among them, first, and nothing else. Everything needed for this step is in those.
 
 ## Reads
 
-Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these: each section from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
+Besides `../rules.md` and this file, a session for this step, and its review, reads only these: each section, of `../contracts.md` too, from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
 
+- `../contracts.md` › Contracts
+- `../contracts.md` › Crates
+- `../contracts.md` › Conventions
+- `../contracts.md` › Shared types
+- `../contracts.md` › Defined in step 03
+- `../contracts.md` › Approved key decisions
+- `../contracts.md` › Goals (in priority order)
+- `../contracts.md` › Key decisions
 - `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
 - `../proofs.md` › Step 55: proofs 13 to 18
 - `../proofs.md` › 13. Enum and composite binding with no OID: pass, with an owner-approved change (EA)
@@ -23,12 +31,13 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `../proofs.md` › The xid wraparound probe step 14's stale-session test cites
 - `../proofs.md` › The stale-session state machine: evidence
 - `10-config.md` › Either a URL, or the separate fields below. Separate fields override URL parts.
+- `10-config.md` › Removed and refused keys, the startup pool, sockets, `search_path` and the zone
 - `11-pool.md`
 - `12-hold-pooler.md` › Performance and memory / Behind a pooler
 - `12-hold-pooler.md` › Performance and memory / `db.hold()`
 - `20-transactions.md`
 - `21-pool-deadlocks.md`
-- `41-rolling.md` › Migrations / Rolling deploys
+- `41-rolling.md` › The startup check
 - `50-readme-release.md` › Notices on PgBouncer and schema changes made outside morm
 - `50-readme-release.md` › Notices on the stale-session settings, several servers and `tx.set_local`
 - `59-enum-stale.md` › Migrations / Managed enums / Dependents

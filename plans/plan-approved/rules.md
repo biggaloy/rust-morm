@@ -1,6 +1,6 @@
 # Rules for every step
 
-These apply to every step. A step session reads this file, `contracts.md`, its own step file and what the step file's "Reads" list names: sections of `proofs.md` and `INDEX.md`, and other step files, whole or in the parts it names, where its text relies on theirs. Nothing else: not the rest of `proofs.md` or of INDEX's Decisions, no other step file, and never `proofs-history.md`.
+These apply to every step. A step session reads this file, `contracts.md`, its own step file and what the step file's "Reads" list names: sections of `proofs.md` and `INDEX.md`, sections of `contracts.md` where a step reads only those instead of the whole file, and other step files, whole or in the parts it names, where its text relies on theirs. Nothing else: not the rest of `proofs.md`, of INDEX's Decisions or of a `contracts.md` it reads in sections, no other step file, and never `proofs-history.md`.
 
 ## Starting a step
 
@@ -44,7 +44,7 @@ All of these must be true:
 
 ## Independent review
 
-The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md`, the step file, the sections and step files its "Reads" list names and the diff, and checks, requirement by requirement:
+The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md` (or the sections of it the step reads), the step file, the sections and step files its "Reads" list names and the diff, and checks, requirement by requirement:
 
 - Is it built as written?
 - Does each tagged test really prove it?

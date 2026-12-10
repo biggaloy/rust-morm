@@ -12830,6 +12830,9 @@
 "### Crates and tools",
 "### Crates and tools / Configuration: `morm.toml`",
 "### Reading and writing / Connecting",
+"#### Credentials, TLS and named pools",
+"#### Removed and refused keys, the startup pool, sockets, `search_path` and the zone",
+"#### The shipped `morm.toml` and the environment variables",
 "Copied word for word from the approved plan. Every ID must end with a test tagged with it, as `rules.md` describes. Section references such as \"section 8\" mean the frozen `plans/rust-morm-plan.md`; everything a step needs is copied here or in `contracts.md`.",
 "| ID | Variable | Overrides |",
 "|---|---|---|"
@@ -13131,6 +13134,7 @@
 "### Managed enums",
 "### Migrations / Data migrations",
 "### Migrations / Rolling deploys",
+"#### The startup check",
 "Copied word for word from the approved plan. Every ID must end with a test tagged with it, as `rules.md` describes. Section references such as \"section 8\" mean the frozen `plans/rust-morm-plan.md`; everything a step needs is copied here or in `contracts.md`."
 ],
 "admin-init": [
