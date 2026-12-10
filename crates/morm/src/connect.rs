@@ -163,9 +163,12 @@ fn options(c: &Connection) -> String {
     if c.pooler == Pooler::None {
         options.push_str(" -c search_path=");
         for ch in c.search_path.chars() {
-            // libpq's escaping for options: a backslash before a space or a
-            // backslash keeps it inside the value.
-            if ch == ' ' || ch == '\\' {
+            // Postgres splits options at every whitespace character, and a
+            // backslash before one, or before a backslash, keeps it inside the
+            // value. The loader refuses a control character in search_path
+            // (S10-1); escaping every whitespace character here too means
+            // none can end the value early, whatever built the connection.
+            if ch.is_ascii_whitespace() || ch == '\u{b}' || ch == '\\' {
                 options.push('\\');
             }
             options.push(ch);
@@ -253,6 +256,14 @@ mod tests {
     fn every_connection_sends_utc_and_its_search_path_at_startup() {
         let c = connection("[database]\nsearch_path = \"app, public\"\n");
         assert_eq!(options(&c), "-c TimeZone=UTC -c search_path=app,\\ public");
+        // Every whitespace character Postgres splits at is escaped, even in a
+        // value the loader would refuse.
+        let mut c = connection("[database]\n");
+        c.search_path = "a\tb\nc\rd\u{b}e\u{c}f\\g h".to_owned();
+        assert_eq!(
+            options(&c),
+            "-c TimeZone=UTC -c search_path=a\\\tb\\\nc\\\rd\\\u{b}e\\\u{c}f\\\\g\\ h"
+        );
         let c = connection("[database]\npooler = \"transaction\"\n");
         assert_eq!(
             options(&c),

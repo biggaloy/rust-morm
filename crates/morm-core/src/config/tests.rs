@@ -216,7 +216,7 @@ fn is_example(table: &str, key: &str) -> bool {
 fn sample(kind: Kind) -> &'static str {
     match kind {
         Kind::Url => "postgres://someone@sample.internal:6000/sampledb?sslmode=disable",
-        Kind::Text => "sample",
+        Kind::Text | Kind::SearchPath => "sample",
         Kind::Secret => "sample-secret",
         Kind::Path => "/etc/morm/sample.pem",
         Kind::Hosts => "/run/postgresql",
@@ -572,8 +572,76 @@ fn an_unset_variable_leaves_its_field_unset_and_a_missing_required_value_names_i
     assert_eq!(config.database.user, None);
     assert_eq!(config.database.hosts[0].port, 5432, "the default applies");
     let e = config.database.check_required().unwrap_err();
+    assert!(
+        e.message().starts_with(
+            "no database user is set: morm.toml: [database] user names APP_USER, which is \
+             unset; set it, or"
+        ),
+        "the placeholder's variable comes first: {e}"
+    );
     assert!(e.message().contains("MORM_DB_USER"), "{e}");
     assert!(e.message().contains("DATABASE_URL"), "{e}");
+    // A placeholder naming two variables names those unset.
+    let e = load_ok(
+        Some("[database]\nuser = \"${APP_A}_${APP_B}\"\nname = \"app\"\n"),
+        &[("APP_A", "x")],
+    )
+    .database
+    .check_required()
+    .unwrap_err();
+    assert!(e.message().contains("names APP_B, which is unset"), "{e}");
+    let e = load_ok(
+        Some("[database]\nname = \"${APP_DB}\"\nuser = \"${APP_X}${APP_Y}\"\n"),
+        &[],
+    )
+    .database
+    .check_required()
+    .unwrap_err();
+    assert!(
+        e.message()
+            .contains("names APP_X and APP_Y, which are unset; set them"),
+        "{e}"
+    );
+    // A profile's own placeholder, and one it inherits from [database].
+    // An unset placeholder leaves the profile's field to [database]'s, so here
+    // [database] has no user.
+    let profiles = "[database]\nname = \"${APP_DB}\"\n\
+                    [pools.jobs]\nuser = \"${APP_JOBS_USER}\"\n\
+                    [pools.replica]\nhost = \"r\"\nuser = \"app\"\n";
+    let config = load_ok(Some(profiles), &[("APP_DB", "app")]);
+    let e = config.profiles["jobs"]
+        .connection
+        .check_required()
+        .unwrap_err();
+    assert!(
+        e.message()
+            .contains("[pools.jobs] user names APP_JOBS_USER, which is unset"),
+        "{e}"
+    );
+    assert!(e.message().contains("[pools.jobs]"), "{e}");
+    let config = load_ok(Some(profiles), &[("APP_JOBS_USER", "jobs")]);
+    let e = config.profiles["replica"]
+        .connection
+        .check_required()
+        .unwrap_err();
+    assert!(
+        e.message()
+            .contains("[database] name names APP_DB, which is unset"),
+        "{e}"
+    );
+    // [database.migration]'s own user, never [database]'s.
+    let migration = "[database]\nuser = \"${APP_USER}\"\nname = \"app\"\n\
+                     [database.migration]\nurl = \"postgres://db.internal/app\"\n\
+                     user = \"${APP_OWNER}\"\n";
+    let config = load_ok(Some(migration), &[]);
+    let e = config.migration.unwrap().check_required().unwrap_err();
+    assert!(
+        e.message()
+            .contains("[database.migration] user names APP_OWNER, which is unset"),
+        "{e}"
+    );
+    assert!(!e.message().contains("APP_USER"), "{e}");
+    assert!(e.message().contains("MORM_MIGRATION_USER"), "{e}");
     let config = load_ok(Some(file), &[("APP_USER", "me"), ("APP_PORT", "5544")]);
     assert_eq!(config.database.user.as_deref(), Some("me"));
     assert_eq!(config.database.hosts[0].port, 5544);
@@ -1268,6 +1336,58 @@ fn values_outside_a_rows_bounds_are_refused_naming_the_key_and_the_limit() {
         &[],
     );
     assert_eq!((c.pool.servers, c.pool.check_schema), (Servers::One, false));
+}
+
+// covers: R-0109, R-1205, R-1206
+#[test]
+fn a_search_path_holding_a_control_character_is_refused_wherever_it_comes_from() {
+    // Postgres splits the options startup parameter at every whitespace
+    // character, so a tab or a newline would end search_path there and let
+    // the rest override TimeZone (S10-1).
+    for value in [
+        "public\t-c\tTimeZone=Asia/Dhaka",
+        "public\n-c\nstatement_timeout=1ms",
+        "public\r-c\rTimeZone=Asia/Dhaka",
+        "public\u{b}x",
+        "public\u{c}x",
+        "public\u{7f}",
+        "public\u{0}",
+    ] {
+        let code = format!(
+            "U+{:04X}",
+            u32::from(value.chars().find(char::is_ascii_control).unwrap())
+        );
+        // A TOML basic string, with each control character as \uXXXX.
+        let toml: String = std::iter::once("\"".to_owned())
+            .chain(value.chars().map(|c| match c {
+                c if c.is_ascii_control() => format!("\\u{:04X}", u32::from(c)),
+                c => c.to_string(),
+            }))
+            .chain(std::iter::once("\"".to_owned()))
+            .collect();
+        let e = load_err(&format!("[database]\nsearch_path = {toml}\n"), &[]);
+        assert!(e.contains("[database] search_path"), "{e}");
+        assert!(e.contains(&code), "{e}");
+        assert!(!e.contains(value), "the value is shown escaped: {e}");
+        let e = load(None, &[("MORM_DB_SEARCH_PATH", value)]).unwrap_err();
+        assert!(e.message().contains("MORM_DB_SEARCH_PATH"), "{e}");
+        assert!(e.message().contains("`search_path` in [database]"), "{e}");
+        assert!(e.message().contains(&code), "{e}");
+        let e = load_err(&format!("[pools.jobs]\nsearch_path = {toml}\n"), &[]);
+        assert!(e.contains("[pools.jobs] search_path"), "{e}");
+        // Through a placeholder, the variable is named.
+        let e = load_err(
+            "[database]\nsearch_path = \"${APP_SEARCH_PATH}\"\n",
+            &[("APP_SEARCH_PATH", value)],
+        );
+        assert!(e.contains("APP_SEARCH_PATH"), "{e}");
+        assert!(e.contains(&code), "{e}");
+    }
+    // A space stays allowed.
+    let c = load_ok(Some("[database]\nsearch_path = \"app, public\"\n"), &[]);
+    assert_eq!(c.database.search_path, "app, public");
+    let c = load_ok(None, &[("MORM_DB_SEARCH_PATH", "\"$user\", public")]);
+    assert_eq!(c.database.search_path, "\"$user\", public");
 }
 
 // covers: R-0064

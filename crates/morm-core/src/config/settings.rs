@@ -57,6 +57,10 @@ pub enum Kind {
     Text,
     /// Any text, never logged or shown.
     Secret,
+    /// A `search_path`: schema names, comma-separated, with no control
+    /// character, which Postgres would read as the end of the value in the
+    /// `options` startup parameter (S10-1).
+    SearchPath,
     /// A file or directory path.
     Path,
     /// A Unix socket directory or a hostname, or several, comma-separated.
@@ -337,8 +341,8 @@ pub const SETTINGS: &[Setting] = &[
         "search_path",
         Some("\"public\""),
         Some("MORM_DB_SEARCH_PATH"),
-        Kind::Text,
-        "Set on every connection, so another role can't shadow a table or function through a schema earlier in the path.",
+        Kind::SearchPath,
+        "Set on every connection, so another role can't shadow a table or function through a schema earlier in the path. With pooler = \"transaction\" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.",
     ),
     row(
         Database,
@@ -726,6 +730,9 @@ pub fn allowed(kind: Kind) -> String {
         Kind::Url => "a postgres:// or postgresql:// URL".into(),
         Kind::Text => "any text".into(),
         Kind::Secret => "any text, never logged".into(),
+        Kind::SearchPath => {
+            "schema names, comma-separated, with no tab, newline or other control character".into()
+        }
         Kind::Path => "a file or directory path".into(),
         Kind::Hosts => {
             "a socket directory starting with / or a hostname, or several, comma-separated".into()
@@ -835,6 +842,21 @@ pub(crate) fn parse(kind: Kind, raw: &Raw) -> Result<Parsed, String> {
         Kind::Text | Kind::Secret | Kind::Path | Kind::Hosts => match text {
             Some("") => Err("it can't be empty".into()),
             Some(s) => Ok(Parsed::Text(s.to_owned())),
+            None => Err("it's text, in quotes".into()),
+        },
+        Kind::SearchPath => match text {
+            Some("") => Err("it can't be empty".into()),
+            Some(s) => match s.chars().find(char::is_ascii_control) {
+                // Postgres splits the options startup parameter at every
+                // whitespace character, so a tab or a newline would end the
+                // value there and start another setting.
+                Some(c) => Err(format!(
+                    "it holds a control character, U+{:04X}, which would end the value early \
+                     and let the rest change other settings; a schema name needs none",
+                    u32::from(c)
+                )),
+                None => Ok(Parsed::Text(s.to_owned())),
+            },
             None => Err("it's text, in quotes".into()),
         },
         Kind::Port => {

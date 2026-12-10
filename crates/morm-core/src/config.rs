@@ -246,6 +246,54 @@ pub struct Connection {
     /// What sits between morm and Postgres.
     pub pooler: Pooler,
     role: Role,
+    unset: Unset,
+}
+
+/// The fields written in the file as a `${VAR}` placeholder whose variable
+/// is unset, each with where it's written and the variables left unset, so a
+/// required value that ends up missing names them (R-0061). It's for messages
+/// only, not part of what a connection is, so two connections that differ
+/// only here are equal.
+#[derive(Clone, Debug, Default)]
+struct Unset(Vec<(&'static str, String, Vec<String>)>);
+
+impl PartialEq for Unset {
+    fn eq(&self, _: &Unset) -> bool {
+        true
+    }
+}
+
+impl Eq for Unset {}
+
+impl Unset {
+    /// Forgets `key`'s entries, for a field a later layer starts again.
+    fn clear(&mut self, key: &str) {
+        self.0.retain(|(k, _, _)| *k != key);
+    }
+
+    /// What's written for `key` and left unset, as a sentence, and whether it
+    /// names more than one variable, if anything.
+    fn about(&self, key: &str) -> Option<(String, bool)> {
+        let count: usize = self
+            .0
+            .iter()
+            .filter(|(k, _, _)| *k == key)
+            .map(|(_, _, vars)| vars.len())
+            .sum();
+        let found: Vec<String> = self
+            .0
+            .iter()
+            .filter(|(k, _, _)| *k == key)
+            .map(|(_, at, vars)| {
+                let (names, verb) = match vars.as_slice() {
+                    [one] => (one.clone(), "is"),
+                    many => (many.join(" and "), "are"),
+                };
+                format!("{at} names {names}, which {verb} unset")
+            })
+            .collect();
+        (!found.is_empty()).then(|| (found.join("; "), count > 1))
+    }
 }
 
 impl Connection {
@@ -299,7 +347,15 @@ impl Connection {
                 } else {
                     "database name"
                 };
-                return Err(ConfigError::new(format!("no {what} is set: {where_}")));
+                // A placeholder left unset is the likeliest cause, so it
+                // comes first, naming its variable (R-0061).
+                return Err(ConfigError::new(match self.unset.about(field) {
+                    Some((unset, several)) => {
+                        let them = if several { "them" } else { "it" };
+                        format!("no {what} is set: {unset}; set {them}, or {where_}")
+                    }
+                    None => format!("no {what} is set: {where_}"),
+                }));
             }
         }
         Ok(())
@@ -676,7 +732,8 @@ impl Origin {
 fn bad_value(setting: &Setting, origin: &Origin, raw: &Raw, reason: &str) -> ConfigError {
     let shown = match (setting.kind, raw) {
         (Kind::Secret | Kind::Url, _) => None,
-        (_, Raw::Str(s)) => Some(format!("\"{s}\"")),
+        // Escaped, so a control character can't break the message's line.
+        (_, Raw::Str(s)) => Some(format!("\"{}\"", s.escape_debug())),
         (_, Raw::Int(n)) => Some(n.to_string()),
         (_, Raw::Float(f)) => Some(f.to_string()),
         (_, Raw::Bool(b)) => Some(b.to_string()),
@@ -901,6 +958,7 @@ struct Build {
     application_name: String,
     search_path: String,
     pooler: Pooler,
+    unset: Unset,
 }
 
 impl Build {
@@ -920,6 +978,7 @@ impl Build {
             application_name: String::new(),
             search_path: String::new(),
             pooler: Pooler::None,
+            unset: Unset::default(),
         };
         for setting in settings::of(Table::Database) {
             if let Some(raw) = default_raw(setting) {
@@ -1041,7 +1100,32 @@ impl Build {
             search_path: self.search_path,
             pooler: self.pooler,
             role,
+            unset: self.unset,
         })
+    }
+
+    /// Sets `key` from the file's value, or, when it's a placeholder whose
+    /// variable is unset, records that for the message a missing required
+    /// value gives (R-0061).
+    fn set_file(
+        &mut self,
+        setting: &Setting,
+        fv: &FileValue,
+        env: &Env<'_>,
+    ) -> Result<(), ConfigError> {
+        match &fv.raw {
+            Some(raw) => self.set(setting, raw, &Origin::file(fv)),
+            None => {
+                let unset = fv
+                    .vars
+                    .iter()
+                    .filter(|v| env.get(v).is_none())
+                    .cloned()
+                    .collect();
+                self.unset.0.push((setting.key, fv.at.clone(), unset));
+                Ok(())
+            }
+        }
     }
 
     /// The parsed value of a URL-carried field, for comparing.
@@ -1188,10 +1272,8 @@ impl Loader<'_> {
             url_parts = Some((url, only_url));
         }
         for setting in settings::of(Table::Database).filter(|s| s.key != "url") {
-            if let Some(fv) = self.tables.database.get(setting.key)
-                && let Some(raw) = &fv.raw
-            {
-                b.set(setting, raw, &Origin::file(fv))?;
+            if let Some(fv) = self.tables.database.get(setting.key) {
+                b.set_file(setting, fv, self.env)?;
             }
         }
         self.env_layer(&mut b, Table::Database, "MORM_DB_PASSWORD_FILE")?;
@@ -1336,6 +1418,8 @@ impl Loader<'_> {
                 let (mut b, _) = self.database(false)?;
                 b.user = None;
                 b.password = None;
+                b.unset.clear("user");
+                b.unset.clear("password");
                 b.apply_url(&url.url, &url.origin)?;
                 b
             }
@@ -1343,6 +1427,8 @@ impl Loader<'_> {
                 let mut b = database.clone();
                 b.user = None;
                 b.password = None;
+                b.unset.clear("user");
+                b.unset.clear("password");
                 b
             }
             None if file_password.is_some() || env_password.is_some() => {
@@ -1354,10 +1440,8 @@ impl Loader<'_> {
             None => return Ok(None),
         };
         for key in ["user", "password"] {
-            if let Some(fv) = values.get(key)
-                && let Some(raw) = &fv.raw
-            {
-                b.set(row(Table::Migration, key), raw, &Origin::file(fv))?;
+            if let Some(fv) = values.get(key) {
+                b.set_file(row(Table::Migration, key), fv, self.env)?;
             }
         }
         self.env_layer(&mut b, Table::Migration, "MORM_MIGRATION_PASSWORD_FILE")?;
@@ -1456,19 +1540,18 @@ impl Loader<'_> {
         let mut p = pool.clone();
         p.min = AutoCount::Fixed(1);
         for (key, fv) in &values.values {
-            let Some(raw) = &fv.raw else { continue };
-            let origin = Origin::file(fv);
             if *key == "url" {
                 continue;
             }
             if let Some(setting) = settings::find(Table::Database, key) {
-                b.set(setting, raw, &origin)?;
-            } else {
-                let setting = settings::find(Table::Pool, key)
-                    .or_else(|| settings::find(Table::Profile, key))
-                    .expect("the reader checked the key");
-                set_pool(&mut p, setting, raw, &origin)?;
+                b.set_file(setting, fv, self.env)?;
+                continue;
             }
+            let Some(raw) = &fv.raw else { continue };
+            let setting = settings::find(Table::Pool, key)
+                .or_else(|| settings::find(Table::Profile, key))
+                .expect("the reader checked the key");
+            set_pool(&mut p, setting, raw, &Origin::file(fv))?;
         }
         let server = match &values.server {
             Some(values) => {

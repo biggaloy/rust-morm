@@ -75,8 +75,8 @@ connect_timeout = "${MORM_DB_CONNECT_TIMEOUT}"
 # Default: "auto". Example: "auto". Allowed: any text. Variable: MORM_DB_APPLICATION_NAME.
 application_name = "${MORM_DB_APPLICATION_NAME}"
 
-# Set on every connection, so another role can't shadow a table or function through a schema earlier in the path.
-# Default: "public". Allowed: any text. Variable: MORM_DB_SEARCH_PATH.
+# Set on every connection, so another role can't shadow a table or function through a schema earlier in the path. With pooler = "transaction" it isn't sent, and the role's own applies: set it with ALTER ROLE ... SET search_path.
+# Default: "public". Allowed: schema names, comma-separated, with no tab, newline or other control character. Variable: MORM_DB_SEARCH_PATH.
 search_path = "public"
 
 # "transaction" when connecting through PgBouncer in transaction mode.
