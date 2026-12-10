@@ -123,12 +123,11 @@ pub trait Param: tokio_postgres::types::ToSql + Sync {
 impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
 // Hidden (S4-1): a numeric literal `default` reaches a field's type through
 // __private::DefaultLiteral { BELOW_ZERO, ABOVE_ZERO, DECIMAL: Digits, ROUNDS: Rounds; int(negative,
-// magnitude), decimal(text) }, the literal checked at compile time against the consts. ROUNDS is
-// Never unless the type rounds as a float does (ToF32, ToF64), when the literal is checked by value
-// instead, through the macro's FloatFit (S4-11), and on a real or double precision column, by
-// __private::rounds_as_column(column's Rounds, whether the literal's nearest f32 widened is its
-// nearest f64), so a type of the other float's rounding holds it as the column does (S4-17).
-// Rust's integers and floats implement it, and Decimal and Numeric in step 13
+// magnitude), decimal(text) }, checked at compile time against the consts; ROUNDS (Never, or ToF32
+// or ToF64 for a float) checks it by value (FloatFit, S4-11), and on a real or double precision
+// column by __private::rounds_as_column (S4-17). Rust's integers and floats implement it, Decimal
+// and Numeric in step 13. A quoted one goes through __private::DefaultText { text(text) }, which
+// only String, &str, Box<str> and Cow<str> implement (question 7)
 // #[morm::columns]: a column set #[col(flatten)] embeds, its columns named <field>_<column>, or
 // <prefix>_<column> with name = "<prefix>" beside flatten; was = "<old prefix>" beside it is the
 // prefix's rename hint.
