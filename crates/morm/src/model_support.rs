@@ -8,11 +8,11 @@
 //!   exactly.
 //! - [`DefaultForUnsent`] and [`DefaultForModel`]: a field's type's `Default`,
 //!   with a message that says why the field needs one.
-//! - [`Wrapper`]: the type inside `OrDefault<T>` and `WriteOnly<T>`.
+//! - [`Wrapper`]: the type inside `OrDefault<T>`.
 //! - [`FlatColumn`]: a `#[morm::columns]` set's field types, by position, so a
 //!   model that flattens the set names them without resolving them itself.
 
-use crate::values::{OrDefault, WriteOnly};
+use crate::values::OrDefault;
 
 /// The digits a type holds exactly in a literal default with a point or an
 /// exponent, counted after the macro writes it out in full (`1.50e2` is
@@ -186,17 +186,13 @@ impl<T: Default> DefaultForModel for T {
     }
 }
 
-/// The type inside one of morm's field wrappers.
+/// The type inside morm's field wrapper.
 pub trait Wrapper {
-    /// `T` of `OrDefault<T>` or `WriteOnly<T>`.
+    /// `T` of `OrDefault<T>`.
     type Inner;
 }
 
 impl<T> Wrapper for OrDefault<T> {
-    type Inner = T;
-}
-
-impl<T> Wrapper for WriteOnly<T> {
     type Inner = T;
 }
 

@@ -50,8 +50,11 @@ use crate::ir::{Kind, StructIr};
 /// has no literal default for (`db_set`, `identity`, `generated` and `expr`
 /// fields), and every `deprecated` field, is filled with its type's
 /// `Default`, so its type needs one; `morm::Timestamp`'s is the epoch. A
-/// field wrapped in `morm::OrDefault<T>` or `morm::WriteOnly<T>` takes `T`'s
-/// nullability, and an `OrDefault` field starts as `OrDefault::Default`.
+/// field wrapped in `morm::OrDefault<T>` takes `T`'s nullability, and starts
+/// as `OrDefault::Default`. A literal default with more digits after the
+/// point than a `numeric(p, s)` column's scale is a compile error, because
+/// Postgres would store it rounded. A `morm::WriteOnly<T>` field is a compile
+/// error: a model reads every field, so a write-only one belongs in a view.
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
     attribute(Kind::Model, args.into(), item.into()).into()

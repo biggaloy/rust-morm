@@ -124,15 +124,14 @@ pub(crate) struct FlatDef {
     pub(crate) cols: std::ops::Range<usize>,
 }
 
-/// What wraps a field's type, if anything: morm's wrappers take their inner
-/// type's nullability and defaults (S4-5, R-1208).
+/// What wraps a field's type, if anything: morm's wrapper takes its inner
+/// type's nullability and defaults (S4-5, R-1208). A `WriteOnly<T>` field is
+/// refused (R-1300).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Wrapper {
     None,
     /// `morm::OrDefault<T>`: its `Default` state sends nothing.
     OrDefault,
-    /// `morm::WriteOnly<T>`.
-    WriteOnly,
 }
 
 /// One column, its options read.
@@ -148,7 +147,7 @@ pub(crate) struct ColDef {
     pub(crate) emit_ty: Type,
     /// Where the field's type is written.
     pub(crate) ty_span: Span,
-    /// `OrDefault<..>` or `WriteOnly<..>` around the type.
+    /// `OrDefault<..>` around the type.
     pub(crate) wrapper: Wrapper,
     /// Whether the type is `Option<T>`, inside a wrapper or not.
     pub(crate) option: bool,
@@ -447,11 +446,55 @@ fn wrapped<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
 fn unwrap(ty: &Type) -> (Wrapper, &Type) {
     if let Some(inner) = wrapped(ty, "OrDefault") {
         (Wrapper::OrDefault, inner)
-    } else if let Some(inner) = wrapped(ty, "WriteOnly") {
-        (Wrapper::WriteOnly, inner)
     } else {
         (Wrapper::None, ty)
     }
+}
+
+/// Whether `ty` is `WriteOnly<T>`, alone or inside `Option` or `OrDefault`.
+fn holds_write_only(ty: &Type) -> bool {
+    wrapped(ty, "WriteOnly").is_some()
+        || ["Option", "OrDefault"]
+            .iter()
+            .any(|w| wrapped(ty, w).is_some_and(holds_write_only))
+}
+
+/// The scale of a `numeric(p, s)` or `decimal(p, s)` column, `0` for
+/// `numeric(p)`, and `None` for any other type, `numeric` with no precision
+/// and arrays among them. Postgres rounds a value to this many digits after
+/// the point, or to a multiple of `10^-s` when it's below zero.
+pub(crate) fn numeric_scale(sql: &str) -> Option<i64> {
+    let s = sql.trim().to_ascii_lowercase();
+    let s = s.strip_prefix("pg_catalog.").unwrap_or(&s).trim_start();
+    let rest = ["numeric", "\"numeric\"", "decimal"]
+        .iter()
+        .find_map(|name| s.strip_prefix(name))?;
+    let inner = rest.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let mut parts = inner.split(',').map(str::trim);
+    let precision = parts.next()?;
+    let scale = parts.next().unwrap_or("0");
+    let number = |t: &str| {
+        let digits = t.strip_prefix(['-', '+']).unwrap_or(t);
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse::<i64>().ok())
+            .flatten()
+    };
+    if parts.next().is_some() || number(precision).is_none() {
+        return None;
+    }
+    number(scale)
+}
+
+/// Whether Postgres keeps `n` as it is in a column of `scale`: no more
+/// digits after the point than the scale, or below zero, a multiple of
+/// `10^-scale`.
+pub(crate) fn fits_scale(n: &Number, scale: i64) -> bool {
+    let after = i64::try_from(n.fraction.len()).unwrap_or(i64::MAX);
+    if scale >= 0 {
+        return after <= scale;
+    }
+    let zeros = n.whole.len() - n.whole.trim_end_matches('0').len();
+    after == 0 && (n.whole.is_empty() || i64::try_from(zeros).unwrap_or(i64::MAX) >= -scale)
 }
 
 /// Whether `ty` is `Option<T>`.
@@ -705,6 +748,18 @@ fn parse_col(
     }
     let (wrapper, inner) = unwrap(&field.ty);
     let option = is_option(inner);
+    // R-1300: a model reads every field, and a `WriteOnly` has no reader.
+    if holds_write_only(&field.ty) {
+        e.push(syn::Error::new(
+            field.ty.span(),
+            format!(
+                "`{path}` is a `morm::WriteOnly`, which has no reader, but a model reads \
+                 every field. A write-only field belongs in a view: declare it here as its \
+                 plain type and hide it from the view's reads with `read_hide`, which \
+                 makes it `WriteOnly` in that view"
+            ),
+        ));
+    }
     let where_ = |k: &str| {
         metas
             .iter()
@@ -784,6 +839,29 @@ fn parse_col(
     let literal = default
         .as_ref()
         .and_then(|(d, s)| literal(d).map(|l| (l, *s)));
+    // R-0775: Postgres rounds a literal past the column's scale, so the
+    // model's literal would differ from what it stores.
+    if let (Some(sql), Some((Literal::Number(n), d_span))) = (&sql, &literal)
+        && let Some(scale) = numeric_scale(sql)
+        && !fits_scale(n, scale)
+    {
+        let keeps = if scale >= 0 {
+            format!("keeps {scale} digits after the point")
+        } else {
+            let zeros = usize::try_from(scale.unsigned_abs()).unwrap_or(usize::MAX);
+            format!("keeps only multiples of 1{}", "0".repeat(zeros))
+        };
+        let written = default.as_ref().map_or("", |(d, _)| d.as_str());
+        e.push(syn::Error::new(
+            *d_span,
+            format!(
+                "`default = \"{written}\"` on `{path}` doesn't fit `{sql}`, which {keeps}, so \
+                 Postgres would store it rounded and the model's default wouldn't be what the \
+                 database holds. Write the default as Postgres stores it, or give the column \
+                 a scale that holds it"
+            ),
+        ));
+    }
     // R-0367, R-0775: a non-Option field is always sent, so a default
     // `Default` and `new` can't reproduce must be refused. An `OrDefault`
     // field's `Default` state sends nothing. A set leaves this to the model,
@@ -1400,7 +1478,6 @@ fn default_value(col: &ColDef) -> TokenStream {
     match col.wrapper {
         Wrapper::None => inner,
         Wrapper::OrDefault => quote!(::morm::OrDefault::Default),
-        Wrapper::WriteOnly => quote!(::morm::WriteOnly::new(#inner)),
     }
 }
 
@@ -1671,32 +1748,24 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         }
     }
 
-    // Debug and Serialize, by the struct's fields. A `WriteOnly` value is
-    // never shown or written out (R-0230): it has no `Debug` or `Serialize`.
-    let field_names: Vec<(Ident, bool, bool)> = def
+    // Debug and Serialize, by the struct's fields.
+    let field_names: Vec<(Ident, bool)> = def
         .items
         .iter()
         .map(|item| match *item {
-            ItemDef::Col(i) => {
-                let c = &def.cols[i];
-                let secret = c.wrapper == Wrapper::WriteOnly;
-                (c.field.clone(), c.deprecated, secret)
-            }
-            ItemDef::Flat(j) => (def.flats[j].field.clone(), false, false),
+            ItemDef::Col(i) => (def.cols[i].field.clone(), def.cols[i].deprecated),
+            ItemDef::Flat(j) => (def.flats[j].field.clone(), false),
         })
         .collect();
-    let debug_fields = field_names
-        .iter()
-        .filter(|(_, _, secret)| !secret)
-        .map(|(f, _, _)| {
-            let name = bare(f);
-            quote!(.field(#name, &self.#f))
-        });
+    let debug_fields = field_names.iter().map(|(f, _)| {
+        let name = bare(f);
+        quote!(.field(#name, &self.#f))
+    });
     let rust_name = ident.to_string();
     let serialized: Vec<&Ident> = field_names
         .iter()
-        .filter(|(_, deprecated, secret)| !deprecated && !secret)
-        .map(|(f, _, _)| f)
+        .filter(|(_, deprecated)| !deprecated)
+        .map(|(f, _)| f)
         .collect();
     let n_serialized = serialized.len();
     let serialize_fields = serialized.iter().map(|f| {

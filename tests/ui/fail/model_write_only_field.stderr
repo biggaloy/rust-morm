@@ -1,0 +1,17 @@
+error: `hash` is a `morm::WriteOnly`, which has no reader, but a model reads every field. A write-only field belongs in a view: declare it here as its plain type and hide it from the view's reads with `read_hide`, which makes it `WriteOnly` in that view
+  --> ui/fail/model_write_only_field.rs:12:15
+   |
+12 |     pub hash: WriteOnly<Text>,
+   |               ^^^^^^^^^
+
+error: `old_hash` is a `morm::WriteOnly`, which has no reader, but a model reads every field. A write-only field belongs in a view: declare it here as its plain type and hide it from the view's reads with `read_hide`, which makes it `WriteOnly` in that view
+  --> ui/fail/model_write_only_field.rs:13:19
+   |
+13 |     pub old_hash: Option<WriteOnly<Text>>,
+   |                   ^^^^^^
+
+error: `token` is a `morm::WriteOnly`, which has no reader, but a model reads every field. A write-only field belongs in a view: declare it here as its plain type and hide it from the view's reads with `read_hide`, which makes it `WriteOnly` in that view
+  --> ui/fail/model_write_only_field.rs:18:16
+   |
+18 |     pub token: WriteOnly<Text>,
+   |                ^^^^^^^^^

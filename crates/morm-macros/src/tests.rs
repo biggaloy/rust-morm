@@ -5,7 +5,9 @@ use quote::quote;
 
 use crate::attribute;
 use crate::ir::{Kind, StructIr};
-use crate::model_core::{Literal, Number, literal, parse, quote_ident, snake_case};
+use crate::model_core::{
+    Literal, Number, fits_scale, literal, numeric_scale, parse, quote_ident, snake_case,
+};
 
 fn expand(args: TokenStream, item: TokenStream) -> String {
     attribute(Kind::Model, args, item).to_string()
@@ -726,9 +728,9 @@ fn fields_new_doesnt_take_use_their_types_default() {
 
 // covers: T-0001, R-0166, R-0367, R-0218, R-0212, R-0223
 #[test]
-fn wrappers_take_their_inner_types_nullability_and_defaults() {
-    // S4-5: OrDefault<T> and WriteOnly<T> are T for nullability, and an
-    // OrDefault field's Default state sends nothing.
+fn or_default_takes_its_inner_types_nullability_and_defaults() {
+    // S4-5: OrDefault<T> is T for nullability, and its Default state sends
+    // nothing.
     let ir = StructIr::parse(
         Kind::Model,
         quote!(),
@@ -740,19 +742,16 @@ fn wrappers_take_their_inner_types_nullability_and_defaults() {
                 b: OrDefault<Option<i64>>,
                 #[col(default = "gen_random_uuid()")]
                 c: OrDefault<String>,
-                d: WriteOnly<Option<String>>,
-                e: WriteOnly<String>,
-                #[col(default = "7")]
-                f: WriteOnly<i64>,
+                e: String,
             }
         ),
     )
     .unwrap();
     let def = parse(&ir).unwrap();
     let nullable: Vec<bool> = def.cols.iter().map(|c| c.nullable()).collect();
-    assert_eq!(nullable, [true, false, false, true, false, false]);
+    assert_eq!(nullable, [true, false, false, false]);
     let required: Vec<bool> = def.cols.iter().map(|c| c.required()).collect();
-    assert_eq!(required, [false, false, false, false, true, false]);
+    assert_eq!(required, [false, false, false, true]);
     let out = crate::attribute(
         Kind::Model,
         quote!(),
@@ -760,22 +759,17 @@ fn wrappers_take_their_inner_types_nullability_and_defaults() {
             struct P {
                 #[col(default = "now()")]
                 a: OrDefault<Option<i64>>,
-                d: WriteOnly<Option<String>>,
-                e: WriteOnly<String>,
-                #[col(default = "7")]
-                f: WriteOnly<i64>,
+                #[col(default = "gen_random_uuid()")]
+                c: OrDefault<String>,
+                e: String,
             }
         ),
     )
     .to_string();
     for v in [
         "a : :: morm :: OrDefault :: Default",
-        "d : :: morm :: WriteOnly :: new (:: core :: option :: Option :: None)",
-        "pub fn new (e : WriteOnly < String >) -> Self",
-        "f : :: morm :: WriteOnly :: new (< < WriteOnly < i64 > as :: morm :: __private :: Wrapper > \
-         :: Inner as :: morm :: __private :: DefaultLiteral > :: int (false , 7u128))",
-        // A write-only value is never shown or written out.
-        "f . debug_struct (\"P\") . field (\"a\" , & self . a) . finish ()",
+        "c : :: morm :: OrDefault :: Default",
+        "pub fn new (e : String) -> Self",
         "nullable : true",
     ] {
         assert!(out.contains(v), "missing {v} in {out}");
@@ -791,6 +785,145 @@ fn wrappers_take_their_inner_types_nullability_and_defaults() {
         ),
     );
     assert!(e.contains("or as `morm::OrDefault<T>`"), "{e}");
+}
+
+// covers: T-0001, R-1300
+#[test]
+fn a_write_only_field_is_refused() {
+    // A model reads every field, and a WriteOnly has no reader: it's for
+    // views. Wrapped in Option or OrDefault too.
+    for ty in [
+        quote!(WriteOnly<String>),
+        quote!(morm::WriteOnly<Option<String>>),
+        quote!(Option<WriteOnly<String>>),
+        quote!(OrDefault<WriteOnly<i64>>),
+    ] {
+        let e = one_error(
+            quote!(),
+            quote!(
+                struct P {
+                    #[col(pk)]
+                    id: i64,
+                    hash: #ty,
+                }
+            ),
+        );
+        assert!(e.starts_with("`hash` is a `morm::WriteOnly`"), "{e}");
+        assert!(e.contains("belongs in a view"), "{e}");
+        assert!(e.contains("`read_hide`"), "{e}");
+    }
+}
+
+// covers: T-0001, R-0775
+#[test]
+fn numeric_scales_are_read_from_sql() {
+    for (sql, scale) in [
+        ("numeric(12,2)", Some(2)),
+        ("NUMERIC ( 12 , 2 )", Some(2)),
+        ("pg_catalog.numeric(12,2)", Some(2)),
+        ("\"numeric\"(12,2)", Some(2)),
+        ("decimal(6,3)", Some(3)),
+        ("numeric(4)", Some(0)),
+        ("numeric(5,-2)", Some(-2)),
+        ("numeric(3,5)", Some(5)),
+        ("numeric", None),
+        ("numeric(12,2)[]", None),
+        ("numeric(a,2)", None),
+        ("numeric(12,2,1)", None),
+        ("numerics(12,2)", None),
+        ("float8", None),
+        ("int8", None),
+        ("varchar(12)", None),
+    ] {
+        assert_eq!(numeric_scale(sql), scale, "{sql}");
+    }
+    let n = |s: &str| match literal(s) {
+        Some(Literal::Number(n)) => n,
+        other => panic!("{s}: {other:?}"),
+    };
+    for (lit, scale, fits) in [
+        ("1.005", 2, false),
+        ("1.01", 2, true),
+        ("1.500", 2, true),
+        ("1.25e-1", 2, false),
+        ("125e-3", 3, true),
+        ("2.5", 0, false),
+        ("3", 0, true),
+        ("-0.001", 2, false),
+        ("150", -2, false),
+        ("200", -2, true),
+        ("-1e3", -3, true),
+        ("1.5e3", -2, true),
+        ("0", -2, true),
+        ("0.5", -1, false),
+    ] {
+        assert_eq!(fits_scale(&n(lit), scale), fits, "{lit} in scale {scale}");
+    }
+}
+
+// covers: T-0001, R-0775, R-0161
+#[test]
+fn a_literal_default_past_the_scale_is_refused() {
+    // Postgres rounds it on the way in (1.005 is stored as 1.01 in
+    // numeric(12,2), and 150 as 200 in numeric(5,-2), on Postgres 18.6), so
+    // the model's default wouldn't be what it stores.
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "numeric(12,2)", default = "1.005")]
+                price: Cents,
+            }
+        ),
+    );
+    assert!(
+        e.starts_with(
+            "`default = \"1.005\"` on `price` doesn't fit `numeric(12,2)`, which keeps 2 \
+             digits after the point, so Postgres would store it rounded"
+        ),
+        "{e}"
+    );
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "numeric(5,-2)", default = "150")]
+                n: Cents,
+            }
+        ),
+    );
+    assert!(e.contains("which keeps only multiples of 100"), "{e}");
+    // An Option field is refused too: the default is still the column's.
+    let e = one_error(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "decimal(6,3)", default = "0.0005")]
+                n: Option<Cents>,
+            }
+        ),
+    );
+    assert!(e.contains("doesn't fit `decimal(6,3)`"), "{e}");
+    // What fits is taken: trailing zeros, a scale that holds it, an
+    // unconstrained numeric, a non-literal default, and another type.
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "numeric(12,2)", default = "1.500")]
+                a: Cents,
+                #[col(sql = "numeric(5,-2)", default = "200")]
+                b: Cents,
+                #[col(sql = "numeric", default = "1.005")]
+                c: Cents,
+                #[col(sql = "numeric(12,2)", default = "round(1.005, 2)")]
+                d: Option<Cents>,
+                #[col(sql = "float8", default = "1.005")]
+                e: f64,
+            }
+        ),
+    );
+    assert!(!out.contains("compile_error"), "{out}");
 }
 
 /// The fields of `Address`, as its macro hands them back.
