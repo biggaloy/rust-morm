@@ -1,6 +1,6 @@
 # Brief: step 10, review 3 (the last full review)
 
-Started 2026-12-10 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-10-review-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-10-review-3.md` at `7830b00`, S10-18 to S10-21 block, S10-22 and S10-23 nits, 2026-12-10. Started 2026-12-10 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-10-review-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 

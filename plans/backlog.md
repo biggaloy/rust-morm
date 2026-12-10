@@ -40,8 +40,13 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 ### From step 10's review 2 (`reviews/step-10-review-2.md`, 2026-12-10), nit
 
-- **S10-17** (PR #9's body): record refusing an empty `search_path` as a choice; the S10-1 line overstates what `options()` escapes.
+- **S10-17** (PR #9's body): record refusing an empty `search_path`, and accepting one of spaces only (choice 27), as choices; the S10-1 line overstates what `options()` escapes.
 
 ### From step 04's review 3 (`reviews/step-04-review-3.md`, 2026-12-10), nit
 
 - **S4-20** (PR #8's body): the "Requirements covered" and "Owner decisions" summaries are stale for fix rounds 2 and 3.
+
+### From step 10's review 3 (`reviews/step-10-review-3.md`, 2026-12-10), nits
+
+- **S10-22** (R-0109): with `target_session_attrs` set, the driver runs `SHOW transaction_read_only` before morm sets a non-ASCII `search_path`; say so (nothing depends on it).
+- **S10-23** (PR #9's body): "What's built" is stale; "one function decides" is two complementary functions.
