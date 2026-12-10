@@ -31,7 +31,9 @@ sed 's/^copy "i18n"$/copy "morm_i18n"/' \
     /usr/share/i18n/locales/en_US >"$src/locales/morm_space"
 grep -q '^copy "morm_i18n"$' "$src/locales/morm_space"
 mkdir -p "$(dirname "$out")"
-# -c writes the locale despite warnings, such as a character in two classes;
-# whether it was written is checked below.
-I18NPATH=$src localedef -c -i morm_space -f ISO-8859-1 "$out" || true
+# -c writes the locale despite warnings, such as a character in two classes,
+# and then some glibc versions exit 1; whether it was written is checked below.
+if ! I18NPATH=$src localedef -c -i morm_space -f ISO-8859-1 "$out"; then
+    echo "localedef warned; checking that $out was written" >&2
+fi
 test -f "$out/LC_CTYPE"

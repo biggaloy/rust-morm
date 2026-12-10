@@ -321,6 +321,10 @@ fn ci_runs_every_check_the_plan_names() {
         (
             "integration",
             &[
+                // Step 10's search_path test: a locale in the server's
+                // container whose isspace() counts 0x85 and 0xA0 as spaces.
+                "docker exec -i \"$SERVER\" sh -s /usr/lib/locale/morm_space.ISO-8859-1 \
+                 < .github/scripts/space_locale.sh",
                 "cargo test --locked -p morm-tests",
                 "cargo test --locked -p morm-tests --features tls --test config",
                 "cargo test --locked -p morm-migrate --all-features",

@@ -137,9 +137,7 @@ jobs:
       - name: A locale that counts 0xA0 as a space, in the server's container
         env:
           SERVER: ${{ job.services.postgres.id }}
-        run: >-
-          docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1
-          < .github/scripts/space_locale.sh
+        run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
       - run: cargo test --locked -p morm-tests
       # Step 10's checks that differ with morm's tls feature on: the tests
       # above ran without it.
