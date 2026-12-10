@@ -141,6 +141,15 @@ impl morm::__private::DefaultLiteral for Int8 {
     }
 }
 
+// `Text` stands in for `String` until step 05 gives `String` its `SqlType`,
+// so it takes a quoted default as written through the hidden `DefaultText`,
+// as `String` does (question 7).
+impl morm::__private::DefaultText for Text {
+    fn text(text: &'static str) -> Self {
+        Text(<String as morm::__private::DefaultText>::text(text))
+    }
+}
+
 /// A reusable set of columns.
 // covers: R-0169
 #[morm::columns]

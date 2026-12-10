@@ -6,11 +6,17 @@
 //!   through this trait, so it isn't limited to Rust's primitive types, and a
 //!   const assertion refuses at compile time a literal the type can't hold
 //!   exactly.
+//! - [`DefaultText`]: how a quoted literal default reaches a field's type.
+//!   Only morm's text types take one, as the text the field holds as written,
+//!   and with no `sql`, [`keeps_text`] checks that the column the field's type
+//!   maps to keeps it as written too (question 7).
 //! - [`DefaultForUnsent`] and [`DefaultForModel`]: a field's type's `Default`,
 //!   with a message that says why the field needs one.
-//! - [`Wrapper`]: the type inside `OrDefault<T>`.
+//! - [`Wrapper`]: the type inside `OrDefault<T>` or `Option<T>`.
 //! - [`FlatColumn`]: a `#[morm::columns]` set's field types, by position, so a
 //!   model that flattens the set names them without resolving them itself.
+
+use std::borrow::Cow;
 
 use crate::values::OrDefault;
 
@@ -221,6 +227,78 @@ macro_rules! float_literal {
 
 float_literal!(f32: ToF32; f64: ToF64);
 
+/// A type a quoted literal default can be read into: `default = "'new'"`,
+/// as `#[model]` writes it into `Default` and `new` (R-0367). A quoted
+/// default is the text the field holds, exactly as written, so only morm's
+/// text types implement it: `String`, `&str`, `Box<str>` and `Cow<str>`. A
+/// type that reads text as something else doesn't, so a quoted default on
+/// it is a compile error: `serde_json::Value`'s `From<&str>` gives a JSON
+/// string where the column holds the JSON the text spells, and a `Vec<u8>`
+/// would hold `'\x41'` as four bytes where `bytea` decodes it to one
+/// (question 7).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't take a quoted `default`",
+    label = "this field's type doesn't hold the quoted text as written",
+    note = "a quoted default is text the field holds exactly as written, which only `String`, \
+            `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or \
+            `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. \
+            Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the \
+            database fills it, or mark it `db_set` if Postgres always sets it"
+)]
+pub trait DefaultText: Sized {
+    /// The text, as written.
+    fn text(text: &'static str) -> Self;
+}
+
+impl DefaultText for String {
+    fn text(text: &'static str) -> Self {
+        text.to_owned()
+    }
+}
+
+impl DefaultText for &'static str {
+    fn text(text: &'static str) -> Self {
+        text
+    }
+}
+
+impl DefaultText for Box<str> {
+    fn text(text: &'static str) -> Self {
+        text.into()
+    }
+}
+
+impl DefaultText for Cow<'static, str> {
+    fn text(text: &'static str) -> Self {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Whether `cast`, a field type's `SqlType::CAST`, names a column type
+/// Postgres keeps a quoted literal in exactly as written: `text`, `citext`,
+/// `json`, or `varchar` or `bpchar` with no length (S4-16). With no `sql`
+/// the column is the field type's own, and a quoted default `Default` and
+/// `new` hold needs one of these (question 7).
+pub const fn keeps_text(cast: &str) -> bool {
+    const KEEPS: [&str; 5] = ["text", "citext", "json", "varchar", "bpchar"];
+    let cast = cast.as_bytes();
+    let mut i = 0;
+    while i < KEEPS.len() {
+        let name = KEEPS[i].as_bytes();
+        if name.len() == cast.len() {
+            let mut j = 0;
+            while j < name.len() && name[j] == cast[j] {
+                j += 1;
+            }
+            if j == name.len() {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The type's `Default`, for a field `#[model]` fills itself: one `new`
 /// doesn't take, or a `deprecated` one it never reads.
 #[diagnostic::on_unimplemented(
@@ -260,13 +338,17 @@ impl<T: Default> DefaultForModel for T {
     }
 }
 
-/// The type inside morm's field wrapper.
+/// The type inside morm's field wrapper, or inside an `Option`.
 pub trait Wrapper {
-    /// `T` of `OrDefault<T>`.
+    /// `T` of `OrDefault<T>` or `Option<T>`.
     type Inner;
 }
 
 impl<T> Wrapper for OrDefault<T> {
+    type Inner = T;
+}
+
+impl<T> Wrapper for Option<T> {
     type Inner = T;
 }
 
@@ -333,6 +415,27 @@ mod tests {
         assert!(takes_int::<f64>(false, u128::MAX, only_f64));
         assert!(!takes_int::<f32>(false, u128::MAX, only_f64));
         assert!(!takes_int::<f64>(false, 1, NO_FLOAT));
+    }
+
+    // covers: R-0367, R-0775
+    #[test]
+    fn a_quoted_default_is_the_text_as_written() {
+        assert_eq!(<String as DefaultText>::text(r"\x41 "), r"\x41 ");
+        assert_eq!(<&str as DefaultText>::text("{}"), "{}");
+        assert_eq!(&*<Box<str> as DefaultText>::text("x"), "x");
+        assert!(matches!(
+            <Cow<'_, str> as DefaultText>::text("y"),
+            Cow::Borrowed("y")
+        ));
+        // With no `sql`, only a column type that keeps text as written.
+        for cast in ["text", "citext", "json", "varchar", "bpchar"] {
+            assert!(keeps_text(cast), "{cast}");
+        }
+        for cast in [
+            "jsonb", "bytea", "char", "int8", "texts", "tex", "", "text[]",
+        ] {
+            assert!(!keeps_text(cast), "{cast}");
+        }
     }
 
     // covers: R-0367, R-0775

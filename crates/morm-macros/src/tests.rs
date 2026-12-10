@@ -364,12 +364,20 @@ fn literal_defaults_are_read() {
     for v in [
         "f : < f64 as :: morm :: __private :: DefaultLiteral > :: int (false , 0u128)",
         "i : < u8 as :: morm :: __private :: DefaultLiteral > :: int (false , 7u128)",
-        "s : :: core :: convert :: From :: from (\"x\")",
+        "s : < String as :: morm :: __private :: DefaultText > :: text (\"x\")",
         "b : true",
         "o : :: core :: option :: Option :: None",
     ] {
         assert!(out.contains(v), "missing {v} in {out}");
     }
+    // Question 7: with no `sql`, the column the field's type maps to must
+    // keep the text as written.
+    assert!(
+        out.contains(
+            ":: morm :: __private :: keeps_text (< String as :: morm :: SqlType > :: CAST)"
+        ),
+        "{out}"
+    );
     // Every field has a value, so new takes none.
     assert!(out.contains("pub fn new () -> Self"), "{out}");
 }
@@ -1278,6 +1286,15 @@ fn a_literal_of_the_other_kind_is_refused() {
             e.starts_with(&format!("is a bare number on `{sql}`, a text column")),
             "{sql}: {e}"
         );
+        // S4-23: the reason holds on `json` too, where Postgres 18.6 and
+        // 17.11 refuse `default 1` at `CREATE TABLE`.
+        assert!(
+            e.contains(
+                "where Postgres turns the number into text by its own rules, or refuses it \
+                 (as `json` does)"
+            ),
+            "{sql}: {e}"
+        );
     }
     for sql in ["numeric", "numeric(12,2)", "dec(4)", "numeric(12, x)"] {
         let e = why(sql, "'1.005'").unwrap_or_default();
@@ -1382,7 +1399,8 @@ fn a_quoted_default_is_read_only_where_postgres_keeps_text() {
             ),
         );
         assert!(!out.contains("compile_error"), "{sql}: {out}");
-        assert!(!out.contains("From :: from"), "{sql}: {out}");
+        assert!(!out.contains("DefaultText"), "{sql}: {out}");
+        assert!(!out.contains("keeps_text"), "{sql}: {out}");
         let out = expand(
             quote!(no_default),
             quote!(
@@ -1422,18 +1440,40 @@ fn a_quoted_default_is_read_only_where_postgres_keeps_text() {
         ),
     );
     for v in [
-        "a : :: core :: convert :: From :: from (\"a  \")",
-        "b : :: core :: convert :: From :: from (\"AbC\")",
-        "c : :: core :: convert :: From :: from (\"{\\\"b\\\":1,  \\\"a\\\":2}\")",
-        "d : :: core :: convert :: From :: from (\"x  \")",
-        "e : :: core :: convert :: From :: from (\"x  \")",
-        "f : :: core :: convert :: From :: from (\"abc\")",
-        "g : :: core :: convert :: From :: from (\"ab\")",
-        "h : :: core :: convert :: From :: from (\"z\")",
+        "a : < String as :: morm :: __private :: DefaultText > :: text (\"a  \")",
+        "b : < String as :: morm :: __private :: DefaultText > :: text (\"AbC\")",
+        "c : < String as :: morm :: __private :: DefaultText > :: text (\"{\\\"b\\\":1,  \\\"a\\\":2}\")",
+        "d : < String as :: morm :: __private :: DefaultText > :: text (\"x  \")",
+        "e : < String as :: morm :: __private :: DefaultText > :: text (\"x  \")",
+        "f : < String as :: morm :: __private :: DefaultText > :: text (\"abc\")",
+        "g : < String as :: morm :: __private :: DefaultText > :: text (\"ab\")",
+        "h : < String as :: morm :: __private :: DefaultText > :: text (\"z\")",
     ] {
         assert!(out.contains(v), "missing {v} in {out}");
     }
     assert!(out.contains("pub fn new () -> Self"), "{out}");
+    // Question 7: only `h`, with no `sql`, has its inferred column checked.
+    assert_eq!(out.matches("keeps_text").count(), 1, "{out}");
+    // With no `sql`, the inferred column is checked only where `Default`
+    // and `new` hold the string: the ways out don't read it.
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(default = "'{}'")]
+                a: Option<String>,
+                #[col(not_null, default = "'{}'")]
+                b: Option<String>,
+                #[col(default = "'{}'")]
+                c: morm::OrDefault<String>,
+                #[col(db_set, default = "'{}'")]
+                e: String,
+            }
+        ),
+    );
+    assert!(!out.contains("compile_error"), "{out}");
+    assert!(!out.contains("DefaultText"), "{out}");
+    assert!(!out.contains("keeps_text"), "{out}");
 }
 
 // covers: T-0001, R-0367, R-0775
@@ -1506,13 +1546,54 @@ fn a_float_on_the_other_floats_column_is_checked_by_both_roundings() {
     assert!(out.contains("is past the range of `real`"), "{out}");
     let out = check("float4", quote!(Wide), "0.5");
     assert!(out.contains(&call("ToF32", "Wide", true)), "{out}");
-    // No float column, or not written into the field: no such check.
-    for (sql, ty, d) in [
-        ("numeric", quote!(f64), "0.1"),
-        ("float8", quote!(Option<f32>), "0.1"),
+    // No float column: no such check.
+    assert!(!check("numeric", quote!(f64), "0.1").contains("rounds_as_column"));
+    // S4-22: on every field, as the scale and length checks, through
+    // `Option` and `OrDefault` to the type inside. Where the range check
+    // doesn't run, a literal past `f32`'s range is refused here too.
+    let opt = "< Option < f32 > as :: morm :: __private :: Wrapper > :: Inner";
+    let or_opt = "< < morm :: OrDefault < Option < f32 > > as :: morm :: __private :: Wrapper > \
+                  :: Inner as :: morm :: __private :: Wrapper > :: Inner";
+    let or = "< morm :: OrDefault < f32 > as :: morm :: __private :: Wrapper > :: Inner";
+    for (ty, inner) in [
+        (quote!(Option<f32>), opt),
+        (quote!(morm::OrDefault<Option<f32>>), or_opt),
+        (quote!(morm::OrDefault<f32>), or),
     ] {
-        assert!(!check(sql, ty, d).contains("rounds_as_column"), "{sql}");
+        for (d, same) in [
+            ("0.1", false),
+            ("0.5", true),
+            ("1e39", false),
+            ("1e-50", false),
+        ] {
+            let out = check("float8", ty.clone(), d);
+            assert!(out.contains(&call("ToF64", inner, same)), "{d}: {out}");
+            assert!(!out.contains("takes_"), "{d}: {out}");
+        }
+        let out = check("double precision", ty.clone(), "1e39");
+        assert!(
+            out.contains("is past the range of `f32`, or so small it would be zero as one"),
+            "{out}"
+        );
+        let out = check("real", ty.clone(), "1e39");
+        assert!(
+            out.contains(
+                ":: core :: panic ! (\"`default = \\\"1e39\\\"` on `x` is past the range of `real`"
+            ),
+            "{out}"
+        );
     }
+    let out = expand(
+        quote!(),
+        quote!(
+            struct P {
+                #[col(sql = "float8", db_set, default = "0.1")]
+                x: f32,
+            }
+        ),
+    );
+    assert!(out.contains(&call("ToF64", "f32", false)), "{out}");
+    assert!(!out.contains("takes_"), "{out}");
     let out = expand(
         quote!(),
         quote!(

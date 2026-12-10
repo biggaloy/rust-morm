@@ -504,9 +504,10 @@ pub(crate) fn changed_on_the_way_in(sql: &str, lit: &Literal) -> Option<String> 
     match lit {
         Literal::Number(_) if stores.is_text() => {
             return Some(format!(
-                "is a bare number on `{sql}`, a text column, where Postgres stores the number's \
-                 text as it writes it, which a field's type may not read the same way. Write a \
-                 text default quoted, as `default = \"'1'\"`"
+                "is a bare number on `{sql}`, a text column, where Postgres turns the number \
+                 into text by its own rules, or refuses it (as `json` does), which a field's \
+                 type may not read the same way. Write a text default quoted, as \
+                 `default = \"'1'\"`"
             ));
         }
         Literal::Str(_) if stores.is_numeric() => {
@@ -1581,10 +1582,27 @@ fn statements(def: &ModelDef) -> Statements {
     }
 }
 
+/// The type a literal is checked against: the field's value type, inside
+/// `OrDefault` and `Option` too.
+fn held_ty(col: &ColDef) -> TokenStream {
+    let ty = value_ty(col);
+    if col.option {
+        quote!(<#ty as ::morm::__private::Wrapper>::Inner)
+    } else {
+        ty
+    }
+}
+
+/// Whether the literal is written into the field by `Default` and `new`.
+fn fills(col: &ColDef) -> bool {
+    !(col.option || col.db_set || col.wrapper == Wrapper::OrDefault)
+}
+
 /// A literal default as a Rust expression of the field's value type,
 /// spanned at the `default` so a type that can't take it points there. A
 /// number goes through `DefaultLiteral` (S4-1), so it reaches any type that
-/// implements it, not only Rust's own numbers.
+/// implements it, not only Rust's own numbers, and a quoted string through
+/// `DefaultText`, which only morm's text types implement (question 7).
 fn literal_tokens(col: &ColDef) -> Option<TokenStream> {
     let (lit, span) = col.literal.as_ref()?;
     let tokens = match lit {
@@ -1602,24 +1620,48 @@ fn literal_tokens(col: &ColDef) -> Option<TokenStream> {
             }
         }
         Literal::Bool(b) => quote!(#b),
-        Literal::Str(s) => quote!(::core::convert::From::from(#s)),
+        Literal::Str(s) => {
+            let ty = value_ty(col);
+            quote!(<#ty as ::morm::__private::DefaultText>::text(#s))
+        }
     };
     Some(respan(tokens, *span))
 }
 
-/// For a numeric literal default, the compile-time check that the field's
-/// type holds it exactly (R-0367, R-0775).
+/// The compile-time checks on a literal default (R-0367, R-0775): for a
+/// quoted one with no `sql` that `Default` and `new` hold, that the column
+/// the field's type maps to keeps text as written (question 7); for a
+/// number, that the field's type holds it exactly where it's written into
+/// the field, and on any field, that a float column rounds it as the field's
+/// type does (S4-17, S4-22).
 fn literal_check(col: &ColDef) -> Option<TokenStream> {
-    let (Literal::Number(n), span) = col.literal.as_ref()? else {
-        return None;
-    };
-    // Only where the literal is written into the field.
-    if col.option || col.db_set || col.wrapper == Wrapper::OrDefault {
-        return None;
-    }
-    let ty = value_ty(col);
     let written = col.default.as_deref().unwrap_or_default().trim();
     let field = &col.path;
+    let (n, span) = match col.literal.as_ref()? {
+        (Literal::Number(n), span) => (n, span),
+        (Literal::Str(_), span) if col.sql.is_none() && fills(col) => {
+            let cast = sql_type(col);
+            let message = format!(
+                "`default = \"{written}\"` on `{field}` is a quoted string with no `sql`, so the \
+                 column is the type `{field}`'s type maps to, which isn't one Postgres keeps \
+                 text in as written (`text`, `citext`, `json`, `varchar` or `bpchar`), and the \
+                 model's default wouldn't be what the database holds. Write the field as \
+                 `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills \
+                 it, or mark it `db_set` if Postgres always sets it"
+            );
+            return Some(respan(
+                quote!(
+                    const _: () = ::core::assert!(
+                        ::morm::__private::keeps_text(#cast::CAST),
+                        #message
+                    );
+                ),
+                *span,
+            ));
+        }
+        _ => return None,
+    };
+    let ty = held_ty(col);
     // S4-11: a float's check is by value. The literal rounded to each
     // float, as Postgres's `float4in` and `float8in` round it, must be
     // finite, and not zero unless the literal is.
@@ -1657,11 +1699,17 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             ))
         }
     };
+    // The check above only where the literal is written into the field.
+    let check = fills(col).then(|| quote!(const _: () = #check;));
     // S4-17: on a `real` or `double precision` column, Postgres rounds the
     // literal to that float, so a type that rounds to the other one must
     // give the same value: the nearest `f32`, widened, must be the nearest
     // `f64`. A literal past `f32`'s range is left to the check above on an
     // `f32` field, and refused here on an `f64` one, as `real` refuses it.
+    // S4-22: this runs on every field, as the scale and length checks do;
+    // where the check above doesn't run, a literal past `f32`'s range is
+    // refused here, on an `f32` field on `double precision` and on any
+    // field on `real`.
     let column = col.sql.as_deref().and_then(float_column).map(|column| {
         let narrow = text
             .parse::<f32>()
@@ -1685,10 +1733,27 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                 },
             )
         };
+        let past_real = format!(
+            "`default = \"{written}\"` on `{field}` is past the range of `real`, the column's \
+             type, so Postgres refuses it. Write a default within `real`'s range"
+        );
+        if narrow.is_none() && column == FloatColumn::Real && !fills(col) {
+            return quote!(const _: () = ::core::panic!(#past_real););
+        }
         let (rounds, same, message) = match (column, narrow) {
             // Past `f32`'s range: the range check refuses it on an `f32`
-            // field, and an `f64` one holds it as `double precision` does.
-            (FloatColumn::Double, None) => (quote!(ToF64), true, String::new()),
+            // field that holds the literal, and an `f64` one holds it as
+            // `double precision` does.
+            (FloatColumn::Double, None) => (
+                quote!(ToF64),
+                fills(col),
+                format!(
+                    "`default = \"{written}\"` on `{field}` is past the range of `f32`, or so \
+                     small it would be zero as one, so a field that rounds to `f32` can't hold \
+                     what the `double precision` column does. Write a default within `f32`'s \
+                     range, or make the field `f64`"
+                ),
+            ),
             (FloatColumn::Double, Some(narrow)) => (
                 quote!(ToF64),
                 Some(narrow) == wide,
@@ -1698,15 +1763,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                     differs(narrow)
                 ),
             ),
-            (FloatColumn::Real, None) => (
-                quote!(ToF32),
-                false,
-                format!(
-                    "`default = \"{written}\"` on `{field}` is past the range of `real`, the \
-                     column's type, so Postgres refuses it. Write a default within `real`'s \
-                     range"
-                ),
-            ),
+            (FloatColumn::Real, None) => (quote!(ToF32), false, past_real),
             (FloatColumn::Real, Some(narrow)) => (
                 quote!(ToF32),
                 Some(narrow) == wide,
@@ -1722,7 +1779,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             #message
         );)
     });
-    Some(respan(quote!(const _: () = #check; #column), *span))
+    Some(respan(quote!(#check #column), *span))
 }
 
 /// `tokens` with every span set to `span`.
