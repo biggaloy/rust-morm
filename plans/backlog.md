@@ -50,3 +50,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S10-22** (R-0109): with `target_session_attrs` set, the driver runs `SHOW transaction_read_only` before morm sets a non-ASCII `search_path`; say so (nothing depends on it).
 - **S10-23** (PR #9's body): "What's built" is stale; "one function decides" is two complementary functions.
+
+### From step 10's focused check (`reviews/step-10-check-1.md`, 2026-12-10), nits
+
+- **S10-25** (PR #9's body): choice 27 still says the parser cuts names at 63 bytes; the S10-19 bullet overstates the guarantee.
+- **S10-26** (the loader's `search_path` message): says any ASCII control character "would end the value early"; true only for the whitespace controls and NUL.

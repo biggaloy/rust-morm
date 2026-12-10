@@ -1,6 +1,6 @@
 # Brief: step 10, focused check 1 (fix round 3)
 
-Started 2026-12-10 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-10-check-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-10-check-1.md` at `8dd335f`, S10-24 blocks, S10-25 and S10-26 nits, 2026-12-10. Started 2026-12-10 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-10-check-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 
