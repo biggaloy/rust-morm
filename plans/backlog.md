@@ -59,3 +59,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 04's focused check (`reviews/step-04-check-1.md`, 2026-12-10), nit
 
 - **S4-24** (PR #8's body): choice 39's "a number on another type is read as before" is safe only because no public type reaches it (a domain over `numeric(12,2)` rounds); choice 43 reads as if users may implement the hidden `DefaultLiteral`. Fix: say why it's safe and that the trait isn't for user impls.
+
+### From step 04's focused check 2 (`reviews/step-04-check-2.md`, 2026-12-10), nit
+
+- **S4-26** (the macro's comment and error for a quoted default on another `sql`): still says a quoted default is read "or with no `sql`"; since question 7 that holds only for morm's text types mapping to one of the five text types.
