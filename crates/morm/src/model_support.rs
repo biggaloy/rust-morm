@@ -157,10 +157,52 @@ pub const fn takes_decimal<T: DefaultLiteral>(
 /// `real` one, holds the literal rounded differently from the column unless
 /// the two roundings agree (S4-17). Any other type is checked as before.
 pub const fn rounds_as_column<T: DefaultLiteral>(column: Rounds, same: bool) -> bool {
+    rounds_alike(T::ROUNDS, column, same)
+}
+
+/// [`rounds_as_column`] for a field that doesn't hold the literal, whose
+/// type needn't take a numeric literal: its rounding is read from `cast`,
+/// its `SqlType::CAST`, by [`cast_rounds`] (S4-25).
+pub const fn cast_rounds_as_column(cast: &str, column: Rounds, same: bool) -> bool {
+    rounds_alike(cast_rounds(cast), column, same)
+}
+
+/// Whether a type that rounds as `field` holds a literal as the float
+/// column `column` does, `same` as for [`rounds_as_column`].
+const fn rounds_alike(field: Rounds, column: Rounds, same: bool) -> bool {
     same || !matches!(
-        (T::ROUNDS, column),
+        (field, column),
         (Rounds::ToF32, Rounds::ToF64) | (Rounds::ToF64, Rounds::ToF32)
     )
+}
+
+/// How a type whose `SqlType::CAST` is `cast` rounds a number: `float4`
+/// or `real` to the nearest `f32`, `float8` or `double precision` to the
+/// nearest `f64`, and any other type not at all (S4-25).
+pub const fn cast_rounds(cast: &str) -> Rounds {
+    if same_text(cast, "float4") || same_text(cast, "real") {
+        Rounds::ToF32
+    } else if same_text(cast, "float8") || same_text(cast, "double precision") {
+        Rounds::ToF64
+    } else {
+        Rounds::Never
+    }
+}
+
+/// Whether `a` and `b` are the same text, in a const fn.
+const fn same_text(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 macro_rules! int_literal {
@@ -450,5 +492,26 @@ mod tests {
         assert!(rounds_as_column::<f32>(Rounds::ToF32, false));
         assert!(rounds_as_column::<f64>(Rounds::ToF64, false));
         assert!(rounds_as_column::<i64>(Rounds::ToF64, false));
+    }
+
+    // covers: R-0367, R-0775
+    #[test]
+    fn a_field_that_doesnt_hold_the_literal_rounds_as_its_cast() {
+        // S4-25: a type with no `DefaultLiteral` rounds as its `SqlType`.
+        for cast in ["float4", "real"] {
+            assert_eq!(cast_rounds(cast), Rounds::ToF32, "{cast}");
+        }
+        for cast in ["float8", "double precision"] {
+            assert_eq!(cast_rounds(cast), Rounds::ToF64, "{cast}");
+        }
+        for cast in ["int8", "numeric", "float", "float4[]", "real ", "", "text"] {
+            assert_eq!(cast_rounds(cast), Rounds::Never, "{cast}");
+        }
+        assert!(!cast_rounds_as_column("float4", Rounds::ToF64, false));
+        assert!(cast_rounds_as_column("float4", Rounds::ToF64, true));
+        assert!(!cast_rounds_as_column("float8", Rounds::ToF32, false));
+        assert!(cast_rounds_as_column("float8", Rounds::ToF64, false));
+        assert!(cast_rounds_as_column("float4", Rounds::ToF32, false));
+        assert!(cast_rounds_as_column("int8", Rounds::ToF32, false));
     }
 }

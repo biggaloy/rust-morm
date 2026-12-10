@@ -1712,7 +1712,8 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
     // S4-22: this runs on every field, as the scale and length checks do;
     // where the check above doesn't run, a literal past `f32`'s range is
     // refused here, on an `f32` field on `double precision` and on any
-    // field on `real`.
+    // field on `real`. There, the field's type rounds as its `SqlType::CAST`
+    // says (S4-25).
     let column = col.sql.as_deref().and_then(float_column).map(|column| {
         let narrow = text
             .parse::<f32>()
@@ -1777,8 +1778,17 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                 ),
             ),
         };
+        // S4-25: a field that doesn't hold the literal needn't take one, so
+        // its type's rounding is read from its `SqlType::CAST`, not from
+        // `DefaultLiteral`.
+        let agrees = if fills(col) {
+            quote!(::morm::__private::rounds_as_column::<#ty>)
+        } else {
+            quote!(::morm::__private::cast_rounds_as_column)
+        };
+        let cast = (!fills(col)).then(|| quote!(<#ty as ::morm::SqlType>::CAST,));
         quote!(const _: () = ::core::assert!(
-            ::morm::__private::rounds_as_column::<#ty>(::morm::__private::Rounds::#rounds, #same),
+            #agrees(#cast ::morm::__private::Rounds::#rounds, #same),
             #message
         );)
     });

@@ -1499,6 +1499,14 @@ fn a_float_on_the_other_floats_column_is_checked_by_both_roundings() {
             "rounds_as_column :: < {ty} > (:: morm :: __private :: Rounds :: {rounds} , {same})"
         )
     };
+    // S4-25: a field that doesn't hold the literal rounds as its type's
+    // `SqlType::CAST`, so its type needn't implement `DefaultLiteral`.
+    let by_cast = |rounds: &str, ty: &str, same: bool| {
+        format!(
+            "cast_rounds_as_column (< {ty} as :: morm :: SqlType > :: CAST , :: morm :: __private \
+             :: Rounds :: {rounds} , {same})"
+        )
+    };
     for sql in [
         "double precision",
         "float8",
@@ -1567,7 +1575,8 @@ fn a_float_on_the_other_floats_column_is_checked_by_both_roundings() {
             ("1e-50", false),
         ] {
             let out = check("float8", ty.clone(), d);
-            assert!(out.contains(&call("ToF64", inner, same)), "{d}: {out}");
+            assert!(out.contains(&by_cast("ToF64", inner, same)), "{d}: {out}");
+            assert!(!out.contains(":: rounds_as_column"), "{d}: {out}");
             assert!(!out.contains("takes_"), "{d}: {out}");
         }
         let out = check("double precision", ty.clone(), "1e39");
@@ -1592,8 +1601,9 @@ fn a_float_on_the_other_floats_column_is_checked_by_both_roundings() {
             }
         ),
     );
-    assert!(out.contains(&call("ToF64", "f32", false)), "{out}");
+    assert!(out.contains(&by_cast("ToF64", "f32", false)), "{out}");
     assert!(!out.contains("takes_"), "{out}");
+    assert!(!out.contains("DefaultLiteral"), "{out}");
     let out = expand(
         quote!(),
         quote!(
