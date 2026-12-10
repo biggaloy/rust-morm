@@ -919,8 +919,9 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
 /// Lets `CERT_USER` log in over TLS by its client certificate alone: the
 /// role, and a `hostssl ... cert` line put first in the server's
 /// `pg_hba.conf` through COPY TO PROGRAM, as the certificates are written.
-/// The line is left in place, once, since it only ever matches that role;
-/// the next reload applies it.
+/// It matches any address, since a server in a container sees the client
+/// through its bridge, not as 127.0.0.1. The line is left in place, once,
+/// since it only ever matches that role; the next reload applies it.
 #[cfg(feature = "tls")]
 async fn cert_auth(admin: &Client) {
     simple_rows(
@@ -944,7 +945,7 @@ async fn cert_auth(admin: &Client) {
         simple_rows(
             admin,
             &format!(
-                "copy (select 'hostssl all {CERT_USER} 127.0.0.1/32 cert') to program \
+                "copy (select 'hostssl all {CERT_USER} all cert') to program \
                  '{{ cat; cat \"{hba}\"; }} > \"{hba}.morm\" && cat \"{hba}.morm\" > \"{hba}\" \
                  && rm \"{hba}.morm\"'"
             ),
