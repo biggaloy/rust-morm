@@ -1,6 +1,6 @@
 # Brief: step 04, `#[model]`, names and types
 
-Started 2026-12-09 (`isolation: worktree`, background, Opus, high effort). If its branch `step-04-model-core` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #8 at `d398a2b`, 2026-12-10, two open questions. Started 2026-12-09 (`isolation: worktree`, background, Opus, high effort). If its branch `step-04-model-core` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

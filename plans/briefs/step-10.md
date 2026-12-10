@@ -1,6 +1,6 @@
 # Brief: step 10, config, TLS and connecting
 
-Started 2026-12-09 (`isolation: worktree`, background, Opus, high effort). If its branch `step-10-config` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #9 at `ba6329b`, 2026-12-10, one open question. Started 2026-12-09 (`isolation: worktree`, background, Opus, high effort). If its branch `step-10-config` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
