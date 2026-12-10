@@ -33,3 +33,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S10-13** (PR #9's body): update for the test additions and choice 9's `prefer` wording.
 - **S10-14** (`morm-admin`'s `main.rs`): the "Step 31 adds the commands" comment.
+
+### From step 04's review 2 (`reviews/step-04-review-2.md`, 2026-12-10), nit
+
+- **S4-15** (PR #8's body, fix round 1 section): the S4-5 bullet and choice 19 still say `WriteOnly` counts as its inner type; fix round 2 made both void. Fix: mark them corrected in place.
