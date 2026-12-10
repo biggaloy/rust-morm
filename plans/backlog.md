@@ -41,3 +41,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 10's review 2 (`reviews/step-10-review-2.md`, 2026-12-10), nit
 
 - **S10-17** (PR #9's body): record refusing an empty `search_path` as a choice; the S10-1 line overstates what `options()` escapes.
+
+### From step 04's review 3 (`reviews/step-04-review-3.md`, 2026-12-10), nit
+
+- **S4-20** (PR #8's body): the "Requirements covered" and "Owner decisions" summaries are stale for fix rounds 2 and 3.
