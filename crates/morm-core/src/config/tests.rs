@@ -246,8 +246,8 @@ fn the_shipped_morm_toml_matches_the_plan_and_the_settings_table() {
             .collect()
     };
 
-    // The header says every value is the default, and that unknown keys stop
-    // the app at startup.
+    // The header says every value is the default, that unknown keys stop the
+    // app at startup, and that a value can't hold a literal `${`.
     let header: String = SHIPPED
         .lines()
         .take_while(|l| l.starts_with('#'))
@@ -259,6 +259,8 @@ fn the_shipped_morm_toml_matches_the_plan_and_the_settings_table() {
         "morm refuses every key it doesn't read, in any table",
         "stops the app at startup with Error::Config",
         "where to check a key's spelling and its table",
+        "a value in this file can't hold a literal \"${\"",
+        "in an environment variable",
     ] {
         assert!(header.contains(phrase), "the header doesn't say {phrase:?}");
     }
@@ -1682,13 +1684,7 @@ fn a_value_written_in_the_file_cant_hold_a_literal_placeholder_start() {
     assert_eq!(c.database.password.unwrap().expose(), "a${b}c");
     let c = load_ok(None, &[("MORM_DB_PASSWORD", "x${Y")]);
     assert_eq!(c.database.password.unwrap().expose(), "x${Y");
-    // The shipped file's header says so.
-    let header: String = SHIPPED
-        .lines()
-        .take_while(|l| l.starts_with('#') || l.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(header.contains("can't hold a literal \"${\""), "{header}");
+    // The shipped file's header says so too, as T-0320's test checks.
 }
 
 #[test]
