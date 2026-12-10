@@ -1,0 +1,59 @@
+error: column name `a_field_name_long_enough_to_push_each_column_past_sixty_three_city` is 66 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses it (`a_field_name_long_enough_to_push_each_column_past_sixty_three` flattens the set's column `city` as `a_field_name_long_enough_to_push_each_column_past_sixty_three_city`)
+  --> ui/fail/model_flatten_names_are_checked.rs:15:9
+   |
+15 |     pub a_field_name_long_enough_to_push_each_column_past_sixty_three: Address,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: column name `a_field_name_long_enough_to_push_each_column_past_sixty_three_zip` is 65 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses it (`a_field_name_long_enough_to_push_each_column_past_sixty_three` flattens the set's column `zip` as `a_field_name_long_enough_to_push_each_column_past_sixty_three_zip`)
+  --> ui/fail/model_flatten_names_are_checked.rs:15:9
+   |
+15 |     pub a_field_name_long_enough_to_push_each_column_past_sixty_three: Address,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: column name `a_field_name_long_enough_to_push_each_column_past_sixty_three_postcode` is 70 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses it
+  --> ui/fail/model_flatten_names_are_checked.rs:15:9
+   |
+15 |     pub a_field_name_long_enough_to_push_each_column_past_sixty_three: Address,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: column name `a_field_name_long_enough_to_push_each_column_past_sixty_three_floor` is 67 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses it (`a_field_name_long_enough_to_push_each_column_past_sixty_three` flattens the set's column `floor` as `a_field_name_long_enough_to_push_each_column_past_sixty_three_floor`)
+  --> ui/fail/model_flatten_names_are_checked.rs:15:9
+   |
+15 |     pub a_field_name_long_enough_to_push_each_column_past_sixty_three: Address,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: the flattened field's prefix `Shipping` has an uppercase letter: its columns are named `Shipping_<column>`, and names are lowercase only, because Postgres folds unquoted names to lowercase. Write it in lowercase, or give the field `name = "shipping"` beside `flatten`
+  --> ui/fail/model_flatten_names_are_checked.rs:24:9
+   |
+24 |     pub Shipping: Address,
+   |         ^^^^^^^^
+
+error: two columns are named `shipping_city`: `shipping_city` and `shipping.city`. Every column a model reads, `expr` and `deprecated` ones included, needs its own name, or a read by name would give both fields one column's value
+  --> ui/fail/model_flatten_names_are_checked.rs:33:9
+   |
+33 |     pub shipping: Address,
+   |         ^^^^^^^^
+
+error: `flatten` takes only `name` and `was` beside it: the set's columns take their options on the `#[morm::columns]` struct's fields
+  --> ui/fail/model_flatten_names_are_checked.rs:40:20
+   |
+40 |     #[col(flatten, sql = "text")]
+   |                    ^^^^^^^^^^^^
+
+error: the flattened field's prefix `Ship` has an uppercase letter: its columns are named `Ship_<column>`, and names are lowercase only, because Postgres folds unquoted names to lowercase. Write it in lowercase, or give the field `name = "ship"` beside `flatten`
+  --> ui/fail/model_flatten_names_are_checked.rs:48:27
+   |
+48 |     #[col(flatten, name = "Ship")]
+   |                           ^^^^^^
+
+error: two columns are named `ship_city`: `ship_city` and `shipping.city`. Every column a model reads, `expr` and `deprecated` ones included, needs its own name, or a read by name would give both fields one column's value
+  --> ui/fail/model_flatten_names_are_checked.rs:58:9
+   |
+58 |     pub shipping: Address,
+   |         ^^^^^^^^
+
+error: a `#[morm::columns]` set's field takes only `sql`, `default`, `not_null`, `name`, `keep_case`, `help`, `was`: the others need the model, or hold SQL that names columns, which flattening renames
+  --> ui/fail/model_flatten_names_are_checked.rs:63:11
+   |
+63 |     #[col(pk)]
+   |           ^^

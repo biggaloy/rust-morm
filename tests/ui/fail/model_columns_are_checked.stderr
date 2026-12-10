@@ -1,0 +1,30 @@
+error[E0609]: no field `nope` on type `morm_tests::models::__PurchaseColumns`
+ --> ui/fail/model_columns_are_checked.rs:8:25
+  |
+8 |     let _ = Purchase::F.nope;
+  |                         ^^^^ unknown field
+  |
+help: a field with a similar name exists
+  |
+8 -     let _ = Purchase::F.nope;
+8 +     let _ = Purchase::F.note;
+  |
+
+error[E0609]: no field `old` on type `morm_tests::models::__PurchaseColumns`
+ --> ui/fail/model_columns_are_checked.rs:9:25
+  |
+9 |     let _ = Purchase::F.old;
+  |                         ^^^ unknown field
+  |
+  = note: available fields are: `id`, `type_`, `no`, `note`, `tag` ... and 3 others
+
+error[E0308]: mismatched types
+  --> ui/fail/model_columns_are_checked.rs:10:40
+   |
+10 |     let _: Column<Purchase, Int8, _> = Purchase::F.type_;
+   |            -------------------------   ^^^^^^^^^^^^^^^^^ expected `Column<Purchase, Int8, _>`, found `Column<Purchase, Text, type_>`
+   |            |
+   |            expected due to this
+   |
+   = note: expected struct `Column<Purchase, Int8, _>`
+              found struct `Column<Purchase, Text, morm_tests::models::__morm_Purchase::type_>`

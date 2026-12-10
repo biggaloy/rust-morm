@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `__MORM_META` found for struct `Purchase` in the current scope
+ --> ui/fail/model_metadata_only_in_morm_mgr.rs:8:23
+  |
+8 |     let _ = Purchase::__MORM_META;
+  |                       ^^^^^^^^^^^ associated function or constant not found in `Purchase`

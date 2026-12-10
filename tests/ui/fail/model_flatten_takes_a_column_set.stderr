@@ -1,0 +1,13 @@
+error: `flatten` takes a `#[morm::columns]` struct, by its name or path, as in `at: Address`; this type isn't one
+  --> ui/fail/model_flatten_takes_a_column_set.rs:24:13
+   |
+24 |     pub at: Option<Address>,
+   |             ^^^^^^^^^^^^^^^
+
+error: cannot find macro `Plain` in this scope
+  --> ui/fail/model_flatten_takes_a_column_set.rs:16:13
+   |
+16 |     pub at: Plain,
+   |             ^^^^^
+   |
+   = note: `Plain` is in scope, but it is a struct, not a macro

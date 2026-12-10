@@ -16,4 +16,4 @@ morm-core.workspace = true
 # writing the expansion. The versions already in Cargo.lock.
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["proc-macro"] }
 quote = { version = "1.0.47", default-features = false, features = ["proc-macro"] }
-syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "printing", "proc-macro"] }
+syn = { version = "3.0.9", default-features = false, features = ["clone-impls", "full", "parsing", "printing", "proc-macro"] }

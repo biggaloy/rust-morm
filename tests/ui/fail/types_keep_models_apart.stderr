@@ -26,14 +26,13 @@ error[E0277]: the trait bound `Event: HasPk` is not satisfied
 11 |     by_key::<Event>();
    |              ^^^^^ the trait `HasPk` is not implemented for `Event`
    |
-help: the following other types implement trait `HasPk`
-  --> src/contracts.rs
-   |
-   | impl HasPk for Order {}
-   | ^^^^^^^^^^^^^^^^^^^^ `Order`
-...
-   | impl HasPk for Line {}
-   | ^^^^^^^^^^^^^^^^^^^ `Line`
+   = help: the following other types implement trait `HasPk`:
+             Line
+             Order
+             Parcel
+             Purchase
+             Shipment
+             Slot
 note: required by a bound in `by_key`
   --> ui/fail/types_keep_models_apart.rs:6:14
    |

@@ -11,11 +11,27 @@ mod error;
 mod groups;
 mod hooks;
 mod model;
+mod model_support;
 mod param;
 pub mod query;
+mod sqltext;
 mod stats;
 mod types;
 mod values;
+
+// So `::morm::..`, the paths #[model] writes, resolve in morm's own tests.
+extern crate self as morm;
+
+#[cfg(test)]
+mod model_tests;
+
+/// Generates everything a model needs at compile time from a plain struct: see
+/// the `morm-macros` crate.
+pub use morm_macros::model;
+
+/// Makes a plain struct a reusable set of columns, which a model embeds with
+/// `#[col(flatten)]`: see the `morm-macros` crate.
+pub use morm_macros::columns;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -35,7 +51,39 @@ pub use values::{OrDefault, Patch, WriteOnly};
 #[doc(hidden)]
 pub mod __private {
     pub use bytes;
+    pub use morm_core::meta;
+    pub use serde;
     pub use tokio_postgres;
 
     pub use crate::hooks::overrides;
+    pub use crate::model_support::{
+        DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
+        FloatFit, Rounds, Wrapper, keeps_text, rounds_as_column, takes_decimal, takes_int,
+    };
+    pub use crate::sqltext::{cast_sep, join, join_len, utf8};
+
+    /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
+    pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {
+        crate::Error::Postgres(Box::new(e))
+    }
+}
+
+/// Holds a model's schema metadata, which `#[model]` writes inside it: kept
+/// only when morm is built with `--cfg morm_mgr`, as `morm-mgr` builds it, so
+/// an app carries none (R-0223, proof 10). Not public API.
+#[cfg(any(morm_mgr, test))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_meta {
+    ($($item:tt)*) => { $($item)* };
+}
+
+/// Holds a model's schema metadata, which `#[model]` writes inside it: kept
+/// only when morm is built with `--cfg morm_mgr`, as `morm-mgr` builds it, so
+/// an app carries none (R-0223, proof 10). Not public API.
+#[cfg(not(any(morm_mgr, test)))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_meta {
+    ($($item:tt)*) => {};
 }

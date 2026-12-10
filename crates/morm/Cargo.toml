@@ -15,13 +15,23 @@ bytes = { version = "1.12.1", default-features = false }
 futures-core = { version = "0.3.34", default-features = false }
 morm-core.workspace = true
 morm-macros.workspace = true
-# Serialize, which tx.emit's event takes; only with the outbox feature.
-serde = { version = "1.0.229", default-features = false, optional = true }
+# Serialize: every model implements it (R-0218, step 04), and tx.emit's event
+# takes it.
+serde = { version = "1.0.229", default-features = false, features = ["std"] }
 tokio-postgres = { version = "0.7.18", default-features = false }
 # morm::Uuid is a re-export, so models and bases can name it before step 13
 # adds its encoding.
 uuid = { version = "1.29.2", default-features = false }
 
+[dev-dependencies]
+# Step 04's model tests check Serialize's output.
+serde_json = "1"
+
 [features]
 # The transactional outbox, compiled out when off: tx.emit and tx.emit_keyed.
-outbox = ["dep:serde"]
+outbox = []
+
+[lints.rust]
+# morm-mgr builds morm with `--cfg morm_mgr`, which turns models' schema
+# metadata on (R-0223, proof 10).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(morm_mgr)"] }

@@ -309,6 +309,8 @@ fn ci_runs_every_check_the_plan_names() {
             "unit",
             &[
                 "cargo test --locked --workspace --exclude morm-tests --all-targets",
+                "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
+                "grep -q \"test result: ok. 1 passed\" model_meta.out",
                 "cargo install --locked --path crates/morm-admin --root \"$RUNNER_TEMP/install\"",
                 "\"$RUNNER_TEMP/install/bin/morm-admin\"",
             ],

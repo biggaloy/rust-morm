@@ -1,0 +1,5 @@
+error[E0599]: no method named `save` found for struct `Slot` in the current scope
+ --> ui/fail/model_has_no_save.rs:9:10
+  |
+9 |     line.save();
+  |          ^^^^ method not found in `Slot`
