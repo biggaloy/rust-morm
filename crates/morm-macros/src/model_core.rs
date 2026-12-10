@@ -1643,16 +1643,19 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             let cast = sql_type(col);
             let message = format!(
                 "`default = \"{written}\"` on `{field}` is a quoted string with no `sql`, so the \
-                 column is the type `{field}`'s type maps to, which isn't one Postgres keeps \
-                 text in as written (`text`, `citext`, `json`, `varchar` or `bpchar`), and the \
-                 model's default wouldn't be what the database holds. Write the field as \
+                 column is the type `{field}`'s Rust type maps to, and that isn't one Postgres \
+                 keeps text in as written (`text`, `citext`, `json`, `varchar` or `bpchar`), so \
+                 the model's default wouldn't be what the database holds. Write the field as \
                  `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills \
                  it, or mark it `db_set` if Postgres always sets it"
             );
+            // The default's text may hold braces, so it isn't the format
+            // string.
             return Some(respan(
                 quote!(
                     const _: () = ::core::assert!(
                         ::morm::__private::keeps_text(#cast::CAST),
+                        "{}",
                         #message
                     );
                 ),

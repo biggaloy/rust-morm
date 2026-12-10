@@ -1,17 +1,47 @@
 error[E0080]: evaluation panicked: `default = "0.1"` on `tenth`: the column is `double precision`, which holds it as `0.1`, and a field that rounds to `f32` holds it as `0.10000000149011612`, so the model's default wouldn't be what the database holds. Write the default as an `f32` holds it, `default = "0.10000000149011612"`, or make the field `f64`
-  --> ui/fail/model_f32_default_on_double_precision.rs:15:47
+  --> ui/fail/model_f32_default_on_double_precision.rs:18:47
    |
-15 |     #[col(sql = "double precision", default = "0.1")]
+18 |     #[col(sql = "double precision", default = "0.1")]
    |                                               ^^^^^ evaluation of `_` failed here
 
 error[E0080]: evaluation panicked: `default = "16777217"` on `big`: the column is `double precision`, which holds it as `16777217`, and a field that rounds to `f32` holds it as `16777216`, so the model's default wouldn't be what the database holds. Write the default as an `f32` holds it, `default = "16777216"`, or make the field `f64`
-  --> ui/fail/model_f32_default_on_double_precision.rs:17:37
+  --> ui/fail/model_f32_default_on_double_precision.rs:20:37
    |
-17 |     #[col(sql = "float8", default = "16777217")]
+20 |     #[col(sql = "float8", default = "16777217")]
    |                                     ^^^^^^^^^^ evaluation of `_` failed here
 
 error[E0080]: evaluation panicked: `default = "0.3"` on `third`: the column is `double precision`, which holds it as `0.3`, and a field that rounds to `f32` holds it as `0.30000001192092896`, so the model's default wouldn't be what the database holds. Write the default as an `f32` holds it, `default = "0.30000001192092896"`, or make the field `f64`
-  --> ui/fail/model_f32_default_on_double_precision.rs:19:40
+  --> ui/fail/model_f32_default_on_double_precision.rs:22:40
    |
-19 |     #[col(sql = "float(53)", default = "0.3")]
+22 |     #[col(sql = "float(53)", default = "0.3")]
    |                                        ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "0.1"` on `maybe`: the column is `double precision`, which holds it as `0.1`, and a field that rounds to `f32` holds it as `0.10000000149011612`, so the model's default wouldn't be what the database holds. Write the default as an `f32` holds it, `default = "0.10000000149011612"`, or make the field `f64`
+  --> ui/fail/model_f32_default_on_double_precision.rs:24:47
+   |
+24 |     #[col(sql = "double precision", default = "0.1")]
+   |                                               ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "0.1"` on `filled`: the column is `double precision`, which holds it as `0.1`, and a field that rounds to `f32` holds it as `0.10000000149011612`, so the model's default wouldn't be what the database holds. Write the default as an `f32` holds it, `default = "0.10000000149011612"`, or make the field `f64`
+  --> ui/fail/model_f32_default_on_double_precision.rs:26:57
+   |
+26 |     #[col(sql = "double precision", not_null, default = "0.1")]
+   |                                                         ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "0.1"` on `set`: the column is `double precision`, which holds it as `0.1`, and a field that rounds to `f32` holds it as `0.10000000149011612`, so the model's default wouldn't be what the database holds. Write the default as an `f32` holds it, `default = "0.10000000149011612"`, or make the field `f64`
+  --> ui/fail/model_f32_default_on_double_precision.rs:28:45
+   |
+28 |     #[col(sql = "float8", db_set, default = "0.1")]
+   |                                             ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "1e39"` on `huge` is past the range of `f32`, or so small it would be zero as one, so a field that rounds to `f32` can't hold what the `double precision` column does. Write a default within `f32`'s range, or make the field `f64`
+  --> ui/fail/model_f32_default_on_double_precision.rs:30:37
+   |
+30 |     #[col(sql = "float8", default = "1e39")]
+   |                                     ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "1e39"` on `past_real` is past the range of `real`, the column's type, so Postgres refuses it. Write a default within `real`'s range
+  --> ui/fail/model_f32_default_on_double_precision.rs:32:35
+   |
+32 |     #[col(sql = "real", default = "1e39")]
+   |                                   ^^^^^^ evaluation of `_` failed here

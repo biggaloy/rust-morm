@@ -54,6 +54,14 @@ pub struct Edges {
     /// column.
     #[col(sql = "jsonb", default = r#"'{"b":1}'"#)]
     pub extra: Option<Text>,
+    /// With no `sql`, the column `Text` maps to, `text`, keeps the text,
+    /// so a type that takes it as written holds it (question 7).
+    #[col(default = r"'\x41 '")]
+    pub plain: Text,
+    /// An `Option` field on the other float's column, both roundings
+    /// `0.5` (S4-22).
+    #[col(sql = "double precision", default = "0.5")]
+    pub maybe_half: Option<Float4>,
 }
 
 fn main() {
@@ -70,4 +78,6 @@ fn main() {
     assert_eq!(e.note, Text("a  ".into()));
     assert_eq!(e.doc, Text(r#"{"b":1,  "a":2}"#.into()));
     assert_eq!(e.extra, None);
+    assert_eq!(e.plain, Text(r"\x41 ".into()));
+    assert_eq!(e.maybe_half, None);
 }

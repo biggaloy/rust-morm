@@ -1,0 +1,120 @@
+error[E0080]: evaluation panicked: `default = "'\x41'"` on `data` is a quoted string with no `sql`, so the column is the type `data`'s Rust type maps to, and that isn't one Postgres keeps text in as written (`text`, `citext`, `json`, `varchar` or `bpchar`), so the model's default wouldn't be what the database holds. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:82:21
+   |
+82 |     #[col(default = r"'\x41'")]
+   |                     ^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'{}'"` on `attrs` is a quoted string with no `sql`, so the column is the type `attrs`'s Rust type maps to, and that isn't one Postgres keeps text in as written (`text`, `citext`, `json`, `varchar` or `bpchar`), so the model's default wouldn't be what the database holds. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:85:21
+   |
+85 |     #[col(default = "'{}'")]
+   |                     ^^^^^^ evaluation of `_` failed here
+
+error[E0277]: `Blob` can't take a quoted `default`
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:82:21
+   |
+82 |     #[col(default = r"'\x41'")]
+   |                     ^^^^^^^^^ this field's type doesn't hold the quoted text as written
+   |
+help: the trait `morm::__private::DefaultText` is not implemented for `Blob`
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:24:9
+   |
+24 |         pub struct $ty(pub $inner);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+74 | stand_in!(Blob(Vec<u8>), "bytea", BYTEA, BYTEA_ARRAY);
+   | ----------------------------------------------------- in this macro invocation
+   = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+   = help: the following other types implement trait `morm::__private::DefaultText`:
+             &'static str
+             Box<str>
+             Cow<'static, str>
+             morm_tests::models::Text
+             std::string::String
+   = note: this error originates in the macro `stand_in` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Json` can't take a quoted `default`
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:85:21
+   |
+85 |     #[col(default = "'{}'")]
+   |                     ^^^^^^ this field's type doesn't hold the quoted text as written
+   |
+help: the trait `morm::__private::DefaultText` is not implemented for `Json`
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:24:9
+   |
+24 |         pub struct $ty(pub $inner);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+75 | stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY);
+   | --------------------------------------------------------------- in this macro invocation
+   = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+   = help: the following other types implement trait `morm::__private::DefaultText`:
+             &'static str
+             Box<str>
+             Cow<'static, str>
+             morm_tests::models::Text
+             std::string::String
+   = note: this error originates in the macro `stand_in` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Json` can't take a quoted `default`
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:88:35
+   |
+88 |     #[col(sql = "json", default = "'{}'")]
+   |                                   ^^^^^^ this field's type doesn't hold the quoted text as written
+   |
+help: the trait `morm::__private::DefaultText` is not implemented for `Json`
+  --> ui/fail/model_quoted_default_needs_a_text_type.rs:24:9
+   |
+24 |         pub struct $ty(pub $inner);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+75 | stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY);
+   | --------------------------------------------------------------- in this macro invocation
+   = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+   = help: the following other types implement trait `morm::__private::DefaultText`:
+             &'static str
+             Box<str>
+             Cow<'static, str>
+             morm_tests::models::Text
+             std::string::String
+   = note: this error originates in the macro `stand_in` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Vec<u8>` can't take a quoted `default`
+   --> ui/fail/model_quoted_default_needs_a_text_type.rs:100:30
+    |
+100 |     takes_a_quoted_default::<Vec<u8>>();
+    |                              ^^^^^^^ this field's type doesn't hold the quoted text as written
+    |
+    = help: the trait `morm::__private::DefaultText` is not implemented for `Vec<u8>`
+    = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+    = help: the following other types implement trait `morm::__private::DefaultText`:
+              &'static str
+              Box<str>
+              Cow<'static, str>
+              morm_tests::models::Text
+              std::string::String
+note: required by a bound in `takes_a_quoted_default`
+   --> ui/fail/model_quoted_default_needs_a_text_type.rs:97:30
+    |
+ 97 | fn takes_a_quoted_default<T: morm::__private::DefaultText>() {}
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `takes_a_quoted_default`
+
+error[E0277]: `serde_json::Value` can't take a quoted `default`
+   --> ui/fail/model_quoted_default_needs_a_text_type.rs:101:30
+    |
+101 |     takes_a_quoted_default::<serde_json::Value>();
+    |                              ^^^^^^^^^^^^^^^^^ this field's type doesn't hold the quoted text as written
+    |
+    = help: the trait `morm::__private::DefaultText` is not implemented for `serde_json::Value`
+    = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+    = help: the following other types implement trait `morm::__private::DefaultText`:
+              &'static str
+              Box<str>
+              Cow<'static, str>
+              morm_tests::models::Text
+              std::string::String
+note: required by a bound in `takes_a_quoted_default`
+   --> ui/fail/model_quoted_default_needs_a_text_type.rs:97:30
+    |
+ 97 | fn takes_a_quoted_default<T: morm::__private::DefaultText>() {}
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `takes_a_quoted_default`
