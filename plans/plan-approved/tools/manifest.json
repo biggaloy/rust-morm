@@ -2934,8 +2934,8 @@
 "kind": "code",
 "step": "model-core",
 "line": 778,
-"text": "- **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrappers `OrDefault<T>` and `WriteOnly<T>` count as `T` for nullability, `Default` and `new`.",
-"block": "- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrappers `OrDefault<T>` and `WriteOnly<T>` count as `T` for nullability, `Default` and `new`."
+"text": "- **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrapper `OrDefault<T>` counts as `T` for nullability, `Default` and `new`.",
+"block": "- **R-0367** **A non-`Option` field is always sent,** so generated `Default` and `new` must agree with its SQL default, or `active: bool` with `default = \"true\"` would quietly insert `false` through `..Default::default()`. The macro reads literal defaults (numbers, `true`, `false`, quoted strings) into `Default`. A number goes through morm's hidden `DefaultLiteral`, which Rust's integer and float types implement, so it reaches any type that implements it, and one the type can't hold exactly is a compile error. A non-literal default such as `gen_random_uuid()` on a non-`Option` field is a compile error, unless the field is `db_set`, the model has `no_default`, or it's written as `Option<T>` with `not_null`, or as `morm::OrDefault<T>`, whose `Default` state sends nothing. morm's wrapper `OrDefault<T>` counts as `T` for nullability, `Default` and `new`."
 },
 {
 "id": "R-0368",
@@ -6198,8 +6198,8 @@
 "kind": "code",
 "step": "model-core",
 "line": 1600,
-"text": "| A generated `Default` disagreeing with a SQL default | Literals are read into `Default`; other defaults on non-`Option` fields are compile errors |",
-"block": "| R-0775 | A generated `Default` disagreeing with a SQL default | Literals are read into `Default`; other defaults on non-`Option` fields are compile errors |"
+"text": "| A generated `Default` disagreeing with a SQL default | Literals are read into `Default`; other defaults on non-`Option` fields are compile errors, and so is a literal its `numeric(p, s)` column would store rounded: more digits after the point than the scale, or under a negative scale, not a multiple of `10^-s` |",
+"block": "| R-0775 | A generated `Default` disagreeing with a SQL default | Literals are read into `Default`; other defaults on non-`Option` fields are compile errors, and so is a literal its `numeric(p, s)` column would store rounded: more digits after the point than the scale, or under a negative scale, not a multiple of `10^-s` |"
 },
 {
 "id": "R-0776",
@@ -10390,8 +10390,24 @@
 "kind": "code",
 "step": "types",
 "line": 0,
-"block": "- **R-1299** **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = \"numeric(12,2)\", default = \"0\")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types.",
-"text": "- **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = \"numeric(12,2)\", default = \"0\")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types."
+"block": "- **R-1299** **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = \"numeric(12,2)\", default = \"0\")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types. A literal with more digits after the point than the column's scale, such as `default = \"1.005\"` on `numeric(12,2)`, is refused by `#[model]` for every type, `Decimal` and `Numeric` included, because Postgres would store it rounded.",
+"text": "- **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = \"numeric(12,2)\", default = \"0\")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types. A literal with more digits after the point than the column's scale, such as `default = \"1.005\"` on `numeric(12,2)`, is refused by `#[model]` for every type, `Decimal` and `Numeric` included, because Postgres would store it rounded."
+},
+{
+"id": "R-1300",
+"kind": "code",
+"step": "model-core",
+"line": 0,
+"block": "- **R-1300** **A model has no write-only field.** A model reads every field, and `morm::WriteOnly<T>` has no reader, so `#[model]` refuses a field written as one, alone or inside `Option` or `OrDefault`, and `#[morm::columns]` refuses one on a set's field, with an error saying a write-only field belongs in a view, whose `read_hide` makes one.",
+"text": "- **A model has no write-only field.** A model reads every field, and `morm::WriteOnly<T>` has no reader, so `#[model]` refuses a field written as one, alone or inside `Option` or `OrDefault`, and `#[morm::columns]` refuses one on a set's field, with an error saying a write-only field belongs in a view, whose `read_hide` makes one."
+},
+{
+"id": "R-1301",
+"kind": "code",
+"step": "inserts",
+"line": 0,
+"block": "- **R-1301** **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, counting it as `T`, and this step gives `OrDefault<T>` what a model field needs besides `SqlType`: reading from a row, through `FromSql`, accepting the column types `T` accepts and giving `Set(v)`, so a read never gives `Default`, and a NULL read into an `OrDefault<Option<T>>` is `Set(None)`; and `Serialize`, writing `Set(v)` as `v`.",
+"text": "- **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, counting it as `T`, and this step gives `OrDefault<T>` what a model field needs besides `SqlType`: reading from a row, through `FromSql`, accepting the column types `T` accepts and giving `Set(v)`, so a read never gives `Default`, and a NULL read into an `OrDefault<Option<T>>` is `Set(None)`; and `Serialize`, writing `Set(v)` as `v`."
 }
 ],
 "tests": [
@@ -12747,6 +12763,13 @@
 "kind": "trybuild",
 "line": 0,
 "text": "**`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside another option, and a type that isn't a `#[morm::columns]` struct each fail"
+},
+{
+"id": "T-0337",
+"step": "inserts",
+"kind": "integration",
+"line": 0,
+"text": "**`OrDefault<T>` as a model field, on Postgres 15\u201318:** a model with an `OrDefault<i64>` field and an `OrDefault<Option<String>>` field compiles; a row read back by position and by name gives `Set(v)`, and a NULL gives `Set(None)`; and `Serialize` writes `Set(v)` as `v`"
 }
 ],
 "frame": {

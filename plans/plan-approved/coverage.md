@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1299 requirements, 336 test obligations.
+Totals: 1301 requirements, 337 test obligations.
 
 ## Requirements
 
@@ -1309,6 +1309,8 @@ Totals: 1299 requirements, 336 test obligations.
 | R-1297 | code | 06 | 0 | \| `check` \| check constraint on the column, as SQL, as in `#[col(check = "price >= 0")]`… |
 | R-1298 | code | 05 | 0 | - **`SqlType` for the inferred types.** Each type R-0186 infers and each integer type in R… |
 | R-1299 | code | 13 | 0 | - **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultL… |
+| R-1300 | code | 04 | 0 | - **A model has no write-only field.** A model reads every field, and `morm::WriteOnly<T>`… |
+| R-1301 | code | 17 | 0 | - **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, c… |
 
 ## Test obligations
 
@@ -1650,3 +1652,4 @@ Totals: 1299 requirements, 336 test obligations.
 | T-0334 | suite | 13 | **Every type morm maps is a key and a `.set` value, by value and by reference:** a unit te… |
 | T-0335 | suite | 56 | **Each derive registers its type:** in a crate with no `morm::field_value!` line, a `#[der… |
 | T-0336 | trybuild | 04 | **`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from anothe… |
+| T-0337 | integration | 17 | **`OrDefault<T>` as a model field, on Postgres 15–18:** a model with an `OrDefault<i64>` f… |

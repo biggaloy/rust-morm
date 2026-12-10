@@ -214,7 +214,11 @@ pub trait UniqueKey<M> { const CONFLICT: &'static str; }
 pub struct Key<M, K>(/* marker */);
 
 pub enum Patch<T> { Missing, Set(T) }
+// A model field: #[model] counts it as T, and step 17 gives it FromSql (a read is Set(v)) and
+// Serialize (R-1301)
 pub enum OrDefault<T> { Default, Set(T) }
+// A view's field only: #[model] and #[morm::columns] refuse one, since a model reads every
+// field and WriteOnly has no reader (R-1300)
 pub struct WriteOnly<T>(/* private */);        // new(T); no Debug
 
 pub struct Bits<const N: usize>(/* private [u64; N] */);
