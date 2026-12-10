@@ -1,0 +1,395 @@
+//! Opening a connection from a resolved [`Connection`]: over a Unix socket,
+//! TCP or TLS, one host at a time, each with its own driver config, so each
+//! host gets its own `sslmode` (R-1277).
+
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_postgres::{Client, NoTls};
+
+use crate::{Error, Result};
+
+/// The README notice every TLS refusal names.
+const NOTICE: &str = "the README notice on sslmode";
+
+/// What opening needs, checked once before the first connection: the
+/// connection's settings and, for a TCP host whose `sslmode` asks for TLS, the
+/// TLS connector, built only then (R-0048).
+pub(crate) struct Connector {
+    connection: Connection,
+    #[cfg(feature = "tls")]
+    tls: Option<crate::tls::Tls>,
+}
+
+impl Connector {
+    /// Checks `connection` before any connection opens: its required values,
+    /// and, for each TCP host, that its `sslmode` can be met with the features
+    /// compiled in (R-0111).
+    pub(crate) fn new(connection: Connection) -> Result<Connector> {
+        connection.check_required()?;
+        let tcp: Vec<&Host> = connection.hosts.iter().filter(|h| !h.is_socket()).collect();
+        let mode = connection.sslmode;
+        #[cfg(not(feature = "tls"))]
+        {
+            if let Some(host) = tcp.first() {
+                if mode.needs_tls() {
+                    return Err(Error::Config {
+                        message: format!(
+                            "sslmode is \"{}\" for the TCP host {host}, which needs morm's `tls` \
+                             feature: turn it on, as morm = {{ features = [\"tls\"] }} in \
+                             Cargo.toml, or set sslmode = \"disable\" for a server reached \
+                             over a network you trust that offers no TLS ({NOTICE}). A Unix \
+                             socket needs neither",
+                            mode.as_str()
+                        )
+                        .into(),
+                    });
+                }
+                if mode == SslMode::Prefer {
+                    morm_core::warn::warn(format_args!(
+                        "sslmode is \"prefer\" for the TCP host {host}, but morm's `tls` \
+                         feature is off, so this connection can only be unencrypted; turn \
+                         the feature on, or set sslmode = \"disable\" to say so ({NOTICE})"
+                    ));
+                }
+            }
+            Ok(Connector { connection })
+        }
+        #[cfg(feature = "tls")]
+        {
+            let tls = if tcp.is_empty() || mode == SslMode::Disable {
+                None
+            } else {
+                Some(crate::tls::Tls::new(&connection)?)
+            };
+            Ok(Connector { connection, tls })
+        }
+    }
+
+    /// Opens one connection, trying each host in order, and returns the first
+    /// that answers and meets `target_session_attrs`, or the last host's
+    /// error.
+    pub(crate) async fn open(&self) -> Result<Client> {
+        let mut last = None;
+        for host in &self.connection.hosts {
+            match self.open_host(host).await {
+                Ok(client) => return Ok(client),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.expect("a connection has at least one host"))
+    }
+
+    async fn open_host(&self, host: &Host) -> Result<Client> {
+        let c = &self.connection;
+        let mode = c.sslmode_for(host);
+        let mut config = tokio_postgres::Config::new();
+        match &host.kind {
+            HostKind::Socket(dir) => config.host_path(dir),
+            HostKind::Tcp(name) => config.host(name),
+        };
+        config
+            .port(host.port)
+            .user(c.user.as_deref().expect("checked by Connector::new"))
+            .dbname(c.name.as_deref().expect("checked by Connector::new"))
+            .application_name(&c.application_name)
+            .options(options(c))
+            .connect_timeout(c.connect_timeout)
+            .target_session_attrs(match c.target_session_attrs {
+                TargetSessionAttrs::Any => tokio_postgres::config::TargetSessionAttrs::Any,
+                TargetSessionAttrs::ReadWrite => {
+                    tokio_postgres::config::TargetSessionAttrs::ReadWrite
+                }
+                TargetSessionAttrs::ReadOnly => {
+                    tokio_postgres::config::TargetSessionAttrs::ReadOnly
+                }
+            })
+            .ssl_mode(match mode {
+                SslMode::Disable => tokio_postgres::config::SslMode::Disable,
+                SslMode::Prefer => tokio_postgres::config::SslMode::Prefer,
+                SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
+                    tokio_postgres::config::SslMode::Require
+                }
+            });
+        if let Some(password) = &c.password {
+            config.password(password.expose());
+        }
+        let open = async {
+            let client = async {
+                #[cfg(feature = "tls")]
+                if mode != SslMode::Disable
+                    && let Some(tls) = &self.tls
+                {
+                    let (client, connection) = config.connect(tls.maker()).await?;
+                    tokio::spawn(connection);
+                    return Ok::<_, tokio_postgres::Error>(client);
+                }
+                let (client, connection) = config.connect(NoTls).await?;
+                tokio::spawn(connection);
+                Ok(client)
+            }
+            .await?;
+            if let Some(path) = search_path_after_login(c) {
+                // Before anything else runs on the connection. The value is a
+                // bound parameter, so it never becomes SQL, and set_config
+                // reads it as the startup parameter would have, as one list
+                // (R-0109). Qualified, so no schema on the role's own path can
+                // stand in for the function.
+                client
+                    .query_typed(
+                        "SELECT pg_catalog.set_config('search_path', $1, false)",
+                        &[(&path, tokio_postgres::types::Type::TEXT)],
+                    )
+                    .await?;
+            }
+            Ok::<_, tokio_postgres::Error>(client)
+        };
+        match tokio::time::timeout(c.connect_timeout, open).await {
+            Ok(Ok(client)) => Ok(client),
+            Ok(Err(e)) if no_tls_offered(&e) => Err(Error::Connect(Box::new(
+                driver_error(format!(
+                    "the server at {host} doesn't offer TLS, and sslmode is \"{}\" (\"require\" \
+                     is the default when sslmode is set nowhere), so morm refused to connect \
+                     without it. A server reached over TCP without TLS needs sslmode = \
+                     \"disable\" set explicitly, in morm.toml, MORM_DB_SSLMODE or the URL; read \
+                     {NOTICE} first",
+                    c.sslmode.as_str()
+                ))
+                .await,
+            ))),
+            Ok(Err(e)) => Err(Error::Connect(Box::new(e))),
+            Err(_) => Err(Error::Connect(Box::new(
+                driver_error(format!(
+                    "opening a connection to {host} took longer than connect_timeout, {:?}",
+                    c.connect_timeout
+                ))
+                .await,
+            ))),
+        }
+    }
+}
+
+/// Whether `search_path` goes in the `options` startup parameter: straight
+/// to Postgres, and only when it's ASCII. Postgres splits `options` at every
+/// byte its C library's `isspace()` counts as a space under the database's
+/// `LC_CTYPE`, and some locales count `0xA0` or `0x85`, bytes inside a
+/// character such as `à` or `Ņ`, so a non-ASCII value could end early there
+/// and the rest set other settings, `TimeZone` among them (R-1205). Escaping
+/// can't help: the backslash would have to sit inside the character.
+fn search_path_at_login(c: &Connection) -> bool {
+    c.pooler == Pooler::None && c.search_path.is_ascii()
+}
+
+/// The `search_path` to set just after login, before anything else runs: a
+/// non-ASCII one, straight to Postgres (R-0109). Behind PgBouncer in
+/// transaction mode none is sent; it goes on the role (R-0670).
+fn search_path_after_login(c: &Connection) -> Option<&str> {
+    (c.pooler == Pooler::None && !c.search_path.is_ascii()).then_some(c.search_path.as_str())
+}
+
+/// The `options` startup parameter: `TimeZone=UTC` always (R-1205), and an
+/// ASCII `search_path` straight to Postgres (R-0109). Behind PgBouncer in
+/// transaction mode `TimeZone` is the one setting sent there, as R-1205 says.
+fn options(c: &Connection) -> String {
+    let mut options = String::from("-c TimeZone=UTC");
+    if search_path_at_login(c) {
+        options.push_str(" -c search_path=");
+        for ch in c.search_path.chars() {
+            // Every character here is ASCII, and an ASCII byte is a space to
+            // Postgres only if it's ASCII whitespace. A backslash before one,
+            // or before a backslash, keeps it inside the value. The loader
+            // refuses an ASCII control character in search_path; escaping every
+            // whitespace character here too means none can end the value
+            // early, whatever built the connection.
+            if ch.is_ascii_whitespace() || ch == '\u{b}' || ch == '\\' {
+                options.push('\\');
+            }
+            options.push(ch);
+        }
+    }
+    options
+}
+
+/// Whether the driver refused because the server answered no to TLS.
+fn no_tls_offered(e: &tokio_postgres::Error) -> bool {
+    std::error::Error::source(e).is_some_and(|s| s.to_string() == "server does not support TLS")
+}
+
+/// A driver error holding `message`, so `Error::Connect` can name the host
+/// and the README notice: `tokio-postgres` has no public constructor, so the
+/// message comes back through a stream, in memory, that fails with it at once.
+async fn driver_error(message: String) -> tokio_postgres::Error {
+    let stream = Failing(Some(io::Error::other(message)));
+    let mut config = tokio_postgres::Config::new();
+    config
+        .user("morm")
+        .ssl_mode(tokio_postgres::config::SslMode::Disable);
+    match config.connect_raw(stream, NoTls).await {
+        Err(e) => e,
+        Ok(_) => unreachable!("a stream that fails every write can't open"),
+    }
+}
+
+/// A stream that fails its first read or write with the error it holds.
+struct Failing(Option<io::Error>);
+
+impl Failing {
+    fn fail<T>(&mut self) -> Poll<io::Result<T>> {
+        Poll::Ready(Err(self
+            .0
+            .take()
+            .unwrap_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))))
+    }
+}
+
+impl AsyncRead for Failing {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.get_mut().fail()
+    }
+}
+
+impl AsyncWrite for Failing {
+    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
+        self.get_mut().fail()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().fail()
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use morm_core::config::{Config, File};
+
+    use super::*;
+
+    fn connection(file: &str) -> Connection {
+        Config::load_from(
+            Some(File {
+                path: "morm.toml",
+                text: file,
+            }),
+            &|_| None,
+        )
+        .unwrap()
+        .database
+    }
+
+    // covers: R-1205, R-0109
+    #[test]
+    fn every_connection_sends_utc_and_its_search_path_at_startup() {
+        let c = connection("[database]\nsearch_path = \"app, public\"\n");
+        assert_eq!(options(&c), "-c TimeZone=UTC -c search_path=app,\\ public");
+        // Every whitespace character Postgres splits at is escaped, even in a
+        // value the loader would refuse.
+        let mut c = connection("[database]\n");
+        c.search_path = "a\tb\nc\rd\u{b}e\u{c}f\\g h".to_owned();
+        assert_eq!(
+            options(&c),
+            "-c TimeZone=UTC -c search_path=a\\\tb\\\nc\\\rd\\\u{b}e\\\u{c}f\\\\g\\ h"
+        );
+        let c = connection("[database]\npooler = \"transaction\"\n");
+        assert_eq!(
+            options(&c),
+            "-c TimeZone=UTC",
+            "behind PgBouncer, TimeZone alone"
+        );
+        assert_eq!(search_path_after_login(&c), None);
+    }
+
+    // covers: R-0109, R-1205, R-1206
+    #[test]
+    fn a_non_ascii_search_path_is_never_in_the_startup_packet() {
+        // Each holds a byte, 0xA0 or 0x85, that some C libraries' isspace()
+        // counts as a space under some locales (S10-15).
+        for path in [
+            "xà-cTimeZone=America/Lima",
+            "public\u{a0}-cTimeZone=America/Lima",
+            "xŅ-cstatement_timeout=7ms",
+            "città, public",
+        ] {
+            let mut c = connection(&format!("[database]\nsearch_path = \"{path}\"\n"));
+            assert_eq!(c.search_path, path);
+            assert_eq!(options(&c), "-c TimeZone=UTC", "{path:?}");
+            assert_eq!(search_path_after_login(&c), Some(path));
+            // Built by hand, past the loader, the same.
+            c.search_path = format!("{path} -c statement_timeout=1");
+            assert_eq!(options(&c), "-c TimeZone=UTC", "{path:?}");
+            assert_eq!(search_path_after_login(&c), Some(c.search_path.as_str()));
+            // Behind PgBouncer, neither: the role's applies.
+            c.pooler = Pooler::Transaction;
+            assert_eq!(options(&c), "-c TimeZone=UTC");
+            assert_eq!(search_path_after_login(&c), None);
+        }
+        let c = connection("[database]\nsearch_path = \"app, public\"\n");
+        assert_eq!(search_path_after_login(&c), None, "ASCII goes at login");
+    }
+
+    // covers: R-0111
+    #[test]
+    fn required_values_are_checked_before_anything_opens() {
+        let Err(Error::Config { message }) =
+            Connector::new(connection("[database]\nname = \"app\"\n"))
+        else {
+            panic!("a missing user is refused");
+        };
+        assert!(message.contains("MORM_DB_USER"), "{message}");
+    }
+
+    // covers: R-0111, R-1277, R-0048
+    #[cfg(not(feature = "tls"))]
+    #[test]
+    fn without_tls_a_tcp_host_that_needs_it_is_refused_and_a_socket_starts() {
+        let base = "[database]\nuser = \"app\"\nname = \"app\"\n";
+        for mode in ["", "sslmode = \"require\"\n", "sslmode = \"verify-full\"\n"] {
+            let file = format!("{base}host = \"db.internal\"\n{mode}");
+            let Err(Error::Config { message }) = Connector::new(connection(&file)) else {
+                panic!("{file}: refused without the tls feature");
+            };
+            assert!(message.contains("sslmode"), "{message}");
+            assert!(message.contains("`tls` feature"), "{message}");
+            assert!(message.contains("sslmode = \"disable\""), "{message}");
+        }
+        for file in [
+            format!("{base}host = \"/run/postgresql\"\nsslmode = \"verify-full\"\n"),
+            format!("{base}host = \"db.internal\"\nsslmode = \"disable\"\n"),
+        ] {
+            Connector::new(connection(&file)).unwrap();
+        }
+        let capture = morm_core::warn::Capture::start();
+        Connector::new(connection(&format!(
+            "{base}host = \"db\"\nsslmode = \"prefer\"\n"
+        )))
+        .unwrap();
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("can only be unencrypted"),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_driver_error_carries_the_message() {
+        let e = Error::Connect(Box::new(
+            driver_error("the server at h:5432 doesn't offer TLS".into()).await,
+        ));
+        assert_eq!(
+            e.to_string(),
+            "connecting failed: error communicating with the server: the server at h:5432 \
+             doesn't offer TLS"
+        );
+    }
+}

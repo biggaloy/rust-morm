@@ -9,7 +9,8 @@ or names a requirement or test obligation the step holds. `rules.md`
 affects, in the same PR, with its IDs in the manifest, and every review checks
 each changed ID against a Decisions entry. So a Decision reaches a step either
 through that step's text or through its "Reads" list. A step's reading set is
-what `budget.py` measures: `rules.md`, `contracts.md`, its step file and the
+what `budget.py` measures: `rules.md`, `contracts.md` (or only the sections
+of it the step's "Reads" list names, where it names any), its step file and the
 sections and other steps' files (or parts) its "Reads" list names. This script
 checks, step by step:
 
@@ -103,6 +104,8 @@ SPANS = {   # spans of Decisions that aren't in the plan text, and why that's ri
     "connect_to(..)": "in steps 10 to 12 as `connect_to(url)`",
     "impl Into<T>": "S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` "
                     "(`contracts.md`)",
+    "tests/tests/workspace.rs": "a record of where PRs #8 and #9 conflict, for the coordinator's merge, "
+                                "not a step's build",
 }
 UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "`morm-core` added": "`contracts.md` lists `morm-core` and what it holds; step 01 built the crate",
@@ -178,8 +181,12 @@ def main():
     listed = {n: {name for _, kind, name in (reads(t) or []) if kind == "decision"} for n, t in steps.items()}
 
     def reading_set(n):
-        out = [steps[n], common]
-        for item in reads(steps[n]) or []:
+        items = reads(steps[n]) or []
+        # a step whose "Reads" list names sections of contracts.md reads those, not the whole file
+        out = [steps[n], (ROOT / "rules.md").read_text(encoding="utf-8")]
+        if not any(kind == "contract" for _, kind, _ in items):
+            out.append((ROOT / "contracts.md").read_text(encoding="utf-8"))
+        for item in items:
             out.append(item_text(item, proofs, index, ROOT / "steps", dec) or "")
         return "\n".join(out)
 

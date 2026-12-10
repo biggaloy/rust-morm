@@ -14,7 +14,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         "morm",
         // Step 03: bytes for the encoders' BytesMut, uuid for morm::Uuid,
         // futures-core for insert_stream's Stream, serde (outbox only) for
-        // tx.emit's Serialize.
+        // tx.emit's Serialize. Step 10: tokio for each connection's driver
+        // task and connect_timeout, rustls and tokio-rustls (tls only) for TLS
+        // on TCP connections.
         &[
             "morm-core",
             "morm-macros",
@@ -24,9 +26,13 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "uuid",
             "futures-core",
             "serde",
+            "tokio",
+            "rustls",
+            "tokio-rustls",
         ],
     ),
-    ("morm-core", &[]),
+    // Step 10: toml, to read morm.toml.
+    ("morm-core", &["toml"]),
     // Step 03: the proc-macro toolkit for the field IR.
     ("morm-macros", &["morm-core", "proc-macro2", "quote", "syn"]),
     ("morm-migrate", &["morm-core", "tokio-postgres"]),

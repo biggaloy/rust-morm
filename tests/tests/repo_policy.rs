@@ -321,7 +321,9 @@ fn ci_runs_every_check_the_plan_names() {
         (
             "integration",
             &[
+                SPACE_LOCALE,
                 "cargo test --locked -p morm-tests",
+                "cargo test --locked -p morm-tests --features tls --test config",
                 "cargo test --locked -p morm-migrate --all-features",
             ],
         ),
@@ -336,6 +338,31 @@ fn ci_runs_every_check_the_plan_names() {
         ("features", &["python3 .github/scripts/feature_combos.py"]),
     ] {
         assert_commands(&ci, name, expected);
+    }
+}
+
+/// Step 10's `search_path` test: a locale in the server's container whose
+/// `isspace()` counts 0x85 and 0xA0 as spaces.
+const SPACE_LOCALE: &str = "docker exec -i \"$SERVER\" sh -s /usr/lib/locale/morm_space.ISO-8859-1 \
+     < .github/scripts/space_locale.sh";
+
+/// What step 10's tests need beside `MORM_TEST_DSN`, in every job that runs
+/// them: the server's socket and a second server's, and the variables naming
+/// them and the locale `SPACE_LOCALE` builds.
+const STEP_10_SETUP: &[&str] = &[
+    "/tmp/morm-pg:/var/run/postgresql",
+    "postgres-second:",
+    "/tmp/morm-pg2:/var/run/postgresql",
+    "MORM_TEST_TCP: 127.0.0.1:5432",
+    "MORM_TEST_SOCKET: /tmp/morm-pg:5432",
+    "MORM_TEST_SECOND_SOCKET: /tmp/morm-pg2:5432",
+    "MORM_TEST_SPACE_LOCALE: morm_space.ISO-8859-1",
+    "SERVER: ${{ job.services.postgres.id }}",
+];
+
+fn assert_step_10_setup(job: &[&str], name: &str) {
+    for line in STEP_10_SETUP {
+        assert!(has_line(job, line), "{name} lacks {line}");
     }
 }
 
@@ -359,6 +386,7 @@ fn integration_targets_each_version_and_transport() {
     ] {
         assert!(has_line(&integration, line), "integration lacks {line}");
     }
+    assert_step_10_setup(&integration, "integration");
     let pooler = job(&ci, "pooler");
     for line in [
         "image: postgres:18",
@@ -595,7 +623,13 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
         "workflow_dispatch:"
     ));
     assert_eq!(cron_fields(&nightly)[2..], ["*", "*", "*"], "not daily");
-    assert_commands(&nightly, "property", &["cargo test --locked --workspace"]);
+    // It runs step 10's tests too, so it has their setup (the owner's answer
+    // to step 10's question 3).
+    assert_commands(
+        &nightly,
+        "property",
+        &[SPACE_LOCALE, "cargo test --locked --workspace"],
+    );
     assert_commands(
         &nightly,
         "fuzz",
@@ -624,6 +658,7 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
     let property = job(&nightly, "property");
     assert!(has_line(&property, "PROPTEST_CASES: 100000"));
     assert!(has_line(&property, "MORM_TEST_PG_MAJOR: 18"));
+    assert_step_10_setup(&property, "property");
     let full_chain = job(&nightly, "full-chain");
     for line in [
         "pg: [15, 16, 17, 18]",
@@ -1142,7 +1177,13 @@ fn a_failure_on_the_left_of_a_pipe_fails_the_step() {
 #[test]
 fn release_tests_publishes_and_builds_binaries_on_a_tag() {
     let release = read(".github/workflows/release.yml");
-    assert_commands(&release, "test", &["cargo test --locked --workspace"]);
+    // It runs step 10's tests too, so it has their setup (the owner's answer
+    // to step 10's question 3).
+    assert_commands(
+        &release,
+        "test",
+        &[SPACE_LOCALE, "cargo test --locked --workspace"],
+    );
     assert_commands(&release, "publish", &["cargo publish --locked --workspace"]);
     assert_commands(
         &release,
@@ -1167,6 +1208,7 @@ fn release_tests_publishes_and_builds_binaries_on_a_tag() {
     ] {
         assert!(has_line(&test, line), "test lacks {line}");
     }
+    assert_step_10_setup(&test, "test");
     assert!(has_line(
         &job(&release, "publish"),
         "needs: [verify, test, binaries]"

@@ -57,9 +57,12 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("05", "13"): (1, _OWN), ("05", "56"): (1, _OWN),
     ("10", "14"): (2, "step 14's settings point here, and its ceilings are an example of a bound T-0320 "
                       "catches in any setting the table holds"),
+    ("10", "41"): (1, _OWN),
     ("10", "55"): (1, _PROOF),
     ("10", "59"): (1, "names step 59's `pgbouncer_admin_urls` connections among every connection the rule "
                       "covers, by the setting's name; the rule is this step's"),
+    ("11", "10"): (2, "names step 10's interim `Db` and its tests, which this step replaces and keeps "
+                      "passing; `contracts.md`, under `impl Db`, states the interim `Db`"),
     ("11", "14"): (1, "says how step 14 uses the connection generation this step builds; this step's text "
                       "states the generation"),
     ("12", "50"): (1, _OWN), ("12", "55"): (1, _PROOF),
@@ -87,6 +90,8 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
                       "names its shadow indexes as its own text states"),
     ("39", "32"): (1, _CTX), ("39", "37"): (1, _CTX), ("39", "52"): (1, _OWN), ("39", "59"): (1, _CTX),
     ("39", "60"): (3, _OWN),
+    ("41", "10"): (2, "says step 10 sets the configured `search_path` and built the parser this step "
+                      "calls; R-1234 states how the parser reads a list and that the value is always one"),
     ("41", "17"): (1, _CTX),
     ("49", "01"): (1, _HIST),
     ("50", "12"): (1, "step 12 starts the README's \"Contributing\" section; this step's R-1240 states the "

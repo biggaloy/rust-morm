@@ -371,6 +371,16 @@ impl Db {
     pub fn sudo(&self) -> Groups<'_, Sudo>;                           // every group
     pub async fn close(&self);                                        // step 12, then 25
     pub fn pool_stats(&self) -> PoolStats;                            // step 11
+    // Hidden accessors for morm's own tests, not public API (owner decision S10-4 (a)). Until
+    // step 11, Db is step 10's interim one: the opened pool's resolved settings and one
+    // connection opened at the call. Step 11 replaces that connection with the pool and keeps
+    // __opened(), reading its pool's settings; __client() then hands the tests a connection
+    // checked out of the pool, its return type step 11's; step 14 moves the tests that read a
+    // session's settings, such as SHOW timezone, to Conn::run and removes __client()
+    #[doc(hidden)]
+    pub fn __opened(&self) -> &morm_core::config::Opened;   // step 10, kept by step 11
+    #[doc(hidden)]
+    pub fn __client(&self) -> &tokio_postgres::Client;      // step 10, changed by 11, removed by 14
 }
 pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
 pub struct HoldOptions<'d> { /* db */ }       // fields from step 12

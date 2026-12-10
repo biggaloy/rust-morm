@@ -6,3 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[dependencies]
+# Reads morm.toml into a table of values, which the loader walks against its
+# own table of settings, so an unknown key is found by the same table that
+# parses the known ones. Already in Cargo.lock; no async or database crate.
+toml = { version = "1.2.0", default-features = false, features = ["parse", "serde", "std"] }

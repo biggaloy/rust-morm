@@ -10,7 +10,10 @@
   budget.py --step NN       one step's reading set, section by section
 
 A step's reading set is `rules.md`, `contracts.md`, its step file and what its
-"## Reads" list names: sections of `proofs.md` and `INDEX.md`, each from its
+"## Reads" list names. Where the list names sections of `contracts.md`
+(- `../contracts.md` › Crates), the step reads those sections of it instead of
+the whole file (INDEX Decisions, "S10-24 and step 14's budget"). The list also
+names sections of `proofs.md` and `INDEX.md`, each from its
 heading to the next heading of any level, or for an INDEX Decisions entry, that
 entry's bullet; and other step files, whole (- `20-transactions.md`) or by
 part, each from its heading to the next (- `41-rolling.md` › Migrations / Rolling
@@ -49,7 +52,7 @@ MARGIN = 0.40             # of the budget, kept for code, tests, output and diff
 BYTES_PER_TOKEN = 3.3
 BUDGET = int(WINDOW * SHARE)
 CAP = int(BUDGET * (1 - MARGIN))
-ITEM = re.compile(r"^- `\.\./(proofs\.md|INDEX\.md)`( Decisions)? › (.+)$")
+ITEM = re.compile(r"^- `\.\./(proofs\.md|INDEX\.md|contracts\.md)`( Decisions)? › (.+)$")
 STEP_ITEM = re.compile(r"^- `(\d{2}-[a-z0-9-]+\.md)`(?: › (.+))?$")
 
 
@@ -89,8 +92,9 @@ def decisions(index):
 def reads(step_text):
     """The (file, kind, name) items of a step's "Reads" list.
 
-    kind is "section" or "decision" for `proofs.md` and `INDEX.md`, "step" for
-    another step's whole file (name None) and "part" for one part of it."""
+    kind is "section" or "decision" for `proofs.md` and `INDEX.md`, "contract" for
+    a section of `contracts.md`, "step" for another step's whole file (name None)
+    and "part" for one part of it."""
     part = step_text.split("\n## Reads\n", 1)
     if len(part) < 2:
         return None
@@ -99,7 +103,7 @@ def reads(step_text):
     for line in body.split("\n"):
         m = ITEM.match(line)
         if m:
-            out.append((m[1], "decision" if m[2] else "section", m[3]))
+            out.append((m[1], "decision" if m[2] else "contract" if m[1] == "contracts.md" else "section", m[3]))
             continue
         m = STEP_ITEM.match(line)
         if m:
@@ -112,6 +116,8 @@ def item_text(item, proofs, index, steps_dir, dec):
     file, kind, name = item
     if kind == "decision":
         return dec.get(name)
+    if kind == "contract":
+        return section((steps_dir.parent / "contracts.md").read_text(encoding="utf-8"), name)
     if kind == "section":
         return section(proofs if file == "proofs.md" else index, name)
     f = steps_dir / file
@@ -123,7 +129,7 @@ def item_text(item, proofs, index, steps_dir, dec):
 
 def item_label(item):
     file, kind, name = item
-    if kind in ("step", "part"):
+    if kind in ("step", "part", "contract"):
         return file + (f" › {name}" if name else "")
     return f"{file}{' Decisions' if kind == 'decision' else ''} › {name}"
 
@@ -138,11 +144,24 @@ def measure(root):
     for f in sorted((root / "steps").glob("*.md")):
         t = f.read_text(encoding="utf-8")
         items = reads(t)
-        parts = [("rules.md", tokens(rules)), ("contracts.md", tokens(contracts)), (f.name, tokens(t))]
         if items is None:
             errs.append(f"{f.name}: no \"## Reads\" section")
             items = []
+        named = [x for x in items if x[1] == "contract"]
+        part = ("contracts.md", tokens(contracts))
+        if named:   # only the sections of contracts.md it names
+            n = 0
+            for item in named:
+                body = item_text(item, proofs, index, root / "steps", dec)
+                if body is None:
+                    errs.append(f"{f.name}: no {item_label(item)!r}")
+                    continue
+                n += tokens(body)
+            part = (f"contracts.md, {len(named)} sections", n)
+        parts = [("rules.md", tokens(rules)), part, (f.name, tokens(t))]
         for item in items:
+            if item[1] == "contract":
+                continue
             if item[0] == f.name:
                 errs.append(f"{f.name}: its \"Reads\" list names its own file")
                 continue

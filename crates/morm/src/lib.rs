@@ -6,6 +6,7 @@
 
 mod column;
 mod conn;
+mod connect;
 pub mod convert;
 mod error;
 mod groups;
@@ -14,6 +15,8 @@ mod model;
 mod param;
 pub mod query;
 mod stats;
+#[cfg(feature = "tls")]
+mod tls;
 mod types;
 mod values;
 
