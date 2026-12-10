@@ -125,11 +125,21 @@ jobs:
       MORM_TEST_TCP: 127.0.0.1:5432
       MORM_TEST_SOCKET: /tmp/morm-pg:5432
       MORM_TEST_SECOND_SOCKET: /tmp/morm-pg2:5432
+      # Step 10's search_path test: a locale whose isspace() counts bytes 0x85
+      # and 0xA0 as spaces, built in the server's container below.
+      MORM_TEST_SPACE_LOCALE: morm_space.ISO-8859-1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
+      # covers: R-0109
+      - name: A locale that counts 0xA0 as a space, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: >-
+          docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1
+          < .github/scripts/space_locale.sh
       - run: cargo test --locked -p morm-tests
       # Step 10's checks that differ with morm's tls feature on: the tests
       # above ran without it.
