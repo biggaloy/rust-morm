@@ -133,14 +133,15 @@ pub enum IntColumn {
     Int4,
     /// `bigint`.
     Int8,
-    /// `numeric(p, s)` with `s >= 0`: `whole` is `p - s`, the digits before
-    /// the point.
+    /// `numeric(p)` or `numeric(p, 0)`: `whole` is `p`, the digits it holds.
     Numeric {
         /// The digits before the point.
         whole: u32,
     },
-    /// `numeric` with no precision: any integer.
+    /// `numeric` with no precision: any number, fractions included.
     NumericAny,
+    /// `numeric(p, s)` with `s > 0`, which stores fractions (S5-1).
+    NumericScaled,
     /// `numeric(p, s)` with `s < 0`, which rounds an integer to a multiple
     /// of `10^-s`, or a `numeric` whose modifiers morm can't read.
     NumericRounds,
@@ -148,6 +149,32 @@ pub enum IntColumn {
     Uuid,
     /// Any other type.
     Other,
+}
+
+/// A text column a `char` may sit on, as the macro reads a field's `sql`
+/// (R-0199, S5-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextColumn {
+    /// `text`, or `varchar` with any length or none: a `char` there needs
+    /// the `char_length` CHECK.
+    Text,
+    /// A one-character `bpchar` (`char`, `character`, `char(1)`): Postgres
+    /// holds exactly one character there, so no CHECK.
+    Bpchar1,
+    /// Any other type, another `bpchar` length among them.
+    Other,
+}
+
+/// A field's column, from its `sql` or the column its type maps to: what
+/// the compile-time rules, the range CHECK and the decoder read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SqlColumn {
+    /// The column, or its elements', as an integer column.
+    pub int: IntColumn,
+    /// The column, or its elements', as a text column.
+    pub text: TextColumn,
+    /// An array of it.
+    pub list: bool,
 }
 
 /// What an integer type holds.
@@ -180,6 +207,8 @@ pub enum Kind {
     IntList(IntInfo),
     /// A list of `char`.
     CharList,
+    /// `Vec<u8>`: `bytea`, or on an integer array's `sql` a list of `u8`.
+    Bytes,
     /// Any other type.
     Other,
 }
@@ -263,6 +292,9 @@ ranged!(
         "numeric(39,0)", true, true;
 );
 
+/// What `u8` holds, for `Vec<u8>` on an integer array's `sql`.
+const U8: Kind = <u8 as Ranged>::KIND;
+
 impl Ranged for char {
     const KIND: Kind = Kind::Char;
     const COLUMN: &'static str = "text";
@@ -275,10 +307,16 @@ impl<T: Ranged> Ranged for Option<T> {
     const COLUMN_LIST: &'static str = T::COLUMN_LIST;
 }
 
-// u8 isn't an `Elem`, so `Vec<u8>` isn't `Ranged`: it's bytea.
+// u8 isn't an `Elem`, so `Vec<u8>` isn't a list here: it's bytea.
 impl<T: Ranged + Elem> Ranged for Vec<T> {
     const KIND: Kind = T::KIND.list();
     const COLUMN: &'static str = T::COLUMN_LIST;
+    const COLUMN_LIST: &'static str = panic!("a list of lists isn't a field type");
+}
+
+impl Ranged for Vec<u8> {
+    const KIND: Kind = Kind::Bytes;
+    const COLUMN: &'static str = "bytea";
     const COLUMN_LIST: &'static str = panic!("a list of lists isn't a field type");
 }
 
@@ -306,7 +344,8 @@ impl<T: SqlType + ?Sized> NotRanged for Probe<T> {
 /// The list cast and list carrier `F` gives a list field's column: none,
 /// since a list of lists isn't a parameter (`SqlType`'s list constants refuse
 /// one at compile time), so a list field compiles and its column only binds
-/// one list value; `.any` on it needs `FitsList`, which no list implements.
+/// one list value. `contracts.md`'s `Column` records the convention: `sql!`'s
+/// `[]` form and `.any` refuse such a column at compile time.
 impl<E: SqlType> Probe<Vec<E>> {
     /// No list cast.
     pub const LIST_CAST: &'static str = "";
@@ -350,86 +389,264 @@ const fn capacity(column: IntColumn) -> Option<(u128, u128)> {
     }
 }
 
-/// R-0201: whether `column`, a field's explicit `sql`, holds every value of
-/// the field's type, `kind`. Only an integer type, or a list of one, is
-/// checked here: an integer column that holds its whole range, `numeric`
-/// with no precision, or for `u128`, `uuid`.
-pub const fn holds(kind: Kind, column: IntColumn) -> bool {
-    let info = match kind {
-        Kind::Int(info) | Kind::IntList(info) => info,
-        _ => return true,
+/// Whether a field's `sql` fits its type, and if not, why: each is a
+/// compile error naming the field (R-0201, R-0763, R-0199, S5-1 to S5-3,
+/// S5-6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// It fits, or it isn't a type these rules read.
+    Ok,
+    /// An integer type on a column that isn't an integer column, `numeric`
+    /// or `uuid`.
+    NotInt,
+    /// An integer type on a `numeric` that rounds integers.
+    Rounds,
+    /// An integer type on a `numeric` with a scale above 0, which stores
+    /// fractions (S5-1).
+    Fraction,
+    /// An integer type on an integer column that doesn't hold all of it.
+    Narrower,
+    /// An integer type other than `u128` on `uuid` (R-0203).
+    NotOnUuid,
+    /// A scalar field on an array column (S5-2).
+    ScalarOnList,
+    /// A list field on a scalar column (S5-2).
+    ListOnScalar,
+    /// `Vec<u8>` on a scalar integer column, `numeric` or `uuid`.
+    BytesOnScalar,
+    /// `char` on a column other than `text`, `varchar` or a one-character
+    /// `bpchar` (S5-3).
+    NotText,
+}
+
+/// Whether `column`, a field's explicit `sql`, fits the field's type,
+/// `kind`: R-0201's rule that a column holds the whole type, with the list
+/// form matching the field's, and for `char`, a column that holds exactly
+/// one character or a text column with the `char_length` CHECK.
+pub const fn fit(kind: Kind, column: SqlColumn) -> Fit {
+    let (info, list) = match kind {
+        Kind::Int(info) => (info, false),
+        Kind::IntList(info) => (info, true),
+        Kind::Bytes => match column.int {
+            // bytea, or a type the integer rules don't read (step 13).
+            IntColumn::Other => return Fit::Ok,
+            _ if !column.list => return Fit::BytesOnScalar,
+            _ => match U8 {
+                Kind::Int(info) => (info, true),
+                _ => panic!("u8 is an integer type"),
+            },
+        },
+        Kind::Char | Kind::CharList => {
+            return match (column.text, column.list, matches!(kind, Kind::CharList)) {
+                (TextColumn::Other, _, _) => Fit::NotText,
+                (_, true, false) => Fit::ScalarOnList,
+                (_, false, true) => Fit::ListOnScalar,
+                _ => Fit::Ok,
+            };
+        }
+        Kind::Other => return Fit::Ok,
     };
-    match column {
+    let fits = match column.int {
+        IntColumn::Other => return Fit::NotInt,
+        IntColumn::NumericRounds => return Fit::Rounds,
+        IntColumn::NumericScaled => return Fit::Fraction,
+        IntColumn::NumericAny => true,
+        IntColumn::Uuid => {
+            if !info.on_uuid {
+                return Fit::NotOnUuid;
+            }
+            true
+        }
         IntColumn::Int2 | IntColumn::Int4 | IntColumn::Int8 | IntColumn::Numeric { .. } => {
-            match capacity(column) {
+            match capacity(column.int) {
                 Some((below, above)) => info.min.unsigned_abs() <= below && info.max <= above,
                 None => true,
             }
         }
-        IntColumn::NumericAny => true,
-        IntColumn::Uuid => info.on_uuid,
-        IntColumn::NumericRounds | IntColumn::Other => false,
+    };
+    match (column.list, list) {
+        (true, false) => Fit::ScalarOnList,
+        (false, true) => Fit::ListOnScalar,
+        _ if !fits => Fit::Narrower,
+        _ => Fit::Ok,
     }
-}
-
-/// Whether `column` is one an integer type can sit on: an integer column or
-/// `numeric`, or `uuid` for `u128`.
-pub const fn is_int_column(column: IntColumn) -> bool {
-    !matches!(column, IntColumn::Other)
 }
 
 /// The column a field of `kind` maps to with no `sql`.
-pub const fn own_column(kind: Kind) -> IntColumn {
-    match kind {
-        Kind::Int(info) | Kind::IntList(info) => info.own,
-        _ => IntColumn::Other,
-    }
+pub const fn own_column(kind: Kind) -> SqlColumn {
+    let (int, text, list) = match kind {
+        Kind::Int(info) => (info.own, TextColumn::Other, false),
+        Kind::IntList(info) => (info.own, TextColumn::Other, true),
+        Kind::Char => (IntColumn::Other, TextColumn::Text, false),
+        Kind::CharList => (IntColumn::Other, TextColumn::Text, true),
+        Kind::Bytes | Kind::Other => (IntColumn::Other, TextColumn::Other, false),
+    };
+    SqlColumn { int, text, list }
 }
 
 /// The CHECK a column needs so nothing outside its field's type is stored by
-/// any client (R-0190, R-0198, R-0199, R-0202).
+/// any client (R-0190, R-0198, R-0199, R-0202), each term on every element
+/// for a list (the owner's answer to step 05's question 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CheckKind {
-    /// None: the column holds exactly the type.
-    None,
-    /// `min <= v AND v <= max`.
-    Range,
-    /// The range, and `v <> 0`.
-    RangeNonZero,
-    /// `v <> 0` alone.
-    NonZero,
+pub struct Check {
+    /// `min <= v AND v <= max`: the column is wider than the type.
+    pub range: bool,
+    /// `v = trunc(v)`: the column is `numeric` with no precision (S5-1).
+    pub whole: bool,
+    /// `v <> 0`: a `NonZero*` type.
+    pub nonzero: bool,
     /// `v <> '00000000-0000-0000-0000-000000000000'`: `NonZeroU128` on
     /// `uuid`.
-    NilUuid,
-    /// `char_length(v) = 1`.
-    CharLength,
+    pub nil_uuid: bool,
+    /// `char_length(v) = 1`: `char` on `text` or `varchar`.
+    pub char_length: bool,
+    /// Each term on every element, with `ALL`.
+    pub list: bool,
+    /// The type's smallest value, as SQL text.
+    pub min: &'static str,
+    /// The type's largest value, as SQL text.
+    pub max: &'static str,
 }
 
-/// The CHECK a field of `kind` on `column` needs. A list gets none: see the
-/// step 05 PR's open question on element CHECKs.
-pub const fn check_kind(kind: Kind, column: IntColumn) -> CheckKind {
-    let info = match kind {
-        Kind::Int(info) => info,
-        Kind::Char => return CheckKind::CharLength,
-        _ => return CheckKind::None,
+/// No CHECK.
+const NO_CHECK: Check = Check {
+    range: false,
+    whole: false,
+    nonzero: false,
+    nil_uuid: false,
+    char_length: false,
+    list: false,
+    min: "",
+    max: "",
+};
+
+/// The CHECK a field of `kind` on `column` needs. A `Vec<char>` gets none:
+/// no CHECK expression checks each element's length without a function.
+pub const fn check(kind: Kind, column: SqlColumn) -> Check {
+    let (info, list) = match kind {
+        Kind::Int(info) => (info, false),
+        Kind::IntList(info) => (info, true),
+        Kind::Bytes => match (U8, column.int, column.list) {
+            (Kind::Int(info), int, true) if !matches!(int, IntColumn::Other) => (info, true),
+            _ => return NO_CHECK,
+        },
+        Kind::Char => {
+            return Check {
+                char_length: matches!(column.text, TextColumn::Text),
+                ..NO_CHECK
+            };
+        }
+        Kind::CharList | Kind::Other => return NO_CHECK,
     };
-    if matches!(column, IntColumn::Uuid) {
-        return if info.nonzero {
-            CheckKind::NilUuid
-        } else {
-            CheckKind::None
+    if matches!(column.int, IntColumn::Uuid) {
+        return Check {
+            nil_uuid: info.nonzero,
+            list,
+            ..NO_CHECK
         };
     }
-    let wider = match capacity(column) {
+    let wider = match capacity(column.int) {
         Some((below, above)) => below > info.min.unsigned_abs() || above > info.max,
         None => true,
     };
-    match (wider, info.nonzero) {
-        (true, true) => CheckKind::RangeNonZero,
-        (true, false) => CheckKind::Range,
-        (false, true) => CheckKind::NonZero,
-        (false, false) => CheckKind::None,
+    Check {
+        range: wider,
+        whole: wider && matches!(column.int, IntColumn::NumericAny),
+        nonzero: info.nonzero,
+        list,
+        min: info.min_text,
+        max: info.max_text,
+        ..NO_CHECK
     }
+}
+
+/// A CHECK's text in pieces, [`CheckText::parts`] of them, for
+/// [`join`](crate::sqltext::join).
+#[derive(Clone, Copy, Debug)]
+pub struct CheckText {
+    parts: [&'static str; 24],
+    len: usize,
+}
+
+impl CheckText {
+    /// The pieces; none when the column needs no CHECK.
+    pub const fn parts(&self) -> &[&'static str] {
+        self.parts.split_at(self.len).0
+    }
+
+    const fn push(mut self, piece: &'static str) -> CheckText {
+        self.parts[self.len] = piece;
+        self.len += 1;
+        self
+    }
+}
+
+/// The nil `uuid`, quoted.
+const NIL: &str = "'00000000-0000-0000-0000-000000000000'";
+
+/// `c`'s text for the column `q`, quoted as an identifier: `CHECK ("c" >=
+/// MIN AND "c" <= MAX AND "c" = trunc("c") AND "c" <> 0)` and its shorter
+/// forms, or for a list `CHECK (MIN <= ALL ("c") AND MAX >= ALL ("c") AND
+/// "c" = "c"::numeric(1000,0)[] AND 0 <> ALL ("c"))`, since `trunc` takes no
+/// array: the cast rounds each element, so it changes the list only when an
+/// element isn't whole.
+pub const fn check_text(c: Check, q: &'static str) -> CheckText {
+    let mut t = CheckText {
+        parts: [""; 24],
+        len: 0,
+    };
+    if !(c.range || c.nonzero || c.nil_uuid || c.char_length) {
+        return t;
+    }
+    t = t.push("CHECK (");
+    if c.char_length {
+        return t.push("char_length(").push(q).push(") = 1)");
+    }
+    if c.nil_uuid {
+        return if c.list {
+            t.push(NIL).push(" <> ALL (").push(q).push("))")
+        } else {
+            t.push(q).push(" <> ").push(NIL).push(")")
+        };
+    }
+    if c.range {
+        t = if c.list {
+            t.push(c.min)
+                .push(" <= ALL (")
+                .push(q)
+                .push(") AND ")
+                .push(c.max)
+                .push(" >= ALL (")
+                .push(q)
+                .push(")")
+        } else {
+            t.push(q)
+                .push(" >= ")
+                .push(c.min)
+                .push(" AND ")
+                .push(q)
+                .push(" <= ")
+                .push(c.max)
+        };
+    }
+    if c.whole {
+        t = if c.list {
+            t.push(" AND ").push(q).push(" = ").push(q).push("::numeric(1000,0)[]")
+        } else {
+            t.push(" AND ").push(q).push(" = trunc(").push(q).push(")")
+        };
+    }
+    if c.nonzero {
+        if c.range {
+            t = t.push(" AND ");
+        }
+        t = if c.list {
+            t.push("0 <> ALL (").push(q).push(")")
+        } else {
+            t.push(q).push(" <> 0")
+        };
+    }
+    t.push(")")
 }
 
 /// The smallest value of `kind`, as SQL text, or `""`.
@@ -448,15 +665,85 @@ pub const fn max_text(kind: Kind) -> &'static str {
     }
 }
 
+/// Whether `a[from..from + b.len()]` is `b`, with ASCII case folded when
+/// `fold`.
+const fn eq_at(a: &[u8], from: usize, b: &[u8], fold: bool) -> bool {
+    if from + b.len() > a.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        let x = if fold {
+            a[from + i].to_ascii_lowercase()
+        } else {
+            a[from + i]
+        };
+        if x != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `a[from..to]` with the spacing around it left out.
+const fn trim(a: &[u8], mut from: usize, mut to: usize) -> (usize, usize) {
+    while from < to && a[from].is_ascii_whitespace() {
+        from += 1;
+    }
+    while to > from && a[to - 1].is_ascii_whitespace() {
+        to -= 1;
+    }
+    (from, to)
+}
+
+/// Whether `a[from..to]`, spacing around it left out, is `name` unquoted in
+/// any case, or `"name"` quoted, as Postgres reads an identifier.
+const fn ident(a: &[u8], from: usize, to: usize, name: &[u8]) -> bool {
+    let (from, to) = trim(a, from, to);
+    if to - from == name.len() + 2 && a[from] == b'"' && a[to - 1] == b'"' {
+        return eq_at(a, from + 1, name, false);
+    }
+    to - from == name.len() && eq_at(a, from, name, true)
+}
+
+/// Whether `a[from..to]`, spacing around it left out, is the keyword
+/// `name`, unquoted in any case.
+const fn keyword(a: &[u8], from: usize, to: usize, name: &[u8]) -> bool {
+    let (from, to) = trim(a, from, to);
+    to - from == name.len() && eq_at(a, from, name, true)
+}
+
 /// R-1131: whether `column`, the column a field's type maps to, is one
-/// Postgres allows identity on: `smallint`, `integer` or `bigint`.
+/// Postgres allows identity on: `smallint`, `integer` or `bigint`, under any
+/// of their names, as the macro reads an `sql` (S5-5): the keywords
+/// `smallint`, `integer`, `int` and `bigint` in any case, and the names
+/// `int2`, `int4` and `int8` in any case or quoted, with or without
+/// `pg_catalog.`, also quoted, with spacing around each part.
 pub const fn identity_column(column: &str) -> bool {
     let c = column.as_bytes();
-    c.len() == 4
-        && c[0] == b'i'
-        && c[1] == b'n'
-        && c[2] == b't'
-        && matches!(c[3], b'2' | b'4' | b'8')
+    let mut dot = 0;
+    while dot < c.len() && c[dot] != b'.' {
+        dot += 1;
+    }
+    let (from, qualified) = if dot < c.len() {
+        if !ident(c, 0, dot, b"pg_catalog") {
+            return false;
+        }
+        (dot + 1, true)
+    } else {
+        (0, false)
+    };
+    let to = c.len();
+    if ident(c, from, to, b"int2") || ident(c, from, to, b"int4") || ident(c, from, to, b"int8") {
+        return true;
+    }
+    // The keywords aren't names in `pg_catalog`.
+    !qualified
+        && (keyword(c, from, to, b"smallint")
+            || keyword(c, from, to, b"integer")
+            || keyword(c, from, to, b"int")
+            || keyword(c, from, to, b"bigint"))
 }
 
 /// How many of `checks` are `Some`.
