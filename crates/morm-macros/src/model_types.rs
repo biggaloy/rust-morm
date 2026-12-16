@@ -378,6 +378,23 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
         }
         quote!(::core::default::Default::default())
     };
+    // The model's field `f`: its visibility and doc comment, kept on the
+    // borrowed struct's field.
+    let declared = |f: &Ident| -> (TokenStream, TokenStream) {
+        ir.fields
+            .iter()
+            .find(|x| x.ident == *f)
+            .map(|x| {
+                let docs = x
+                    .attrs
+                    .iter()
+                    .filter(|a| a.path().is_ident("doc"))
+                    .map(ToTokens::to_token_stream)
+                    .collect();
+                (x.vis.to_token_stream(), docs)
+            })
+            .unwrap_or_default()
+    };
     let mut fields = Vec::new();
     let mut debug = Vec::new();
     let mut serialized = Vec::new();
@@ -387,23 +404,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 let c = &def.cols[i];
                 let (ty, _) = col_ty(c);
                 let f = &c.field;
-                let field_vis = ir
-                    .fields
-                    .iter()
-                    .find(|x| x.ident == *f)
-                    .map(|x| x.vis.to_token_stream());
-                let docs = ir
-                    .fields
-                    .iter()
-                    .find(|x| x.ident == *f)
-                    .map(|x| {
-                        x.attrs
-                            .iter()
-                            .filter(|a| a.path().is_ident("doc"))
-                            .map(ToTokens::to_token_stream)
-                            .collect::<TokenStream>()
-                    })
-                    .unwrap_or_default();
+                let (field_vis, docs) = declared(f);
                 fields.push(quote!(#docs #field_vis #f: #ty));
                 debug.push(f.clone());
                 if !c.deprecated {
@@ -413,12 +414,8 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
             ItemDef::Flat(j) => {
                 let flat = &def.flats[j];
                 let (f, path) = (&flat.field, &flat.path);
-                let field_vis = ir
-                    .fields
-                    .iter()
-                    .find(|x| x.ident == *f)
-                    .map(|x| x.vis.to_token_stream());
-                fields.push(quote!(#field_vis #f: #path));
+                let (field_vis, docs) = declared(f);
+                fields.push(quote!(#docs #field_vis #f: #path));
                 debug.push(f.clone());
                 serialized.push(f.clone());
             }
