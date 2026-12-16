@@ -67,3 +67,10 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 04's focused check 3 (`reviews/step-04-check-3.md`, 2026-12-16), graded blocks but harmless (after review 3, so queued)
 
 - **S4-27** (`cast_rounds`, R-0775, choice 52): recognises only `float4`, `real`, `float8` and `double precision` as a `CAST`; a user type spelling it `float`, `float(24)`, `FLOAT4` or `pg_catalog.float4` skips the float check. Harmless: it only affects fields that don't hold the literal, where the database fills the value. Fix: read every spelling with a `const fn` using R-1212's `float(p)` rule, or keep exact matching and say so in choice 52, the doc comment and step 13's user-type docs.
+
+### From step 10's focused check 2 (`reviews/step-10-check-2.md`, 2026-12-16), nits
+
+- **S10-29** (step 14's Reads): step 14 no longer reads step 10's `MORM_POOL_*` variable table, which its text and tests use; nothing built changes.
+- **S10-30** (T-0297): says the error names "the two encodings", looser than R-1234.
+- **S10-31** (R-1237): "a few characters" can be written two ways; in `EUC_TW` every plane-1 character can.
+- **S10-32** (R-1234): in a `SQL_ASCII` database whose role path isn't valid UTF-8, Postgres's error comes before morm's `SQL_ASCII` refusal (17.11), or the login fails (18.6). Loud either way.
