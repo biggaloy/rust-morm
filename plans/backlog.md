@@ -88,3 +88,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S11-6** (R-0652's text): its example line has no `warning:` prefix, while step 03's warning sink prints `morm: warning: …`; step 50's README should quote the line as printed.
 - **S11-7** (PR #15's body): the `decisions_by_step` line is stale, and "Leftovers" doesn't mention S11-3.
+
+### From step 05's review 2 (`reviews/step-05-review-2.md`, 2026-12-17), nit
+
+- **S5-15** (PR #14's body): the S5-4 line says `String` on `citext`/`bpchar` and `char` on `varchar`/`char(1)` fail until step 13, but they read today; the top section still says "No IDs added or changed".

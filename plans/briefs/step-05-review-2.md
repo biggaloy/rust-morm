@@ -1,6 +1,6 @@
 # Brief: step 05, review 2 (a check)
 
-Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-05-review-2.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-05-review-2.md` at `44b25e2`, S5-12 to S5-14 block, S5-15 nit, 2026-12-17. Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-05-review-2.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` for notes, then start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 
