@@ -15,7 +15,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // Step 03: bytes for the encoders' BytesMut, uuid for morm::Uuid,
         // futures-core for insert_stream's Stream, serde for tx.emit's
         // Serialize. Step 04: serde always, since every model implements
-        // Serialize (R-0218).
+        // Serialize (R-0218). Step 05: chrono and serde_json, whose types
+        // #[model] infers a column for (R-0186), so morm implements SqlType
+        // for them (R-1298).
         &[
             "morm-core",
             "morm-macros",
@@ -25,6 +27,8 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "uuid",
             "futures-core",
             "serde",
+            "chrono",
+            "serde_json",
         ],
     ),
     ("morm-core", &[]),
