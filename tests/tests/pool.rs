@@ -936,13 +936,13 @@ async fn after_a_primary_switch_replacements_find_the_new_primary() {
     let second = second_admin().await;
     read_only(&target, false).await;
     read_only(&second, true).await;
-    let on_target = one(&target, "select pg_postmaster_start_time()").await;
-    let on_second = one(&second, "select pg_postmaster_start_time()").await;
+    let on_target = one(&target, "select extract(epoch from pg_postmaster_start_time())::text").await;
+    let on_second = one(&second, "select extract(epoch from pg_postmaster_start_time())::text").await;
     assert_ne!(on_target, on_second);
     let db = Db::connect().await.unwrap();
     let mut c = db.__client().await.unwrap();
     assert_eq!(
-        value(&mut c, "select pg_postmaster_start_time()").await,
+        value(&mut c, "select extract(epoch from pg_postmaster_start_time())::text").await,
         on_target
     );
     drop(c);
@@ -960,7 +960,7 @@ async fn after_a_primary_switch_replacements_find_the_new_primary() {
     drop(c);
     let mut c = db.__client().await.unwrap();
     assert_eq!(
-        value(&mut c, "select pg_postmaster_start_time()").await,
+        value(&mut c, "select extract(epoch from pg_postmaster_start_time())::text").await,
         on_second,
         "the replacement opened on the new primary"
     );
