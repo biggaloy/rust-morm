@@ -151,7 +151,11 @@ jobs:
         env:
           SERVER: ${{ job.services.postgres.id }}
         run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
+      # Step 11's end-to-end check restarts the server: the service container,
+      # whose data survives a restart.
       - run: cargo test --locked -p morm-tests
+        env:
+          MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
       # Step 10's checks that differ with morm's tls feature on: the tests
       # above ran without it.
       # covers: T-0323, R-0048
