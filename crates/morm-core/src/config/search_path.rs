@@ -1,7 +1,7 @@
 //! Reading a `search_path` as Postgres reads one: the loader refuses a value
 //! Postgres's list syntax refuses (R-0109), and step 41's startup check
-//! compares the session's list with the configured one through the same
-//! reading (R-1234).
+//! compares the session's list with the configured one, as the server
+//! returns it, through the same reading (R-1234).
 //!
 //! This is Postgres's `SplitIdentifierString`, which `search_path` goes
 //! through: names separated by commas, the spaces around each ignored; an

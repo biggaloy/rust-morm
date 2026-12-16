@@ -179,7 +179,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Dependabot PRs (2026-12-16) (names the step)
 - in text: Step 10's fix round 4 landed (2026-12-16) (names the step; spans: 3 here; `parse_ident` in 14, 41)
 - in text: Step 04 merged (2026-12-16) (names the step; spans: 1 here)
-- in text: Step 10's focused check 2 (2026-12-16) (names the step; spans: 3 here; 1 explained below)
+- in text: Step 10's focused check 2 (2026-12-16) (names the step; spans: 3 here; `¦` in 14; `￤` in 14; 1 explained below)
 
 ## Step 11: `morm::Pool`
 
@@ -328,7 +328,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 5 landed (2026-12-10) (names the step)
 - in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 3 here)
 - in text: Step 10's fix round 4 landed (2026-12-16) (names the step; spans: 4 here)
-- in text: Step 10's focused check 2 (2026-12-16) (names the step; spans: 3 here; 1 explained below)
+- in text: Step 10's focused check 2 (2026-12-16) (names the step; spans: 5 here; 1 explained below)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 2 here; `--fast` in 39, 52, 59)
 
@@ -684,7 +684,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's focused check (2026-12-10) (names the step; spans: 0 here; 1 explained below)
 - in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 3 here)
 - in text: Step 10's fix round 4 landed (2026-12-16) (IDs here: R-1234, T-0297; spans: 4 here)
-- in text: S10-27 and S10-28 (2026-12-16) (IDs here: T-0297; spans: 3 here)
+- in text: S10-27 and S10-28 (2026-12-16) (IDs here: T-0297; spans: 4 here)
 
 ## Step 42: `morm-admin init` and project setup
 
