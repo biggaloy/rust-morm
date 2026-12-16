@@ -23,6 +23,7 @@ The pool, with sizing, budget and failure rules.
 ## Deliverables
 
 - `morm::Pool` on `deadpool`, dynamic size, idle shrinking, recycling, `recycle_when`, the shared `max_connections` budget through the `morm-core` function, version refusal, failover, `pool_stats()`, an internal query entry point that later steps build on
+- The pool replaces step 10's interim `Db`, which holds the opened pool's settings and one connection opened at the call, as `contracts.md` records under `impl Db`: `Db::__opened()`, hidden, stays, reading the pool's settings, and `Db::__client()`, hidden, hands step 10's tests in `tests/tests/config.rs` a connection checked out of the pool instead, until `Conn::run` replaces it. Those tests keep passing
 
 ## End-to-end check
 

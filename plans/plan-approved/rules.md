@@ -1,6 +1,6 @@
 # Rules for every step
 
-These apply to every step. A step session reads this file, `contracts.md`, its own step file and what the step file's "Reads" list names: sections of `proofs.md` and `INDEX.md`, and other step files, whole or in the parts it names, where its text relies on theirs. Nothing else: not the rest of `proofs.md` or of INDEX's Decisions, no other step file, and never `proofs-history.md`.
+These apply to every step. A step session reads this file, `contracts.md`, its own step file and what the step file's "Reads" list names: sections of `proofs.md` and `INDEX.md`, sections of `contracts.md` where a step reads only those instead of the whole file, with the ones it skips listed and marked skipped, and other step files, whole or in the parts it names, where its text relies on theirs. Nothing else: not the rest of `proofs.md`, of INDEX's Decisions or of a `contracts.md` it reads in sections, no other step file, and never `proofs-history.md`.
 
 ## Starting a step
 
@@ -44,7 +44,7 @@ All of these must be true:
 
 ## Independent review
 
-The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md`, the step file, the sections and step files its "Reads" list names and the diff, and checks, requirement by requirement:
+The session that wrote a step never approves it. A fresh agent reads `rules.md`, `contracts.md` (or the sections of it the step reads), the step file, the sections and step files its "Reads" list names and the diff, and checks, requirement by requirement:
 
 - Is it built as written?
 - Does each tagged test really prove it?
@@ -63,7 +63,7 @@ It reports each finding with the requirement ID and evidence. The writing sessio
 
 ## Changing the plan
 
-`plan-approved/` is the source of truth, and `plans/rust-morm-plan.md` is frozen as the record. An owner-approved change is edited into the step file it affects, in the same PR, with a note in `INDEX.md` under Decisions. A new or edited requirement is updated in `coverage.md` and `tools/manifest.json` in the same PR, and a new one gets the next free ID. A change to a shared signature also updates `contracts.md`, and every in-progress step is told. A decision or a `proofs.md` section that binds a step without changing its text goes into that step's "Reads" list in the same PR, and so does another step's file, or the parts of it, when a change makes a step rely on that step's text; `tools/budget.py`, `tools/decisions_by_step.py` and `tools/check_step_refs.py` are run again.
+`plan-approved/` is the source of truth, and `plans/rust-morm-plan.md` is frozen as the record. An owner-approved change is edited into the step file it affects, in the same PR, with a note in `INDEX.md` under Decisions. A new or edited requirement is updated in `coverage.md` and `tools/manifest.json` in the same PR, and a new one gets the next free ID. A change to a shared signature also updates `contracts.md`, and every in-progress step is told; a heading it adds goes into the "Reads" list of every step that reads `contracts.md` in sections, as read or skipped (`tools/write_reads.py`), and `tools/budget.py` fails until it does. A decision or a `proofs.md` section that binds a step without changing its text goes into that step's "Reads" list in the same PR, and so does another step's file, or the parts of it, when a change makes a step rely on that step's text; `tools/budget.py`, `tools/decisions_by_step.py` and `tools/check_step_refs.py` are run again.
 
 ## Public repo
 

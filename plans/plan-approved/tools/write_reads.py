@@ -4,8 +4,9 @@
   write_reads.py
 
 A step reads `rules.md`, `contracts.md`, its step file and the sections and
-other steps' files (or parts) named here, and nothing else. Why each step gets
-what it gets is beside it. The
+other steps' files (or parts) named here, and nothing else; a step CONTRACTS
+names reads only those sections of `contracts.md`, and SKIPS lists the ones it
+skips. Why each step gets what it gets is beside it. The
 INDEX Decisions a step doesn't list are already written into its text: see
 `decisions_by_step.md`, which `decisions_by_step.py` makes.
 Run it again after changing READS; it replaces the lists it wrote.
@@ -104,13 +105,37 @@ READS = {
     "60": [],
 }
 
+# step number -> the sections of contracts.md it reads, for a step that reads only some of them, each from its
+# heading to the next heading of any level (INDEX Decisions, "S10-24 and step 14's budget (2026-12-10)"). Every
+# other step reads the whole file.
+CONTRACTS = {
+    "14": ["Contracts", "Crates", "Conventions", "Shared types", "Defined in step 03", "Approved key decisions",
+           "Goals (in priority order)", "Key decisions"],
+}
+
+# step number -> the sections of contracts.md it skips, each with why, for every step in CONTRACTS. The list
+# writes each as a "Reads" item marked skipped, and budget.py fails on a heading of contracts.md that a step in
+# CONTRACTS neither reads nor skips, so a heading added later is a choice for each such step, not a silent skip
+# (INDEX Decisions, "S10-27 and S10-28 (2026-12-16)"). An untitled heading is named as budget.py's headings()
+# names it.
+SKIPS = {
+    # Step 14 skips three, none of which its text names: the manifest (step 28's), morm-admin's dispatcher (step
+    # 31's), and the untitled heading holding R-0001 to R-0005, which "Crates" and "Conventions" state too.
+    "14": {"Between `morm-mgr` and `morm-admin`": "the manifest between the two tools, which this step's text doesn't use",
+           "`morm-admin` layout": "the admin tool's dispatcher, which this step's text doesn't use",
+           "(untitled, after Approved key decisions)": "what morm is, its repo, crates, Postgres versions and "
+                                                       "prefix, which Crates and Conventions state too"},
+}
+
 # Parts of step 50's README section, which its subheadings group so a step reads only the notices it relies
 # on (INDEX Decisions, "Step 14's budget (2026-12-04)").
 N_PGB = "Notices on PgBouncer and schema changes made outside morm"
 N_SERVERS = "Notices on the stale-session settings, several servers and `tx.set_local`"
 N_HELD = "Notices on raw SQL and held connections"
 # A part a step file splits at a `#` line inside a code block, which budget.py and a session read as a heading.
-CFG = "Either a URL, or the separate fields below. Separate fields override URL parts."   # step 10's rules, after its morm.toml
+CFG = "Either a URL, or the separate fields below. Separate fields override URL parts."   # step 10's morm.toml, from
+                                                                                          # [database] on, R-0061, R-0062
+CFG_KEYS = "Removed and refused keys, the startup pool, sockets, `search_path` and the zone"  # step 10's R-1261 to R-1275
 ROW = "[derive(morm::Row)]"                   # step 16's raw SQL requirements, after `#[derive(morm::Row)]` in R-0412's example
 
 # step number -> other steps' files it reads, (step, None) for the whole file or (step, part) for the part
@@ -149,13 +174,16 @@ STEPS = {
     "13": [("05", None),                              # "as step 05 lets it widen", step 05's fit check
            ("41", None),                              # step 41's check_schema and its hold on narrowings, which the scale check relies on
            ("56", None)],                             # step 56's READ_AS and READ_AS_LIST; CARRIES "as step 56 says"
-    "14": [("10", CFG),                               # host lists merged (R-0062) and config loading (R-1275) "as step 10 says"
+    "14": [("10", CFG),                               # host lists merged (R-0062) "as step 10 says"
+           ("10", CFG_KEYS),                          # config loading refusing keys (R-1275) "as step 10 says"; R-0101's
+                                                      # startup pool
            ("11", None),                              # step 11's connection generation, which *replace* raises
            ("12", "Performance and memory / Behind a pooler"),  # the standby job (R-1244) and the pooler rules
            ("12", "Performance and memory / `db.hold()`"),     # errors on a held connection "as steps 12 and 20 say" (R-0697)
            ("20", None),                              # the rows inside a transaction; 14 and 20 read each other (owner, option a)
            ("21", None),                              # step 21's nested-connection check
-           ("41", "Migrations / Rolling deploys"),    # the start read "as step 41's check does", folded into its startup statement
+           ("41", "The startup check"),               # the start read "as step 41's check does", folded into its startup
+                                                      # statement (R-1116, R-1117, R-1230, R-1234)
            ("50", N_PGB),                             # RECONNECT after a lowering (R-1258); a test renames a kept type as the notice
                                                       # beside changes made outside morm says (R-1253, R-1294)
            ("50", N_SERVERS),                         # the notice beside read_only, host lists and servers, "as step 50 says" (R-1288)
@@ -246,9 +274,11 @@ OLD_LINE = ("Read `../rules.md`, `../contracts.md` and, once it exists, `../proo
             "Everything needed for this step is in those files and this one.")
 NEW_LINE = ("Read `../rules.md`, `../contracts.md`, this file and the sections under \"Reads\" first, "
             "and nothing else. Everything needed for this step is in those.")
+NEW_LINE_C = ("Read `../rules.md`, this file and the sections under \"Reads\", those of `../contracts.md` among them, "
+              "first, and nothing else. Everything needed for this step is in those.")   # a step in CONTRACTS
 
 
-def block(names, steps=()):
+def block(names, steps=(), contracts=(), skips=None):
     intro = ("Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its "
              "review, reads only these sections, each from the heading that starts as named to the next heading, or for an "
              "INDEX Decisions entry, that entry:")
@@ -257,8 +287,14 @@ def block(names, steps=()):
                  "review, reads only these: each section from the heading that starts as named to the next heading; "
                  "an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is "
                  "named, that part, from its heading to the next heading:")
+    if contracts:   # it reads only these sections of contracts.md
+        intro = intro.replace("Besides `../rules.md`, `../contracts.md` and this file", "Besides `../rules.md` and this file")
+        intro = intro.replace("these: each section from", "these: each section, of `../contracts.md` too, from")
+        intro = intro[:-1] + (". It reads none of a section of `../contracts.md` marked skipped; every heading of "
+                              "that file is listed, read or skipped, which `tools/budget.py` checks:")
     lines = ["## Reads", "", intro, ""]
-    items = []
+    items = [f"- `../contracts.md` › {c}" for c in contracts]
+    items += [f"- `../contracts.md` › {c} (skipped: {why})" for c, why in (skips or {}).items()]
     for n in names:
         if n in P:
             items.append(f"- `../proofs.md` › {P[n]}")
@@ -279,11 +315,16 @@ def block(names, steps=()):
 def main():
     for f in sorted((ROOT / "steps").glob("*.md")):
         t = f.read_text(encoding="utf-8")
-        t = t.replace(OLD_LINE, NEW_LINE)
+        n = f.name[:2]
+        t = t.replace(OLD_LINE, NEW_LINE).replace(NEW_LINE_C, NEW_LINE)
         t = re.sub(r"\n## Reads\n.*?(?=\n## )", "\n", t, flags=re.S)
         if NEW_LINE not in t:
             raise SystemExit(f"{f.name}: no reading line")
-        t = t.replace(NEW_LINE + "\n", NEW_LINE + "\n\n" + block(READS[f.name[:2]], STEPS.get(f.name[:2], ())), 1)
+        line = NEW_LINE_C if n in CONTRACTS else NEW_LINE
+        if n in CONTRACTS and n not in SKIPS:
+            raise SystemExit(f"step {n} reads contracts.md in sections: give SKIPS the sections it skips")
+        t = t.replace(NEW_LINE + "\n", line + "\n\n" + block(READS[n], STEPS.get(n, ()), CONTRACTS.get(n, ()),
+                                                             SKIPS.get(n)), 1)
         t = re.sub(r"\n{3,}", "\n\n", t)
         f.write_text(t, encoding="utf-8")
 
