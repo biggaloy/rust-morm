@@ -4,9 +4,9 @@ Independent review of step 11 (`morm::Pool`), PR #15, branch `step-11-pool`, hea
 
 ## Summary
 
-- **Blocks:** 6 (S11-1 to S11-6). S11-1 is the serious one: a request dropped mid-statement leaves its backend running outside the pool, so the pool's `max` and the connection budget are exceeded silently. S11-2 needs the owner: the budget is keyed by the configured address, so the same server reached two ways gets two budgets.
-- **Nits:** 2 (S11-7, S11-8), for `plans/backlog.md`.
-- **Ready apart from the open questions?** No: S11-1 and S11-3 to S11-6 need one fix round, and S11-2 needs the owner's choice first.
+- **Blocks:** 5 (S11-1 to S11-5). S11-1 is the serious one: a request dropped mid-statement leaves its backend running outside the pool, so the pool's `max` and the connection budget are exceeded silently. S11-2 needs the owner: the budget is keyed by the configured address, so the same server reached two ways gets two budgets.
+- **Nits:** 2 (S11-6, S11-7), for `plans/backlog.md`.
+- **Ready apart from the open questions?** No: S11-1 and S11-3 to S11-5 need one fix round, and S11-2 needs the owner's choice first.
 - The rest is right and well tested on real servers: checkout runs no query (checked on `pg_stat_activity`), warm start, growing and the two-stage idle shrinking, `max_queries`, `max_lifetime` and `recycle_when` only on return, `PoolBusy`, `25006` discard and failover to the new primary across two servers, the `53300` backoff, the stale-generation counter (once each, never behind a pooler), `pool_stats()`, `db.pool(name)`, and step 10's tests on the pooled `__client()`. Choices 2 to 9 and 11 to 17 are sound; choice 1 is S11-2. Choice 17 (the budget behind PgBouncer) is replaced by step 12's R-0675, which is in step 12's text. `deadpool` 0.13.1 is the crate `contracts.md` names for `morm`, with default features off; it adds only `deadpool-runtime`.
 
 ## Checks run
@@ -18,7 +18,8 @@ Independent review of step 11 (`morm::Pool`), PR #15, branch `step-11-pool`, hea
 - **My own probes** (a test file in a scratch checkout, never pushed, on 18.6 and 17.11, the same on both):
   - **A: dropped requests.** Pool `min = 1`, `max = 2`. Eight times: check out, start `SELECT pg_sleep(20)`, drop it after 100 ms with `tokio::time::timeout`. Then `pool_stats().size` was 0, and `pg_stat_activity` showed **8** backends of the app, all still `active` in `pg_sleep` (S11-1).
   - **B: one server, two addresses.** `[database]` over the socket and `[pools.jobs]` over `127.0.0.1`, both `max = 1000`, `max_connections = 100`: the default pool got `(1, 92)` and `db.pool("jobs")` also `(1, 92)`, 184 together, with no warning about the other (S11-2).
-  - **C: what a plain login role can read.** `pg_control_system()`'s `system_identifier`: yes. `current_setting('data_directory')`: no (permission denied). Bears on S11-2's options.
+  - **C: R-0642's admin-shutdown arm.** With `must_discard`'s `57P01` arm turned off, `a_connection_that_returns_25006_or_an_admin_shutdown_is_discarded` fails three runs of three (the dead connection is handed out again, `Error { kind: Closed }`), so the test proves the arm: `is_closed()` hasn't caught up when the connection returns.
+  - **D: what a plain login role can read.** `pg_control_system()`'s `system_identifier`: yes. `current_setting('data_directory')`: no (permission denied). Bears on S11-2's options.
 
 ## Findings
 
@@ -49,29 +50,23 @@ Independent review of step 11 (`morm::Pool`), PR #15, branch `step-11-pool`, hea
 
 **Fix.** Update the `impl Db` block (the `__client` signature and the two new hidden accessors, with who removes them), add `ConnInfo` and `recycle_when`'s signature, and name `Pooled`, `start` and `finished` beside the internal query entry point's row. Rerun `budget.py` and `check_step_refs.py` (step 14's budget is tight).
 
-### S11-4 · blocks · R-0642, T-0065 · `tests/tests/pool.rs` (`a_connection_that_returns_25006_or_an_admin_shutdown_is_discarded`), `crates/morm/src/pool.rs` (`must_discard`)
-
-**What's wrong.** R-0642 holds two rules, `25006` and the admin shutdown, and `rules.md` asks for a test of each. The admin-shutdown case uses `pg_terminate_backend`, which also closes the socket, so `Pooled::drop`'s `is_closed()` check discards the connection whether or not `must_discard` knows `57P01`. Removing the `ADMIN_SHUTDOWN` arm would leave the test passing. The arm matters where the error arrives on a connection that stays open, as a pooler can do.
-
-**Fix.** Add a test where the `57P01` branch decides: for example an in-process server, as the R-0603 test uses, that answers a query with an `ErrorResponse` carrying `57P01` and keeps the socket open, then check the connection isn't returned to the pool. Keep the real-server case too.
-
-### S11-5 · blocks · R-0603 · `crates/morm/src/connect.rs` (tests), `.github/workflows/ci.yml`
+### S11-4 · blocks · R-0603 · `crates/morm/src/connect.rs` (tests), `.github/workflows/ci.yml`
 
 **What's wrong.** R-0603 ("refuses to connect to a server below 15") is tested only against an in-process server that reports `server_version` `14.11`; `rules.md` says integration tests run against real Postgres. The parsing and refusal logic are well tested; what's unproven is a real 14 server's login and that `Db::connect` returns `ServerTooOld` through the pool.
 
 **Fix.** Add a `postgres:14` service to one CI job and an integration test that `Db::connect()` against it returns `Error::ServerTooOld { version_num }` with `version_num` from 140000 to 149999 and opens nothing. Keep the unit tests.
 
-### S11-6 · blocks · R-0632, R-0633 · `crates/morm/src/pool.rs` (`limits`), `crates/morm/src/conn.rs` (`ConnectOptions::min`, `max`)
+### S11-5 · blocks · R-0632, R-0633 · `crates/morm/src/pool.rs` (`limits`), `crates/morm/src/conn.rs` (`ConnectOptions::min`, `max`)
 
 **What's wrong.** `morm.toml` and `MORM_POOL_MIN`/`MAX` refuse `min` or `max` below 1 (the shipped file: "a whole number, 1 or more"). `Db::options().min(0)` and `.max(0)` aren't checked, and `limits` turns them into 1 silently (`min.max(1), max.max(1)`), so an explicit value in code is changed without a word.
 
 **Fix.** Refuse 0 from `.min()` and `.max()` with `Error::Config` naming the call, as the file does, when the pool opens; drop the silent `max(1)`. Add a test.
 
-### S11-7 · nit · R-0652 · `crates/morm/src/pool.rs` (`fit`)
+### S11-6 · nit · R-0652 · `crates/morm/src/pool.rs` (`fit`)
 
 R-0652's example line is `morm: pool max 160 lowered to 92 (...)`; the warning sink frozen in step 03 writes `morm: warning: pool max 160 lowered to 92 (...)`. The message itself matches. Step 50's README should quote the line as printed.
 
-### S11-8 · nit · PR body
+### S11-7 · nit · PR body
 
 The checks section says `decisions_by_step.py` exits 1 on 2 gaps; on origin/main (`4380d47`) it now reports 0. "Leftovers" says `contracts.md` is unchanged as if nothing were needed there (S11-3).
 
