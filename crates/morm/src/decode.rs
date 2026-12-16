@@ -235,19 +235,21 @@ fn numeric(raw: &[u8]) -> std::result::Result<Int, BoxError> {
     })
 }
 
-/// The integer in a column of type `ty`, one of the integer columns `C` can
-/// name.
-fn integer(ty: &Type, raw: &[u8]) -> std::result::Result<Int, BoxError> {
-    Ok(match *ty {
-        Type::INT2 => Int::signed(i16::from_be_bytes(fixed(raw)?).into()),
-        Type::INT4 => Int::signed(i32::from_be_bytes(fixed(raw)?).into()),
-        Type::INT8 => Int::signed(i64::from_be_bytes(fixed(raw)?)),
-        Type::NUMERIC => numeric(raw)?,
-        Type::UUID => Int {
+/// The integer in a column `code` ([`col`]) names, which `accepts` checked
+/// is the column's type. `code` is a constant where the macro calls it, so
+/// the match is chosen at compile time.
+#[inline]
+fn integer(code: u8, raw: &[u8]) -> std::result::Result<Int, BoxError> {
+    Ok(match code {
+        col::INT2 => Int::signed(i16::from_be_bytes(fixed(raw)?).into()),
+        col::INT4 => Int::signed(i32::from_be_bytes(fixed(raw)?).into()),
+        col::INT8 => Int::signed(i64::from_be_bytes(fixed(raw)?)),
+        col::NUMERIC => numeric(raw)?,
+        col::UUID => Int {
             negative: false,
             magnitude: u128::from_be_bytes(fixed(raw)?),
         },
-        _ => return Err(format!("{ty} isn't an integer column").into()),
+        _ => return Err("not an integer column".into()),
     })
 }
 
@@ -276,14 +278,25 @@ fn column_type(col: u8, own: &'static Type) -> Option<&'static Type> {
 /// takes an [`Int`].
 trait Integer: Sized {
     const OWN: &'static Type;
+    /// [`OWN`](Self::OWN) as a [`col`] code.
+    const OWN_CODE: u8;
     const ON_UUID: bool = false;
     fn from_int(v: Int) -> Option<Self>;
+    /// The value read straight from its own column's bytes, with no range
+    /// to check: `i16`, `i32` and `i64` on their own columns. R-0925: the
+    /// usual path costs what tokio-postgres's own decoder does.
+    #[inline]
+    fn exact(code: u8, raw: &[u8]) -> Option<std::result::Result<Self, BoxError>> {
+        let _ = (code, raw);
+        None
+    }
 }
 
 macro_rules! integer {
     ($($ty:ty: $own:ident),* $(,)?) => {$(
         impl Integer for $ty {
             const OWN: &'static Type = $own;
+            const OWN_CODE: u8 = col::$own;
 
             #[inline]
             fn from_int(v: Int) -> Option<Self> {
@@ -301,12 +314,39 @@ macro_rules! integer {
 }
 
 integer!(
-    i8: INT2, i16: INT2, i32: INT4, i64: INT8, i128: NUMERIC,
+    i8: INT2, i128: NUMERIC,
     u8: INT2, u16: INT4, u32: INT8, u64: NUMERIC,
 );
 
+macro_rules! exact_integer {
+    ($($ty:ty: $own:ident),* $(,)?) => {$(
+        impl Integer for $ty {
+            const OWN: &'static Type = $own;
+            const OWN_CODE: u8 = col::$own;
+
+            #[inline]
+            fn from_int(v: Int) -> Option<Self> {
+                if v.negative {
+                    let m = i128::try_from(v.magnitude).ok().map(|m| -m)?;
+                    <$ty>::try_from(m).ok()
+                } else {
+                    <$ty>::try_from(v.magnitude).ok()
+                }
+            }
+
+            #[inline]
+            fn exact(code: u8, raw: &[u8]) -> Option<std::result::Result<Self, BoxError>> {
+                (code == col::$own).then(|| fixed(raw).map(<$ty>::from_be_bytes))
+            }
+        }
+    )*};
+}
+
+exact_integer!(i16: INT2, i32: INT4, i64: INT8);
+
 impl Integer for u128 {
     const OWN: &'static Type = NUMERIC;
+    const OWN_CODE: u8 = col::NUMERIC;
     const ON_UUID: bool = true;
 
     #[inline]
@@ -319,6 +359,7 @@ macro_rules! nonzero {
     ($($ty:ty: $base:ty),* $(,)?) => {$(
         impl Integer for $ty {
             const OWN: &'static Type = <$base as Integer>::OWN;
+            const OWN_CODE: u8 = <$base as Integer>::OWN_CODE;
             const ON_UUID: bool = <$base as Integer>::ON_UUID;
 
             #[inline]
@@ -346,11 +387,14 @@ macro_rules! decode_integer {
             }
 
             #[inline]
-            fn decode(col: u8, ty: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
+            fn decode(col: u8, _: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
                 // `accepts` took only the column `col` names, which is a
                 // constant here, so the read below is chosen at compile time.
-                let ty = column_type(col, <$ty as Integer>::OWN).unwrap_or(ty);
-                <$ty>::from_int(integer(ty, raw)?).ok_or_else(out_of_range)
+                let code = if col == col::OWN { <$ty as Integer>::OWN_CODE } else { col };
+                if let Some(v) = <$ty as Integer>::exact(code, raw) {
+                    return v;
+                }
+                <$ty>::from_int(integer(code, raw)?).ok_or_else(out_of_range)
             }
         }
 
@@ -389,9 +433,9 @@ impl Decode for u8 {
     }
 
     #[inline]
-    fn decode(col: u8, ty: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
-        let ty = column_type(col, INT2).unwrap_or(ty);
-        u8::from_int(integer(ty, raw)?).ok_or_else(out_of_range)
+    fn decode(col: u8, _: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
+        let code = if col == col::OWN { col::INT2 } else { col };
+        u8::from_int(integer(code, raw)?).ok_or_else(out_of_range)
     }
 }
 

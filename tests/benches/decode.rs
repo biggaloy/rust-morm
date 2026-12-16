@@ -28,16 +28,18 @@ pub struct Item {
     pub active: bool,
 }
 
-/// What a hand-written decoder of the same rows does.
-fn by_hand(row: &Row) -> Item {
-    Item {
-        id: row.get(0),
-        qty: row.get(1),
-        name: row.get(2),
-        note: row.get(3),
-        price: row.get(4),
-        active: row.get(5),
-    }
+/// What a hand-written decoder of the same rows does, returning the
+/// driver's error as `from_row` does rather than panicking.
+fn by_hand(row: &Row) -> morm::Result<Item> {
+    let pg = |e| morm::Error::Postgres(Box::new(e));
+    Ok(Item {
+        id: row.try_get(0).map_err(pg)?,
+        qty: row.try_get(1).map_err(pg)?,
+        name: row.try_get(2).map_err(pg)?,
+        note: row.try_get(3).map_err(pg)?,
+        price: row.try_get(4).map_err(pg)?,
+        active: row.try_get(5).map_err(pg)?,
+    })
 }
 
 /// The median time, in nanoseconds, of decoding every row `rounds` times.
@@ -74,7 +76,7 @@ async fn main() {
     let sql = format!("SELECT {} FROM bench_decode ORDER BY id", Item::SELECT);
     let rows = client.query(&sql, &[]).await.unwrap();
     for row in &rows {
-        assert!(Item::from_row(row).unwrap() == by_hand(row));
+        assert!(Item::from_row(row).unwrap() == by_hand(row).unwrap());
     }
     if !bench {
         return;
@@ -85,7 +87,7 @@ async fn main() {
     let mut morm = f64::MAX;
     let mut hand = f64::MAX;
     for _ in 0..2 {
-        hand = hand.min(median(&rows, rounds, by_hand));
+        hand = hand.min(median(&rows, rounds, |r| by_hand(r).unwrap()));
         morm = morm.min(median(&rows, rounds, |r| Item::from_row(r).unwrap()));
     }
     println!("test decode_10000_rows_by_hand ... bench: {hand:.0} ns/iter (+/- 0)");

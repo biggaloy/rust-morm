@@ -92,24 +92,24 @@ const EVERY: &str = "CREATE TABLE every (
     n_bytes bytea,
     key128 uuid NOT NULL,
     wide bigint NOT NULL,
-    CONSTRAINT __CHK_every_a_i8_range__ CHECK (\"a_i8\" >= -128 AND \"a_i8\" <= 127),
-    CONSTRAINT __CHK_every_a_u8_range__ CHECK (\"a_u8\" >= 0 AND \"a_u8\" <= 255),
-    CONSTRAINT __CHK_every_a_u16_range__ CHECK (\"a_u16\" >= 0 AND \"a_u16\" <= 65535),
-    CONSTRAINT __CHK_every_a_u32_range__ CHECK (\"a_u32\" >= 0 AND \"a_u32\" <= 4294967295),
-    CONSTRAINT __CHK_every_a_u64_range__
+    CONSTRAINT \"__CHK_every_a_i8_range__\" CHECK (\"a_i8\" >= -128 AND \"a_i8\" <= 127),
+    CONSTRAINT \"__CHK_every_a_u8_range__\" CHECK (\"a_u8\" >= 0 AND \"a_u8\" <= 255),
+    CONSTRAINT \"__CHK_every_a_u16_range__\" CHECK (\"a_u16\" >= 0 AND \"a_u16\" <= 65535),
+    CONSTRAINT \"__CHK_every_a_u32_range__\" CHECK (\"a_u32\" >= 0 AND \"a_u32\" <= 4294967295),
+    CONSTRAINT \"__CHK_every_a_u64_range__\"
         CHECK (\"a_u64\" >= 0 AND \"a_u64\" <= 18446744073709551615),
-    CONSTRAINT __CHK_every_a_i128_range__
+    CONSTRAINT \"__CHK_every_a_i128_range__\"
         CHECK (\"a_i128\" >= -170141183460469231731687303715884105728
             AND \"a_i128\" <= 170141183460469231731687303715884105727),
-    CONSTRAINT __CHK_every_a_u128_range__
+    CONSTRAINT \"__CHK_every_a_u128_range__\"
         CHECK (\"a_u128\" >= 0 AND \"a_u128\" <= 340282366920938463463374607431768211455),
-    CONSTRAINT __CHK_every_a_nz_range__
+    CONSTRAINT \"__CHK_every_a_nz_range__\"
         CHECK (\"a_nz\" >= 0 AND \"a_nz\" <= 4294967295 AND \"a_nz\" <> 0),
-    CONSTRAINT __CHK_every_a_nz64_range__ CHECK (\"a_nz64\" <> 0),
-    CONSTRAINT __CHK_every_a_char_range__ CHECK (char_length(\"a_char\") = 1),
-    CONSTRAINT __CHK_every_n_u64_range__
+    CONSTRAINT \"__CHK_every_a_nz64_range__\" CHECK (\"a_nz64\" <> 0),
+    CONSTRAINT \"__CHK_every_a_char_range__\" CHECK (char_length(\"a_char\") = 1),
+    CONSTRAINT \"__CHK_every_n_u64_range__\"
         CHECK (\"n_u64\" >= 0 AND \"n_u64\" <= 18446744073709551615),
-    CONSTRAINT __CHK_every_wide_range__
+    CONSTRAINT \"__CHK_every_wide_range__\"
         CHECK (\"wide\" >= -2147483648 AND \"wide\" <= 2147483647)
 )";
 
@@ -238,10 +238,7 @@ async fn every_inferred_type_decodes_owned_and_borrowed() {
     // Owned, by position, from SELECT's own column list.
     let sql = format!("SELECT {} FROM every ORDER BY id", Every::SELECT);
     let rows = client.query(&sql, &[]).await.unwrap();
-    let got: Vec<Every> = rows
-        .iter()
-        .map(|r| Every::from_row(r).unwrap())
-        .collect();
+    let got: Vec<Every> = rows.iter().map(|r| Every::from_row(r).unwrap()).collect();
     assert!(got == want, "{got:?}");
 
     // Borrowed: the same values, with text and bytes pointing into the row,
@@ -334,7 +331,7 @@ async fn the_range_checks_refuse_what_the_field_cant_hold() {
         assert_eq!(db.code().code(), "23514", "{column} = {past}: {db}");
         assert_eq!(
             db.constraint(),
-            Some(format!("__chk_every_{column}_range__").as_str()),
+            Some(format!("__CHK_every_{column}_range__").as_str()),
             "{column} = {past}"
         );
     }
@@ -397,7 +394,13 @@ async fn a_value_past_the_field_is_out_of_range_naming_the_column() {
     let got = client.query(&sql, &[]).await.unwrap();
     let first = Loose::from_row(&got[0]).unwrap();
     assert_eq!(
-        (first.wide, first.small, first.big, first.letter, first.never.get()),
+        (
+            first.wide,
+            first.small,
+            first.big,
+            first.letter,
+            first.never.get()
+        ),
         (5, 6, 7, 'x', 8)
     );
     assert_eq!(first.list, [9]);
@@ -438,7 +441,10 @@ async fn a_value_past_the_field_is_out_of_range_naming_the_column() {
     }
     // A column of another type is the driver's error, not a range error.
     let row = client
-        .query_one("SELECT 1::int8, 1::int4, 1::int2, 1::numeric, 'x', 1::int8, '{}'::int4[]", &[])
+        .query_one(
+            "SELECT 1::int8, 1::int4, 1::int2, 1::numeric, 'x', 1::int8, '{}'::int4[]",
+            &[],
+        )
         .await
         .unwrap();
     assert!(matches!(Loose::from_row(&row), Err(Error::Postgres(_))));
