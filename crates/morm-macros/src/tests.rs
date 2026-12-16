@@ -2072,7 +2072,10 @@ fn an_integer_column_is_read_in_every_spelling() {
         ("numeric", IntCol::NumericAny, false),
         ("decimal(20)", IntCol::Numeric { whole: 20 }, false),
         ("numeric ( 20 , 0 )", IntCol::Numeric { whole: 20 }, false),
-        ("numeric(12, 2)", IntCol::Numeric { whole: 10 }, false),
+        // S5-1: a scale above 0 stores fractions.
+        ("numeric(12, 2)", IntCol::NumericScaled, false),
+        ("numeric(12, 0)", IntCol::Numeric { whole: 12 }, false),
+        ("numeric(1, 1)", IntCol::NumericScaled, false),
         ("dec('39')", IntCol::Numeric { whole: 39 }, false),
         ("numeric(10, -2)", IntCol::NumericRounds, false),
         ("numeric(2, 5)", IntCol::NumericRounds, false),
@@ -2092,6 +2095,64 @@ fn an_integer_column_is_read_in_every_spelling() {
     }
     assert!(IntCol::Int2.takes_identity() && IntCol::Int8.takes_identity());
     assert!(!IntCol::NumericAny.takes_identity() && !IntCol::Uuid.takes_identity());
+}
+
+// covers: R-0199, R-0201
+#[test]
+fn a_text_column_is_read_in_every_spelling() {
+    use crate::sql_type::{TextCol, text_column};
+    for (sql, col, list) in [
+        ("text", TextCol::Text, false),
+        ("varchar", TextCol::Text, false),
+        ("VARCHAR(1)", TextCol::Text, false),
+        ("character varying(10)", TextCol::Text, false),
+        ("national char varying", TextCol::Text, false),
+        ("pg_catalog.\"varchar\"(4)", TextCol::Text, false),
+        ("text[]", TextCol::Text, true),
+        // S5-3: a one-character bpchar, in each spelling.
+        ("char", TextCol::Bpchar1, false),
+        ("character", TextCol::Bpchar1, false),
+        ("nchar", TextCol::Bpchar1, false),
+        ("national character", TextCol::Bpchar1, false),
+        ("char(1)", TextCol::Bpchar1, false),
+        ("character('1')", TextCol::Bpchar1, false),
+        ("bpchar(1)", TextCol::Bpchar1, false),
+        ("pg_catalog.bpchar(1)", TextCol::Bpchar1, false),
+        ("char[]", TextCol::Bpchar1, true),
+        ("char(1) array", TextCol::Bpchar1, true),
+        // Anything else: a longer or unbounded bpchar, citext, json, the
+        // one-byte "char", and what morm can't read.
+        ("bpchar", TextCol::Other, false),
+        ("char(2)", TextCol::Other, false),
+        ("\"char\"", TextCol::Other, false),
+        ("pg_catalog.char", TextCol::Other, false),
+        ("citext", TextCol::Other, false),
+        ("json", TextCol::Other, false),
+        ("int4", TextCol::Other, false),
+        ("varchar(0)", TextCol::Other, false),
+        ("varchar(n)", TextCol::Other, false),
+        ("text collate \"C\"", TextCol::Other, false),
+    ] {
+        assert_eq!(text_column(sql), (col, list), "{sql}");
+    }
+}
+
+// covers: R-0215
+#[test]
+fn bytea_is_read_in_every_spelling() {
+    use crate::sql_type::is_bytea;
+    for sql in [
+        "bytea",
+        "BYTEA",
+        "\"bytea\"",
+        "pg_catalog.bytea",
+        "pg_catalog . \"bytea\"",
+    ] {
+        assert!(is_bytea(sql), "{sql}");
+    }
+    for sql in ["bytea[]", "int2[]", "text", "public.bytea", "\"BYTEA\""] {
+        assert!(!is_bytea(sql), "{sql}");
+    }
 }
 
 // covers: R-0200, R-0763, T-0024
@@ -2192,9 +2253,11 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
         ),
     );
     let has = |s: &str| assert!(out.contains(s), "missing {s} in {out}");
-    // R-0201: an `sql` gets the width assertion, naming the field.
-    has(":: morm :: __private :: holds (");
+    // R-0201: an `sql` gets the fit assertion, naming the field.
+    has(":: morm :: __private :: fit (");
     has(":: morm :: __private :: IntColumn :: Int8");
+    has(":: morm :: __private :: TextColumn :: Other");
+    has("list : false");
     has("`n`'s column `bigint` is narrower than its Rust type");
     // The decoder is built against the column `sql` names.
     has(

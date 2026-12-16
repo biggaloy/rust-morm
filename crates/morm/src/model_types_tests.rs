@@ -4,7 +4,7 @@
 //! `ProductRef<'r>`'s shape. `tests/tests/model_types.rs` runs them on
 //! Postgres.
 
-use std::num::{NonZeroI64, NonZeroU8, NonZeroU128};
+use std::num::{NonZeroI64, NonZeroU8, NonZeroU32, NonZeroU128};
 
 use morm_core::meta::{ConstraintKind, ConstraintMeta, ModelMeta};
 
@@ -64,6 +64,18 @@ pub struct Wide {
     pub letter: char,
     #[col(sql = "integer[]")]
     pub shorts: Vec<i16>,
+    #[col(sql = "decimal")]
+    pub any_nonzero: NonZeroU32,
+    #[col(sql = "numeric[]")]
+    pub any_list: Vec<u32>,
+    #[col(sql = "character")]
+    pub one: char,
+    #[col(sql = "pg_catalog.bpchar(1)")]
+    pub also_one: Option<char>,
+    #[col(sql = "int2[]")]
+    pub small_list: Vec<u8>,
+    #[col(sql = "\"bytea\"")]
+    pub raw: Vec<u8>,
 }
 
 /// `identity` on each of the three types, by any name.
@@ -181,8 +193,13 @@ fn each_narrower_type_gets_its_range_check() {
         def("maybe_u8"),
         Some("CHECK (\"maybe_u8\" >= 0 AND \"maybe_u8\" <= 255)")
     );
+    // The owner's answer to question 2: each element of an integer list.
+    assert_eq!(
+        def("list"),
+        Some("CHECK (0 <= ALL (\"list\") AND 18446744073709551615 >= ALL (\"list\"))")
+    );
     // A type its column holds exactly gets none.
-    for name in ["id", "a_i16", "a_i32", "list", "bytes", "text", "at", "uid"] {
+    for name in ["id", "a_i16", "a_i32", "bytes", "text", "at", "uid"] {
         assert_eq!(def(name), None, "{name}");
     }
     assert!(
@@ -190,7 +207,7 @@ fn each_narrower_type_gets_its_range_check() {
             .iter()
             .all(|c| c.kind == ConstraintKind::Check)
     );
-    assert_eq!(meta.constraints.len(), 12);
+    assert_eq!(meta.constraints.len(), 13);
     assert_eq!(meta.constraints[0].name, "__CHK_ints_a_i8_range__");
 }
 
@@ -204,9 +221,24 @@ fn a_wider_column_gets_the_range_check_too() {
         def("small"),
         Some("CHECK (\"small\" >= -2147483648 AND \"small\" <= 2147483647)")
     );
+    // S5-1: numeric with no precision takes only whole numbers.
     assert_eq!(
         def("any"),
-        Some("CHECK (\"any\" >= 0 AND \"any\" <= 4294967295)")
+        Some("CHECK (\"any\" >= 0 AND \"any\" <= 4294967295 AND \"any\" = trunc(\"any\"))")
+    );
+    assert_eq!(
+        def("any_nonzero"),
+        Some(
+            "CHECK (\"any_nonzero\" >= 0 AND \"any_nonzero\" <= 4294967295 AND \
+             \"any_nonzero\" = trunc(\"any_nonzero\") AND \"any_nonzero\" <> 0)"
+        )
+    );
+    assert_eq!(
+        def("any_list"),
+        Some(
+            "CHECK (0 <= ALL (\"any_list\") AND 4294967295 >= ALL (\"any_list\") AND \
+             \"any_list\" = \"any_list\"::numeric(1000,0)[])"
+        )
     );
     assert_eq!(def("exact"), def("wider").map(|_| def("exact").unwrap()));
     assert_eq!(
@@ -225,7 +257,41 @@ fn a_wider_column_gets_the_range_check_too() {
         Some("CHECK (\"never_nil\" <> '00000000-0000-0000-0000-000000000000')")
     );
     assert_eq!(def("letter"), Some("CHECK (char_length(\"letter\") = 1)"));
-    assert_eq!(def("shorts"), None, "a list has no element check here");
+    // S5-3: a one-character bpchar holds exactly one character already.
+    assert_eq!(def("one"), None);
+    assert_eq!(def("also_one"), None);
+    // Question 2: each element of a wider integer list, Vec<u8> on an
+    // integer array among them.
+    assert_eq!(
+        def("shorts"),
+        Some("CHECK (-32768 <= ALL (\"shorts\") AND 32767 >= ALL (\"shorts\"))")
+    );
+    assert_eq!(
+        def("small_list"),
+        Some("CHECK (0 <= ALL (\"small_list\") AND 255 >= ALL (\"small_list\"))")
+    );
+    assert_eq!(def("raw"), None);
+    // Question 4's note: a Vec<u8> on an integer array stays owned in the
+    // borrowed row; on bytea it's borrowed.
+    fn shape<'a, 'r>(w: &'a WideRef<'r>) -> (&'a Vec<u8>, &'r [u8]) {
+        (&w.small_list, w.raw)
+    }
+    let _ = shape;
+}
+
+#[test]
+fn a_list_field_column_has_no_list_cast() {
+    // covers: R-1298
+    // contracts.md's Column (S5-8): a list field's column has list cast ""
+    // and list carrier `unknown`; a scalar field's are its type's list.
+    let f = Wide::F;
+    assert_eq!(f.shorts.cast_list(), "");
+    assert_eq!(
+        *f.shorts.list_carrier(),
+        tokio_postgres::types::Type::UNKNOWN
+    );
+    assert_eq!(f.small.cast_list(), "int4[]");
+    assert_eq!(f.raw.cast_list(), "");
 }
 
 #[test]

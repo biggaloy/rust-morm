@@ -26,7 +26,7 @@ use syn::parse::{ParseStream, Parser};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Token, Type};
 
-use crate::expand::Feature;
+use crate::expand::{Feature, no_constraints};
 use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
 use crate::sql_type::{Family, Stores, stores};
 
@@ -60,6 +60,8 @@ pub(crate) const FEATURE: Feature = Feature {
         "flatten",
     ],
     expand,
+    constraints: no_constraints,
+    reader: None,
 };
 
 /// The hidden argument a column set's macro calls `#[model]` back with.
@@ -1865,10 +1867,26 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     let columns = def.cols.iter().filter(|c| c.stored()).map(|c| {
         let name = &c.name;
         let field = &c.path;
-        // With no `sql`, the column the field's type maps to (step 05).
+        // With no `sql`, the column the field's type maps to: its
+        // `SqlType::CAST`, or for an integer type the smallest column that
+        // holds it, such as `numeric(20,0)` for `u64` (R-0190), as
+        // `morm::__private::Probe` gives it.
         let sql_type = match &c.sql {
             Some(s) => quote!(#s),
-            None => crate::model_types::inferred_column(c),
+            None => {
+                let ty = match c.wrapper {
+                    Wrapper::None => c.emit_ty.to_token_stream(),
+                    Wrapper::OrDefault => {
+                        let t = &c.emit_ty;
+                        quote!(<#t as ::morm::__private::Wrapper>::Inner)
+                    }
+                };
+                quote!({
+                    #[allow(unused_imports)]
+                    use ::morm::__private::NotRanged as _;
+                    ::morm::__private::Probe::<#ty>::COLUMN
+                })
+            }
         };
         let nullable = c.nullable();
         let default = opt_str(c.default.as_ref());
@@ -1891,12 +1909,8 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     });
     let pk = def.cols.iter().filter(|c| c.pk).map(|c| &c.name);
     let was = names_slice(def.was.as_ref());
-    // Each stored column's range CHECK, if it needs one (step 05, R-0190).
-    let checks = def
-        .cols
-        .iter()
-        .filter(|c| c.stored())
-        .map(|c| crate::model_types::range_check(table, c));
+    // Each feature's column constraints (`Feature::constraints`).
+    let checks = crate::expand::constraints(def);
     quote!(::morm::__model_meta! {
         impl #ident {
             /// The model's schema metadata: built only into `morm-mgr`.
@@ -2005,8 +2019,9 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         let ty = quote!(::morm::__private::tokio_postgres::types::Type);
         // A const's own `&` lives for 'static; one in a call's argument
         // wouldn't, since a Type has a destructor.
-        // A list field's column has no list cast or carrier, where its
-        // type's would refuse a list of lists (step 05, R-0186).
+        // A list field's column has list cast "" and list carrier
+        // `unknown`, where its type's would refuse a list of lists
+        // (`contracts.md`'s `Column`, R-0186).
         let field_ty = &c.emit_ty;
         quote!({
             #[allow(unused_imports)]
@@ -2176,18 +2191,18 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             n += 1;
         }
     }
-    // Each field through the decoder its type picks, built against its
-    // column (step 05, R-0925).
+    // Each field through the reader a feature gives (`Feature::reader`):
+    // step 05's decoder its type picks, built against its column (R-0925).
     let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| {
         fields_of(&def, &|i, c| match positions[i] {
             Some(at) => {
                 let at = how(at, c);
-                crate::model_types::read(c, &c.emit_ty.to_token_stream(), &at)
+                crate::expand::read(c, &c.emit_ty.to_token_stream(), &at)
             }
             None => default_value(c),
         })
     };
-    let scope = crate::model_types::read_scope();
+    let scope = crate::expand::read_scope();
     let by_position = reads(&|i, _| quote!(#i));
     let by_name = reads(&|_, c| {
         let n = &c.name;

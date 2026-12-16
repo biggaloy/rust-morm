@@ -3,40 +3,48 @@
 //!
 //! - `usize` and `isize` are refused, naming the field (R-0200); through a
 //!   type alias, they have no `SqlType`, so they don't compile either.
-//! - An explicit `sql` can only widen an integer type (R-0201, R-0763): a
-//!   const assertion reads the field's type through `morm::__private::Probe`,
-//!   so it sees through a type alias, and names the field.
+//! - An explicit `sql` can only widen an integer type (R-0201, R-0763), never
+//!   onto a `numeric` with a scale above 0 (S5-1); a `char` sits only on
+//!   `text`, `varchar` or a one-character `bpchar` (S5-3); and a list field
+//!   needs an array `sql`, a single value one that isn't (S5-2). A const
+//!   assertion reads the field's type through `morm::__private::Probe`, so it
+//!   sees through a type alias, and names the field.
 //! - `identity` needs a `smallint`, `integer` or `bigint` column (R-1131): an
 //!   `sql` the macro reads, or a const assertion on the column the field's
 //!   type maps to.
 //! - `ProductRef<'r>` (R-0215, proof 6): the model with `String` read as
-//!   `&'r str` and `Vec<u8>` as `&'r [u8]`, and `Option` of either as `Option`
-//!   of the borrowed form, other types kept, decoded from a row with no
-//!   allocation of its own.
+//!   `&'r str` and `Vec<u8>` on `bytea` as `&'r [u8]`, and `Option` of either
+//!   as `Option` of the borrowed form, other types kept, decoded from a row
+//!   with no allocation of its own.
 //!
-//! The readers and the schema metadata, which `model_core` writes, take their
-//! decoder and the inferred column and range CHECK from here: [`read`],
-//! [`inferred_column`] and [`range_check`].
+//! `model_core` takes this feature's two hooks (`expand::Feature`): the row
+//! reader, [`read`], and the range CHECKs, [`constraints`].
 
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{GenericArgument, Ident, PathArguments, Type};
 
-use crate::expand::Feature;
+use crate::expand::{Feature, Reader};
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
     ColDef, ItemDef, Literal, ModelDef, Wrapper, default_value, parse, quote_ident,
 };
-use crate::sql_type::{IntCol, int_column};
+use crate::sql_type::{IntCol, column_tokens, int_column, is_bytea};
 
 /// The feature's entry in [`crate::expand::FEATURES`]. It reads the keys
-/// `model_core` owns, through [`parse`].
+/// `model_core` owns, through [`parse`], and gives `model_core` the row
+/// reader and the range CHECKs.
 pub(crate) const FEATURE: Feature = Feature {
     name: "model types",
     kinds: &[Kind::Model],
     args: &[],
     col: &[],
     expand,
+    constraints,
+    reader: Some(Reader {
+        read,
+        scope: read_scope,
+    }),
 };
 
 /// The column an explicit `sql` names, for the integer rules: the scalar
@@ -84,54 +92,49 @@ pub(crate) fn read_scope() -> TokenStream {
     )
 }
 
-/// The column type a field with no `sql` maps to, as the schema metadata
-/// names it: for an integer type the smallest column that holds it, such as
-/// `numeric(20,0)` for `u64` (R-0190), and for any other type its
-/// `SqlType::CAST`.
-pub(crate) fn inferred_column(col: &ColDef) -> TokenStream {
-    probe(col, "COLUMN")
+/// The column a field's `sql` names, or with none the column its type maps
+/// to, as a `morm::__private::SqlColumn` expression; `KIND` must be the
+/// field's kind.
+fn column(col: &ColDef) -> TokenStream {
+    match &col.sql {
+        Some(sql) => column_tokens(sql),
+        None => quote!(::morm::__private::own_column(KIND)),
+    }
+}
+
+/// Each stored column's range CHECK, for `model_core`'s metadata
+/// (`Feature::constraints`).
+fn constraints(def: &ModelDef) -> Vec<TokenStream> {
+    def.cols
+        .iter()
+        .filter(|c| c.stored())
+        .map(|c| range_check(&def.table, c))
+        .collect()
 }
 
 /// The range CHECK a stored column needs, `__CHK_{table}_{column}_range__`,
 /// as an `Option<ConstraintMeta>` expression (R-0190, R-0198, R-0199,
-/// R-0202): `None` when the column holds exactly its field's type.
-pub(crate) fn range_check(table: &str, col: &ColDef) -> TokenStream {
+/// R-0202, and each element's for an integer list): `None` when the column
+/// holds exactly its field's type.
+fn range_check(table: &str, col: &ColDef) -> TokenStream {
     let kind = probe(col, "KIND");
-    let column = match sql_column(col) {
-        Some(c) => c.tokens(),
-        None => quote!(::morm::__private::own_column(KIND)),
-    };
+    let column = column(col);
     let q = quote_ident(&col.name);
     let name = format!("__CHK_{table}_{}_range__", col.name);
-    let ge = format!("CHECK ({q} >= ");
-    let le = format!(" AND {q} <= ");
-    let nonzero_tail = format!(" AND {q} <> 0)");
-    let nonzero = format!("CHECK ({q} <> 0)");
-    let nil = format!("CHECK ({q} <> '00000000-0000-0000-0000-000000000000')");
-    let char_length = format!("CHECK (char_length({q}) = 1)");
     let p = quote!(::morm::__private);
     quote!({
         const KIND: #p::Kind = #kind;
-        const CHECK: #p::CheckKind = #p::check_kind(KIND, #column);
-        const MIN: &str = #p::min_text(KIND);
-        const MAX: &str = #p::max_text(KIND);
-        const PARTS: &[&str] = match CHECK {
-            #p::CheckKind::None => &[],
-            #p::CheckKind::Range => &[#ge, MIN, #le, MAX, ")"],
-            #p::CheckKind::RangeNonZero => &[#ge, MIN, #le, MAX, #nonzero_tail],
-            #p::CheckKind::NonZero => &[#nonzero],
-            #p::CheckKind::NilUuid => &[#nil],
-            #p::CheckKind::CharLength => &[#char_length],
-        };
-        const LEN: usize = #p::join_len(PARTS);
-        const BYTES: &[u8] = &#p::join::<LEN>(PARTS);
-        match CHECK {
-            #p::CheckKind::None => ::core::option::Option::None,
-            _ => ::core::option::Option::Some(#p::meta::ConstraintMeta {
+        const TEXT: #p::CheckText = #p::check_text(#p::check(KIND, #column), #q);
+        const LEN: usize = TEXT.text_len();
+        const BYTES: &[u8] = &TEXT.text::<LEN>();
+        if LEN == 0 {
+            ::core::option::Option::None
+        } else {
+            ::core::option::Option::Some(#p::meta::ConstraintMeta {
                 name: #name,
                 kind: #p::meta::ConstraintKind::Check,
                 definition: #p::utf8(BYTES),
-            }),
+            })
         }
     })
 }
@@ -212,7 +215,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
     }
     // R-1131, with no `sql`: the column the field's type maps to.
     if col.identity && col.sql.is_none() {
-        let inferred = inferred_column(col);
+        let inferred = probe(col, "COLUMN");
         let message = format!(
             "`identity` on `{field}` needs a `smallint`, `integer` or `bigint` column, the \
              three types Postgres allows identity on, but `{field}`'s Rust type maps to \
@@ -229,37 +232,91 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             col.ty_span,
         ));
     }
-    // R-0201, R-0763: an integer type's `sql` can only widen.
-    if let (Some(sql), Some((c, _))) = (&col.sql, column) {
+    // R-0201, R-0763, R-0199, S5-1 to S5-3, S5-6: the field's `sql` holds
+    // its whole type, in the same shape.
+    if let Some(sql) = &col.sql {
         let kind = probe(col, "KIND");
-        let message = match c {
-            IntCol::Other => format!(
+        let column = column_tokens(sql);
+        // A literal format string: braces in the `sql` are doubled.
+        let messages = [
+            format!(
                 "`{field}` is an integer type, so its column must be an integer column that \
                  holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` \
                  is `{sql}`. Write `sql` as one of those, or leave it out for the smallest \
                  column that holds the type"
             ),
-            IntCol::NumericRounds => format!(
+            format!(
                 "`{field}`'s column `{sql}` doesn't hold every value of its Rust type: a \
                  negative scale rounds an integer, a scale past the precision holds none, and \
                  morm can't read modifiers that aren't integers. Write `numeric(p)` with \
                  enough digits, or leave `sql` out"
             ),
-            _ => format!(
+            format!(
+                "`{field}`'s column `{sql}` has a scale above 0, so it stores fractions, such \
+                 as `1.5`, that its integer Rust type can't hold. Write `numeric(p)` or \
+                 `numeric(p, 0)` with enough digits, or leave `sql` out for the smallest column \
+                 that holds the type"
+            ),
+            format!(
                 "`{field}`'s column `{sql}` is narrower than its Rust type: a column must hold \
                  every value of the type, so an explicit `sql` can only widen (`u32` on \
                  `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or \
                  fail at run time. Write a column that holds the whole type, or leave `sql` \
                  out for the smallest one that does, or use a narrower Rust type"
             ),
-        };
-        let column = c.tokens();
+            format!(
+                "`{field}` sits on `uuid`, which only `u128` and `NonZeroU128` may: a `uuid` \
+                 is 16 bytes, which they fill exactly, with no arithmetic in SQL. Use `u128`, \
+                 or an integer column, or `numeric`"
+            ),
+            format!(
+                "`{field}` holds a single value, but its `sql` `{sql}` is an array. Write the \
+                 column's own type, or make the field a `Vec`"
+            ),
+            format!(
+                "`{field}` is a list, but its `sql` `{sql}` isn't an array. Write an array \
+                 type, such as `{sql}[]`, or make the field a single value"
+            ),
+            format!(
+                "`{field}` is a `Vec<u8>`, which sits on `bytea`, or as a list of numbers on an \
+                 integer array, but its `sql` `{sql}` is a single number. Write `bytea`, or an \
+                 array such as `int2[]`"
+            ),
+            format!(
+                "`{field}` holds a `char`, so its column must hold one character: `text` or \
+                 `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds \
+                 exactly one, but its `sql` is `{sql}`. A longer `char(n)` pads a `char` with \
+                 spaces, and no other type holds text as it's written. Write one of those, or \
+                 leave `sql` out for `text`"
+            ),
+        ]
+        .map(|m| m.replace('{', "{{").replace('}', "}}"));
+        let [
+            not_int,
+            rounds,
+            fraction,
+            narrower,
+            uuid,
+            scalar,
+            list,
+            bytes,
+            text,
+        ] = messages;
+        let p = quote!(::morm::__private);
         out.extend(respan(
             quote!(
-                const _: () = ::core::assert!(
-                    ::morm::__private::holds(#kind, #column),
-                    #message
-                );
+                const _: () = match #p::fit(#kind, #column) {
+                    #p::Fit::Ok => (),
+                    #p::Fit::NotInt => ::core::panic!(#not_int),
+                    #p::Fit::Rounds => ::core::panic!(#rounds),
+                    #p::Fit::Fraction => ::core::panic!(#fraction),
+                    #p::Fit::Narrower => ::core::panic!(#narrower),
+                    #p::Fit::NotOnUuid => ::core::panic!(#uuid),
+                    #p::Fit::ScalarOnList => ::core::panic!(#scalar),
+                    #p::Fit::ListOnScalar => ::core::panic!(#list),
+                    #p::Fit::BytesOnScalar => ::core::panic!(#bytes),
+                    #p::Fit::NotText => ::core::panic!(#text),
+                };
             ),
             col.ty_span,
         ));
@@ -312,17 +369,19 @@ fn is_plain(ty: &Type, name: &str) -> bool {
 }
 
 /// What `ProductRef<'r>` holds for a field of type `ty`: `&'r str` for
-/// `String`, `&'r [u8]` for `Vec<u8>`, `Option` of either for `Option` of
-/// either, or `None` to keep the type (proof 6).
-fn borrowed(ty: &Type) -> Option<TokenStream> {
+/// `String`, `&'r [u8]` for `Vec<u8>` when `bytes` (its column is `bytea`),
+/// `Option` of either for `Option` of either, or `None` to keep the type
+/// (proof 6). A `Vec<u8>` on an integer array stays owned: its elements are
+/// numbers, not the row's bytes (question 4's note).
+fn borrowed(ty: &Type, bytes: bool) -> Option<TokenStream> {
     if is_plain(ty, "String") {
         return Some(quote!(&'r str));
     }
-    if generic_arg(ty, "Vec").is_some_and(|e| is_plain(e, "u8")) {
+    if bytes && generic_arg(ty, "Vec").is_some_and(|e| is_plain(e, "u8")) {
         return Some(quote!(&'r [u8]));
     }
     let inner = generic_arg(ty, "Option")?;
-    let b = borrowed(inner)?;
+    let b = borrowed(inner, bytes)?;
     // Option<Option<..>> isn't a field type; only one level is read.
     (generic_arg(inner, "Option").is_none()).then(|| quote!(::core::option::Option<#b>))
 }
@@ -342,7 +401,8 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
     let row = quote!(::morm::__private::tokio_postgres::Row);
     let doc = format!(
         "`{ident}` borrowed from a row: each `String` field read as `&'r str` and each \
-         `Vec<u8>` as `&'r [u8]`, and `Option` of either as `Option` of the borrowed form, so \
+         `Vec<u8>` on `bytea` as `&'r [u8]`, and `Option` of either as `Option` of the borrowed \
+         form, so \
          decoding it allocates nothing of its own. Read many rows and serialize each straight \
          out with it; read `{ident}` to keep a row past the row it came from."
     );
@@ -359,7 +419,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
     // model doesn't read it (a `deprecated` field).
     let col_ty = |c: &ColDef| -> (TokenStream, bool) {
         if c.flat.is_none()
-            && let Some(b) = borrowed(&c.ty)
+            && let Some(b) = borrowed(&c.ty, c.sql.as_deref().is_none_or(is_bytea))
         {
             return (b, true);
         }

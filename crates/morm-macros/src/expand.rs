@@ -4,10 +4,19 @@
 //! [`FEATURES`]; it doesn't edit another feature's code or a shared function.
 //! An entry names the attribute keys its module reads, so a key no feature
 //! owns is refused here, once, for every feature.
+//!
+//! `model_core` writes the model's metadata and its readers, and takes two
+//! hooks from the features for them (`contracts.md`, "Expansion layout"):
+//! each feature's column constraints, which it collects from every feature,
+//! and the row reader, which at most one feature gives. A field's column type
+//! and `F`'s casts come from `SqlType` and `morm::__private::Probe`, which a
+//! step extends in `morm`.
 
 use proc_macro2::TokenStream;
+use quote::quote;
 
 use crate::ir::{Kind, StructIr, key};
+use crate::model_core::{ColDef, ModelDef};
 
 /// One feature of the expansion.
 pub(crate) struct Feature {
@@ -25,6 +34,57 @@ pub(crate) struct Feature {
     pub(crate) col: &'static [&'static str],
     /// Appends the feature's items to the expansion.
     pub(crate) expand: fn(&StructIr, &mut TokenStream) -> syn::Result<()>,
+    /// A model's column constraints the feature adds to its metadata, each
+    /// an `Option<morm::__private::meta::ConstraintMeta>` const expression,
+    /// `None` where a column needs none: [`no_constraints`] for none.
+    /// `model_core` collects them from every model feature, in order.
+    pub(crate) constraints: fn(&ModelDef) -> Vec<TokenStream>,
+    /// How a model's readers read a field from a row, if this feature owns
+    /// it. At most one feature does.
+    pub(crate) reader: Option<Reader>,
+}
+
+/// The row reader a feature gives `model_core`.
+pub(crate) struct Reader {
+    /// Reads a column's field, of type `ty` (the second argument), from
+    /// `row` at a position or a name (the third), as an expression of the
+    /// field's type that returns early with the error.
+    pub(crate) read: fn(&ColDef, &TokenStream, &TokenStream) -> TokenStream,
+    /// What each reader's body starts with, such as a trait in scope.
+    pub(crate) scope: fn() -> TokenStream,
+}
+
+/// A feature's [`Feature::constraints`] when it adds none.
+pub(crate) fn no_constraints(_: &ModelDef) -> Vec<TokenStream> {
+    Vec::new()
+}
+
+/// Every model feature's column constraints for `def`, in feature order.
+pub(crate) fn constraints(def: &ModelDef) -> Vec<TokenStream> {
+    FEATURES
+        .iter()
+        .filter(|f| f.kinds.contains(&Kind::Model))
+        .flat_map(|f| (f.constraints)(def))
+        .collect()
+}
+
+/// The feature that reads a field from a row, if one does.
+fn reader() -> Option<&'static Reader> {
+    FEATURES.iter().find_map(|f| f.reader.as_ref())
+}
+
+/// Reads `col`'s field, of type `ty`, from `row` at `at`: through the
+/// feature's reader, or tokio-postgres's `try_get` with none.
+pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream) -> TokenStream {
+    match reader() {
+        Some(r) => (r.read)(col, ty, at),
+        None => quote!(row.try_get(#at).map_err(::morm::__private::pg_error)?),
+    }
+}
+
+/// What each reader's body starts with.
+pub(crate) fn read_scope() -> TokenStream {
+    reader().map(|r| (r.scope)()).unwrap_or_default()
 }
 
 /// The features, in the order their items are written. Each model step adds
@@ -117,6 +177,8 @@ mod tests {
         args: &["schema"],
         col: &[],
         expand: table,
+        constraints: no_constraints,
+        reader: None,
     };
     const COLUMNS: Feature = Feature {
         name: "columns",
@@ -124,12 +186,21 @@ mod tests {
         args: &[],
         col: &["sql"],
         expand: columns,
+        constraints: no_constraints,
+        reader: None,
     };
 
     #[test]
     fn steps_04_and_05_register_their_features() {
         let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
         assert_eq!(names, ["model core", "model types"]);
+        // S5-7: one feature owns the reader; constraints come from each.
+        let readers: Vec<_> = FEATURES
+            .iter()
+            .filter(|f| f.reader.is_some())
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(readers, ["model types"]);
         let ir = parse(
             Kind::Model,
             quote!(),
@@ -241,6 +312,8 @@ mod tests {
             args: &[],
             col: &[],
             expand: refuses,
+            constraints: no_constraints,
+            reader: None,
         };
         let ir = parse(
             Kind::Model,
