@@ -1742,7 +1742,9 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
              type, so Postgres refuses it. Write a default within `real`'s range"
         );
         if narrow.is_none() && column == FloatColumn::Real && !fills(col) {
-            return quote!(const _: () = ::core::panic!(#past_real););
+            return quote!(
+                const _: () = ::core::panic!(#past_real);
+            );
         }
         let (rounds, same, message) = match (column, narrow) {
             // Past `f32`'s range: the range check refuses it on an `f32`
@@ -1787,10 +1789,12 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             quote!(::morm::__private::cast_rounds_as_column)
         };
         let cast = (!fills(col)).then(|| quote!(<#ty as ::morm::SqlType>::CAST,));
-        quote!(const _: () = ::core::assert!(
-            #agrees(#cast ::morm::__private::Rounds::#rounds, #same),
-            #message
-        );)
+        quote!(
+            const _: () = ::core::assert!(
+                #agrees(#cast ::morm::__private::Rounds::#rounds, #same),
+                #message
+            );
+        )
     });
     Some(respan(quote!(#check #column), *span))
 }
