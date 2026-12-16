@@ -449,3 +449,133 @@ async fn a_value_past_the_field_is_out_of_range_naming_the_column() {
         .unwrap();
     assert!(matches!(Loose::from_row(&row), Err(Error::Postgres(_))));
 }
+
+/// Fix round 1's columns: integer lists with an element CHECK each (the
+/// owner's answer to question 2), `Vec<u8>` on an integer array among them,
+/// whole numbers on `numeric` with no precision (S5-1), and `char` on a
+/// one-character `bpchar`, which needs no CHECK (S5-3).
+#[morm::model(table = "lists", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct Lists {
+    #[col(pk)]
+    pub id: i64,
+    pub u16s: Vec<u16>,
+    #[col(sql = "numeric")]
+    pub num: u32,
+    #[col(sql = "numeric[]")]
+    pub nums: Vec<u32>,
+    pub nz: Vec<Option<NonZeroI64>>,
+    #[col(sql = "int2[]")]
+    pub small: Vec<u8>,
+    #[col(sql = "char")]
+    pub one: char,
+    #[col(sql = "char[]")]
+    pub ones: Vec<char>,
+}
+
+/// The table as morm's DDL will write it from `Lists`'s metadata, the CHECK
+/// texts as `model_types_tests.rs` pins them.
+const LISTS: &str = "CREATE TABLE lists (
+    id int8 PRIMARY KEY,
+    u16s int4[] NOT NULL,
+    num numeric NOT NULL,
+    nums numeric[] NOT NULL,
+    nz int8[] NOT NULL,
+    small int2[] NOT NULL,
+    one char NOT NULL,
+    ones char[] NOT NULL,
+    CONSTRAINT \"__CHK_lists_u16s_range__\" CHECK (0 <= ALL (\"u16s\") AND 65535 >= ALL (\"u16s\")),
+    CONSTRAINT \"__CHK_lists_num_range__\"
+        CHECK (\"num\" >= 0 AND \"num\" <= 4294967295 AND \"num\" = trunc(\"num\")),
+    CONSTRAINT \"__CHK_lists_nums_range__\"
+        CHECK (0 <= ALL (\"nums\") AND 4294967295 >= ALL (\"nums\")
+            AND \"nums\" = \"nums\"::numeric(1000,0)[]),
+    CONSTRAINT \"__CHK_lists_nz_range__\" CHECK (0 <> ALL (\"nz\")),
+    CONSTRAINT \"__CHK_lists_small_range__\" CHECK (0 <= ALL (\"small\") AND 255 >= ALL (\"small\"))
+)";
+
+// covers: R-0190, R-0193, R-0198, R-0199, R-0201, R-0202, R-0215
+#[tokio::test]
+async fn list_and_numeric_checks_and_one_character_bpchar_hold() {
+    let client = connect().await;
+    schema(&client, "morm_step05_lists").await;
+    simple_rows(&client, LISTS).await;
+    // Each column's edges go in: whole numbers however written, NULL
+    // elements (which no element CHECK refuses), and '' into char(1), which
+    // Postgres pads to ' '.
+    let fine = [
+        "1",
+        "'{0,65535}'",
+        "4294967295.000",
+        "'{0,4294967295,3.00}'",
+        "'{-9223372036854775808,NULL,9223372036854775807}'",
+        "'{0,255}'",
+        "''",
+        "'{x,\" \"}'",
+    ];
+    simple_rows(
+        &client,
+        &format!("INSERT INTO lists VALUES ({})", fine.join(", ")),
+    )
+    .await;
+    let want = Lists {
+        id: 1,
+        u16s: vec![0, u16::MAX],
+        num: u32::MAX,
+        nums: vec![0, u32::MAX, 3],
+        nz: vec![NonZeroI64::new(i64::MIN), None, NonZeroI64::new(i64::MAX)],
+        small: vec![0, 255],
+        one: ' ',
+        ones: vec!['x', ' '],
+    };
+    let sql = format!("SELECT {} FROM lists", Lists::SELECT);
+    let row = client.query_one(&sql, &[]).await.unwrap();
+    assert!(Lists::from_row(&row).unwrap() == want);
+    assert!(Lists::from_row_named(&row).unwrap() == want);
+    // Question 4's note: a Vec<u8> on an integer array is read owned in the
+    // borrowed row too.
+    let r = ListsRef::from_row(&row).unwrap();
+    assert_eq!(r.small, want.small);
+    assert_eq!(
+        serde_json::to_string(&r).unwrap(),
+        serde_json::to_string(&want).unwrap()
+    );
+
+    // One past each column's field, each refused by its CHECK.
+    for (i, column, past) in [
+        (1, "u16s", "'{1,65536}'"),
+        (1, "u16s", "'{-1}'"),
+        (2, "num", "1.5"),
+        (2, "num", "4294967296"),
+        (2, "num", "'NaN'"),
+        (3, "nums", "'{1,2.5}'"),
+        (3, "nums", "'{1e50}'"),
+        (3, "nums", "'{-1}'"),
+        (4, "nz", "'{1,0}'"),
+        (5, "small", "'{256}'"),
+        (5, "small", "'{-1,1}'"),
+    ] {
+        let mut row = fine;
+        row[0] = "2";
+        row[i] = past;
+        let sql = format!("INSERT INTO lists VALUES ({})", row.join(", "));
+        let err = client.batch_execute(&sql).await.unwrap_err();
+        let db = err.as_db_error().unwrap_or_else(|| panic!("{sql}: {err}"));
+        assert_eq!(db.code().code(), "23514", "{column} = {past}: {db}");
+        assert_eq!(
+            db.constraint(),
+            Some(format!("__CHK_lists_{column}_range__").as_str()),
+            "{column} = {past}"
+        );
+    }
+    // char(1) holds one character, so it needs no CHECK: Postgres itself
+    // refuses a longer one.
+    let mut row = fine;
+    row[0] = "3";
+    row[6] = "'ab'";
+    let err = client
+        .batch_execute(&format!("INSERT INTO lists VALUES ({})", row.join(", ")))
+        .await
+        .unwrap_err();
+    assert_eq!(err.as_db_error().unwrap().code().code(), "22001");
+}
