@@ -63,7 +63,3 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 04's focused check 2 (`reviews/step-04-check-2.md`, 2026-12-10), nit
 
 - **S4-26** (the macro's comment and error for a quoted default on another `sql`): still says a quoted default is read "or with no `sql`"; since question 7 that holds only for morm's text types mapping to one of the five text types.
-
-### From step 04's focused check 3 (`reviews/step-04-check-3.md`, 2026-12-16), graded blocks but harmless (after review 3, so queued)
-
-- **S4-27** (`cast_rounds`, R-0775, choice 52): recognises only `float4`, `real`, `float8` and `double precision` as a `CAST`; a user type spelling it `float`, `float(24)`, `FLOAT4` or `pg_catalog.float4` skips the float check. Harmless: it only affects fields that don't hold the literal, where the database fills the value. Fix: read every spelling with a `const fn` using R-1212's `float(p)` rule, or keep exact matching and say so in choice 52, the doc comment and step 13's user-type docs.

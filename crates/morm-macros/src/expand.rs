@@ -12,10 +12,6 @@ use crate::ir::{Kind, StructIr, key};
 /// One feature of the expansion.
 pub(crate) struct Feature {
     /// The feature's name, for messages.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no message names a feature yet")
-    )]
     pub(crate) name: &'static str,
     /// The attributes it runs under.
     pub(crate) kinds: &'static [Kind],
@@ -29,7 +25,7 @@ pub(crate) struct Feature {
 
 /// The features, in the order their items are written. Each model step adds
 /// its own entry.
-pub(crate) const FEATURES: &[Feature] = &[crate::model_core::FEATURE];
+pub(crate) const FEATURES: &[Feature] = &[];
 
 /// The whole expansion of `ir`.
 pub(crate) fn expand(ir: &StructIr) -> syn::Result<TokenStream> {
@@ -127,9 +123,8 @@ mod tests {
     };
 
     #[test]
-    fn step_04_registers_the_model_core() {
-        let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
-        assert_eq!(names, ["model core"]);
+    fn no_feature_is_registered_yet() {
+        assert!(FEATURES.is_empty());
         let ir = parse(
             Kind::Model,
             quote!(),
@@ -139,18 +134,7 @@ mod tests {
                 }
             ),
         );
-        assert!(!expand(&ir).unwrap().is_empty());
-        // A key no step has built yet is still refused.
-        let ir = parse(
-            Kind::Model,
-            quote!(base = "common"),
-            quote!(
-                struct S {
-                    a: i32,
-                }
-            ),
-        );
-        assert!(expand(&ir).is_err());
+        assert!(expand(&ir).unwrap().is_empty());
     }
 
     #[test]
