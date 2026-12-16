@@ -1,0 +1,295 @@
+//! Step 05's checks of what `#[model]` writes for the types it infers, in
+//! morm's own tests so the schema metadata is compiled in, as in
+//! `model_tests.rs`: each inferred column, its range CHECK, and
+//! `ProductRef<'r>`'s shape. `tests/tests/model_types.rs` runs them on
+//! Postgres.
+
+use std::num::{NonZeroI64, NonZeroU8, NonZeroU128};
+
+use morm_core::meta::{ConstraintKind, ConstraintMeta, ModelMeta};
+
+use crate::{Timestamp, Uuid, model};
+
+type Port = u16;
+type Big = u64;
+
+/// Every integer type R-0190's table names, inferred, beside the types R-0186
+/// maps to a column of their own.
+// covers: R-0186, R-0190, R-0191, R-0192, R-0193, R-0194, R-0195, R-0196, R-0197
+// covers: R-0198, R-0199, R-1298
+#[model(table = "ints", no_default)]
+pub struct Ints {
+    #[col(pk)]
+    pub id: i64,
+    pub a_i8: i8,
+    pub a_u8: u8,
+    pub a_u16: u16,
+    pub a_u32: u32,
+    pub a_u64: u64,
+    pub a_i128: i128,
+    pub a_u128: u128,
+    pub a_nz_u8: NonZeroU8,
+    pub a_nz_i64: NonZeroI64,
+    pub a_char: char,
+    pub a_i16: i16,
+    pub a_i32: i32,
+    pub maybe_u8: Option<u8>,
+    pub port: Port,
+    pub list: Vec<u64>,
+    pub bytes: Vec<u8>,
+    pub text: String,
+    pub at: Timestamp,
+    pub uid: Uuid,
+}
+
+/// Explicit columns that widen (R-0201), and `u128` on `uuid` (R-0203).
+// covers: R-0201, R-0202, R-0203
+#[model(table = "wide", no_default)]
+pub struct Wide {
+    #[col(pk, sql = "uuid")]
+    pub id: u128,
+    #[col(sql = "bigint")]
+    pub small: i32,
+    #[col(sql = "numeric")]
+    pub any: u32,
+    #[col(sql = "numeric(20, 0)")]
+    pub exact: Big,
+    #[col(sql = "NUMERIC(25)")]
+    pub wider: u64,
+    #[col(sql = "pg_catalog.int8")]
+    pub same: i64,
+    #[col(sql = "uuid")]
+    pub never_nil: NonZeroU128,
+    #[col(sql = "varchar(1)")]
+    pub letter: char,
+    #[col(sql = "integer[]")]
+    pub shorts: Vec<i16>,
+}
+
+/// `identity` on each of the three types, by any name.
+// covers: R-1131
+#[model(table = "keys")]
+pub struct Keys {
+    #[col(pk, identity)]
+    pub id: i64,
+    #[col(identity, sql = "int4")]
+    pub b: i32,
+    #[col(identity, sql = "smallint")]
+    pub c: i16,
+    #[col(identity)]
+    pub d: u32,
+    #[col(identity, sql = "\"int8\"")]
+    pub e: i64,
+}
+
+fn column<'a>(meta: &'a ModelMeta, name: &str) -> &'a morm_core::meta::ColumnMeta {
+    meta.columns.iter().find(|c| c.name == name).unwrap()
+}
+
+fn check<'a>(meta: &'a ModelMeta, name: &str) -> Option<&'a ConstraintMeta> {
+    meta.constraints
+        .iter()
+        .find(|c| c.name == format!("__CHK_{}_{name}_range__", meta.table))
+}
+
+#[test]
+fn each_type_infers_the_smallest_column_that_holds_it() {
+    // covers: R-0186, R-0190, R-0191, R-0192, R-0193, R-0194, R-0195, R-0196
+    // covers: R-0197, R-0198, R-0199, R-1298
+    let meta = Ints::__MORM_META;
+    let types: Vec<_> = meta.columns.iter().map(|c| (c.name, c.sql_type)).collect();
+    assert_eq!(
+        types,
+        [
+            ("id", "int8"),
+            ("a_i8", "int2"),
+            ("a_u8", "int2"),
+            ("a_u16", "int4"),
+            ("a_u32", "int8"),
+            ("a_u64", "numeric(20,0)"),
+            ("a_i128", "numeric(39,0)"),
+            ("a_u128", "numeric(39,0)"),
+            ("a_nz_u8", "int2"),
+            ("a_nz_i64", "int8"),
+            ("a_char", "text"),
+            ("a_i16", "int2"),
+            ("a_i32", "int4"),
+            ("maybe_u8", "int2"),
+            ("port", "int4"),
+            ("list", "numeric(20,0)[]"),
+            ("bytes", "bytea"),
+            ("text", "text"),
+            ("at", "timestamptz"),
+            ("uid", "uuid"),
+        ]
+    );
+    assert!(column(&meta, "maybe_u8").nullable);
+}
+
+#[test]
+fn each_narrower_type_gets_its_range_check() {
+    // covers: R-0190, R-0191, R-0192, R-0193, R-0194, R-0195, R-0196, R-0197
+    // covers: R-0198, R-0199
+    let meta = Ints::__MORM_META;
+    let def = |name: &str| check(&meta, name).map(|c| c.definition);
+    assert_eq!(
+        def("a_i8"),
+        Some("CHECK (\"a_i8\" >= -128 AND \"a_i8\" <= 127)")
+    );
+    assert_eq!(
+        def("a_u8"),
+        Some("CHECK (\"a_u8\" >= 0 AND \"a_u8\" <= 255)")
+    );
+    assert_eq!(
+        def("a_u16"),
+        Some("CHECK (\"a_u16\" >= 0 AND \"a_u16\" <= 65535)")
+    );
+    assert_eq!(
+        def("a_u32"),
+        Some("CHECK (\"a_u32\" >= 0 AND \"a_u32\" <= 4294967295)")
+    );
+    assert_eq!(
+        def("a_u64"),
+        Some("CHECK (\"a_u64\" >= 0 AND \"a_u64\" <= 18446744073709551615)")
+    );
+    assert_eq!(
+        def("a_i128"),
+        Some(
+            "CHECK (\"a_i128\" >= -170141183460469231731687303715884105728 AND \"a_i128\" <= \
+             170141183460469231731687303715884105727)"
+        )
+    );
+    assert_eq!(
+        def("a_u128"),
+        Some(
+            "CHECK (\"a_u128\" >= 0 AND \"a_u128\" <= \
+             340282366920938463463374607431768211455)"
+        )
+    );
+    assert_eq!(
+        def("a_nz_u8"),
+        Some("CHECK (\"a_nz_u8\" >= 0 AND \"a_nz_u8\" <= 255 AND \"a_nz_u8\" <> 0)")
+    );
+    assert_eq!(def("a_nz_i64"), Some("CHECK (\"a_nz_i64\" <> 0)"));
+    assert_eq!(def("a_char"), Some("CHECK (char_length(\"a_char\") = 1)"));
+    assert_eq!(
+        def("port"),
+        Some("CHECK (\"port\" >= 0 AND \"port\" <= 65535)"),
+        "through a type alias"
+    );
+    assert_eq!(
+        def("maybe_u8"),
+        Some("CHECK (\"maybe_u8\" >= 0 AND \"maybe_u8\" <= 255)")
+    );
+    // A type its column holds exactly gets none.
+    for name in ["id", "a_i16", "a_i32", "list", "bytes", "text", "at", "uid"] {
+        assert_eq!(def(name), None, "{name}");
+    }
+    assert!(
+        meta.constraints
+            .iter()
+            .all(|c| c.kind == ConstraintKind::Check)
+    );
+    assert_eq!(meta.constraints.len(), 12);
+    assert_eq!(meta.constraints[0].name, "__CHK_ints_a_i8_range__");
+}
+
+#[test]
+fn a_wider_column_gets_the_range_check_too() {
+    // covers: R-0201, R-0202, R-0203
+    let meta = Wide::__MORM_META;
+    let def = |name: &str| check(&meta, name).map(|c| c.definition);
+    assert_eq!(column(&meta, "small").sql_type, "bigint");
+    assert_eq!(
+        def("small"),
+        Some("CHECK (\"small\" >= -2147483648 AND \"small\" <= 2147483647)")
+    );
+    assert_eq!(
+        def("any"),
+        Some("CHECK (\"any\" >= 0 AND \"any\" <= 4294967295)")
+    );
+    assert_eq!(def("exact"), def("wider").map(|_| def("exact").unwrap()));
+    assert_eq!(
+        def("exact"),
+        Some("CHECK (\"exact\" >= 0 AND \"exact\" <= 18446744073709551615)")
+    );
+    assert_eq!(
+        def("wider"),
+        Some("CHECK (\"wider\" >= 0 AND \"wider\" <= 18446744073709551615)")
+    );
+    // Exactly the type: u128 on uuid, i64 on int8.
+    assert_eq!(def("id"), None);
+    assert_eq!(def("same"), None);
+    assert_eq!(
+        def("never_nil"),
+        Some("CHECK (\"never_nil\" <> '00000000-0000-0000-0000-000000000000')")
+    );
+    assert_eq!(def("letter"), Some("CHECK (char_length(\"letter\") = 1)"));
+    assert_eq!(def("shorts"), None, "a list has no element check here");
+}
+
+#[test]
+fn identity_compiles_on_the_three_integer_types() {
+    // covers: R-1131, T-0237
+    let meta = Keys::__MORM_META;
+    assert!(meta.columns.iter().all(|c| c.identity));
+    assert_eq!(column(&meta, "d").sql_type, "int8");
+}
+
+#[test]
+fn product_ref_borrows_text_and_bytes() {
+    // covers: R-0215
+    #[model(table = "doc")]
+    pub struct Doc {
+        #[col(pk)]
+        pub id: i64,
+        /// The title.
+        pub title: String,
+        pub body: Option<String>,
+        pub blob: Vec<u8>,
+        pub maybe_blob: Option<Vec<u8>>,
+        pub tags: Vec<String>,
+        pub size: u32,
+        #[col(deprecated)]
+        pub old: Option<String>,
+    }
+    // Each field's type, borrowed where proof 6 says.
+    fn shape<'r>(d: &DocRef<'r>) -> (&'r str, Option<&'r str>, &'r [u8], Option<&'r [u8]>) {
+        (d.title, d.body, d.blob, d.maybe_blob)
+    }
+    let d = DocRef {
+        id: 1,
+        title: "T",
+        body: None,
+        blob: b"x",
+        maybe_blob: Some(b"y"),
+        tags: vec!["a".into()],
+        size: 7,
+        old: None,
+        __morm_row: core::marker::PhantomData,
+    };
+    assert_eq!(shape(&d), ("T", None, &b"x"[..], Some(&b"y"[..])));
+    let _: &Vec<String> = &d.tags;
+    // Serialize writes the fields straight out, the deprecated one left
+    // out, as the model's does.
+    assert_eq!(
+        serde_json::to_string(&d).unwrap(),
+        "{\"id\":1,\"title\":\"T\",\"body\":null,\"blob\":[120],\"maybe_blob\":[121],\
+         \"tags\":[\"a\"],\"size\":7}"
+    );
+    let owned = Doc {
+        id: 1,
+        title: "T".into(),
+        body: None,
+        blob: b"x".to_vec(),
+        maybe_blob: Some(b"y".to_vec()),
+        tags: vec!["a".into()],
+        size: 7,
+        old: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&owned).unwrap(),
+        serde_json::to_string(&d).unwrap()
+    );
+    assert!(format!("{d:?}").starts_with("DocRef { id: 1, title: \"T\""));
+}

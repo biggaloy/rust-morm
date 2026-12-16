@@ -51,6 +51,20 @@ impl<'a> tokio_postgres::types::FromSql<'a> for Timestamp {
     tokio_postgres::types::accepts!(TIMESTAMPTZ);
 }
 
+// Step 05: every model implements Serialize (R-0218), so a Timestamp field
+// must. It's written as a `DateTime<Utc>` is, in RFC 3339 with `Z`, such as
+// `2026-05-01T12:00:00.250Z`, so the two instant types read the same.
+impl serde::Serialize for Timestamp {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match chrono::DateTime::<chrono::Utc>::from_timestamp_micros(self.micros) {
+            Some(at) => at.serialize(serializer),
+            None => Err(serde::ser::Error::custom(
+                "the instant is past the years chrono can write",
+            )),
+        }
+    }
+}
+
 /// A Postgres range of `T`, such as `int8range` or `tstzrange`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Range<T> {
@@ -91,5 +105,21 @@ mod tests {
         assert!(Timestamp::from_sql(&Type::TIMESTAMPTZ, &[0; 4]).is_err());
         assert!(<Timestamp as FromSql>::accepts(&Type::TIMESTAMPTZ));
         assert!(!<Timestamp as FromSql>::accepts(&Type::TIMESTAMP));
+    }
+
+    // covers: R-0186
+    #[test]
+    fn a_timestamp_serializes_as_a_datetime_does() {
+        let at = Timestamp::from_unix_micros(1_777_636_800_250_000);
+        assert_eq!(
+            serde_json::to_string(&at).unwrap(),
+            "\"2026-05-01T12:00:00.250Z\""
+        );
+        let same = chrono::DateTime::from_timestamp_micros(at.unix_micros()).unwrap();
+        assert_eq!(
+            serde_json::to_string(&at).unwrap(),
+            serde_json::to_string(&same).unwrap()
+        );
+        assert!(serde_json::to_string(&Timestamp::from_unix_micros(i64::MAX)).is_err());
     }
 }

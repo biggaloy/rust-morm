@@ -26,6 +26,8 @@ extern crate self as morm;
 
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod model_types_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.
@@ -60,8 +62,8 @@ pub mod __private {
     pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
     pub use crate::hooks::overrides;
     pub use crate::infer::{
-        CheckKind, IntColumn, IntInfo, Kind, NotRanged, Ranged, check_kind, checks, count_checks,
-        holds, identity_column, is_int_column, max_text, min_text, own_column,
+        CheckKind, IntColumn, IntInfo, Kind, ListOf, NotRanged, Ranged, check_kind, checks,
+        count_checks, holds, identity_column, is_int_column, max_text, min_text, own_column,
     };
     pub use crate::model_support::{
         DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,

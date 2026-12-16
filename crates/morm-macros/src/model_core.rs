@@ -2005,10 +2005,21 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         let ty = quote!(::morm::__private::tokio_postgres::types::Type);
         // A const's own `&` lives for 'static; one in a call's argument
         // wouldn't, since a Type has a destructor.
+        // A list field's column has no list cast or carrier, where its
+        // type's would refuse a list of lists (step 05, R-0186).
+        let field_ty = &c.emit_ty;
         quote!({
+            #[allow(unused_imports)]
+            use ::morm::__private::ListOf as _;
             const CARRIER: &#ty = &#t::CARRIER;
-            const LIST_CARRIER: &#ty = &#t::LIST_CARRIER;
-            ::morm::Column::new(#name, #t::CAST, #t::CAST_LIST, CARRIER, LIST_CARRIER)
+            const LIST_CARRIER: &#ty = ::morm::__private::Probe::<#field_ty>::LIST_CARRIER;
+            ::morm::Column::new(
+                #name,
+                #t::CAST,
+                ::morm::__private::Probe::<#field_ty>::LIST_CAST,
+                CARRIER,
+                LIST_CARRIER,
+            )
         })
     };
     let column_type = |c: &ColDef| {

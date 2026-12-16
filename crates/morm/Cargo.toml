@@ -14,7 +14,8 @@ bytes = { version = "1.12.1", default-features = false }
 # DateTime<Utc>, NaiveDateTime, NaiveDate and NaiveTime are types #[model]
 # infers a column for (R-0186), so morm implements SqlType for them (R-1298)
 # and decodes them through tokio-postgres's with-chrono-0_4 feature (step 05).
-chrono = { version = "0.4.45", default-features = false }
+# serde: every model implements Serialize (R-0218), so each field type must.
+chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
 # Stream, which insert_stream takes; already in Cargo.lock through tokio-postgres.
 futures-core = { version = "0.3.34", default-features = false }
 morm-core.workspace = true
@@ -29,8 +30,9 @@ serde_json = { version = "1.0.154", default-features = false, features = ["std"]
 # chrono's, uuid's and serde_json's.
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
 # morm::Uuid is a re-export, so models and bases can name it before step 13
-# adds its encoding.
-uuid = { version = "1.29.2", default-features = false }
+# adds its encoding. serde: every model implements Serialize (R-0218), so a
+# Uuid field must (step 05).
+uuid = { version = "1.29.2", default-features = false, features = ["serde"] }
 
 [features]
 # The transactional outbox, compiled out when off: tx.emit and tx.emit_keyed.

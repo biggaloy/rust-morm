@@ -303,6 +303,38 @@ impl<T: SqlType + ?Sized> NotRanged for Probe<T> {
     const COLUMN: &'static str = T::CAST;
 }
 
+/// The list cast and list carrier `F` gives a list field's column: none,
+/// since a list of lists isn't a parameter (`SqlType`'s list constants refuse
+/// one at compile time), so a list field compiles and its column only binds
+/// one list value; `.any` on it needs `FitsList`, which no list implements.
+impl<E: SqlType> Probe<Vec<E>> {
+    /// No list cast.
+    pub const LIST_CAST: &'static str = "";
+    /// No list carrier: `unknown`, which nothing binds.
+    pub const LIST_CARRIER: &'static Type = &Type::UNKNOWN;
+}
+
+impl<E: SqlType> Probe<Option<Vec<E>>> {
+    /// No list cast.
+    pub const LIST_CAST: &'static str = "";
+    /// No list carrier: `unknown`, which nothing binds.
+    pub const LIST_CARRIER: &'static Type = &Type::UNKNOWN;
+}
+
+/// [`Probe`]'s list consts for a field that isn't a list: its type's own
+/// `SqlType::CAST_LIST` and `LIST_CARRIER`. `#[model]` brings it into scope.
+pub trait ListOf {
+    /// `CAST_LIST`.
+    const LIST_CAST: &'static str;
+    /// `LIST_CARRIER`.
+    const LIST_CARRIER: &'static Type;
+}
+
+impl<T: SqlType + ?Sized> ListOf for Probe<T> {
+    const LIST_CAST: &'static str = T::CAST_LIST;
+    const LIST_CARRIER: &'static Type = &T::LIST_CARRIER;
+}
+
 /// The largest magnitude `column` holds, below and above zero, or `None`
 /// for one past every Rust integer's.
 const fn capacity(column: IntColumn) -> Option<(u128, u128)> {
