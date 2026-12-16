@@ -11,6 +11,11 @@ readme = "README.md"
 [dependencies]
 # BytesMut is in the signature of every encoder (Fits, FitsList).
 bytes = { version = "1.12.1", default-features = false }
+# morm::Pool (R-0624, R-0013, proof 12): deadpool's managed core with morm's
+# own manager, not deadpool-postgres, whose statement cache has no size
+# limit. It waits with timeouts, closes and resizes; rt_tokio_1 runs the wait
+# timeout on the Tokio runtime morm already uses.
+deadpool = { version = "0.13.1", default-features = false, features = ["managed", "rt_tokio_1"] }
 # Stream, which insert_stream takes; already in Cargo.lock through tokio-postgres.
 futures-core = { version = "0.3.34", default-features = false }
 morm-core.workspace = true

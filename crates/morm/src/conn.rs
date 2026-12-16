@@ -13,11 +13,11 @@ use tokio_postgres::Row;
 
 use crate::Result;
 use crate::column::{Column, UniqueKey, cap};
-use crate::connect::Connector;
 use crate::groups::{GroupMask, Sudo};
 use crate::hooks::Hooks;
 use crate::model::{HasPk, Model};
 use crate::param::{Fits, Param, Params};
+use crate::pool::{ConnInfo, Pool, Pooled, Rule};
 use crate::query::{
     AsSql, Delete, DeleteAll, DeleteBy, DeleteIds, DeleteQ, DeleteWhere, GetAllBy, GetQ, Insert,
     InsertMany, InsertStream, IntoKey, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns,
@@ -400,17 +400,11 @@ pub trait RowSink: Send {
 }
 
 /// The database: a pool of connections, each query on one checked out for it.
+///
+/// Everything goes through `db`, so the pool behind it can be replaced later
+/// without changing application code (R-0631).
 pub struct Db {
-    // The interim Db `contracts.md` records under `impl Db`: the opened
-    // pool's settings and one connection opened at the call, which the pool
-    // replaces.
-    session: Arc<Session>,
-}
-
-/// What `Db::connect` opened.
-struct Session {
-    opened: Opened,
-    client: tokio_postgres::Client,
+    pool: Pool,
 }
 
 /// A transaction. Every query entry point of [`Conn`] runs inside it.
@@ -488,6 +482,7 @@ impl Db {
         ConnectOptions {
             min: None,
             max: None,
+            recycle_when: None,
         }
     }
 
@@ -569,9 +564,18 @@ impl Db {
     /// settings at the call, and returns its handle, which startup code keeps:
     /// `let replica = db.pool("replica").await?;`. A setting that can't be
     /// used, or an unknown name, is `Error::Config`.
-    #[expect(unused_variables, reason = "step 11 implements it")]
+    ///
+    /// Pools open in one process share the server's connection budget, so
+    /// `db.pool("jobs")` beside the default pool can't double it: a pool
+    /// whose `min` or `max` exceeds what's left is lowered, with a warning
+    /// (R-0650). `MORM_POOL_*` don't apply to it; they set the pool the
+    /// process opens.
     pub async fn pool(&self, name: &str) -> Result<Db> {
-        unimplemented!("step 11")
+        let config = self.pool.config();
+        let opened = config.profile(name)?;
+        Ok(Db {
+            pool: Pool::open(opened, Arc::clone(config), None).await?,
+        })
     }
 
     /// A second connection on this task, on purpose: queries on it aren't
@@ -602,9 +606,16 @@ impl Db {
         unimplemented!("step 12")
     }
 
-    /// A snapshot of the pool's counters and settings.
+    /// A snapshot of the pool's counters and settings: plain atomic
+    /// counters, always on (R-0647).
+    ///
+    /// A request waiting for a connection is invisible to Postgres: the
+    /// server sees fast queries while users see slow responses. So watch
+    /// `wait_time` and `waiting` beside `busy`, `idle` and `size`. If tasks
+    /// wait while Postgres CPU isn't maxed out, raise `max`. If Postgres CPU
+    /// is maxed out, a bigger pool won't help: fix the queries or add cores.
     pub fn pool_stats(&self) -> PoolStats {
-        unimplemented!("step 11")
+        self.pool.stats()
     }
 
     /// The pool this `Db` opened: its connection and settings, as config
@@ -613,15 +624,31 @@ impl Db {
     /// `impl Db` with what later steps do with it.
     #[doc(hidden)]
     pub fn __opened(&self) -> &Opened {
-        &self.session.opened
+        self.pool.opened()
     }
 
-    /// The connection opened at the call. Not public API: a hidden accessor
+    /// A connection checked out of the pool, through the internal query
+    /// entry point, returned when it drops. Not public API: a hidden accessor
     /// for morm's tests to read a session's settings, which `contracts.md`
     /// records under `impl Db` with what later steps do with it.
     #[doc(hidden)]
-    pub fn __client(&self) -> &tokio_postgres::Client {
-        &self.session.client
+    pub async fn __client(&self) -> Result<Pooled<'_>> {
+        self.pool.checkout().await
+    }
+
+    /// `min` and `max` as the pool runs them: `"auto"` worked out, and
+    /// lowered to the connection budget. Not public API: for morm's tests.
+    #[doc(hidden)]
+    pub fn __limits(&self) -> (u32, u32) {
+        self.pool.limits()
+    }
+
+    /// Raises the pool's statement generation, which step 14's gate does
+    /// through its *replace* action (R-0975). Not public API: for morm's
+    /// tests.
+    #[doc(hidden)]
+    pub fn __raise_generation(&self) {
+        self.pool.raise_generation();
     }
 }
 
@@ -635,9 +662,10 @@ impl Db {
 /// `max` as `[pool]` does (R-0333, R-0334), and step 11 applies them; step 11
 /// adds `.recycle_when(..)` (R-0640). Each adds the fields it sets.
 pub struct ConnectOptions {
-    // Set in code, over every other source (R-0062). Step 11 adds its own.
+    // Set in code, over every other source (R-0062).
     min: Option<u32>,
     max: Option<u32>,
+    recycle_when: Option<Rule>,
 }
 
 impl ConnectOptions {
@@ -653,40 +681,54 @@ impl ConnectOptions {
         self
     }
 
+    /// Replaces a connection when `rule` says so, as it returns to the
+    /// pool, beside `max_queries` and `max_lifetime`, so it never interrupts
+    /// work (R-0640, R-0639):
+    /// `Db::options().recycle_when(|c| c.queries > 50_000 || c.age >
+    /// Duration::from_hours(6)).connect()`.
+    pub fn recycle_when(
+        mut self,
+        rule: impl Fn(&ConnInfo) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.recycle_when = Some(Arc::new(rule));
+        self
+    }
+
     /// Opens the pool `morm.toml` describes, `[database]` and `[pool]`, or
     /// the profile `MORM_POOL` names, with these options, as
     /// [`Db::connect`] does.
     pub async fn connect(self) -> Result<Db> {
         let config = Config::load()?;
-        self.open(config.open(None)?).await
+        let opened = config.open(None)?;
+        self.open(opened, config).await
     }
 
     /// Opens only `[pools.<name>]`, which must exist, with these options, as
     /// [`Db::connect_as`] does.
     pub async fn connect_as(self, name: &str) -> Result<Db> {
         let config = Config::load()?;
-        self.open(config.open(Some(name))?).await
+        let opened = config.open(Some(name))?;
+        self.open(opened, config).await
     }
 
     /// Opens a pool on `url`, with these options, as [`Db::connect_to`]
     /// does.
     pub async fn connect_to(self, url: &str) -> Result<Db> {
         let config = Config::load()?;
-        self.open(config.open_url(url)?).await
+        let opened = config.open_url(url)?;
+        self.open(opened, config).await
     }
 
-    /// Applies the options, checks the connection's settings and opens it.
-    async fn open(self, mut opened: Opened) -> Result<Db> {
+    /// Applies the options, checks the settings and opens the pool.
+    async fn open(self, mut opened: Opened, config: Config) -> Result<Db> {
         if let Some(min) = self.min {
             opened.pool.min = AutoCount::Fixed(min);
         }
         if let Some(max) = self.max {
             opened.pool.max = AutoCount::Fixed(max);
         }
-        let connector = Connector::new(opened.connection.clone())?;
-        let client = connector.open().await?;
         Ok(Db {
-            session: Arc::new(Session { opened, client }),
+            pool: Pool::open(opened, Arc::new(config), self.recycle_when).await?,
         })
     }
 }
@@ -1071,25 +1113,17 @@ mod tests {
     /// A `Db` on a client whose server, in memory, answers its login and
     /// nothing else, for tests that build calls without running them.
     async fn detached() -> Db {
-        use tokio::io::AsyncWriteExt;
-        let (client_side, mut server_side) = tokio::io::duplex(4096);
-        // AuthenticationOk, then ReadyForQuery.
-        server_side
-            .write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I")
-            .await
-            .unwrap();
-        let (client, connection) = tokio_postgres::Config::new()
-            .user("morm")
-            .connect_raw(client_side, tokio_postgres::NoTls)
-            .await
-            .unwrap();
-        tokio::spawn(async move {
-            let _keep = server_side;
-            let _ = connection.await;
-        });
-        let opened = Config::default().open(None).unwrap();
+        let config = Config::load_from(
+            Some(morm_core::config::File {
+                path: "morm.toml",
+                text: "[database]\nhost = \"/nonexistent\"\nuser = \"morm\"\nname = \"morm\"\n",
+            }),
+            &|_| None,
+        )
+        .unwrap();
+        let opened = config.open(None).unwrap();
         Db {
-            session: Arc::new(Session { opened, client }),
+            pool: Pool::build(opened, Arc::new(config), None).unwrap(),
         }
     }
 

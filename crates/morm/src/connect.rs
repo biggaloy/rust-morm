@@ -118,20 +118,31 @@ impl Connector {
             config.password(password.expose());
         }
         let open = async {
-            let client = async {
+            // The server's version comes with the login, in its
+            // server_version parameter, so checking it costs no round trip.
+            let (client, version) = async {
                 #[cfg(feature = "tls")]
                 if mode != SslMode::Disable
                     && let Some(tls) = &self.tls
                 {
                     let (client, connection) = config.connect(tls.maker()).await?;
+                    let version = connection.parameter("server_version").and_then(version_num);
                     tokio::spawn(connection);
-                    return Ok::<_, tokio_postgres::Error>(client);
+                    return Ok::<_, tokio_postgres::Error>((client, version));
                 }
                 let (client, connection) = config.connect(NoTls).await?;
+                let version = connection.parameter("server_version").and_then(version_num);
                 tokio::spawn(connection);
-                Ok(client)
+                Ok((client, version))
             }
             .await?;
+            // R-0603: refused before anything runs on it. Dropping the client
+            // closes the connection.
+            if let Some(version_num) = version
+                && version_num < MIN_VERSION_NUM
+            {
+                return Ok(Err(Error::ServerTooOld { version_num }));
+            }
             if let Some(path) = search_path_after_login(c) {
                 // Before anything else runs on the connection. The value is a
                 // bound parameter, so it never becomes SQL, and set_config
@@ -145,10 +156,10 @@ impl Connector {
                     )
                     .await?;
             }
-            Ok::<_, tokio_postgres::Error>(client)
+            Ok::<_, tokio_postgres::Error>(Ok(client))
         };
         match tokio::time::timeout(c.connect_timeout, open).await {
-            Ok(Ok(client)) => Ok(client),
+            Ok(Ok(opened)) => opened,
             Ok(Err(e)) if no_tls_offered(&e) => Err(Error::Connect(Box::new(
                 driver_error(format!(
                     "the server at {host} doesn't offer TLS, and sslmode is \"{}\" (\"require\" \
@@ -170,6 +181,31 @@ impl Connector {
             ))),
         }
     }
+}
+
+/// The oldest server morm connects to, as `server_version_num`: Postgres 15
+/// (R-0603, R-0004).
+const MIN_VERSION_NUM: u32 = 150_000;
+
+/// `server_version_num` from the `server_version` a server reports at login,
+/// such as `18.1`, `17.2 (Debian 17.2-1.pgdg120+1)`, `16beta1` or `9.6.24`:
+/// the major version times 10000 plus the minor, or for 9.x and older, as
+/// `9.6.24` is `90624`. `None` when it doesn't start with a number.
+fn version_num(text: &str) -> Option<u32> {
+    let release = text
+        .split(|c: char| c != '.' && !c.is_ascii_digit())
+        .next()?;
+    let mut parts = release.split('.').map(|p| p.parse::<u32>().ok());
+    let major = parts.next()??;
+    let mut next = || parts.next().flatten().unwrap_or(0);
+    Some(if major >= 10 {
+        major
+            .saturating_mul(10_000)
+            .saturating_add(next().min(9_999))
+    } else {
+        let minor = next().min(99);
+        major * 10_000 + minor * 100 + next().min(99)
+    })
 }
 
 /// Whether `search_path` goes in the `options` startup parameter: straight

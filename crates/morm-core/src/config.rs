@@ -691,6 +691,26 @@ impl Config {
         Ok(opened)
     }
 
+    /// The pool `db.pool(name)` opens beside the one this process opened:
+    /// `[pools.<name>]` as the file and the defaults give it. `MORM_POOL_*`
+    /// don't apply: they set the pool this process opens, through
+    /// [`Config::open`], not the others.
+    pub fn profile(&self, name: &str) -> Result<Opened, ConfigError> {
+        let profile = self.profiles.get(name).ok_or_else(|| {
+            ConfigError::new(format!(
+                "the pool `{name}`, named in db.pool(), has no [pools.{name}] in {}: a \
+                 profile must exist to be opened",
+                self.path
+            ))
+        })?;
+        Ok(Opened {
+            name: Some(name.to_owned()),
+            connection: profile.connection.clone(),
+            pool: profile.pool.clone(),
+            server: profile.server.clone(),
+        })
+    }
+
     /// The path of the file loaded, or `morm.toml` when there was none, for
     /// messages.
     pub fn path(&self) -> &str {
