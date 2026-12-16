@@ -33,3 +33,44 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S10-13** (PR #9's body): update for the test additions and choice 9's `prefer` wording.
 - **S10-14** (`morm-admin`'s `main.rs`): the "Step 31 adds the commands" comment.
+
+### From step 04's review 2 (`reviews/step-04-review-2.md`, 2026-12-10), nit
+
+- **S4-15** (PR #8's body, fix round 1 section): the S4-5 bullet and choice 19 still say `WriteOnly` counts as its inner type; fix round 2 made both void. Fix: mark them corrected in place.
+
+### From step 10's review 2 (`reviews/step-10-review-2.md`, 2026-12-10), nit
+
+- **S10-17** (PR #9's body): record refusing an empty `search_path`, and accepting one of spaces only (choice 27), as choices; the S10-1 line overstates what `options()` escapes.
+
+### From step 04's review 3 (`reviews/step-04-review-3.md`, 2026-12-10), nit
+
+- **S4-20** (PR #8's body): the "Requirements covered" and "Owner decisions" summaries are stale for fix rounds 2 and 3.
+
+### From step 10's review 3 (`reviews/step-10-review-3.md`, 2026-12-10), nits
+
+- **S10-22** (R-0109): with `target_session_attrs` set, the driver runs `SHOW transaction_read_only` before morm sets a non-ASCII `search_path`; say so (nothing depends on it).
+- **S10-23** (PR #9's body): "What's built" is stale; "one function decides" is two complementary functions.
+
+### From step 10's focused check (`reviews/step-10-check-1.md`, 2026-12-10), nits
+
+- **S10-25** (PR #9's body): choice 27 still says the parser cuts names at 63 bytes; the S10-19 bullet overstates the guarantee.
+- **S10-26** (the loader's `search_path` message): says any ASCII control character "would end the value early"; true only for the whitespace controls and NUL.
+
+### From step 04's focused check (`reviews/step-04-check-1.md`, 2026-12-10), nit
+
+- **S4-24** (PR #8's body): choice 39's "a number on another type is read as before" is safe only because no public type reaches it (a domain over `numeric(12,2)` rounds); choice 43 reads as if users may implement the hidden `DefaultLiteral`. Fix: say why it's safe and that the trait isn't for user impls.
+
+### From step 04's focused check 2 (`reviews/step-04-check-2.md`, 2026-12-10), nit
+
+- **S4-26** (the macro's comment and error for a quoted default on another `sql`): still says a quoted default is read "or with no `sql`"; since question 7 that holds only for morm's text types mapping to one of the five text types.
+
+### From step 04's focused check 3 (`reviews/step-04-check-3.md`, 2026-12-16), graded blocks but harmless (after review 3, so queued)
+
+- **S4-27** (`cast_rounds`, R-0775, choice 52): recognises only `float4`, `real`, `float8` and `double precision` as a `CAST`; a user type spelling it `float`, `float(24)`, `FLOAT4` or `pg_catalog.float4` skips the float check. Harmless: it only affects fields that don't hold the literal, where the database fills the value. Fix: read every spelling with a `const fn` using R-1212's `float(p)` rule, or keep exact matching and say so in choice 52, the doc comment and step 13's user-type docs.
+
+### From step 10's focused check 2 (`reviews/step-10-check-2.md`, 2026-12-16), nits
+
+- **S10-29** (step 14's Reads): step 14 no longer reads step 10's `MORM_POOL_*` variable table, which its text and tests use; nothing built changes.
+- **S10-30** (T-0297): says the error names "the two encodings", looser than R-1234.
+- **S10-31** (R-1237): "a few characters" can be written two ways; in `EUC_TW` every plane-1 character can.
+- **S10-32** (R-1234): in a `SQL_ASCII` database whose role path isn't valid UTF-8, Postgres's error comes before morm's `SQL_ASCII` refusal (17.11), or the login fails (18.6). Loud either way.

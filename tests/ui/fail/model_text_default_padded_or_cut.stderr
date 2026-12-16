@@ -1,0 +1,41 @@
+error: `default = "'a'"` on `padded` is 1 character, and `char(3)` pads it with spaces to 3, so Postgres would store 'a  ', and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, exactly 3 characters, padded with spaces
+  --> ui/fail/model_text_default_padded_or_cut.rs:16:38
+   |
+16 |     #[col(sql = "char(3)", default = "'a'")]
+   |                                      ^^^^^
+
+error: `default = "'abc   '"` on `cut` is 6 characters, and `character(3)` holds 3, so Postgres would cut it to 3 if only spaces are past them, or refuse it, and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, exactly 3 characters, padded with spaces
+  --> ui/fail/model_text_default_padded_or_cut.rs:18:43
+   |
+18 |     #[col(sql = "character(3)", default = "'abc   '")]
+   |                                           ^^^^^^^^^^
+
+error: `default = "'ab'"` on `bare` is 2 characters, and `char` holds 1, so Postgres would cut it to 1 if only spaces are past them, or refuse it, and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, exactly 1 character, padded with spaces
+  --> ui/fail/model_text_default_padded_or_cut.rs:20:35
+   |
+20 |     #[col(sql = "char", default = "'ab'")]
+   |                                   ^^^^^^
+
+error: `default = "'é'"` on `bpchar` is 1 character, and `"pg_catalog".bpchar(2)` pads it with spaces to 2, so Postgres would store 'é ', and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, exactly 2 characters, padded with spaces
+  --> ui/fail/model_text_default_padded_or_cut.rs:22:55
+   |
+22 |     #[col(sql = "\"pg_catalog\".bpchar(2)", default = "'é'")]
+   |                                                       ^^^^^
+
+error: `default = "'abc   '"` on `varchar` is 6 characters, more than the 3 `varchar(3)` holds, so Postgres would cut it to 3 if only spaces are past them, or refuse it, and the model's default wouldn't be what the database holds. Write the default in at most 3 characters
+  --> ui/fail/model_text_default_padded_or_cut.rs:24:41
+   |
+24 |     #[col(sql = "varchar(3)", default = "'abc   '")]
+   |                                         ^^^^^^^^^^
+
+error: `default = "'abcd'"` on `national` is 4 characters, more than the 3 `national character varying(3)` holds, so Postgres would cut it to 3 if only spaces are past them, or refuse it, and the model's default wouldn't be what the database holds. Write the default in at most 3 characters
+  --> ui/fail/model_text_default_padded_or_cut.rs:26:60
+   |
+26 |     #[col(sql = "national character varying(3)", default = "'abcd'")]
+   |                                                            ^^^^^^^^
+
+error: `default = "'a'"` on `unread` is on `varchar(n)`, a text type whose length, or what follows it, morm can't read, so it can't tell whether Postgres would pad, cut or keep the default. Write the type alone, with an integer length where it takes one, as `varchar(20)`
+  --> ui/fail/model_text_default_padded_or_cut.rs:28:41
+   |
+28 |     #[col(sql = "varchar(n)", default = "'a'")]
+   |                                         ^^^^^

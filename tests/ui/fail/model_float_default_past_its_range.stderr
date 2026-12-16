@@ -1,0 +1,29 @@
+error[E0080]: evaluation panicked: `default = "340282356779733661637539395458142568448"` doesn't fit `infinite`'s type: it holds no such integer, or for a float, the number is past its range
+  --> ui/fail/model_float_default_past_its_range.rs:13:21
+   |
+13 |     #[col(default = "340282356779733661637539395458142568448")]
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "-1e39"` isn't held exactly by `below`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_float_default_past_its_range.rs:15:21
+   |
+15 |     #[col(default = "-1e39")]
+   |                     ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "1e-46"` isn't held exactly by `zero`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_float_default_past_its_range.rs:17:21
+   |
+17 |     #[col(default = "1e-46")]
+   |                     ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "1.8e308"` isn't held exactly by `past_f64`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_float_default_past_its_range.rs:19:21
+   |
+19 |     #[col(default = "1.8e308")]
+   |                     ^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "2.4e-324"` isn't held exactly by `zero_f64`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_float_default_past_its_range.rs:21:21
+   |
+21 |     #[col(default = "2.4e-324")]
+   |                     ^^^^^^^^^^ evaluation of `_` failed here

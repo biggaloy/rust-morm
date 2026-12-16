@@ -51,6 +51,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - run: cargo test --locked --workspace --exclude morm-tests --all-targets
+      # A crate built as morm-mgr builds morm reads a model's schema
+      # metadata; ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
+      # build has none. The test file is empty without the flag, so the step
+      # fails unless the test ran.
+      # covers: R-0223
+      - name: Schema metadata under --cfg morm_mgr
+        shell: bash
+        env:
+          RUSTFLAGS: --cfg morm_mgr
+          CARGO_TARGET_DIR: target/morm-mgr
+        run: |
+          cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out
+          grep -q "test result: ok. 1 passed" model_meta.out
       # covers: R-0042
       - name: Install morm-admin
         run: |

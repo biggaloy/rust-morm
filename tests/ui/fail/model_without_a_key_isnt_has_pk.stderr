@@ -1,0 +1,18 @@
+error[E0277]: the trait bound `EventLog: HasPk` is not satisfied
+  --> ui/fail/model_without_a_key_isnt_has_pk.rs:11:19
+   |
+11 |     needs_a_key::<EventLog>();
+   |                   ^^^^^^^^ the trait `HasPk` is not implemented for `EventLog`
+   |
+   = help: the following other types implement trait `HasPk`:
+             Line
+             Order
+             Parcel
+             Purchase
+             Shipment
+             Slot
+note: required by a bound in `needs_a_key`
+  --> ui/fail/model_without_a_key_isnt_has_pk.rs:7:19
+   |
+ 7 | fn needs_a_key<M: HasPk>() {}
+   |                   ^^^^^ required by this bound in `needs_a_key`
