@@ -3,12 +3,10 @@
 //! `cfg(morm_mgr)`): a model using every option step 04 assigns expands to the
 //! expected SQL, metadata, `Default`, `new`, `Debug` and `Serialize`.
 //!
-//! The field types' `SqlType` impls come from the type steps: step 05 adds
-//! them for the types it infers, and when it does it deletes the test-only
-//! block below, the `test_sql_type!` lines for `i64`, `i32`, `f64`, `bool`
-//! and `String` and `PkValue` for `i64` (owner decision S4-4 (a)). Until then
-//! these tests give the few they use one here. The stand-in types further
-//! down (`Mood`, `Cents`, `Stamp`) are test types of their own and stay.
+//! The field types' `SqlType` impls are step 05's, for the types it infers;
+//! step 05 deleted the test-only impls that stood in for them here (owner
+//! decision S4-4 (a), R-1298). The stand-in types below (`Mood`, `Cents`,
+//! `Stamp`) are test types of their own and stay.
 
 use std::mem::size_of;
 
@@ -31,16 +29,6 @@ macro_rules! test_sql_type {
         }
     };
 }
-
-// The test-only block: step 05 deletes these six lines when it adds the real
-// impls (S4-4).
-test_sql_type!(i64, "int8", INT8, INT8_ARRAY, "");
-test_sql_type!(i32, "int4", INT4, INT4_ARRAY, "");
-test_sql_type!(f64, "float8", FLOAT8, FLOAT8_ARRAY, "");
-test_sql_type!(bool, "bool", BOOL, BOOL_ARRAY, "");
-test_sql_type!(String, "text", TEXT, TEXT_ARRAY, "");
-impl crate::PkValue for i64 {}
-// The end of the test-only block.
 
 /// A type read back as text, as an enum is (EA).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

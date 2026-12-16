@@ -7,9 +7,11 @@
 mod column;
 mod conn;
 pub mod convert;
+mod decode;
 mod error;
 mod groups;
 mod hooks;
+mod infer;
 mod model;
 mod model_support;
 mod param;
@@ -55,7 +57,12 @@ pub mod __private {
     pub use serde;
     pub use tokio_postgres;
 
+    pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
     pub use crate::hooks::overrides;
+    pub use crate::infer::{
+        CheckKind, IntColumn, IntInfo, Kind, NotRanged, Ranged, check_kind, checks, count_checks,
+        holds, identity_column, is_int_column, max_text, min_text, own_column,
+    };
     pub use crate::model_support::{
         DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
         FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
