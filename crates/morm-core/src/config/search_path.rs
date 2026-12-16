@@ -13,17 +13,18 @@
 //! 63 bytes of the database's encoding, which this can't know: in `LATIN1` or
 //! `EUC_JP` a name longer than 63 bytes of UTF-8 can be kept whole. Cutting at
 //! 63 bytes of UTF-8 could make two different names read as one, so step 41's
-//! comparison could pass a session on another schema; read whole, a
-//! difference only ever refuses, loudly.
+//! comparison could pass a session on another schema; read whole, a cut never
+//! does.
 //!
 //! Only ASCII letters are folded. That is what Postgres does in a database
 //! whose encoding takes several bytes for a character, `UTF8` among them. In
-//! a database with a one-byte encoding, such as `LATIN1`, Postgres also folds
+//! a database with a one-byte encoding, such as `LATIN9`, Postgres also folds
 //! an unquoted non-ASCII letter as the database's locale says, which this
-//! can't know; [`Schema::quoted`] says which names that could touch. So a
-//! schema name holding a non-ASCII letter with capitals is written in double
-//! quotes, in the case the schema is stored in, as R-1234 tells users: such a
-//! name then reads the same in every encoding.
+//! can't know; [`Schema::quoted`] says which names that could touch. This
+//! reading alone doesn't make two names Postgres keeps apart read as two:
+//! step 41's startup check has the server fold those letters, and refuses a
+//! session `search_path` that a trip through UTF-8 changes, as in `EUC_JP`,
+//! where some characters have two byte sequences (R-1234).
 
 use std::fmt;
 
