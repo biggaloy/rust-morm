@@ -2055,3 +2055,164 @@ fn a_column_set_writes_its_macro_and_constructor() {
     assert_ne!(crate::salt("a.rs:1:1"), crate::salt("b.rs:1:1"));
     assert_eq!(crate::salt("a.rs:1:1").len(), 16);
 }
+
+// covers: R-0201, R-0203, R-1131
+#[test]
+fn an_integer_column_is_read_in_every_spelling() {
+    use crate::sql_type::{IntCol, int_column};
+    for (sql, col, list) in [
+        ("smallint", IntCol::Int2, false),
+        ("INT2", IntCol::Int2, false),
+        ("integer", IntCol::Int4, false),
+        ("int", IntCol::Int4, false),
+        ("pg_catalog.int4", IntCol::Int4, false),
+        ("\"int4\"", IntCol::Int4, false),
+        ("BigInt", IntCol::Int8, false),
+        ("pg_catalog.\"int8\"", IntCol::Int8, false),
+        ("numeric", IntCol::NumericAny, false),
+        ("decimal(20)", IntCol::Numeric { whole: 20 }, false),
+        ("numeric ( 20 , 0 )", IntCol::Numeric { whole: 20 }, false),
+        ("numeric(12, 2)", IntCol::Numeric { whole: 10 }, false),
+        ("dec('39')", IntCol::Numeric { whole: 39 }, false),
+        ("numeric(10, -2)", IntCol::NumericRounds, false),
+        ("numeric(2, 5)", IntCol::NumericRounds, false),
+        ("numeric(p)", IntCol::NumericRounds, false),
+        ("uuid", IntCol::Uuid, false),
+        ("int8[]", IntCol::Int8, true),
+        ("bigint array", IntCol::Int8, true),
+        ("integer[3][]", IntCol::Int4, true),
+        ("/* id */ bigint -- the key", IntCol::Int8, false),
+        ("\"integer\"", IntCol::Other, false),
+        ("text", IntCol::Other, false),
+        ("int16", IntCol::Other, false),
+        ("bigint not null", IntCol::Other, false),
+        ("myschema.int8", IntCol::Other, false),
+    ] {
+        assert_eq!(int_column(sql), (col, list), "{sql}");
+    }
+    assert!(IntCol::Int2.takes_identity() && IntCol::Int8.takes_identity());
+    assert!(!IntCol::NumericAny.takes_identity() && !IntCol::Uuid.takes_identity());
+}
+
+// covers: R-0200, R-0763, T-0024
+#[test]
+fn usize_and_isize_are_refused_naming_the_field() {
+    for (ty, machine) in [
+        (quote!(usize), "usize"),
+        (quote!(Option<isize>), "isize"),
+        (quote!(Vec<usize>), "usize"),
+        (quote!(core::primitive::usize), "usize"),
+        (quote!(morm::OrDefault<isize>), "isize"),
+    ] {
+        let e = one_error(
+            quote!(),
+            quote!(
+                struct S {
+                    #[col(pk)]
+                    id: i64,
+                    n: #ty,
+                }
+            ),
+        );
+        assert!(
+            e.starts_with(&format!(
+                "`n` is an `{machine}`, whose size depends on the machine"
+            )),
+            "{e}"
+        );
+    }
+}
+
+// covers: R-1131, T-0237
+#[test]
+fn identity_with_an_sql_needs_one_of_three_types() {
+    for sql in ["numeric(20,0)", "text", "uuid", "int8[]", "numeric"] {
+        let e = one_error(
+            quote!(),
+            quote!(
+                struct S {
+                    #[col(pk, identity, sql = #sql)]
+                    id: i64,
+                }
+            ),
+        );
+        assert_eq!(
+            e,
+            format!(
+                "`identity` on `id` needs a `smallint`, `integer` or `bigint` column, the three \
+                 types Postgres allows identity on, but its `sql` is `{sql}`"
+            )
+        );
+    }
+    for sql in ["smallint", "integer", "bigint", "int4", "int8", "int2"] {
+        assert!(
+            errors(
+                quote!(),
+                quote!(
+                    struct S {
+                        #[col(pk, identity, sql = #sql)]
+                        id: i64,
+                    }
+                )
+            )
+            .is_empty(),
+            "{sql}"
+        );
+    }
+    // With no `sql`, a const assertion on the type's column.
+    let out = expand(
+        quote!(),
+        quote!(
+            struct S {
+                #[col(pk, identity)]
+                id: u64,
+            }
+        ),
+    );
+    assert!(
+        out.contains(":: morm :: __private :: identity_column"),
+        "{out}"
+    );
+}
+
+// covers: R-0201, R-0202, R-0215, R-0925, T-0023
+#[test]
+fn step_05_writes_its_checks_readers_and_product_ref() {
+    let out = expand(
+        quote!(table = "t"),
+        quote!(
+            pub struct T {
+                #[col(pk)]
+                pub id: i64,
+                #[col(sql = "bigint")]
+                pub n: i32,
+                pub name: String,
+                pub blob: Option<Vec<u8>>,
+            }
+        ),
+    );
+    let has = |s: &str| assert!(out.contains(s), "missing {s} in {out}");
+    // R-0201: an `sql` gets the width assertion, naming the field.
+    has(":: morm :: __private :: holds (");
+    has(":: morm :: __private :: IntColumn :: Int8");
+    has("`n`'s column `bigint` is narrower than its Rust type");
+    // The decoder is built against the column `sql` names.
+    has(
+        "Probe :: < i32 > :: read :: < _ , { :: morm :: __private :: col :: INT8 } > (row , \
+         1usize , \"n\")",
+    );
+    has(
+        "Probe :: < i64 > :: read :: < _ , { :: morm :: __private :: col :: OWN } > (row , \
+         0usize , \"id\")",
+    );
+    has("use :: morm :: __private :: ReadFromSql as _ ;");
+    // ProductRef<'r>, borrowing text and bytes.
+    has("pub struct TRef < 'r >");
+    has("pub name : & 'r str");
+    has("pub blob : :: core :: option :: Option < & 'r [u8] >");
+    has("pub fn from_row_named (row : & 'r :: morm :: __private :: tokio_postgres :: Row)");
+    has("decoders : & :: morm :: Decoders < T >");
+    has("impl :: morm :: __private :: serde :: Serialize for TRef < '_ >");
+    // The range CHECK, by name.
+    has("\"__CHK_t_n_range__\"");
+}

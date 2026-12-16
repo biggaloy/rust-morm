@@ -544,8 +544,8 @@ mod tests {
         assert_eq!(<u8 as SqlType>::CARRIES_LIST, ["bytea"]);
         assert_eq!(<char as SqlType>::READ_AS, "");
         assert_eq!(<Vec<u16> as SqlType>::READ_AS, "");
-        assert!(<String as SqlType>::TEXT_FORM);
-        assert!(!<char as SqlType>::TEXT_FORM);
+        const { assert!(<String as SqlType>::TEXT_FORM) };
+        const { assert!(!<char as SqlType>::TEXT_FORM) };
         // PkValue where it can be a key.
         fn key<K: PkValue>() {}
         key::<u64>();
