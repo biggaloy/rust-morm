@@ -1,0 +1,445 @@
+//! Step 05's end-to-end check on Postgres: a model with every inferred type
+//! decodes rows from a table created by hand, owned (`from_row`,
+//! `from_row_named`, `from_row_as`) and borrowed (`EveryRef`), except the
+//! types steps 13 and 56 own. The range CHECKs `#[model]` writes into the
+//! metadata (checked word for word in morm's `model_types_tests.rs`) refuse
+//! what the field can't hold, and a value that still arrives, because a CHECK
+//! was removed outside morm, is `Error::OutOfRange` naming the column.
+
+use std::num::{NonZeroI64, NonZeroU32};
+
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use morm::{DecodeSlot, Decoders, Error, Model, Timestamp, Uuid};
+use morm_tests::{connect, simple_rows};
+use tokio_postgres::Client;
+
+/// Every type R-0186 and R-0190 infer a column for, but those steps 13 and
+/// 56 own, and `u128` on `uuid` and `i32` on `bigint`.
+#[morm::model(table = "every", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct Every {
+    #[col(pk)]
+    pub id: i64,
+    pub a_i16: i16,
+    pub a_i32: i32,
+    pub a_f32: f32,
+    pub a_f64: f64,
+    pub a_bool: bool,
+    pub a_text: String,
+    pub a_bytes: Vec<u8>,
+    pub a_tstz: DateTime<Utc>,
+    pub a_stamp: Timestamp,
+    pub a_ts: NaiveDateTime,
+    pub a_date: NaiveDate,
+    pub a_time: NaiveTime,
+    pub a_uuid: Uuid,
+    pub a_json: serde_json::Value,
+    pub a_ints: Vec<i32>,
+    pub a_texts: Vec<String>,
+    pub a_u16s: Vec<Option<u16>>,
+    pub a_i8: i8,
+    pub a_u8: u8,
+    pub a_u16: u16,
+    pub a_u32: u32,
+    pub a_u64: u64,
+    pub a_i128: i128,
+    pub a_u128: u128,
+    pub a_nz: NonZeroU32,
+    pub a_nz64: NonZeroI64,
+    pub a_char: char,
+    pub n_text: Option<String>,
+    pub n_u64: Option<u64>,
+    pub n_bytes: Option<Vec<u8>>,
+    #[col(sql = "uuid")]
+    pub key128: u128,
+    #[col(sql = "bigint")]
+    pub wide: i32,
+}
+
+/// The table as morm's DDL will write it from `Every`'s metadata, CHECKs
+/// included.
+const EVERY: &str = "CREATE TABLE every (
+    id int8 PRIMARY KEY,
+    a_i16 int2 NOT NULL,
+    a_i32 int4 NOT NULL,
+    a_f32 float4 NOT NULL,
+    a_f64 float8 NOT NULL,
+    a_bool bool NOT NULL,
+    a_text text NOT NULL,
+    a_bytes bytea NOT NULL,
+    a_tstz timestamptz NOT NULL,
+    a_stamp timestamptz NOT NULL,
+    a_ts timestamp NOT NULL,
+    a_date date NOT NULL,
+    a_time time NOT NULL,
+    a_uuid uuid NOT NULL,
+    a_json jsonb NOT NULL,
+    a_ints int4[] NOT NULL,
+    a_texts text[] NOT NULL,
+    a_u16s int4[] NOT NULL,
+    a_i8 int2 NOT NULL,
+    a_u8 int2 NOT NULL,
+    a_u16 int4 NOT NULL,
+    a_u32 int8 NOT NULL,
+    a_u64 numeric(20,0) NOT NULL,
+    a_i128 numeric(39,0) NOT NULL,
+    a_u128 numeric(39,0) NOT NULL,
+    a_nz int8 NOT NULL,
+    a_nz64 int8 NOT NULL,
+    a_char text NOT NULL,
+    n_text text,
+    n_u64 numeric(20,0),
+    n_bytes bytea,
+    key128 uuid NOT NULL,
+    wide bigint NOT NULL,
+    CONSTRAINT __CHK_every_a_i8_range__ CHECK (\"a_i8\" >= -128 AND \"a_i8\" <= 127),
+    CONSTRAINT __CHK_every_a_u8_range__ CHECK (\"a_u8\" >= 0 AND \"a_u8\" <= 255),
+    CONSTRAINT __CHK_every_a_u16_range__ CHECK (\"a_u16\" >= 0 AND \"a_u16\" <= 65535),
+    CONSTRAINT __CHK_every_a_u32_range__ CHECK (\"a_u32\" >= 0 AND \"a_u32\" <= 4294967295),
+    CONSTRAINT __CHK_every_a_u64_range__
+        CHECK (\"a_u64\" >= 0 AND \"a_u64\" <= 18446744073709551615),
+    CONSTRAINT __CHK_every_a_i128_range__
+        CHECK (\"a_i128\" >= -170141183460469231731687303715884105728
+            AND \"a_i128\" <= 170141183460469231731687303715884105727),
+    CONSTRAINT __CHK_every_a_u128_range__
+        CHECK (\"a_u128\" >= 0 AND \"a_u128\" <= 340282366920938463463374607431768211455),
+    CONSTRAINT __CHK_every_a_nz_range__
+        CHECK (\"a_nz\" >= 0 AND \"a_nz\" <= 4294967295 AND \"a_nz\" <> 0),
+    CONSTRAINT __CHK_every_a_nz64_range__ CHECK (\"a_nz64\" <> 0),
+    CONSTRAINT __CHK_every_a_char_range__ CHECK (char_length(\"a_char\") = 1),
+    CONSTRAINT __CHK_every_n_u64_range__
+        CHECK (\"n_u64\" >= 0 AND \"n_u64\" <= 18446744073709551615),
+    CONSTRAINT __CHK_every_wide_range__
+        CHECK (\"wide\" >= -2147483648 AND \"wide\" <= 2147483647)
+)";
+
+/// Each row's values, as SQL literals in `Every`'s column order.
+const HIGH: &str = "1, 32767, 2147483647, 1.5, -2.25, true, 'héllo', '\\x00ff',
+    '2026-05-01 12:00:00.25+00', '2026-05-01 12:00:00.25+00', '2026-05-01 12:00:00.25',
+    '2026-05-01', '12:34:56.789', '01234567-89ab-cdef-0123-456789abcdef', '{\"a\": [1, 2]}',
+    '{1,-2,3}', '{\"x\",\"y z\"}', '{1,NULL,65535}', 127, 255, 65535, 4294967295,
+    18446744073709551615, 170141183460469231731687303715884105727,
+    340282366920938463463374607431768211455, 4294967295, -9223372036854775808, 'é', 'n', 5,
+    '\\x01', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 2147483647";
+const LOW: &str = "2, -32768, -2147483648, 0, 0, false, '', '\\x',
+    '1970-01-01 00:00:00+00', '1970-01-01 00:00:00+00', '2000-01-01 00:00:00', '1999-12-31',
+    '00:00:00', '00000000-0000-0000-0000-000000000000', 'null', '{}', '{}', '{}', -128, 0, 0, 0,
+    0, -170141183460469231731687303715884105728, 0, 1, 1, ' ', NULL, NULL, NULL,
+    '00000000-0000-0000-0000-000000000001', -2147483648";
+
+fn high() -> Every {
+    let at = DateTime::from_timestamp_micros(1_777_636_800_250_000).unwrap();
+    Every {
+        id: 1,
+        a_i16: i16::MAX,
+        a_i32: i32::MAX,
+        a_f32: 1.5,
+        a_f64: -2.25,
+        a_bool: true,
+        a_text: "héllo".into(),
+        a_bytes: vec![0, 255],
+        a_tstz: at,
+        a_stamp: Timestamp::from_unix_micros(1_777_636_800_250_000),
+        a_ts: at.naive_utc(),
+        a_date: NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
+        a_time: NaiveTime::from_hms_milli_opt(12, 34, 56, 789).unwrap(),
+        a_uuid: Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef),
+        a_json: serde_json::json!({"a": [1, 2]}),
+        a_ints: vec![1, -2, 3],
+        a_texts: vec!["x".into(), "y z".into()],
+        a_u16s: vec![Some(1), None, Some(u16::MAX)],
+        a_i8: i8::MAX,
+        a_u8: u8::MAX,
+        a_u16: u16::MAX,
+        a_u32: u32::MAX,
+        a_u64: u64::MAX,
+        a_i128: i128::MAX,
+        a_u128: u128::MAX,
+        a_nz: NonZeroU32::MAX,
+        a_nz64: NonZeroI64::MIN,
+        a_char: 'é',
+        n_text: Some("n".into()),
+        n_u64: Some(5),
+        n_bytes: Some(vec![1]),
+        key128: u128::MAX,
+        wide: i32::MAX,
+    }
+}
+
+fn low() -> Every {
+    Every {
+        id: 2,
+        a_i16: i16::MIN,
+        a_i32: i32::MIN,
+        a_f32: 0.0,
+        a_f64: 0.0,
+        a_bool: false,
+        a_text: String::new(),
+        a_bytes: Vec::new(),
+        a_tstz: DateTime::UNIX_EPOCH,
+        a_stamp: Timestamp::default(),
+        a_ts: NaiveDate::from_ymd_opt(2000, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap(),
+        a_date: NaiveDate::from_ymd_opt(1999, 12, 31).unwrap(),
+        a_time: NaiveTime::MIN,
+        a_uuid: Uuid::nil(),
+        a_json: serde_json::Value::Null,
+        a_ints: Vec::new(),
+        a_texts: Vec::new(),
+        a_u16s: Vec::new(),
+        a_i8: i8::MIN,
+        a_u8: 0,
+        a_u16: 0,
+        a_u32: 0,
+        a_u64: 0,
+        a_i128: i128::MIN,
+        a_u128: 0,
+        a_nz: NonZeroU32::MIN,
+        a_nz64: NonZeroI64::new(1).unwrap(),
+        a_char: ' ',
+        n_text: None,
+        n_u64: None,
+        n_bytes: None,
+        key128: 1,
+        wide: i32::MIN,
+    }
+}
+
+/// A schema of its own, so runs on one server don't meet.
+async fn schema(client: &Client, name: &str) {
+    for sql in [
+        format!("DROP SCHEMA IF EXISTS {name} CASCADE"),
+        format!("CREATE SCHEMA {name}"),
+        format!("SET search_path TO {name}"),
+    ] {
+        simple_rows(client, &sql).await;
+    }
+}
+
+/// `Every`'s columns, quoted, in field order.
+fn names() -> Vec<String> {
+    Every::SELECT.split(", ").map(str::to_owned).collect()
+}
+
+// covers: R-0186, R-0190, R-0191, R-0192, R-0193, R-0194, R-0195, R-0196, R-0197
+// covers: R-0198, R-0199, R-0203, R-0215, R-0925, R-0923, R-1298
+#[tokio::test]
+async fn every_inferred_type_decodes_owned_and_borrowed() {
+    let client = connect().await;
+    schema(&client, "morm_step05_every").await;
+    simple_rows(&client, EVERY).await;
+    for row in [HIGH, LOW] {
+        simple_rows(&client, &format!("INSERT INTO every VALUES ({row})")).await;
+    }
+    let want = [high(), low()];
+
+    // Owned, by position, from SELECT's own column list.
+    let sql = format!("SELECT {} FROM every ORDER BY id", Every::SELECT);
+    let rows = client.query(&sql, &[]).await.unwrap();
+    let got: Vec<Every> = rows
+        .iter()
+        .map(|r| Every::from_row(r).unwrap())
+        .collect();
+    assert!(got == want, "{got:?}");
+
+    // Borrowed: the same values, with text and bytes pointing into the row,
+    // so it serializes as the owned model does.
+    for (row, want) in rows.iter().zip(&want) {
+        let r = EveryRef::from_row(row).unwrap();
+        assert_eq!(r.a_text, want.a_text);
+        assert_eq!(r.a_bytes, want.a_bytes);
+        assert_eq!(r.n_text, want.n_text.as_deref());
+        assert_eq!(r.n_bytes, want.n_bytes.as_deref());
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            serde_json::to_string(want).unwrap()
+        );
+    }
+
+    // By name, with the columns in the other order, as a raw query's are.
+    let reversed: Vec<String> = names().into_iter().rev().collect();
+    let sql = format!("SELECT {} FROM every ORDER BY id", reversed.join(", "));
+    let rows = client.query(&sql, &[]).await.unwrap();
+    for (row, want) in rows.iter().zip(&want) {
+        assert!(Every::from_row_named(row).unwrap() == *want);
+        let r = EveryRef::from_row_named(row).unwrap();
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            serde_json::to_string(want).unwrap()
+        );
+    }
+
+    // Through the decoders a statement chose, once, from its columns' real
+    // types, each field from the position its slot names: here every type is
+    // the one the binary was built against (R-0925).
+    let n = rows[0].columns().len();
+    let slots: Vec<DecodeSlot> = (0..n)
+        .map(|field| {
+            let column = n - 1 - field;
+            DecodeSlot {
+                column,
+                ty: rows[0].columns()[column].type_().clone(),
+            }
+        })
+        .collect();
+    let decoders = Decoders::<Every>::from_slots(slots.into_boxed_slice());
+    for (row, want) in rows.iter().zip(&want) {
+        assert!(Every::from_row_as(row, &decoders).unwrap() == *want);
+        let r = EveryRef::from_row_as(row, &decoders).unwrap();
+        assert_eq!(r.a_text, want.a_text);
+    }
+}
+
+// covers: R-0190, R-0191, R-0192, R-0193, R-0194, R-0195, R-0196, R-0197, R-0198
+// covers: R-0199, R-0202
+#[tokio::test]
+async fn the_range_checks_refuse_what_the_field_cant_hold() {
+    let client = connect().await;
+    schema(&client, "morm_step05_checks").await;
+    simple_rows(&client, EVERY).await;
+    // Each column one past its field's range, the rest as in LOW.
+    let low: Vec<&str> = LOW.split(',').map(str::trim).collect();
+    let mut column_names: Vec<String> = names();
+    for n in &mut column_names {
+        *n = n.trim_matches('"').to_owned();
+    }
+    let at = |name: &str| column_names.iter().position(|n| n == name).unwrap();
+    // LOW splits on commas; none of its values hold one.
+    assert_eq!(low.len(), column_names.len());
+    for (column, past) in [
+        ("a_i8", "128"),
+        ("a_i8", "-129"),
+        ("a_u8", "256"),
+        ("a_u8", "-1"),
+        ("a_u16", "65536"),
+        ("a_u32", "4294967296"),
+        ("a_u64", "18446744073709551616"),
+        ("a_u64", "-1"),
+        ("a_i128", "170141183460469231731687303715884105728"),
+        ("a_i128", "-170141183460469231731687303715884105729"),
+        ("a_u128", "340282366920938463463374607431768211456"),
+        ("a_nz", "0"),
+        ("a_nz64", "0"),
+        ("a_char", "'ab'"),
+        ("a_char", "''"),
+        ("wide", "2147483648"),
+    ] {
+        let mut values = low.clone();
+        values[at(column)] = past;
+        let sql = format!("INSERT INTO every VALUES ({})", values.join(", "));
+        let err = client.batch_execute(&sql).await.unwrap_err();
+        let db = err.as_db_error().unwrap_or_else(|| panic!("{sql}: {err}"));
+        assert_eq!(db.code().code(), "23514", "{column} = {past}: {db}");
+        assert_eq!(
+            db.constraint(),
+            Some(format!("__chk_every_{column}_range__").as_str()),
+            "{column} = {past}"
+        );
+    }
+    // The edges themselves go in.
+    simple_rows(&client, &format!("INSERT INTO every VALUES ({HIGH})")).await;
+    simple_rows(&client, &format!("INSERT INTO every VALUES ({LOW})")).await;
+}
+
+/// The model of a table whose CHECKs were removed outside morm.
+#[morm::model(table = "loose", no_default)]
+pub struct Loose {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "bigint")]
+    pub wide: i32,
+    pub small: u8,
+    pub big: u64,
+    pub letter: char,
+    pub never: NonZeroU32,
+    pub list: Vec<u16>,
+}
+
+// covers: R-0202, R-0925
+#[tokio::test]
+async fn a_value_past_the_field_is_out_of_range_naming_the_column() {
+    let client = connect().await;
+    schema(&client, "morm_step05_loose").await;
+    simple_rows(
+        &client,
+        "CREATE TABLE loose (id int8 PRIMARY KEY, wide bigint NOT NULL, small int2 NOT NULL,
+            big numeric(20,0) NOT NULL, letter text NOT NULL, never int8 NOT NULL,
+            list int4[] NOT NULL)",
+    )
+    .await;
+    let fine = ["1", "5", "6", "7", "'x'", "8", "'{9}'"];
+    let mut rows = vec![fine];
+    for (i, past) in [
+        (1, "2147483648"),
+        (2, "-1"),
+        (3, "18446744073709551616"),
+        (4, "'xy'"),
+        (5, "0"),
+        (6, "'{1,70000}'"),
+    ] {
+        let mut row = fine;
+        row[0] = ["2", "3", "4", "5", "6", "7"][i - 1];
+        row[i] = past;
+        rows.push(row);
+    }
+    // numeric(20,0) holds one past u64::MAX; a fraction needs a wider scale,
+    // in a numeric of its own.
+    for row in &rows {
+        simple_rows(
+            &client,
+            &format!("INSERT INTO loose VALUES ({})", row.join(", ")),
+        )
+        .await;
+    }
+    let sql = format!("SELECT {} FROM loose ORDER BY id", Loose::SELECT);
+    let got = client.query(&sql, &[]).await.unwrap();
+    let first = Loose::from_row(&got[0]).unwrap();
+    assert_eq!(
+        (first.wide, first.small, first.big, first.letter, first.never.get()),
+        (5, 6, 7, 'x', 8)
+    );
+    assert_eq!(first.list, [9]);
+    for (row, column) in got[1..]
+        .iter()
+        .zip(["wide", "small", "big", "letter", "never", "list"])
+    {
+        match Loose::from_row(row) {
+            Err(Error::OutOfRange { field }) => assert_eq!(field, Some(column)),
+            other => panic!("{column}: {:?}", other.map(|_| ())),
+        }
+        // Never a wrapped value, read any way.
+        assert!(matches!(
+            Loose::from_row_named(row),
+            Err(Error::OutOfRange { field: Some(f) }) if f == column
+        ));
+        assert!(matches!(
+            LooseRef::from_row(row),
+            Err(Error::OutOfRange { field: Some(f) }) if f == column
+        ));
+    }
+    // A fraction or NaN in a numeric isn't an integer either.
+    for value in ["1.5", "'NaN'"] {
+        let row = client
+            .query_one(
+                &format!(
+                    "SELECT 1::int8, 1::int8, 1::int2, ({value})::numeric, 'x', 1::int8, \
+                     '{{}}'::int4[]"
+                ),
+                &[],
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            Loose::from_row(&row),
+            Err(Error::OutOfRange { field: Some("big") })
+        ));
+    }
+    // A column of another type is the driver's error, not a range error.
+    let row = client
+        .query_one("SELECT 1::int8, 1::int4, 1::int2, 1::numeric, 'x', 1::int8, '{}'::int4[]", &[])
+        .await
+        .unwrap();
+    assert!(matches!(Loose::from_row(&row), Err(Error::Postgres(_))));
+}
