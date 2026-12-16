@@ -188,7 +188,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
         refuse(
             machine.span(),
             format!(
-                "`{field}` is a `{machine}`, whose size depends on the machine, so a value \
+                "`{field}` is an `{machine}`, whose size depends on the machine, so a value \
                  could fit on one build and not another. Use a fixed-width type, such as \
                  `u32`, `u64` or `i64`"
             ),

@@ -1,0 +1,23 @@
+error: `identity` on `id` needs a `smallint`, `integer` or `bigint` column, the three types Postgres allows identity on, but its `sql` is `numeric(20,0)`
+  --> ui/fail/model_identity_needs_an_integer_column.rs:18:13
+   |
+18 |     pub id: i64,
+   |             ^^^
+
+error: `identity` on `id` needs a `smallint`, `integer` or `bigint` column, the three types Postgres allows identity on, but its `sql` is `text`
+  --> ui/fail/model_identity_needs_an_integer_column.rs:24:13
+   |
+24 |     pub id: String,
+   |             ^^^^^^
+
+error: `identity` on `id` needs a `smallint`, `integer` or `bigint` column, the three types Postgres allows identity on, but its `sql` is `uuid`
+  --> ui/fail/model_identity_needs_an_integer_column.rs:30:13
+   |
+30 |     pub id: u128,
+   |             ^^^^
+
+error[E0080]: evaluation panicked: `identity` on `id` needs a `smallint`, `integer` or `bigint` column, the three types Postgres allows identity on, but `id`'s Rust type maps to another: `u64`, `i128` and `u128` map to `numeric`. Use `i64`, `i32` or `i16`, or a type that maps to one of the three
+  --> ui/fail/model_identity_needs_an_integer_column.rs:12:13
+   |
+12 |     pub id: u64,
+   |             ^^^ evaluation of `_` failed here
