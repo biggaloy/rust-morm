@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `default = "'{"b":1,  "a":2}'"` on `doc` is a quoted string with no `sql`, so the column is the type `doc`'s Rust type maps to, and that isn't one Postgres keeps text in as written (`text`, `citext`, `json`, `varchar` or `bpchar`), so the model's default wouldn't be what the database holds. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
+  --> ui/fail/model_quoted_default_on_an_inferred_type.rs:70:21
+   |
+70 |     #[col(default = r#"'{"b":1,  "a":2}'"#)]
+   |                     ^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here

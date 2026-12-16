@@ -1,0 +1,93 @@
+error[E0277]: this column can't be written with `.set()`
+  --> ui/fail/model_read_only_columns.rs:14:9
+   |
+14 |     set(Purchase::F.twice);
+   |     --- ^^^^^^^^^^^^^^^^^ `morm_tests::models::__morm_Purchase::twice` doesn't allow `.set()`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `morm::cap::Set` is not implemented for `morm_tests::models::__morm_Purchase::twice`
+help: the following other types implement trait `morm::cap::Set`
+  --> src/contracts.rs
+   |
+   | impl cap::Set for marker::OrderCode {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderCode`
+   | impl cap::By for marker::OrderNote {}
+   | impl cap::Set for marker::OrderNote {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderNote`
+...
+   | impl cap::Set for marker::LineCode {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `LineCode`
+note: required by a bound in `set`
+  --> ui/fail/model_read_only_columns.rs:7:14
+   |
+ 7 | fn set<T, C: cap::Set>(_: Column<Purchase, T, C>) {}
+   |              ^^^^^^^^ required by this bound in `set`
+
+error[E0277]: this column can't be written with `set_expr`
+  --> ui/fail/model_read_only_columns.rs:15:14
+   |
+15 |     set_expr(Purchase::F.twice);
+   |     -------- ^^^^^^^^^^^^^^^^^ `morm_tests::models::__morm_Purchase::twice` doesn't allow `set_expr`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `SetExpr` is not implemented for `morm_tests::models::__morm_Purchase::twice`
+help: the trait `SetExpr` is implemented for `OrderNote`
+  --> src/contracts.rs
+   |
+   | impl cap::SetExpr for marker::OrderNote {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `set_expr`
+  --> ui/fail/model_read_only_columns.rs:8:19
+   |
+ 8 | fn set_expr<T, C: cap::SetExpr>(_: Column<Purchase, T, C>) {}
+   |                   ^^^^^^^^^^^^ required by this bound in `set_expr`
+
+error[E0277]: this column can't be filtered on with `.by()` or `.any()`
+  --> ui/fail/model_read_only_columns.rs:16:8
+   |
+16 |     by(Purchase::F.twice);
+   |     -- ^^^^^^^^^^^^^^^^^ `morm_tests::models::__morm_Purchase::twice` doesn't allow `.by()`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `By` is not implemented for `morm_tests::models::__morm_Purchase::twice`
+   = help: the following other types implement trait `By`:
+             LineCode
+             LineNo
+             LineOrder
+             OrderCode
+             OrderId
+             OrderNote
+note: required by a bound in `by`
+  --> ui/fail/model_read_only_columns.rs:9:13
+   |
+ 9 | fn by<T, C: cap::By>(_: Column<Purchase, T, C>) {}
+   |             ^^^^^^^ required by this bound in `by`
+
+error[E0277]: this column can't be written with `.set()`
+  --> ui/fail/model_read_only_columns.rs:17:9
+   |
+17 |     set(Purchase::F.next);
+   |     --- ^^^^^^^^^^^^^^^^ `morm_tests::models::__morm_Purchase::next` doesn't allow `.set()`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `morm::cap::Set` is not implemented for `morm_tests::models::__morm_Purchase::next`
+help: the following other types implement trait `morm::cap::Set`
+  --> src/contracts.rs
+   |
+   | impl cap::Set for marker::OrderCode {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderCode`
+   | impl cap::By for marker::OrderNote {}
+   | impl cap::Set for marker::OrderNote {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderNote`
+...
+   | impl cap::Set for marker::LineCode {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `LineCode`
+note: required by a bound in `set`
+  --> ui/fail/model_read_only_columns.rs:7:14
+   |
+ 7 | fn set<T, C: cap::Set>(_: Column<Purchase, T, C>) {}
+   |              ^^^^^^^^ required by this bound in `set`

@@ -103,6 +103,8 @@ SPANS = {   # spans of Decisions that aren't in the plan text, and why that's ri
     "connect_to(..)": "in steps 10 to 12 as `connect_to(url)`",
     "impl Into<T>": "S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` "
                     "(`contracts.md`)",
+    "tests/tests/workspace.rs": "a record of where PRs #8 and #9 conflict, for the coordinator's merge, "
+                                "not a step's build",
 }
 UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "`morm-core` added": "`contracts.md` lists `morm-core` and what it holds; step 01 built the crate",
