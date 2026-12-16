@@ -108,8 +108,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-1298; spans: 3 here)
 - in text: Step 05 built (2026-12-16) (names the step; spans: 3 here)
 - in text: Step 05's questions (2026-12-16) (names the step; spans: 5 here; `bench.yml` in 48; `int2[]` in 13)
-- in text: Step 05's review 1 (2026-12-16) (names the step; spans: 9 here; 1 explained below)
-- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 7 here)
+- in text: Step 05's review 1 (2026-12-16) (names the step; spans: 8 here; 1 explained below)
+- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 6 here)
 
 ## Step 06: Bases, indexes and constraint names
 
@@ -191,7 +191,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-8 Decisions; 0 read, 8 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -201,6 +201,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0640; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0647; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
+- in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
@@ -251,7 +252,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 2 landed (2026-12-10) (IDs here: R-1299; spans: 3 here)
 - in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-1213; spans: 4 here)
 - in text: Step 05's questions (2026-12-16) (names the step; spans: 6 here; `bench.yml` in 48)
-- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 7 here)
+- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 6 here)
 
 ## Step 14: Statement caches and fragments
 
@@ -1041,6 +1042,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Managed enums get full management: steps 51 to 60's text
 - Managed enums take new steps: steps 51 to 60's text; `Error::SchemaChanged` in `contracts.md`
 - Fallback variants have no label: step 56's text ("This variant has no label")
+- Dependabot PRs merged (2026-12-16): a record of dependency bumps merged into main; the lock file holds them
 - `import` never writes `TextEnum`: step 44's text
 - Changing a domain or composite: step 57's text
 - Reviews trace plan changes: `rules.md`'s review rule
@@ -1060,7 +1062,6 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Repo tooling moved to later work: `later-defo-build.plan`; nothing for a step to build
 - Pinned commands and the failure-hiding check: step 01's text; step 01 is done
 - `TextEnum` labels keep the Rust spelling: step 56's text
-- Dependabot PRs merged (2026-12-16): a record of `Cargo.lock` updates the coordinator merged; nothing for a step to build
 - Power-cut safety (2026-12-04): `coordinator-briefs.md`'s common rules and `rules.md`'s "Commit and push in small steps"; it binds how agents work, not what a step builds
 
 ## Code spans in no step file, and why
@@ -1125,7 +1126,6 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - `connect_to(..)`: in steps 10 to 12 as `connect_to(url)`
 - `impl Into<T>`: S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` (`contracts.md`)
 - `tests/tests/workspace.rs`: a record of where PRs #8 and #9 conflict, for the coordinator's merge, not a step's build
-- `briefs/dependabot-1.md`: the brief the Dependabot review ran from, a record
 
 ## Code spans in no step the Decision binds, and why
 
