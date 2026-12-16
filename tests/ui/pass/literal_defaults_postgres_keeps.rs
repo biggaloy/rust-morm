@@ -5,11 +5,78 @@
 //! 17.11 stored each of these; one an `f32` holds exactly on a `double
 //! precision` column; a quoted default written to a `char(n)`'s length, or
 //! on a type that keeps text as written; and a number that fits a
-//! `numeric`'s scale, in any spelling of the type.
+//! `numeric`'s scale, in any spelling of the type. A user type with its own
+//! `SqlType` and no numeric literal on a float column, where the column
+//! fills the value, rounds as its `SqlType::CAST` says (S4-25).
 #![deny(warnings, missing_docs)]
 
+use std::error::Error;
+
+use bytes::BytesMut;
 use morm::model;
 use morm_tests::models::{Float4, Float8, Int8, Text};
+use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
+
+/// A user's own `double precision` type, with no numeric literal default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Meters(pub f64);
+
+impl ToSql for Meters {
+    fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, Box<dyn Error + Sync + Send>> {
+        self.0.to_sql(ty, out)
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        <f64 as ToSql>::accepts(ty)
+    }
+
+    to_sql_checked!();
+}
+
+impl<'a> FromSql<'a> for Meters {
+    fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn Error + Sync + Send>> {
+        f64::from_sql(ty, raw).map(Meters)
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        <f64 as FromSql>::accepts(ty)
+    }
+}
+
+impl morm::SqlType for Meters {
+    const CAST: &'static str = "float8";
+    const CAST_LIST: &'static str = "float8[]";
+    const CARRIER: Type = Type::FLOAT8;
+    const LIST_CARRIER: Type = Type::FLOAT8_ARRAY;
+    const CARRIES: &'static [&'static str] = &["float8"];
+    const CARRIES_LIST: &'static [&'static str] = &["float8[]"];
+    const TEXT_FORM: bool = false;
+    const READ_AS: &'static str = "";
+    const READ_AS_LIST: &'static str = "";
+}
+
+impl serde::Serialize for Meters {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+/// A user type on a float column, where the column fills the value.
+#[model]
+pub struct Track {
+    /// The key.
+    #[col(pk)]
+    pub id: Int8,
+    /// On `double precision`, filled by the column.
+    #[col(sql = "double precision", not_null, default = "0")]
+    pub opt: Option<Meters>,
+    /// On `real`, filled by the column.
+    #[col(sql = "real", not_null, default = "0")]
+    pub on_real: Option<Meters>,
+    /// Set by Postgres.
+    #[col(sql = "double precision", db_set, default = "0")]
+    pub set: Meters,
+}
 
 /// Values at the edges of each float's range.
 #[model]
@@ -80,4 +147,8 @@ fn main() {
     assert_eq!(e.extra, None);
     assert_eq!(e.plain, Text(r"\x41 ".into()));
     assert_eq!(e.maybe_half, None);
+    let t = Track::new(Int8(1));
+    assert_eq!(t.opt, None);
+    assert_eq!(t.on_real, None);
+    assert_eq!(t.set, Meters(0.0));
 }
