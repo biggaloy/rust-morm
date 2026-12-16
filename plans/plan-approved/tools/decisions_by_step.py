@@ -106,6 +106,7 @@ SPANS = {   # spans of Decisions that aren't in the plan text, and why that's ri
                     "(`contracts.md`)",
     "tests/tests/workspace.rs": "a record of where PRs #8 and #9 conflict, for the coordinator's merge, "
                                 "not a step's build",
+    "briefs/dependabot-1.md": "the brief the Dependabot review ran from, a record",
 }
 UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "`morm-core` added": "`contracts.md` lists `morm-core` and what it holds; step 01 built the crate",
@@ -139,7 +140,9 @@ UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "Repo tooling moved to later work": "`later-defo-build.plan`; nothing for a step to build",
     "Pinned commands and the failure-hiding check": "step 01's text; step 01 is done",
     "`TextEnum` labels keep the Rust spelling": "step 56's text",
-    "Power-cut safety (2026-12-04)": "`coordinator-briefs.md`'s common rules and `rules.md`'s \"Commit and push in small "
+    "Dependabot PRs merged (2026-12-16)": "a record of `Cargo.lock` updates the coordinator merged; "
+                                          "nothing for a step to build",
+    "Power-cut safety (2026-12-04)":"`coordinator-briefs.md`'s common rules and `rules.md`'s \"Commit and push in small "
                                      "steps\"; it binds how agents work, not what a step builds",
 }
 _PROBE = "a probe's record, which says \"the step text needs nothing\""

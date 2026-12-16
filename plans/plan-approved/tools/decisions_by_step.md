@@ -108,8 +108,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-1298; spans: 3 here)
 - in text: Step 05 built (2026-12-16) (names the step; spans: 3 here)
 - in text: Step 05's questions (2026-12-16) (names the step; spans: 5 here; `bench.yml` in 48; `int2[]` in 13)
-- in text: Step 05's review 1 (2026-12-16) (names the step; spans: 8 here; 1 explained below)
-- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 5 here; `varchar` in 13)
+- in text: Step 05's review 1 (2026-12-16) (names the step; spans: 9 here; 1 explained below)
+- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 7 here)
 
 ## Step 06: Bases, indexes and constraint names
 
@@ -251,7 +251,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 2 landed (2026-12-10) (IDs here: R-1299; spans: 3 here)
 - in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-1213; spans: 4 here)
 - in text: Step 05's questions (2026-12-16) (names the step; spans: 6 here; `bench.yml` in 48)
-- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 6 here)
+- in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 7 here)
 
 ## Step 14: Statement caches and fragments
 
@@ -1060,6 +1060,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Repo tooling moved to later work: `later-defo-build.plan`; nothing for a step to build
 - Pinned commands and the failure-hiding check: step 01's text; step 01 is done
 - `TextEnum` labels keep the Rust spelling: step 56's text
+- Dependabot PRs merged (2026-12-16): a record of `Cargo.lock` updates the coordinator merged; nothing for a step to build
 - Power-cut safety (2026-12-04): `coordinator-briefs.md`'s common rules and `rules.md`'s "Commit and push in small steps"; it binds how agents work, not what a step builds
 
 ## Code spans in no step file, and why
@@ -1124,6 +1125,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - `connect_to(..)`: in steps 10 to 12 as `connect_to(url)`
 - `impl Into<T>`: S3-2's form for `.set`, which question 16 replaced with the registered `IntoField<T>` (`contracts.md`)
 - `tests/tests/workspace.rs`: a record of where PRs #8 and #9 conflict, for the coordinator's merge, not a step's build
+- `briefs/dependabot-1.md`: the brief the Dependabot review ran from, a record
 
 ## Code spans in no step the Decision binds, and why
 
