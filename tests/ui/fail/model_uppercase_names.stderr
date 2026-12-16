@@ -1,0 +1,17 @@
+error: table name `Users` has an uppercase letter: names are lowercase only, because Postgres folds unquoted names to lowercase, so `Users` in hand-written SQL would mean `users`. Write it in lowercase, or add `keep_case` for an existing table whose name has uppercase letters
+ --> ui/fail/model_uppercase_names.rs:7:17
+  |
+7 | #[model(table = "Users")]
+  |                 ^^^^^^^
+
+error: column name `userID` has an uppercase letter: names are lowercase only, because Postgres folds unquoted names to lowercase, so `userID` in hand-written SQL would mean `userid`. Write it in lowercase, or add `keep_case` for an existing column whose name has uppercase letters
+  --> ui/fail/model_uppercase_names.rs:14:18
+   |
+14 |     #[col(name = "userID")]
+   |                  ^^^^^^^^
+
+error: column name `userId` has an uppercase letter: names are lowercase only, because Postgres folds unquoted names to lowercase, so `userId` in hand-written SQL would mean `userid`. Write it in lowercase, or add `keep_case` for an existing column whose name has uppercase letters
+  --> ui/fail/model_uppercase_names.rs:21:9
+   |
+21 |     pub userId: Int8,
+   |         ^^^^^^

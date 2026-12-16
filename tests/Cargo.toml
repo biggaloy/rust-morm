@@ -13,6 +13,9 @@ publish = false
 pooler = []
 # Compiler output depends on the toolchain, so ci.yml runs it on one version.
 ui = ["dep:trybuild"]
+# Reads models' schema metadata, which needs RUSTFLAGS="--cfg morm_mgr" as
+# morm-mgr's build has; ci.yml runs it so (R-0223).
+mgr = []
 
 [dependencies]
 # Step 03's hand-written encoders take BytesMut, and its hand-written Conn
@@ -20,6 +23,8 @@ ui = ["dep:trybuild"]
 bytes = "1.12.1"
 futures-util = "0.3.34"
 morm.workspace = true
+# Step 04: the test models implement Serialize, as every field type must.
+serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }
 tokio-postgres = "0.7"
@@ -32,3 +37,11 @@ required-features = ["pooler"]
 [[test]]
 name = "ui"
 required-features = ["ui"]
+
+[[test]]
+name = "model_meta"
+required-features = ["mgr"]
+
+[lints.rust]
+# morm-mgr's build flag, which tests/model_meta.rs needs (R-0223).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(morm_mgr)"] }

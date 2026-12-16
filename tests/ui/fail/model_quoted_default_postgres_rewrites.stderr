@@ -1,0 +1,23 @@
+error: `default = "'{"b":1,  "a":2}'"` on `doc` is a quoted string on `jsonb`, a type Postgres may rewrite text of on the way in (`jsonb` normalizes it, the one-byte `"char"` keeps its first byte, a domain applies its base type's rules), so morm reads a quoted default only on `text`, `citext`, `json`, `varchar`, `bpchar`, `char(n)` and `varchar(n)`, or with no `sql`. The generated `Default` and `new` can't agree with it, and a non-`Option` field is always sent. Mark the field `db_set` if Postgres always sets it, write it as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, or add `no_default` to the model, so `new` takes it
+  --> ui/fail/model_quoted_default_postgres_rewrites.rs:17:36
+   |
+17 |     #[col(sql = "jsonb", default = r#"'{"b":1,  "a":2}'"#)]
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "'ab'"` on `flag` is a quoted string on `"char"`, a type Postgres may rewrite text of on the way in (`jsonb` normalizes it, the one-byte `"char"` keeps its first byte, a domain applies its base type's rules), so morm reads a quoted default only on `text`, `citext`, `json`, `varchar`, `bpchar`, `char(n)` and `varchar(n)`, or with no `sql`. The generated `Default` and `new` can't agree with it, and a non-`Option` field is always sent. Mark the field `db_set` if Postgres always sets it, write it as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, or add `no_default` to the model, so `new` takes it
+  --> ui/fail/model_quoted_default_postgres_rewrites.rs:19:39
+   |
+19 |     #[col(sql = "\"char\"", default = "'ab'")]
+   |                                       ^^^^^^
+
+error: `default = "'a=>1, b=>x'"` on `pairs` is a quoted string on `hstore`, a type Postgres may rewrite text of on the way in (`jsonb` normalizes it, the one-byte `"char"` keeps its first byte, a domain applies its base type's rules), so morm reads a quoted default only on `text`, `citext`, `json`, `varchar`, `bpchar`, `char(n)` and `varchar(n)`, or with no `sql`. The generated `Default` and `new` can't agree with it, and a non-`Option` field is always sent. Mark the field `db_set` if Postgres always sets it, write it as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, or add `no_default` to the model, so `new` takes it
+  --> ui/fail/model_quoted_default_postgres_rewrites.rs:21:37
+   |
+21 |     #[col(sql = "hstore", default = "'a=>1, b=>x'")]
+   |                                     ^^^^^^^^^^^^^^
+
+error: `default = "'a'"` on `code` is a quoted string on `code3`, a type Postgres may rewrite text of on the way in (`jsonb` normalizes it, the one-byte `"char"` keeps its first byte, a domain applies its base type's rules), so morm reads a quoted default only on `text`, `citext`, `json`, `varchar`, `bpchar`, `char(n)` and `varchar(n)`, or with no `sql`. The generated `Default` and `new` can't agree with it, and a non-`Option` field is always sent. Mark the field `db_set` if Postgres always sets it, write it as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, or add `no_default` to the model, so `new` takes it
+  --> ui/fail/model_quoted_default_postgres_rewrites.rs:23:36
+   |
+23 |     #[col(sql = "code3", default = "'a'")]
+   |                                    ^^^^^

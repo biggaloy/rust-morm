@@ -23,6 +23,7 @@ Map Rust types to columns, and decode rows with no needless allocation.
 ## Deliverables
 
 - Type inference, the integer table with range CHECKs in metadata, the compile error for `identity` on a non-integer column, `from_row`, `from_row_named`, `ProductRef`, `from_row_as`, capability markers on `F`, the conversion layer
+- `SqlType` for the types it infers (R-1298), and deleting the test-only `SqlType` impls in `crates/morm/src/model_tests.rs` that stood in for them
 
 ## End-to-end check
 
@@ -31,6 +32,7 @@ A model with every inferred type decodes rows from a real Postgres table created
 ## Out of scope
 
 - Encoding exactness and `Decimal` (step 13)
+- The rest of each type's `SqlType`: the wider `CARRIES` lists, `Decimal`, `Numeric`, `IpAddr` and `Range<T>` (step 13)
 - The decoders for a column whose type differs from the one the field was built against (step 13), and choosing them per statement (step 14). This step's `from_row_as` reads through whatever decoder the statement chose, and is tested here with the choice for matching types
 
 ## Requirements
@@ -60,6 +62,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 - **R-0202** **A wider column gets the range CHECK too,** so `i32` on `bigint` can't store a value the field can't read. If one still arrives, because the CHECK was removed outside morm, decoding returns `Error::OutOfRange` naming the column, never a wrapped value.
 - **R-0203** **`numeric` is larger and slower than `bigint`,** so `u64`, `i128` and `u128` columns and their indexes cost more. Use `i64` when values fit. `#[col(sql = "uuid")]` on `u128` is a compact alternative for ids and hashes: 16 fixed bytes, with no arithmetic in SQL.
 - **R-1131** **`identity` needs an integer column.** `identity` on a field whose SQL type, from `sql` or inferred, isn't `smallint`, `integer` or `bigint`, under any of their names, is a compile error, so `u64`, `i128` and `u128` can't be identity keys. Postgres allows identity, and sequences, only on those three types: on Postgres 18.6 and 17.11, `CREATE TABLE`, `ALTER COLUMN ... TYPE` and `ADD GENERATED ... AS IDENTITY` each refused a `numeric` identity column with `identity column type must be smallint, integer, or bigint`, so no generated key can count past `bigint`'s maximum. Scratch's error is the backstop for a type the macro can't see.
+- **R-1298** **`SqlType` for the inferred types.** Each type R-0186 infers and each integer type in R-0190's table, apart from `IpAddr` and `morm::Range<T>`, implements `SqlType` here, with `PkValue` beside it where it can be a key: its cast and carrier, its list cast and list carrier, `READ_AS` and `READ_AS_LIST` (empty for each), and `CARRIES` with its own column type, so `#[model]` writes each statement's casts and `F`'s typing from these impls. The wider `CARRIES` lists, the conversions, `Decimal`, `Numeric`, `IpAddr` and `Range<T>` are out of scope here. The test-only impls in `crates/morm/src/model_tests.rs`, for `i64`, `i32`, `f64`, `bool` and `String` with `PkValue` for `i64`, are deleted when these land, or they would collide.
 
 ### Models / Generated per model
 

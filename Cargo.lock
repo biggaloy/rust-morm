@@ -320,6 +320,7 @@ dependencies = [
  "morm-core",
  "morm-macros",
  "serde",
+ "serde_json",
  "tokio-postgres",
  "uuid",
 ]
@@ -367,6 +368,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "morm",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-postgres",

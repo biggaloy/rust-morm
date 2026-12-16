@@ -13,8 +13,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     (
         "morm",
         // Step 03: bytes for the encoders' BytesMut, uuid for morm::Uuid,
-        // futures-core for insert_stream's Stream, serde (outbox only) for
-        // tx.emit's Serialize.
+        // futures-core for insert_stream's Stream, serde for tx.emit's
+        // Serialize. Step 04: serde always, since every model implements
+        // Serialize (R-0218).
         &[
             "morm-core",
             "morm-macros",
