@@ -26,15 +26,34 @@ serde = { version = "1.0.229", default-features = false, features = ["std"] }
 # serde_json::Value is the type #[model] infers jsonb for (R-0186), so morm
 # implements SqlType for it (R-1298); already in Cargo.lock.
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
+# runtime: Config::connect, which opens a socket or TCP connection itself, and
+# checks target_session_attrs on each host as the driver does (R-1277).
 # Step 05 turns on the decoders of the types #[model] infers a column for:
 # chrono's, uuid's and serde_json's.
-tokio-postgres = { version = "0.7.18", default-features = false, features = ["with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
+tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
+# Runs each connection's driver task, and bounds connect_timeout over the
+# whole open, TLS and login included. Already in Cargo.lock through
+# tokio-postgres.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time"] }
+# TLS for TCP connections, with the tls feature only (R-0048, R-0019):
+# aws-lc-rs as the crypto provider, rustls's default, since 0.23.48
+# deprecates its ring provider; TLS 1.2 for servers whose
+# ssl_min_protocol_version allows it; no logging.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
 # morm::Uuid is a re-export, so models and bases can name it before step 13
 # adds its encoding. serde: every model implements Serialize (R-0218), so a
 # Uuid field must (step 05).
 uuid = { version = "1.29.2", default-features = false, features = ["serde"] }
 
+[dev-dependencies]
+# #[tokio::test], and an in-memory server for a Db that runs nothing.
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }
+
 [features]
+# rustls for TCP connections (R-0048). Its connector and certificates load
+# only for a connection whose sslmode needs them.
+tls = ["dep:rustls", "dep:tokio-rustls"]
 # The transactional outbox, compiled out when off: tx.emit and tx.emit_keyed.
 outbox = []
 

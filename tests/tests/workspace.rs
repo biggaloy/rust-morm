@@ -17,7 +17,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // Serialize. Step 04: serde always, since every model implements
         // Serialize (R-0218). Step 05: chrono and serde_json, whose types
         // #[model] infers a column for (R-0186), so morm implements SqlType
-        // for them (R-1298).
+        // for them (R-1298). Step 10: tokio for each connection's driver
+        // task and connect_timeout, rustls and tokio-rustls (tls only) for TLS
+        // on TCP connections.
         &[
             "morm-core",
             "morm-macros",
@@ -29,9 +31,13 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "serde",
             "chrono",
             "serde_json",
+            "tokio",
+            "rustls",
+            "tokio-rustls",
         ],
     ),
-    ("morm-core", &[]),
+    // Step 10: toml, to read morm.toml.
+    ("morm-core", &["toml"]),
     // Step 03: the proc-macro toolkit for the field IR.
     ("morm-macros", &["morm-core", "proc-macro2", "quote", "syn"]),
     ("morm-migrate", &["morm-core", "tokio-postgres"]),

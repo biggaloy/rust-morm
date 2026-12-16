@@ -6,6 +6,7 @@
 
 mod column;
 mod conn;
+mod connect;
 pub mod convert;
 mod decode;
 mod error;
@@ -18,6 +19,8 @@ mod param;
 pub mod query;
 mod sqltext;
 mod stats;
+#[cfg(feature = "tls")]
+mod tls;
 mod types;
 mod values;
 

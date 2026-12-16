@@ -1,6 +1,6 @@
 # Brief: step 05, type inference and decoding
 
-Started 2026-12-16 (`isolation: worktree`, background, Opus, high effort). If its branch `step-05-model-types` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #14 at `598753a`, 2026-12-16, four open questions. Started 2026-12-16 (`isolation: worktree`, background, Opus, high effort). If its branch `step-05-model-types` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

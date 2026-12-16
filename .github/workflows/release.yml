@@ -34,6 +34,20 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
+        volumes:
+          - /tmp/morm-pg:/var/run/postgresql
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      # Step 10's host-list test: a second server, reached by its socket.
+      postgres-second:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        volumes:
+          - /tmp/morm-pg2:/var/run/postgresql
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 2s
@@ -42,11 +56,23 @@ jobs:
     env:
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
+      # Step 10's tests reach the server over TCP and its socket, and the
+      # second server by its socket, as in ci.yml's integration job.
+      MORM_TEST_TCP: 127.0.0.1:5432
+      MORM_TEST_SOCKET: /tmp/morm-pg:5432
+      MORM_TEST_SECOND_SOCKET: /tmp/morm-pg2:5432
+      # Step 10's search_path test: a locale whose isspace() counts bytes 0x85
+      # and 0xA0 as spaces, built in the server's container below.
+      MORM_TEST_SPACE_LOCALE: morm_space.ISO-8859-1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
+      - name: A locale that counts 0xA0 as a space, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
       - run: cargo test --locked --workspace
 
   binaries:

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Measures each step's reading set against the context budget.
 
-  budget.py                 the table, today's files; exit 1 if a step is over
-                            or its "Reads" list names a section that isn't there
+  budget.py                 the table, today's files; exit 1 if a step is over,
+                            its "Reads" list names a section that isn't there,
+                            or it reads `contracts.md` in sections and a heading
+                            of it is neither read nor skipped
   budget.py --before REV    adds the reading set each step had at REV, when a
                             session read rules.md, contracts.md, the whole of
                             proofs.md, INDEX's "Decisions since the split" and
@@ -10,7 +12,15 @@
   budget.py --step NN       one step's reading set, section by section
 
 A step's reading set is `rules.md`, `contracts.md`, its step file and what its
-"## Reads" list names: sections of `proofs.md` and `INDEX.md`, each from its
+"## Reads" list names. Where the list names sections of `contracts.md`
+(- `../contracts.md` › Crates), the step reads those sections of it instead of
+the whole file (INDEX Decisions, "S10-24 and step 14's budget"). Such a list
+also names each section it skips, in the same form, marked
+(- `../contracts.md` › `morm-admin` layout (skipped: why)), and every heading
+of `contracts.md` must be read or skipped, so a heading added later stops this
+until it's one or the other (INDEX Decisions, "S10-27 and S10-28"). An
+untitled heading is named "(untitled, after <the heading before it>)". The list also
+names sections of `proofs.md` and `INDEX.md`, each from its
 heading to the next heading of any level, or for an INDEX Decisions entry, that
 entry's bullet; and other step files, whole (- `20-transactions.md`) or by
 part, each from its heading to the next (- `41-rolling.md` › Migrations / Rolling
@@ -49,12 +59,29 @@ MARGIN = 0.40             # of the budget, kept for code, tests, output and diff
 BYTES_PER_TOKEN = 3.3
 BUDGET = int(WINDOW * SHARE)
 CAP = int(BUDGET * (1 - MARGIN))
-ITEM = re.compile(r"^- `\.\./(proofs\.md|INDEX\.md)`( Decisions)? › (.+)$")
+ITEM = re.compile(r"^- `\.\./(proofs\.md|INDEX\.md|contracts\.md)`( Decisions)? › (.+)$")
 STEP_ITEM = re.compile(r"^- `(\d{2}-[a-z0-9-]+\.md)`(?: › (.+))?$")
+SKIP = re.compile(r"^(.+?) \(skipped: .+\)$")   # a `contracts.md` section a step doesn't read
 
 
 def tokens(text):
     return math.ceil(len(text.encode("utf-8")) / BYTES_PER_TOKEN)
+
+
+def headings(text):
+    """(line number, name) of every heading: its text, or "(untitled, after <the heading before it>)"."""
+    out, prev = [], None
+    for i, line in enumerate(text.split("\n")):
+        if line.startswith("#"):
+            t = line.lstrip("#").strip()
+            out.append((i, t or f"(untitled, after {prev})"))
+            prev = t or prev
+    return out
+
+
+def heading_hits(text, heading):
+    """The names of the headings that start with `heading`."""
+    return [name for _, name in headings(text) if name.startswith(heading)]
 
 
 def section(text, heading):
@@ -63,7 +90,7 @@ def section(text, heading):
     A list names a heading by its start, so no requirement or test ID in a heading
     lands in a step file, where the coverage checker would count it as placed."""
     lines = text.split("\n")
-    hits = [i for i, line in enumerate(lines) if line.startswith("#") and line.lstrip("#").strip().startswith(heading)]
+    hits = [i for i, name in headings(text) if name.startswith(heading)]
     if len(hits) != 1:
         return None
     i = hits[0]
@@ -89,8 +116,9 @@ def decisions(index):
 def reads(step_text):
     """The (file, kind, name) items of a step's "Reads" list.
 
-    kind is "section" or "decision" for `proofs.md` and `INDEX.md`, "step" for
-    another step's whole file (name None) and "part" for one part of it."""
+    kind is "section" or "decision" for `proofs.md` and `INDEX.md`, "contract" for
+    a section of `contracts.md`, "skip" for one it skips, "step" for another
+    step's whole file (name None) and "part" for one part of it."""
     part = step_text.split("\n## Reads\n", 1)
     if len(part) < 2:
         return None
@@ -99,7 +127,11 @@ def reads(step_text):
     for line in body.split("\n"):
         m = ITEM.match(line)
         if m:
-            out.append((m[1], "decision" if m[2] else "section", m[3]))
+            s = SKIP.match(m[3]) if m[1] == "contracts.md" and not m[2] else None
+            if s:
+                out.append((m[1], "skip", s[1]))
+                continue
+            out.append((m[1], "decision" if m[2] else "contract" if m[1] == "contracts.md" else "section", m[3]))
             continue
         m = STEP_ITEM.match(line)
         if m:
@@ -108,10 +140,14 @@ def reads(step_text):
 
 
 def item_text(item, proofs, index, steps_dir, dec):
-    """The text a "Reads" item names, or None when it isn't there."""
+    """The text a "Reads" item names, or None when it isn't there; "" for a skipped section."""
     file, kind, name = item
+    if kind == "skip":
+        return ""
     if kind == "decision":
         return dec.get(name)
+    if kind == "contract":
+        return section((steps_dir.parent / "contracts.md").read_text(encoding="utf-8"), name)
     if kind == "section":
         return section(proofs if file == "proofs.md" else index, name)
     f = steps_dir / file
@@ -123,7 +159,7 @@ def item_text(item, proofs, index, steps_dir, dec):
 
 def item_label(item):
     file, kind, name = item
-    if kind in ("step", "part"):
+    if kind in ("step", "part", "contract"):
         return file + (f" › {name}" if name else "")
     return f"{file}{' Decisions' if kind == 'decision' else ''} › {name}"
 
@@ -138,11 +174,39 @@ def measure(root):
     for f in sorted((root / "steps").glob("*.md")):
         t = f.read_text(encoding="utf-8")
         items = reads(t)
-        parts = [("rules.md", tokens(rules)), ("contracts.md", tokens(contracts)), (f.name, tokens(t))]
         if items is None:
             errs.append(f"{f.name}: no \"## Reads\" section")
             items = []
+        named = [x for x in items if x[1] == "contract"]
+        skipped = [x for x in items if x[1] == "skip"]
+        part = ("contracts.md", tokens(contracts))
+        if named or skipped:   # every heading of contracts.md read or skipped, by one item each
+            how = {}
+            for item in named + skipped:
+                hits = heading_hits(contracts, item[2])
+                if item[1] == "skip" and len(hits) != 1:
+                    errs.append(f"{f.name}: skips {item[2]!r}, which starts {len(hits)} headings of contracts.md, not one")
+                for h in hits if len(hits) == 1 else ():
+                    if h in how:
+                        errs.append(f"{f.name}: names contracts.md's {h!r} twice")
+                    how[h] = item[1]
+            for _, h in headings(contracts):
+                if h not in how:
+                    errs.append(f"{f.name}: reads contracts.md in sections, but neither reads nor skips {h!r}; "
+                                f"add it to the step's \"Reads\" list in write_reads.py")
+        if named:   # only the sections of contracts.md it names
+            n = 0
+            for item in named:
+                body = item_text(item, proofs, index, root / "steps", dec)
+                if body is None:
+                    errs.append(f"{f.name}: no {item_label(item)!r}")
+                    continue
+                n += tokens(body)
+            part = (f"contracts.md, {len(named)} sections", n)
+        parts = [("rules.md", tokens(rules)), part, (f.name, tokens(t))]
         for item in items:
+            if item[1] in ("contract", "skip"):
+                continue
             if item[0] == f.name:
                 errs.append(f"{f.name}: its \"Reads\" list names its own file")
                 continue
