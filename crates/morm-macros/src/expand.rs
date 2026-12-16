@@ -29,7 +29,7 @@ pub(crate) struct Feature {
 
 /// The features, in the order their items are written. Each model step adds
 /// its own entry.
-pub(crate) const FEATURES: &[Feature] = &[crate::model_core::FEATURE];
+pub(crate) const FEATURES: &[Feature] = &[crate::model_core::FEATURE, crate::model_types::FEATURE];
 
 /// The whole expansion of `ir`.
 pub(crate) fn expand(ir: &StructIr) -> syn::Result<TokenStream> {
@@ -127,9 +127,9 @@ mod tests {
     };
 
     #[test]
-    fn step_04_registers_the_model_core() {
+    fn steps_04_and_05_register_their_features() {
         let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
-        assert_eq!(names, ["model core"]);
+        assert_eq!(names, ["model core", "model types"]);
         let ir = parse(
             Kind::Model,
             quote!(),

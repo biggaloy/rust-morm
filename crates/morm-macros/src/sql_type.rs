@@ -284,6 +284,168 @@ pub(crate) fn stores(sql: &str) -> Stores {
     }
 }
 
+/// An integer column, as a field's `sql` names it (step 05): what R-0201's
+/// check, the range CHECK (R-0190, R-0202) and the decoder read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntCol {
+    /// `smallint`, `int2`.
+    Int2,
+    /// `integer`, `int`, `int4`.
+    Int4,
+    /// `bigint`, `int8`.
+    Int8,
+    /// `numeric(p, s)`, `s >= 0`: `whole` is `p - s`, the digits before the
+    /// point.
+    Numeric { whole: u32 },
+    /// `numeric` with no precision.
+    NumericAny,
+    /// `numeric(p, s)` with `s < 0`, which rounds an integer, or a `numeric`
+    /// whose modifiers morm can't read.
+    NumericRounds,
+    /// `uuid`.
+    Uuid,
+    /// Any other type.
+    Other,
+}
+
+impl IntCol {
+    /// The tokens of the same column in `morm::__private::IntColumn`.
+    pub(crate) fn tokens(self) -> proc_macro2::TokenStream {
+        let path = quote::quote!(::morm::__private::IntColumn);
+        match self {
+            IntCol::Int2 => quote::quote!(#path::Int2),
+            IntCol::Int4 => quote::quote!(#path::Int4),
+            IntCol::Int8 => quote::quote!(#path::Int8),
+            IntCol::Numeric { whole } => quote::quote!(#path::Numeric { whole: #whole }),
+            IntCol::NumericAny => quote::quote!(#path::NumericAny),
+            IntCol::NumericRounds => quote::quote!(#path::NumericRounds),
+            IntCol::Uuid => quote::quote!(#path::Uuid),
+            IntCol::Other => quote::quote!(#path::Other),
+        }
+    }
+
+    /// The decoder's column, `morm::__private::col`'s constant.
+    pub(crate) fn code(self) -> proc_macro2::TokenStream {
+        let name = match self {
+            IntCol::Int2 => "INT2",
+            IntCol::Int4 => "INT4",
+            IntCol::Int8 => "INT8",
+            IntCol::Numeric { .. } | IntCol::NumericAny | IntCol::NumericRounds => "NUMERIC",
+            IntCol::Uuid => "UUID",
+            IntCol::Other => "OWN",
+        };
+        let name = proc_macro2::Ident::new(name, proc_macro2::Span::call_site());
+        quote::quote!(::morm::__private::col::#name)
+    }
+
+    /// One of the three types Postgres allows identity on (R-1131).
+    pub(crate) fn takes_identity(self) -> bool {
+        matches!(self, IntCol::Int2 | IntCol::Int4 | IntCol::Int8)
+    }
+}
+
+/// The integer column `sql` names, and whether it's a list of it (`[]`, in
+/// any of Postgres's spellings, or `array`). Every spelling Postgres 17.11
+/// and 18.6 take: the keywords (`smallint`, `integer`, `int`, `bigint`,
+/// `numeric`, `decimal`, `dec`), the names in `pg_catalog` (`int2`, `int4`,
+/// `int8`, `numeric`, `uuid`), quoted or not, with or without
+/// `pg_catalog.`, and comments and spacing between the tokens.
+pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
+    let Some(toks) = tokens(sql) else {
+        return (IntCol::Other, false);
+    };
+    let at = |i: usize| toks.get(i);
+    let catalog = |n: &str| match n {
+        "int2" => Some(IntCol::Int2),
+        "int4" => Some(IntCol::Int4),
+        "int8" => Some(IntCol::Int8),
+        "numeric" => Some(IntCol::NumericAny),
+        "uuid" => Some(IntCol::Uuid),
+        _ => None,
+    };
+    let (found, mut p) = match (at(0), at(1), at(2)) {
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) if s == "pg_catalog" => (catalog(n), 3),
+        (Some(Tok::Quoted(n)), _, _) => (catalog(n), 1),
+        (Some(Tok::Word(w)), _, _) => (
+            match w.as_str() {
+                "smallint" => Some(IntCol::Int2),
+                "integer" | "int" => Some(IntCol::Int4),
+                "bigint" => Some(IntCol::Int8),
+                "decimal" | "dec" => Some(IntCol::NumericAny),
+                n => catalog(n),
+            },
+            1,
+        ),
+        _ => (None, 0),
+    };
+    let Some(mut col) = found else {
+        return (IntCol::Other, false);
+    };
+    // A numeric's precision and scale.
+    if col == IntCol::NumericAny && at(p) == Some(&Tok::Punct('(')) {
+        let mut mods = Vec::new();
+        p += 1;
+        loop {
+            let mut negative = false;
+            while at(p) == Some(&Tok::Punct('-')) {
+                negative = !negative;
+                p += 1;
+            }
+            let value = match at(p) {
+                Some(Tok::Int(v)) => Some(if negative { -v } else { *v }),
+                Some(Tok::Str(s)) if !negative => string_int(s),
+                _ => None,
+            };
+            let Some(value) = value else {
+                return (IntCol::NumericRounds, false);
+            };
+            mods.push(value);
+            p += 1;
+            match at(p) {
+                Some(Tok::Punct(',')) => p += 1,
+                Some(Tok::Punct(')')) => {
+                    p += 1;
+                    break;
+                }
+                _ => return (IntCol::NumericRounds, false),
+            }
+        }
+        col = match mods.as_slice() {
+            [precision] => whole(*precision, 0),
+            [precision, scale] => whole(*precision, *scale),
+            _ => IntCol::NumericRounds,
+        };
+    }
+    // `[]`, `[n]`, each as often as written, or `array` and `array[n]`.
+    let mut list = false;
+    loop {
+        match (at(p), at(p + 1), at(p + 2)) {
+            (Some(Tok::Punct('[')), Some(Tok::Punct(']')), _) => p += 2,
+            (Some(Tok::Punct('[')), Some(Tok::Int(_)), Some(Tok::Punct(']'))) => p += 3,
+            (Some(Tok::Word(w)), _, _) if w == "array" && !list => p += 1,
+            _ => break,
+        }
+        list = true;
+    }
+    if p != toks.len() {
+        return (IntCol::Other, false);
+    }
+    (col, list)
+}
+
+/// `numeric(precision, scale)` as an integer column.
+fn whole(precision: i64, scale: i64) -> IntCol {
+    if scale < 0 || precision < 1 || scale > precision {
+        return IntCol::NumericRounds;
+    }
+    u32::try_from(precision - scale)
+        .map_or(IntCol::NumericRounds, |whole| IntCol::Numeric { whole })
+}
+
 /// Postgres's whitespace between tokens.
 fn space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')

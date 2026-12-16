@@ -1688,8 +1688,11 @@ fn a_flattened_set_is_expanded_inline_with_prefixed_names() {
     has("pub billing : __OrderColumns_billing");
     has("Column :: new (\"billing_zip\" ,");
     // The set is built through its constructor, read in order.
-    has("shipping : Address :: __morm_new (row . try_get (1usize)");
-    has("billing : Address :: __morm_new (row . try_get (\"billing_city\")");
+    // Each flattened column is read through its decoder (step 05), by
+    // position or by its prefixed name.
+    has("shipping : Address :: __morm_new (:: morm :: __private :: Probe :: <");
+    has("(row , 1usize , \"shipping_city\")");
+    has("(row , \"billing_city\" , \"billing_city\")");
     // The literal default, and the metadata's names.
     has(
         "< < Address as :: morm :: __private :: FlatColumn < 2usize > > :: Ty as :: morm :: __private :: DefaultLiteral > :: int (false , 1u128)",
@@ -1901,7 +1904,7 @@ fn a_flattened_field_takes_a_prefix_and_its_old_one() {
     has(&out, "name : \"ship_zip\" , field : \"shipping.code\"");
     has(&out, "was : & [\"ship_postcode\"]");
     has(&out, "pub shipping : __OrderColumns_shipping");
-    has(&out, "row . try_get (\"ship_city\")");
+    has(&out, "(row , \"ship_city\" , \"ship_city\")");
     // The old prefix through the length check; it may have uppercase
     // letters, as any old name may.
     let long = "s".repeat(60);

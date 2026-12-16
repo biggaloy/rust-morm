@@ -8,11 +8,13 @@
 //!   listed in `expand::FEATURES`, so a model step adds its module and one
 //!   line there, and doesn't edit a shared function.
 //!
-//! Step 04 adds `#[model]` itself and its core feature, `model_core`.
+//! Step 04 adds `#[model]` itself and its core feature, `model_core`; step
+//! 05 adds type inference and decoding, `model_types`.
 
 mod expand;
 mod ir;
 mod model_core;
+mod model_types;
 mod sql_type;
 
 use proc_macro::TokenStream;

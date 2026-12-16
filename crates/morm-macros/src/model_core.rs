@@ -1822,7 +1822,7 @@ fn respan(tokens: TokenStream, span: Span) -> TokenStream {
 /// field's value is never sent, so it takes the type's `Default`. The call
 /// to `Default` is spanned at the field's type, so a type without one is
 /// refused there, with why (S4-2).
-fn default_value(col: &ColDef) -> TokenStream {
+pub(crate) fn default_value(col: &ColDef) -> TokenStream {
     let inner = if col.option {
         quote!(::core::option::Option::None)
     } else if let Some(lit) = (!col.db_set).then(|| literal_tokens(col)).flatten() {
@@ -1865,12 +1865,10 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     let columns = def.cols.iter().filter(|c| c.stored()).map(|c| {
         let name = &c.name;
         let field = &c.path;
+        // With no `sql`, the column the field's type maps to (step 05).
         let sql_type = match &c.sql {
             Some(s) => quote!(#s),
-            None => {
-                let t = sql_type(c);
-                quote!(#t::CAST)
-            }
+            None => crate::model_types::inferred_column(c),
         };
         let nullable = c.nullable();
         let default = opt_str(c.default.as_ref());
@@ -1893,6 +1891,12 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     });
     let pk = def.cols.iter().filter(|c| c.pk).map(|c| &c.name);
     let was = names_slice(def.was.as_ref());
+    // Each stored column's range CHECK, if it needs one (step 05, R-0190).
+    let checks = def
+        .cols
+        .iter()
+        .filter(|c| c.stored())
+        .map(|c| crate::model_types::range_check(table, c));
     quote!(::morm::__model_meta! {
         impl #ident {
             /// The model's schema metadata: built only into `morm-mgr`.
@@ -1904,7 +1908,12 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 columns: &[#(#columns),*],
                 primary_key: &[#(#pk),*],
                 indexes: &[],
-                constraints: &[],
+                constraints: {
+                    const ALL: &[::core::option::Option<#meta::ConstraintMeta>] = &[#(#checks),*];
+                    const N: usize = ::morm::__private::count_checks(ALL);
+                    const CHECKS: [#meta::ConstraintMeta; N] = ::morm::__private::checks::<N>(ALL);
+                    &CHECKS
+                },
                 was: #was,
                 comment: ::core::option::Option::None,
             };
@@ -2156,15 +2165,18 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             n += 1;
         }
     }
+    // Each field through the decoder its type picks, built against its
+    // column (step 05, R-0925).
     let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| {
         fields_of(&def, &|i, c| match positions[i] {
             Some(at) => {
                 let at = how(at, c);
-                quote!(row.try_get(#at).map_err(::morm::__private::pg_error)?)
+                crate::model_types::read(c, &c.emit_ty.to_token_stream(), &at)
             }
             None => default_value(c),
         })
     };
+    let scope = crate::model_types::read_scope();
     let by_position = reads(&|i, _| quote!(#i));
     let by_name = reads(&|_, c| {
         let n = &c.name;
@@ -2259,10 +2271,12 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             const SELECT: &'static str = #ident::SELECT;
 
             fn from_row(row: &#row) -> ::morm::Result<Self> {
+                #scope
                 ::core::result::Result::Ok(#ident { #(#by_position),* })
             }
 
             fn from_row_named(row: &#row) -> ::morm::Result<Self> {
+                #scope
                 ::core::result::Result::Ok(#ident { #(#by_name),* })
             }
 
@@ -2270,6 +2284,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
                 row: &#row,
                 decoders: &::morm::Decoders<Self>,
             ) -> ::morm::Result<Self> {
+                #scope
                 ::core::result::Result::Ok(#ident { #(#by_decoder),* })
             }
         }
