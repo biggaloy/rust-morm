@@ -1,6 +1,6 @@
 # Brief: the Dependabot PRs
 
-Started 2026-12-16 (`isolation: worktree`, background, Opus, high effort). If its report isn't recorded in INDEX after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: all five merged, 2026-12-16. Started 2026-12-16 (`isolation: worktree`, background, Opus, high effort). If its report isn't recorded in INDEX after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

@@ -52,7 +52,7 @@ When an agent stops on a usage limit, resume it with `SendMessage` once the limi
 
 ## Open with the owner
 
-- Dependabot opened PRs #6 and #10 to #13 (cargo updates: trybuild, bytes, tokio-postgres, syn 3.0.10, uuid). Owner decision 2026-12-16 (both now merged; **running:** `briefs/dependabot-1.md`): an agent reviews each against the new main (rebased by Dependabot, CI green, changelog read, syn 3 ported if needed), and the coordinator merges the ones that pass; any that can't be made to pass go to the owner.
+- Dependabot opened PRs #6 and #10 to #13 (cargo updates: trybuild, bytes, tokio-postgres, syn 3.0.10, uuid). Owner decision 2026-12-16, done: all five reviewed and merged on 2026-12-16 (INDEX Decisions "Dependabot PRs merged"). The rule for later ones: an agent reviews each against the new main (rebased by Dependabot, CI green, changelog read, syn 3 ported if needed), and the coordinator merges the ones that pass; any that can't be made to pass go to the owner.
 - Four collaborators have write access, and `main` needs no review. The owner may want to reduce that list.
 
 ## Housekeeping
