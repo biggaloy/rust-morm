@@ -21,7 +21,7 @@ use deadpool::managed::{
     self, Metrics, Object, PoolError, QueueMode, RecycleError, RecycleResult, TimeoutType,
 };
 use morm_core::budget::{self, BudgetInput};
-use morm_core::config::{AutoCount, Config, Opened, Pooler};
+use morm_core::config::{AutoCount, Config, Host, Opened, Pooler};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
@@ -209,7 +209,7 @@ impl Pool {
 
     async fn start(mut self) -> Result<Pool> {
         let first = self.deadpool.get().await.map_err(pool_error)?;
-        let server = Server::read(&first.client).await?;
+        let server = Server::read(&first.client, &self.opened.connection.hosts).await?;
         let (min, max) = self.limits;
         let (min, max, share) = fit(self.opened.name.as_deref(), &server, &self.opened, min, max);
         self.limits = (min, max);
@@ -277,6 +277,7 @@ impl Pool {
         Ok(Pooled {
             object: Some(got.map_err(pool_error)?),
             pool: self,
+            in_flight: false,
         })
     }
 
@@ -410,16 +411,11 @@ fn limits(opened: &Opened) -> Result<(u32, u32)> {
 struct Server {
     max_connections: u32,
     reserved: u32,
-    /// Which server it is, so pools on one server share its budget and
-    /// pools on another, such as a replica, don't.
-    id: ServerId,
-}
-
-/// A server, by its port and when its postmaster started.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ServerId {
-    port: String,
-    started: String,
+    /// Which server it is: the hosts the pool reaches it by, so pools on one
+    /// server share its budget and a pool on another, such as a replica,
+    /// doesn't. Taken from the config, not asked of the server, so it stays
+    /// the same across a restart.
+    id: Vec<Host>,
 }
 
 impl Server {
@@ -427,34 +423,29 @@ impl Server {
     /// and from Postgres 16 `reserved_connections` too. Over the simple
     /// protocol, which PgBouncer in transaction mode accepts, with every
     /// function qualified.
-    async fn read(client: &Client) -> Result<Server> {
+    async fn read(client: &Client, hosts: &[Host]) -> Result<Server> {
         let messages = client
             .simple_query(
                 "SELECT pg_catalog.current_setting('max_connections'), \
                  pg_catalog.current_setting('superuser_reserved_connections'), \
-                 COALESCE(pg_catalog.current_setting('reserved_connections', true), '0'), \
-                 pg_catalog.current_setting('port'), \
-                 pg_catalog.pg_postmaster_start_time()",
+                 COALESCE(pg_catalog.current_setting('reserved_connections', true), '0')",
             )
             .await
             .map_err(|e| Error::Postgres(Box::new(e)))?;
-        let row = messages
-            .into_iter()
-            .find_map(|m| match m {
-                SimpleQueryMessage::Row(row) => Some(row),
-                _ => None,
-            })
-            .expect("a SELECT with no FROM returns one row");
-        let text = |i: usize| row.get(i).unwrap_or_default().to_owned();
-        let number = |i: usize| row.get(i).and_then(|v| v.parse().ok()).unwrap_or(0);
-        let reserved: u32 = number(1);
+        let number = |i: usize| -> u32 {
+            messages
+                .iter()
+                .find_map(|m| match m {
+                    SimpleQueryMessage::Row(row) => row.get(i),
+                    _ => None,
+                })
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+        };
         Ok(Server {
             max_connections: number(0),
-            reserved: reserved.saturating_add(number(2)),
-            id: ServerId {
-                port: text(3),
-                started: text(4),
-            },
+            reserved: number(1).saturating_add(number(2)),
+            id: hosts.to_vec(),
         })
     }
 }
@@ -465,7 +456,7 @@ static SHARES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static NEXT_SHARE: AtomicU64 = AtomicU64::new(0);
 
 struct Entry {
-    server: ServerId,
+    server: Vec<Host>,
     id: u64,
     max: u32,
 }
@@ -548,18 +539,32 @@ fn fit(
 /// it drops (R-0629). Not public API: `Conn::run` builds on it (step 14),
 /// and morm's own tests reach it through `Db::__client()`.
 ///
-/// It derefs to the driver's client. Every statement run on it hands its
-/// result to [`Pooled::finished`], which counts it and spots the errors that
-/// mean the connection must go. The limits, `max_queries`, `max_lifetime` and
+/// Each statement takes the driver's client from [`Pooled::start`] and
+/// hands its result to [`Pooled::finished`], which counts it and spots the
+/// errors that mean the connection must go. A statement started and never
+/// finished, as when a timeout drops its request, leaves the connection busy
+/// on the server, so it's closed when it returns, never handed to the next
+/// request (R-0629). The limits, `max_queries`, `max_lifetime` and
 /// `recycle_when`, are checked only when it returns, so they never interrupt
 /// work (R-0639).
+///
+/// It also derefs to the client, for morm's tests that only read a session's
+/// settings; what runs through that isn't counted.
 #[doc(hidden)]
 pub struct Pooled<'p> {
     object: Option<Object<Manager>>,
     pool: &'p Pool,
+    in_flight: bool,
 }
 
 impl Pooled<'_> {
+    /// The client, for one statement, whose result goes to
+    /// [`Pooled::finished`].
+    pub fn start(&mut self) -> &Client {
+        self.in_flight = true;
+        &self.object.as_ref().expect("held until drop").client
+    }
+
     /// Takes one statement's result: counts the statement and, on an error
     /// that means this connection must not be reused (R-0642), marks it to be
     /// closed when it returns. The result is handed back unchanged.
@@ -567,6 +572,7 @@ impl Pooled<'_> {
         &mut self,
         result: std::result::Result<T, tokio_postgres::Error>,
     ) -> std::result::Result<T, tokio_postgres::Error> {
+        self.in_flight = false;
         let read_only = self.pool.opened.pool.read_only;
         let slot = self.slot();
         slot.queries += 1;
@@ -592,9 +598,9 @@ impl Deref for Pooled<'_> {
 }
 
 impl Drop for Pooled<'_> {
-    /// Returns the connection, or closes it when it must go: a failover
-    /// error, a closed connection, or a limit reached (R-0636, R-0637,
-    /// R-0639, R-0640).
+    /// Returns the connection, or closes it when it must go: a statement
+    /// still running, a failover error, a closed connection, or a limit
+    /// reached (R-0636, R-0637, R-0639, R-0640).
     fn drop(&mut self) {
         let Some(mut object) = self.object.take() else {
             return;
@@ -605,7 +611,8 @@ impl Drop for Pooled<'_> {
         slot.returned = Instant::now();
         let age = slot.returned.saturating_duration_since(created);
         let settings = &pool.opened.pool;
-        let retire = slot.discard
+        let retire = self.in_flight
+            || slot.discard
             || slot.client.is_closed()
             || (settings.max_queries != 0 && slot.queries >= settings.max_queries)
             || settings.max_lifetime.is_some_and(|limit| age >= limit)
@@ -676,14 +683,13 @@ mod tests {
         assert!(message.contains("min, 9, is above its max, 3"), "{message}");
     }
 
-    fn server(port: &str, max_connections: u32, reserved: u32) -> Server {
+    fn server(host: &str, max_connections: u32, reserved: u32) -> Server {
         Server {
             max_connections,
             reserved,
-            id: ServerId {
-                port: port.to_owned(),
-                started: "2026-12-16 00:00:00+00".to_owned(),
-            },
+            id: opened(&format!("[database]\nhost = \"{host}\"\n"))
+                .connection
+                .hosts,
         }
     }
 
@@ -691,7 +697,7 @@ mod tests {
     #[test]
     fn pools_on_one_server_share_its_budget_and_each_lowering_warns() {
         let opened = opened("");
-        // A port no other test uses, so the shares are this test's alone.
+        // A host no other test uses, so the shares are this test's alone.
         let one = server("test-fit", 100, 3);
         let capture = morm_core::warn::Capture::start();
         let (min, max, first) = fit(None, &one, &opened, 10, 160);

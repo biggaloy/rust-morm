@@ -146,7 +146,12 @@ async fn ssl(db: &Db) -> bool {
 
 /// Whether `db`'s session came over a Unix socket.
 async fn on_socket(db: &Db) -> bool {
-    one(&db.__client().await.unwrap(), "select inet_server_addr() is null").await == "t"
+    one(
+        &db.__client().await.unwrap(),
+        "select inet_server_addr() is null",
+    )
+    .await
+        == "t"
 }
 
 /// The warnings `capture` took, apart from the pool's when it lowers `min` or
@@ -563,14 +568,23 @@ async fn sessions_run_in_utc_whatever_the_server_and_the_role_say() {
     for file in [socket(e, ""), tcp(e, "sslmode = \"disable\"\n")] {
         s.file(&file);
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(&db.__client().await.unwrap(), "show timezone").await, "UTC");
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "show timezone").await,
+            "UTC"
+        );
         s.file(&file.replace(
             &format!("user = \"{}\"", e.user),
             &format!("user = \"{role}\""),
         ));
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(&db.__client().await.unwrap(), "select current_user").await, role);
-        assert_eq!(one(&db.__client().await.unwrap(), "show timezone").await, "UTC");
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "select current_user").await,
+            role
+        );
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "show timezone").await,
+            "UTC"
+        );
         assert_eq!(
             one(
                 &db.__client().await.unwrap(),
@@ -722,10 +736,16 @@ async fn search_path_is_set_on_every_connection() {
     };
     s.file(&as_role(socket(e, "")));
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, "public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "public"
+    );
     s.file(&as_role(socket(e, "search_path = \"app, public\"\n")));
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, "app, public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "app, public"
+    );
     s.set("MORM_DB_SEARCH_PATH", "\"$user\", public");
     let db = Db::connect().await.unwrap();
     assert_eq!(
@@ -780,9 +800,18 @@ async fn a_search_path_that_would_inject_startup_settings_is_refused_before_conn
     // The same file without it opens a session in UTC, with no timeout.
     s.file(&file);
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(&db.__client().await.unwrap(), "show timezone").await, "UTC");
-    assert_eq!(one(&db.__client().await.unwrap(), "show statement_timeout").await, "0");
-    assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, "public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show timezone").await,
+        "UTC"
+    );
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show statement_timeout").await,
+        "0"
+    );
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "public"
+    );
 }
 
 // covers: R-0109
@@ -820,12 +849,22 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
             s.set("MORM_DB_SEARCH_PATH", value);
         }
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, value);
         assert_eq!(
-            one(&db.__client().await.unwrap(), "select current_schemas(false)::text").await,
+            one(&db.__client().await.unwrap(), "show search_path").await,
+            value
+        );
+        assert_eq!(
+            one(
+                &db.__client().await.unwrap(),
+                "select current_schemas(false)::text"
+            )
+            .await,
             "{città,Ünï,public}"
         );
-        assert_eq!(one(&db.__client().await.unwrap(), "show timezone").await, "UTC");
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "show timezone").await,
+            "UTC"
+        );
         s.unset("MORM_DB_SEARCH_PATH");
     }
     // Text that would set TimeZone if split is one name, and Postgres folds
@@ -845,9 +884,16 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
         one(&db.__client().await.unwrap(), "show search_path").await,
         "xÀ-cTimeZone=America/Lima, public"
     );
-    assert_eq!(one(&db.__client().await.unwrap(), "show timezone").await, "UTC");
     assert_eq!(
-        one(&db.__client().await.unwrap(), "select current_schemas(false)::text").await,
+        one(&db.__client().await.unwrap(), "show timezone").await,
+        "UTC"
+    );
+    assert_eq!(
+        one(
+            &db.__client().await.unwrap(),
+            "select current_schemas(false)::text"
+        )
+        .await,
         "{xÀ-ctimezone=america/lima,public}"
     );
     s.unset("MORM_DB_SEARCH_PATH");
@@ -855,7 +901,10 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
     // own first statement.
     s.file(&format!("{file}search_path = \"app, public\"\n"));
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, "app, public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "app, public"
+    );
 }
 
 // covers: R-0109
@@ -884,14 +933,20 @@ async fn a_reset_returns_a_non_ascii_search_path_to_the_roles_and_the_shipped_fi
         ] {
             s.file(&format!("{file}search_path = \"{value}\"\n"));
             let db = Db::connect().await.unwrap();
-            assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, value);
+            assert_eq!(
+                one(&db.__client().await.unwrap(), "show search_path").await,
+                value
+            );
             simple_rows(&db.__client().await.unwrap(), reset).await;
             assert_eq!(
                 one(&db.__client().await.unwrap(), "show search_path").await,
                 after,
                 "{value:?} after {reset}"
             );
-            assert_eq!(one(&db.__client().await.unwrap(), "show timezone").await, "UTC");
+            assert_eq!(
+                one(&db.__client().await.unwrap(), "show timezone").await,
+                "UTC"
+            );
         }
     }
     // The shipped file's comment on search_path says so, and what to do.
@@ -1028,7 +1083,11 @@ async fn two_long_names_sharing_their_first_63_bytes_stay_two_outside_utf8() {
         let session = one(&db.__client().await.unwrap(), "show search_path").await;
         assert_eq!(session, x, "{encoding}");
         assert_eq!(
-            one(&db.__client().await.unwrap(), "select current_schemas(false)::text").await,
+            one(
+                &db.__client().await.unwrap(),
+                "select current_schemas(false)::text"
+            )
+            .await,
             format!("{{{x}}}"),
             "{encoding}: the session resolves to the whole name"
         );
@@ -1126,7 +1185,10 @@ async fn a_non_ascii_search_path_cant_set_anything_where_the_locale_splits_optio
                 "0",
                 "{value:?}"
             );
-            assert_eq!(one(&db.__client().await.unwrap(), "show search_path").await, value);
+            assert_eq!(
+                one(&db.__client().await.unwrap(), "show search_path").await,
+                value
+            );
             s.unset("MORM_DB_SEARCH_PATH");
         }
     }
@@ -1159,11 +1221,20 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
         db.__opened().pool.max,
         morm_core::config::AutoCount::Fixed(20)
     );
-    assert_eq!(one(&db.__client().await.unwrap(), "select current_user").await, e.user);
-    assert_eq!(one(&db.__client().await.unwrap(), "show application_name").await, "step10");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "select current_user").await,
+        e.user
+    );
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show application_name").await,
+        "step10"
+    );
     let jobs = Db::connect_as("jobs").await.unwrap();
     assert_eq!(jobs.__opened().name.as_deref(), Some("jobs"));
-    assert_eq!(one(&jobs.__client().await.unwrap(), "select current_user").await, role);
+    assert_eq!(
+        one(&jobs.__client().await.unwrap(), "select current_user").await,
+        role
+    );
     assert_eq!(
         jobs.__opened().pool.min,
         morm_core::config::AutoCount::Fixed(1)
@@ -1171,7 +1242,10 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
     // MORM_POOL=jobs with plain connect() does the same.
     s.set("MORM_POOL", "jobs");
     let jobs = Db::connect().await.unwrap();
-    assert_eq!(one(&jobs.__client().await.unwrap(), "select current_user").await, role);
+    assert_eq!(
+        one(&jobs.__client().await.unwrap(), "select current_user").await,
+        role
+    );
     s.unset("MORM_POOL");
     // connect_as names a profile that must exist.
     let message = config_message(Db::connect_as("nightly").await);
@@ -1350,7 +1424,10 @@ async fn a_client_certificate_logs_in_where_the_server_asks_for_one() {
     for mode in ["verify-full", "require"] {
         s.file(&format!("{base}sslmode = \"{mode}\"\n{pair}"));
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(&db.__client().await.unwrap(), "select current_user").await, CERT_USER);
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "select current_user").await,
+            CERT_USER
+        );
         assert_eq!(
             one(
                 &db.__client().await.unwrap(),
@@ -1366,7 +1443,10 @@ async fn a_client_certificate_logs_in_where_the_server_asks_for_one() {
     s.set("MORM_DB_SSLCERT", cert.to_str().unwrap());
     s.set("MORM_DB_SSLKEY", key.to_str().unwrap());
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(&db.__client().await.unwrap(), "select current_user").await, CERT_USER);
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "select current_user").await,
+        CERT_USER
+    );
     s.unset("MORM_DB_SSLCERT");
     s.unset("MORM_DB_SSLKEY");
     // Without them the server refuses the login.

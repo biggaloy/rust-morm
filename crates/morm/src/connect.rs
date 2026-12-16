@@ -473,7 +473,11 @@ mod tests {
         let port = server_reporting("14.11").await;
         let connector = Connector::new(connection(&file(port))).unwrap();
         match connector.open().await {
-            Err(e @ Error::ServerTooOld { version_num: 140_011 }) => {
+            Err(
+                e @ Error::ServerTooOld {
+                    version_num: 140_011,
+                },
+            ) => {
                 assert!(e.to_string().contains("140011"), "{e}");
             }
             Err(other) => panic!("expected ServerTooOld, got {other}"),
