@@ -10,7 +10,7 @@ Read `../rules.md`, this file and the sections under "Reads", those of `../contr
 
 ## Reads
 
-Besides `../rules.md` and this file, a session for this step, and its review, reads only these: each section, of `../contracts.md` too, from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
+Besides `../rules.md` and this file, a session for this step, and its review, reads only these: each section, of `../contracts.md` too, from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading. It reads none of a section of `../contracts.md` marked skipped; every heading of that file is listed, read or skipped, which `tools/budget.py` checks:
 
 - `../contracts.md` › Contracts
 - `../contracts.md` › Crates
@@ -20,6 +20,9 @@ Besides `../rules.md` and this file, a session for this step, and its review, re
 - `../contracts.md` › Approved key decisions
 - `../contracts.md` › Goals (in priority order)
 - `../contracts.md` › Key decisions
+- `../contracts.md` › Between `morm-mgr` and `morm-admin` (skipped: the manifest between the two tools, which this step's text doesn't use)
+- `../contracts.md` › `morm-admin` layout (skipped: the admin tool's dispatcher, which this step's text doesn't use)
+- `../contracts.md` › (untitled, after Approved key decisions) (skipped: what morm is, its repo, crates, Postgres versions and prefix, which Crates and Conventions state too)
 - `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
 - `../proofs.md` › Step 55: proofs 13 to 18
 - `../proofs.md` › 13. Enum and composite binding with no OID: pass, with an owner-approved change (EA)

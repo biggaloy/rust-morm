@@ -5,8 +5,8 @@
 
 A step reads `rules.md`, `contracts.md`, its step file and the sections and
 other steps' files (or parts) named here, and nothing else; a step CONTRACTS
-names reads only those sections of `contracts.md`. Why each step gets what it
-gets is beside it. The
+names reads only those sections of `contracts.md`, and SKIPS lists the ones it
+skips. Why each step gets what it gets is beside it. The
 INDEX Decisions a step doesn't list are already written into its text: see
 `decisions_by_step.md`, which `decisions_by_step.py` makes.
 Run it again after changing READS; it replaces the lists it wrote.
@@ -109,12 +109,22 @@ READS = {
 # heading to the next heading of any level (INDEX Decisions, "S10-24 and step 14's budget (2026-12-10)"). Every
 # other step reads the whole file.
 CONTRACTS = {
-    # Step 14 reads every section but three: "Between `morm-mgr` and `morm-admin`" (the manifest, step 28's),
-    # "`morm-admin` layout" (step 31's dispatcher), and the untitled heading under "Approved key decisions"
-    # (R-0001 to R-0005: what morm is, its repo, crates, Postgres versions and prefix, which "Crates" and
-    # "Conventions" state too); its text names none of them.
     "14": ["Contracts", "Crates", "Conventions", "Shared types", "Defined in step 03", "Approved key decisions",
            "Goals (in priority order)", "Key decisions"],
+}
+
+# step number -> the sections of contracts.md it skips, each with why, for every step in CONTRACTS. The list
+# writes each as a "Reads" item marked skipped, and budget.py fails on a heading of contracts.md that a step in
+# CONTRACTS neither reads nor skips, so a heading added later is a choice for each such step, not a silent skip
+# (INDEX Decisions, "S10-27 and S10-28 (2026-12-16)"). An untitled heading is named as budget.py's headings()
+# names it.
+SKIPS = {
+    # Step 14 skips three, none of which its text names: the manifest (step 28's), morm-admin's dispatcher (step
+    # 31's), and the untitled heading holding R-0001 to R-0005, which "Crates" and "Conventions" state too.
+    "14": {"Between `morm-mgr` and `morm-admin`": "the manifest between the two tools, which this step's text doesn't use",
+           "`morm-admin` layout": "the admin tool's dispatcher, which this step's text doesn't use",
+           "(untitled, after Approved key decisions)": "what morm is, its repo, crates, Postgres versions and "
+                                                       "prefix, which Crates and Conventions state too"},
 }
 
 # Parts of step 50's README section, which its subheadings group so a step reads only the notices it relies
@@ -268,7 +278,7 @@ NEW_LINE_C = ("Read `../rules.md`, this file and the sections under \"Reads\", t
               "first, and nothing else. Everything needed for this step is in those.")   # a step in CONTRACTS
 
 
-def block(names, steps=(), contracts=()):
+def block(names, steps=(), contracts=(), skips=None):
     intro = ("Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its "
              "review, reads only these sections, each from the heading that starts as named to the next heading, or for an "
              "INDEX Decisions entry, that entry:")
@@ -280,8 +290,11 @@ def block(names, steps=(), contracts=()):
     if contracts:   # it reads only these sections of contracts.md
         intro = intro.replace("Besides `../rules.md`, `../contracts.md` and this file", "Besides `../rules.md` and this file")
         intro = intro.replace("these: each section from", "these: each section, of `../contracts.md` too, from")
+        intro = intro[:-1] + (". It reads none of a section of `../contracts.md` marked skipped; every heading of "
+                              "that file is listed, read or skipped, which `tools/budget.py` checks:")
     lines = ["## Reads", "", intro, ""]
     items = [f"- `../contracts.md` › {c}" for c in contracts]
+    items += [f"- `../contracts.md` › {c} (skipped: {why})" for c, why in (skips or {}).items()]
     for n in names:
         if n in P:
             items.append(f"- `../proofs.md` › {P[n]}")
@@ -308,7 +321,10 @@ def main():
         if NEW_LINE not in t:
             raise SystemExit(f"{f.name}: no reading line")
         line = NEW_LINE_C if n in CONTRACTS else NEW_LINE
-        t = t.replace(NEW_LINE + "\n", line + "\n\n" + block(READS[n], STEPS.get(n, ()), CONTRACTS.get(n, ())), 1)
+        if n in CONTRACTS and n not in SKIPS:
+            raise SystemExit(f"step {n} reads contracts.md in sections: give SKIPS the sections it skips")
+        t = t.replace(NEW_LINE + "\n", line + "\n\n" + block(READS[n], STEPS.get(n, ()), CONTRACTS.get(n, ()),
+                                                             SKIPS.get(n)), 1)
         t = re.sub(r"\n{3,}", "\n\n", t)
         f.write_text(t, encoding="utf-8")
 

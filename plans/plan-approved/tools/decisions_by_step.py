@@ -184,9 +184,9 @@ def main():
         items = reads(steps[n]) or []
         # a step whose "Reads" list names sections of contracts.md reads those, not the whole file
         out = [steps[n], (ROOT / "rules.md").read_text(encoding="utf-8")]
-        if not any(kind == "contract" for _, kind, _ in items):
+        if not any(kind in ("contract", "skip") for _, kind, _ in items):
             out.append((ROOT / "contracts.md").read_text(encoding="utf-8"))
-        for item in items:
+        for item in items:   # a skipped section adds nothing
             out.append(item_text(item, proofs, index, ROOT / "steps", dec) or "")
         return "\n".join(out)
 
