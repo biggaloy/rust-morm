@@ -1,6 +1,6 @@
 # Brief: step 05, fix round 1 (review 1, the owner's answers)
 
-Started 2026-12-16 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/step-05-model-types` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: fixed S5-1 to S5-9 and wrote in the four answers, head `1bb0201`, CI green, R-1302 and T-0338 added, 2026-12-17. Started 2026-12-16 (`isolation: worktree`, background, Opus, high effort). If its commits aren't on `origin/step-05-model-types` after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
