@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-14 Decisions; 0 read, 14 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -80,6 +80,19 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's review 2 (2026-12-10) (IDs here: R-0367; spans: 8 here; 1 explained below)
 - in text: Steps 04 and 10, review 2 choices (2026-12-10) (IDs here: R-0775; spans: 7 here)
 - in text: Step 10's fix round 2 landed (2026-12-10) (names the step; spans: 1 here; `nightly.yml` in 41; `release.yml` in 10, 41)
+- in text: Step 04's fix round 3 landed (2026-12-10) (IDs here: R-0169, R-0367, R-0775, T-0336; spans: 7 here)
+- in text: Step 04's review 3 (2026-12-10) (names the step; spans: 11 here; 1 explained below)
+- in text: Steps 04 and 10, review 3 choices (2026-12-10) (IDs here: R-0367; spans: 14 here; `nightly.yml` in 41; `release.yml` in 10, 41)
+- in text: Step 10's fix round 3 landed (2026-12-10) (names the step; spans: 2 here)
+- in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-0367, R-0775; spans: 4 here)
+- in text: Step 04's question 7 (2026-12-10) (names the step; spans: 2 here)
+- in text: Step 04's focused check (2026-12-10) (names the step; spans: 6 here; 1 explained below)
+- in text: Step 04's fix round 5 landed (2026-12-10) (IDs here: R-0367, R-0775)
+- in text: Step 04's focused check 2 (2026-12-10) (names the step; spans: 5 here; 1 explained below)
+- in text: Step 04's S4-25 (2026-12-10) (names the step; spans: 6 here)
+- in text: Dependabot PRs (2026-12-16) (names the step)
+- in text: Step 04's fix round 6 landed (2026-12-16) (names the step; spans: 3 here)
+- in text: Step 04's focused check 3 (2026-12-16) (names the step; spans: 0 here; 1 explained below)
 
 ## Step 05: Type inference and decoding
 
@@ -121,7 +134,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-31 Decisions; 0 read, 31 in text.
+41 Decisions; 0 read, 41 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -154,6 +167,16 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's review 2 (2026-12-10) (names the step; spans: 3 here; 1 explained below)
 - in text: Steps 04 and 10, review 2 choices (2026-12-10) (names the step; spans: 5 here; `varchar(n)` in 04; `was = "<old field>"` in 04)
 - in text: Step 10's fix round 2 landed (2026-12-10) (IDs here: R-0109, R-1205; spans: 2 here; `nightly.yml` in 41)
+- in text: Step 04's fix round 3 landed (2026-12-10) (names the step; spans: 6 here; `varchar(n)` in 04)
+- in text: Step 10's review 3 (2026-12-10) (names the step; spans: 0 here; 1 explained below)
+- in text: Steps 04 and 10, review 3 choices (2026-12-10) (names the step; spans: 13 here; `SQL_ASCII` in 04; `nightly.yml` in 41; `varchar(n)` in 04, 41)
+- in text: Step 10's fix round 3 landed (2026-12-10) (IDs here: R-0109; spans: 1 here; `SQL_ASCII` in 04)
+- in text: Step 04's fix round 4 landed (2026-12-10) (names the step; spans: 4 here)
+- in text: Step 10's focused check (2026-12-10) (names the step; spans: 0 here; 1 explained below)
+- in text: Step 04's fix round 5 landed (2026-12-10) (names the step)
+- in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 2 here)
+- in text: Dependabot PRs (2026-12-16) (names the step)
+- in text: Step 10's fix round 4 landed (2026-12-16) (names the step; spans: 5 here)
 
 ## Step 11: `morm::Pool`
 
@@ -198,7 +221,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-15 Decisions; 0 read, 15 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -215,10 +238,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's review 1 choices (2026-12-10) (names the step; spans: 7 here; `__CHK_{table}_{name}__` in 06)
 - in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-1213, R-1299; spans: 3 here)
 - in text: Step 04's fix round 2 landed (2026-12-10) (IDs here: R-1299; spans: 3 here)
+- in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-1213; spans: 4 here)
 
 ## Step 14: Statement caches and fragments
 
-79 Decisions; 0 read, 79 in text.
+83 Decisions; 0 read, 83 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -297,6 +321,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 1 landed (2026-12-10) (names the step; spans: 3 here)
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 04's fix round 2 landed (2026-12-10) (names the step; spans: 3 here)
+- in text: Step 10's fix round 3 landed (2026-12-10) (names the step; spans: 1 here; `SQL_ASCII` in 04)
+- in text: Step 04's fix round 5 landed (2026-12-10) (names the step)
+- in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 2 here)
+- in text: Step 10's fix round 4 landed (2026-12-16) (names the step; spans: 5 here)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 3 here)
 
@@ -327,7 +355,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-10 Decisions; 0 read, 10 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -339,6 +367,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 2 landed (2026-12-10) (IDs here: R-1301, T-0337; spans: 3 here)
 - in text: Step 04's question 5 (2026-12-10) (IDs here: R-1301; spans: 6 here)
 - in text: Step 04's review 2 (2026-12-10) (IDs here: R-1301; spans: 5 here; `dec(p,s)` in 04; `pg_catalog` in 04; `varchar(n)` in 04; 1 explained below)
+- in text: Step 04's fix round 3 landed (2026-12-10) (IDs here: R-1301, T-0337; spans: 6 here; `varchar(n)` in 04)
+- in text: Steps 04 and 10, review 3 choices (2026-12-10) (IDs here: R-1301, T-0337; spans: 12 here; `SQL_ASCII` in 04; `nightly.yml` in 41; `release.yml` in 10, 41; `varchar(n)` in 04, 41)
+- in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-1301, T-0337; spans: 4 here)
 
 ## Step 18: Updates and deletes
 
@@ -605,7 +636,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-36 Decisions; 0 read, 36 in text.
+42 Decisions; 0 read, 42 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -643,6 +674,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 10's fix round 1 landed (2026-12-10) (IDs here: R-1117, R-1234, T-0297; spans: 2 here)
 - in text: Step 10's fix round 2 landed (2026-12-10) (IDs here: R-1234; spans: 3 here)
+- in text: Step 10's review 3 (2026-12-10) (IDs here: R-1234; spans: 0 here; 1 explained below)
+- in text: Steps 04 and 10, review 3 choices (2026-12-10) (IDs here: R-1234; spans: 15 here; `SQL_ASCII` in 04)
+- in text: Step 10's fix round 3 landed (2026-12-10) (IDs here: R-1234, T-0297; spans: 1 here; `SQL_ASCII` in 04)
+- in text: Step 10's focused check (2026-12-10) (names the step; spans: 0 here; 1 explained below)
+- in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 2 here)
+- in text: Step 10's fix round 4 landed (2026-12-16) (IDs here: R-1234, T-0297; spans: 5 here)
 
 ## Step 42: `morm-admin init` and project setup
 
@@ -708,7 +745,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-98 Decisions; 3 read, 95 in text.
+101 Decisions; 3 read, 98 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -807,6 +844,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's question 17 (2026-12-09) (IDs here: R-1296; spans: 2 here)
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (IDs here: R-1272; spans: 9 here)
 - in text: Step 10's fix round 1 landed (2026-12-10) (IDs here: R-1119, R-1237, R-1272; spans: 2 here)
+- in text: Step 10's fix round 3 landed (2026-12-10) (IDs here: R-1119, R-1237; spans: 1 here; `SQL_ASCII` in 04)
+- in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 2 here)
+- in text: Step 10's fix round 4 landed (2026-12-16) (IDs here: R-1237; spans: 5 here)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
