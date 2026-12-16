@@ -2,7 +2,7 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-10 (late), steps 04 and 10 in their last checks; owner answered S10-24 and step 14's budget.
+**Last updated:** 2026-12-16, step 04's fix round 6 and step 10's fix round 4 resumed after a six-day stop at a usage limit.
 
 ## Where things stand
 
@@ -51,6 +51,7 @@ When an agent stops on a usage limit, resume it with `SendMessage` once the limi
 
 ## Open with the owner
 
+- Dependabot opened PRs #6 and #10 to #13 (cargo updates: trybuild, bytes, tokio-postgres, syn 3.0.10, uuid). Not merged; the owner decides.
 - Four collaborators have write access, and `main` needs no review. The owner may want to reduce that list.
 
 ## Housekeeping
