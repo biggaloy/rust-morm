@@ -28,13 +28,13 @@ use morm as _;
 > - **What you give up:** that 1 connection eats into the margin of 5 kept for other clients of the server, which may then get "too many clients".
 > - **How to proceed:** lower `[pool] max` on the pools opened first, so each pool fits, or raise `max_connections` in Postgres.
 
-> **No pool opens for a role that can't run `pg_control_system()`.** At login, morm runs `pg_catalog.pg_control_system()` and `pg_catalog.pg_is_in_recovery()` to tell which server a pool reaches, so pools on one server share its connection budget however they reach it. Every role can run both by default. If an administrator revoked either, or a hosted Postgres doesn't allow it, opening the pool is refused with `Error::Config`, naming the function, the role and the grant that fixes it, with the server's own message.
+> **No pool opens for a role that can't run `pg_control_system()`.** At login, morm runs `pg_catalog.pg_control_system()` and `pg_catalog.pg_is_in_recovery()` to tell which server a pool reaches, so pools on one server share its connection budget however they reach it. Every role can run both by default. If an administrator revoked either, or a hosted Postgres doesn't allow it, opening the pool is refused with `Error::Config`, naming the function the server refused, the role and the grant that fixes it, with the server's own message. The same holds for `pg_catalog.current_setting(text)` and `current_setting(text, boolean)`, which the same statement runs to read `max_connections` and the reserved slots for the budget. If the server's message names none of these functions, the error quotes the server and names no grant.
 >
-> - **When it's right:** always: morm doesn't guess the server, because a wrong guess lets two pools on one server each take the whole budget.
+> - **When it's right:** always: morm doesn't guess the server or its budget, because a wrong guess lets two pools on one server each take the whole budget.
 > - **What you give up:** a role locked down this far can't use morm until the grant is made.
 > - **How to proceed:** grant the function to the role morm logs in as, as the error says.
 >
-> Use this when the refusal names a function: `GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO app_role;` (or `pg_is_in_recovery()`, whichever it names), run as a superuser or the function's owner.
+> Use this when the refusal names a function: `GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO app_role;` (or `pg_is_in_recovery()` or `current_setting(text)`, whichever it names), run as a superuser or the function's owner.
 
 ## Requirements
 
