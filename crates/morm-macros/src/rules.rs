@@ -356,19 +356,18 @@ fn bound_tokens(col: &ColDef, k: &str, b: &Bound) -> (TokenStream, TokenStream) 
     let fit = quote!(#p::FloatFit { f32: #ok32, f64: #ok64 });
     let field = &col.path;
     let written = &b.written;
-    let (expr, check) = match b.n.magnitude() {
+    let (ctor, args, fits, fit_args, message) = match b.n.magnitude() {
         Some(m) => {
             let negative = b.n.negative;
-            let message = format!(
-                "`{k} = {written}` doesn't fit `{field}`'s type: it holds no such integer, or \
-                 for a float, the number is past its range"
-            );
             (
-                quote!(<#v as #p::RuleBound>::int(#negative, #m)),
-                quote!(const _: () = ::core::assert!(
-                    #p::bound_takes_int::<#v>(#negative, #m, #fit),
-                    #message
-                );),
+                quote!(int),
+                quote!(#negative, #m),
+                quote!(bound_takes_int),
+                quote!(#negative, #m, #fit),
+                format!(
+                    "`{k} = {written}` doesn't fit `{field}`'s type: it holds no such integer, \
+                     or for a float, the number is past its range"
+                ),
             )
         }
         None => {
@@ -376,21 +375,28 @@ fn bound_tokens(col: &ColDef, k: &str, b: &Bound) -> (TokenStream, TokenStream) 
             let (whole, scale, total) = b.n.digits();
             let f32l = proc_macro2::Literal::f32_suffixed(if ok32 { f32v } else { 0.0 });
             let f64l = proc_macro2::Literal::f64_suffixed(if ok64 { f64v } else { 0.0 });
-            let message = format!(
-                "`{k} = {written}` isn't held exactly by `{field}`'s type: it holds too few \
-                 digits, before or after the point, or for a float, the number is past its \
-                 range or so small it would be zero"
-            );
             (
-                quote!(<#v as #p::RuleBound>::decimal(#text, #f32l, #f64l)),
-                quote!(const _: () = ::core::assert!(
-                    #p::bound_takes_decimal::<#v>(#whole, #scale, #total, #fit),
-                    #message
-                );),
+                quote!(decimal),
+                quote!(#text, #f32l, #f64l),
+                quote!(bound_takes_decimal),
+                quote!(#whole, #scale, #total, #fit),
+                format!(
+                    "`{k} = {written}` isn't held exactly by `{field}`'s type: it holds too few \
+                     digits, before or after the point, or for a float, the number is past its \
+                     range or so small it would be zero"
+                ),
             )
         }
     };
-    (respan(expr, b.span), respan(check, b.span))
+    // Only the paths point at the rule, so an error names it; the numbers
+    // keep the macro's own span, which lints don't read as the user's text.
+    let ctor = respan(quote!(<#v as #p::RuleBound>::#ctor), b.span);
+    let fits = respan(quote!(#p::#fits::<#v>), b.span);
+    let assert = respan(quote!(::core::assert!), b.span);
+    (
+        quote!(#ctor(#args)),
+        quote!(const _: () = #assert(#fits(#fit_args), #message);),
+    )
 }
 
 /// One field's checks, for `check_rules`, and their const assertions.
@@ -418,10 +424,7 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
         let (bound, check) = bound_tokens(col, k, b);
         asserts.extend(check);
         let no = refuse(k, format!("must be {says} {}", b.written));
-        body.extend(respan(
-            quote!(if !(value #op &#bound) { #no }),
-            b.span,
-        ));
+        body.extend(quote!(if !(value #op &#bound) { #no }));
     }
     if let Some(len) = &r.len {
         span.get_or_insert(len.span);
@@ -437,21 +440,17 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
             None => format!("length must be at least {}", len.lo),
         };
         let no = refuse("len", message);
-        body.extend(respan(
-            quote!(if !<#v as #p::RuleLen>::len_in(value, #lo, #hi) { #no }),
-            len.span,
-        ));
+        let len_in = respan(quote!(<#v as #p::RuleLen>::len_in), len.span);
+        body.extend(quote!(if !#len_in(value, #lo, #hi) { #no }));
     }
     if let Some((choices, cspan)) = &r.choices {
         span.get_or_insert(*cspan);
         let no = refuse("choices", format!("must be one of: {}", choices.join(", ")));
-        body.extend(respan(
-            quote!(match <#v as #p::RuleText>::rule_text(value) {
-                #(#choices)|* => {}
-                _ => { #no }
-            }),
-            *cspan,
-        ));
+        let rule_text = respan(quote!(<#v as #p::RuleText>::rule_text), *cspan);
+        body.extend(quote!(match #rule_text(value) {
+            #(#choices)|* => {}
+            _ => { #no }
+        }));
     }
     if body.is_empty() {
         return body;
@@ -591,7 +590,8 @@ fn db_check(table: &str, col: &ColDef, r: &ColRules) -> TokenStream {
         rules.push(vec![Piece::Text(format!("{q} <= '{}'", b.n.text()))]);
     }
     if let Some(len) = &r.len {
-        let measured = |op: &str, n: u32| vec![Piece::LenFn, Piece::Text(format!("({q}) {op} {n}"))];
+        let measured =
+            |op: &str, n: u32| vec![Piece::LenFn, Piece::Text(format!("({q}) {op} {n}"))];
         match len.hi {
             Some(hi) if hi == len.lo => rules.push(measured("=", hi)),
             hi => {

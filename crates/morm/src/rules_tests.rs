@@ -1,0 +1,583 @@
+//! Step 09's checks of the rules and `clean` `#[model]` writes, in morm's
+//! own tests so the schema metadata is compiled in, as in `model_tests.rs`:
+//! every rule accepts and rejects at its boundary, `clean` replaces what it
+//! cleans, and `db_check` writes each rule into a CHECK (word for word
+//! here; `tests/tests/rules.rs` runs them on Postgres).
+
+use std::borrow::Cow;
+
+use morm_core::meta::{ConstraintKind, ModelMeta};
+
+use crate::__private::{Rules, check_rules};
+use crate::{Error, FieldError, OrDefault, Result, ValidationErrors, model};
+
+/// A stand-in for a slow password hash: refuses an empty password.
+pub fn hash_password(password: String) -> Result<String> {
+    if password.is_empty() {
+        let mut errors = ValidationErrors::new();
+        errors.push(FieldError::new(Some("password"), "empty", "is empty"));
+        return Err(errors.into());
+    }
+    Ok(format!("hashed:{}", password.len()))
+}
+
+/// Trims surrounding spaces.
+pub fn trim(s: String) -> Result<String> {
+    Ok(s.trim().to_owned())
+}
+
+/// Lowercases an optional value.
+fn lower(s: Option<String>) -> Result<Option<String>> {
+    Ok(s.map(|s| s.to_lowercase()))
+}
+
+/// R-0292's example, as written.
+#[rustfmt::skip]
+#[model(table = "account", no_default)]
+pub struct Account {
+    #[col(pk)]
+    pub id: i64,
+    #[col(min = 1, max = 100)]            pub qty: i32,      // declarative, generated inline
+    #[col(len = "3..=65")]                pub username: String,
+    #[col(choices = "admin,user,system")] pub kind: String,
+    #[col(clean = "hash_password", blocking)] pub password: String,  // fn(T) -> Result<T>
+    /// No rules: nothing is written for it.
+    pub note: String,
+}
+
+fn account() -> Account {
+    Account {
+        id: 1,
+        qty: 1,
+        username: "abc".to_owned(),
+        kind: "admin".to_owned(),
+        password: "secret".to_owned(),
+        note: String::new(),
+    }
+}
+
+/// The codes of the rules `row` breaks, with their fields, in order.
+fn broken<M: Rules>(row: &M) -> Vec<(&'static str, &'static str)> {
+    let mut errors = ValidationErrors::new();
+    row.check_rules(&mut errors);
+    errors
+        .errors()
+        .iter()
+        .map(|e| (e.field.unwrap(), e.code))
+        .collect()
+}
+
+// covers: R-0176, R-0291, R-0292
+#[test]
+fn the_plans_example_accepts_and_rejects_at_each_boundary() {
+    const { assert!(<Account as Rules>::RULES) };
+    const { assert!(!<Account as Rules>::CLEAN) };
+    const { assert!(<Account as Rules>::CLEAN_BLOCKING) };
+    assert!(check_rules(&account()).is_ok());
+
+    // min = 1, max = 100.
+    for (qty, ok) in [
+        (0, false),
+        (1, true),
+        (100, true),
+        (101, false),
+        (-1, false),
+    ] {
+        let row = Account { qty, ..account() };
+        assert_eq!(broken(&row).is_empty(), ok, "qty = {qty}");
+    }
+    assert_eq!(
+        broken(&Account {
+            qty: 0,
+            ..account()
+        }),
+        [("qty", "min")]
+    );
+    assert_eq!(
+        broken(&Account {
+            qty: 101,
+            ..account()
+        }),
+        [("qty", "max")]
+    );
+
+    // len = "3..=65", in characters, as Postgres's char_length counts.
+    for (name, ok) in [
+        ("ab".to_owned(), false),
+        ("abc".to_owned(), true),
+        ("a".repeat(65), true),
+        ("a".repeat(66), false),
+        // Two bytes each: 3 characters in 6 bytes, 65 in 130, 66 in 132.
+        ("é".repeat(2), false),
+        ("é".repeat(3), true),
+        ("é".repeat(65), true),
+        ("é".repeat(66), false),
+        // Four bytes each: 16 characters in 64 bytes, 17 in 68.
+        ("😀".repeat(2), false),
+        ("😀".repeat(3), true),
+        ("😀".repeat(65), true),
+        ("😀".repeat(66), false),
+        // Mixed: 65 characters in 66 bytes, and 2 in 5.
+        (format!("é{}", "a".repeat(64)), true),
+        ("😀a".to_owned(), false),
+    ] {
+        let row = Account {
+            username: name.clone(),
+            ..account()
+        };
+        let got = broken(&row);
+        assert_eq!(got.is_empty(), ok, "{} characters", name.chars().count());
+        if !ok {
+            assert_eq!(got, [("username", "len")]);
+        }
+    }
+
+    // choices = "admin,user,system": exactly one of them.
+    for (kind, ok) in [
+        ("admin", true),
+        ("user", true),
+        ("system", true),
+        ("Admin", false),
+        ("admin ", false),
+        ("", false),
+        ("admin,user", false),
+    ] {
+        let row = Account {
+            kind: kind.to_owned(),
+            ..account()
+        };
+        assert_eq!(broken(&row).is_empty(), ok, "kind = {kind:?}");
+    }
+
+    // Every broken rule is reported, in field order, with its message.
+    let row = Account {
+        qty: 0,
+        username: "ab".to_owned(),
+        kind: "root".to_owned(),
+        ..account()
+    };
+    let Err(Error::Validation(errors)) = check_rules(&row) else {
+        panic!("rules passed");
+    };
+    let all: Vec<_> = errors
+        .errors()
+        .iter()
+        .map(|e| (e.field, e.code, e.message.as_ref()))
+        .collect();
+    assert_eq!(
+        all,
+        [
+            (Some("qty"), "min", "must be at least 1"),
+            (Some("username"), "len", "length must be 3 to 65"),
+            (
+                Some("kind"),
+                "choices",
+                "must be one of: admin, user, system"
+            ),
+        ]
+    );
+
+    // The password's clean is blocking: only clean_blocking runs it.
+    let mut row = account();
+    row.clean().unwrap();
+    assert_eq!(row.password, "secret");
+    row.clean_blocking().unwrap();
+    assert_eq!(row.password, "hashed:6");
+}
+
+/// `min` and `max` on each kind of number, and inside `Option`.
+#[model(table = "bounds", no_default)]
+pub struct Bounds {
+    #[col(pk)]
+    pub id: i64,
+    #[col(min = -128, max = 127)]
+    pub small: i16,
+    #[col(min = 0.5, max = 2.5)]
+    pub ratio: f64,
+    #[col(min = 0.1)]
+    pub single: f32,
+    #[col(min = 1e3, max = 1.5e3)]
+    pub thousand: i64,
+    #[col(min = -170141183460469231731687303715884105728)]
+    pub huge: i128,
+    #[col(max = 340282366920938463463374607431768211455)]
+    pub unsigned: u128,
+    #[col(min = 1)]
+    pub maybe: Option<i32>,
+    #[col(min = 5, max = 5)]
+    pub five: u8,
+}
+
+fn bounds() -> Bounds {
+    Bounds {
+        id: 1,
+        small: 0,
+        ratio: 1.0,
+        single: 1.0,
+        thousand: 1000,
+        huge: 0,
+        unsigned: 0,
+        maybe: None,
+        five: 5,
+    }
+}
+
+/// The float just below `x`, and just above it.
+fn around(x: f64) -> (f64, f64) {
+    (
+        f64::from_bits(x.to_bits() - 1),
+        f64::from_bits(x.to_bits() + 1),
+    )
+}
+
+// covers: R-0176, R-0292
+#[test]
+fn min_and_max_hold_at_their_bounds_for_every_number() {
+    assert!(broken(&bounds()).is_empty());
+    let small = |small| Bounds { small, ..bounds() };
+    assert!(broken(&small(-128)).is_empty());
+    assert!(broken(&small(127)).is_empty());
+    assert_eq!(broken(&small(-129)), [("small", "min")]);
+    assert_eq!(broken(&small(128)), [("small", "max")]);
+
+    let ratio = |ratio| Bounds { ratio, ..bounds() };
+    assert!(broken(&ratio(0.5)).is_empty());
+    assert!(broken(&ratio(2.5)).is_empty());
+    let (below, _) = around(0.5);
+    let (_, above) = around(2.5);
+    assert_eq!(broken(&ratio(below)), [("ratio", "min")]);
+    assert_eq!(broken(&ratio(above)), [("ratio", "max")]);
+    // NaN is neither at least 0.5 nor at most 2.5.
+    assert_eq!(
+        broken(&ratio(f64::NAN)),
+        [("ratio", "min"), ("ratio", "max")]
+    );
+    assert_eq!(broken(&ratio(f64::INFINITY)), [("ratio", "max")]);
+
+    // An f32 bound is the literal as f32 reads it, as `real` reads it.
+    let single = |single| Bounds { single, ..bounds() };
+    assert!(broken(&single(0.1)).is_empty());
+    let below = f32::from_bits(0.1f32.to_bits() - 1);
+    assert_eq!(broken(&single(below)), [("single", "min")]);
+
+    // An exponent is written out: 1e3 is 1000, 1.5e3 is 1500.
+    let thousand = |thousand| Bounds {
+        thousand,
+        ..bounds()
+    };
+    assert!(broken(&thousand(1500)).is_empty());
+    assert_eq!(broken(&thousand(999)), [("thousand", "min")]);
+    assert_eq!(broken(&thousand(1501)), [("thousand", "max")]);
+
+    // The widest bounds a type holds.
+    assert!(
+        broken(&Bounds {
+            huge: i128::MIN,
+            ..bounds()
+        })
+        .is_empty()
+    );
+    assert!(
+        broken(&Bounds {
+            unsigned: u128::MAX,
+            ..bounds()
+        })
+        .is_empty()
+    );
+
+    // None leaves the column NULL, so there's nothing to check; a value
+    // inside is checked.
+    let maybe = |maybe| Bounds { maybe, ..bounds() };
+    assert!(broken(&maybe(Some(1))).is_empty());
+    assert_eq!(broken(&maybe(Some(0))), [("maybe", "min")]);
+
+    // min = max: exactly one value.
+    let five = |five| Bounds { five, ..bounds() };
+    assert_eq!(broken(&five(4)), [("five", "min")]);
+    assert_eq!(broken(&five(6)), [("five", "max")]);
+}
+
+/// `len` on text and lists, each range form.
+#[model(table = "lens", no_default)]
+pub struct Lens {
+    #[col(pk)]
+    pub id: i64,
+    #[col(len = "..=3")]
+    pub tags: Vec<String>,
+    #[col(len = "2..")]
+    pub nick: Option<String>,
+    #[col(len = "4..5")]
+    pub code: String,
+    #[col(len = "1..=2")]
+    pub bytes: Vec<u8>,
+}
+
+fn lens() -> Lens {
+    Lens {
+        id: 1,
+        tags: Vec::new(),
+        nick: None,
+        code: "abcd".into(),
+        bytes: vec![1],
+    }
+}
+
+// covers: R-0176, R-0292
+#[test]
+fn len_counts_characters_and_elements_at_its_bounds() {
+    assert!(broken(&lens()).is_empty());
+    let tags = |n: usize| Lens {
+        tags: vec![String::new(); n],
+        ..lens()
+    };
+    assert!(broken(&tags(3)).is_empty());
+    assert_eq!(broken(&tags(4)), [("tags", "len")]);
+
+    let nick = |s: &str| Lens {
+        nick: Some(s.to_owned()),
+        ..lens()
+    };
+    assert!(broken(&nick("ab")).is_empty());
+    assert!(broken(&nick(&"x".repeat(10_000))).is_empty());
+    assert_eq!(broken(&nick("a")), [("nick", "len")]);
+    // One character in four bytes is still one.
+    assert_eq!(broken(&nick("😀")), [("nick", "len")]);
+
+    // "4..5" is exactly 4.
+    let code = |s: &str| Lens {
+        code: s.into(),
+        ..lens()
+    };
+    assert_eq!(broken(&code("abc")), [("code", "len")]);
+    assert_eq!(broken(&code("abcde")), [("code", "len")]);
+    assert!(broken(&code("ééé😀")).is_empty());
+
+    let bytes = |b: Vec<u8>| Lens { bytes: b, ..lens() };
+    assert!(broken(&bytes(vec![1, 2])).is_empty());
+    assert_eq!(broken(&bytes(vec![])), [("bytes", "len")]);
+    assert_eq!(broken(&bytes(vec![1, 2, 3])), [("bytes", "len")]);
+
+    let mut errors = ValidationErrors::new();
+    tags(4).check_rules(&mut errors);
+    code("abc").check_rules(&mut errors);
+    nick("a").check_rules(&mut errors);
+    let messages: Vec<_> = errors.errors().iter().map(|e| e.message.as_ref()).collect();
+    assert_eq!(
+        messages,
+        [
+            "length must be at most 3",
+            "length must be 4",
+            "length must be at least 2"
+        ]
+    );
+}
+
+/// `clean` on several fields, by any path, beside rules.
+#[model(table = "people", no_default)]
+pub struct People {
+    #[col(pk)]
+    pub id: i64,
+    #[col(clean = "trim", len = "1..")]
+    pub name: String,
+    #[col(clean = "lower")]
+    pub email: Option<String>,
+    #[col(clean = "crate::rules_tests::hash_password")]
+    pub password: String,
+    #[col(clean = "Self::stars", blocking)]
+    pub secret: String,
+}
+
+impl People {
+    fn stars(s: String) -> Result<String> {
+        Ok("*".repeat(s.len()))
+    }
+}
+
+fn people() -> People {
+    People {
+        id: 1,
+        name: "  Ann ".to_owned(),
+        email: Some("Ann@Example.org".to_owned()),
+        password: "pw".to_owned(),
+        secret: "abc".to_owned(),
+    }
+}
+
+// covers: R-0176, R-0291, R-0292, R-0295
+#[test]
+fn clean_replaces_each_field_with_what_its_function_returns() {
+    const { assert!(<People as Rules>::RULES) };
+    const { assert!(<People as Rules>::CLEAN) };
+    const { assert!(<People as Rules>::CLEAN_BLOCKING) };
+    let mut row = people();
+    row.clean().unwrap();
+    assert_eq!(row.name, "Ann");
+    assert_eq!(row.email.as_deref(), Some("ann@example.org"));
+    assert_eq!(row.password, "hashed:2");
+    // The blocking one is left to clean_blocking.
+    assert_eq!(row.secret, "abc");
+    row.clean_blocking().unwrap();
+    assert_eq!(row.secret, "***");
+
+    // Rules and clean are separate calls: here the rule sees what clean
+    // left.
+    let mut row = People {
+        name: "   ".to_owned(),
+        ..people()
+    };
+    assert!(broken(&row).is_empty());
+    row.clean().unwrap();
+    assert_eq!(broken(&row), [("name", "len")]);
+
+    // A failing clean returns its error; its field holds its type's Default,
+    // since the function took the value, and later fields aren't cleaned.
+    let mut row = People {
+        password: String::new(),
+        ..people()
+    };
+    let Err(Error::Validation(errors)) = row.clean() else {
+        panic!("clean passed");
+    };
+    assert_eq!(errors.errors()[0].code, "empty");
+    assert_eq!(row.name, "Ann");
+    assert_eq!(row.password, "");
+}
+
+/// No rules on any field.
+#[model(table = "plain", no_default)]
+pub struct Plain {
+    #[col(pk)]
+    pub id: i64,
+    pub name: String,
+}
+
+// covers: R-0176, R-0292
+#[test]
+fn rules_read_through_each_wrapper_and_text_type() {
+    use crate::__private::{RuleLen, RuleText, Ruled};
+    // OrDefault::Default and None leave the column to the database or
+    // NULL: nothing to check.
+    assert_eq!(Ruled::ruled(&OrDefault::<i32>::Default), None);
+    assert_eq!(Ruled::ruled(&OrDefault::Set(3i32)), Some(&3));
+    assert_eq!(Ruled::ruled(&None::<i32>), None);
+    assert_eq!(Ruled::ruled(&Some(OrDefault::Set(4u8))), Some(&4));
+    assert_eq!(Ruled::ruled(&&5i64), Some(&5));
+    // Each text type is read as str, each list as a slice.
+    let boxed: Box<str> = "éé".into();
+    let cow: Cow<'_, str> = Cow::Borrowed("abc");
+    for (text, n) in [
+        (Ruled::ruled(&boxed).unwrap(), 2),
+        (Ruled::ruled(&cow).unwrap(), 3),
+        (Ruled::ruled(&"x".to_owned()).unwrap(), 1),
+        (Ruled::ruled("😀😀").unwrap(), 2),
+    ] {
+        assert!(text.len_in(n, n), "{text}");
+        assert!(!text.len_in(n + 1, usize::MAX), "{text}");
+        assert!(!text.len_in(0, n - 1), "{text}");
+        assert_eq!(text.rule_text(), text);
+    }
+    let list = vec![1u8, 2, 3];
+    assert!(Ruled::ruled(&list).unwrap().len_in(3, 3));
+    assert!(Ruled::ruled(&list[..]).unwrap().len_in(0, 3));
+    assert!(!Ruled::ruled(&list).unwrap().len_in(4, 9));
+    assert_eq!(<str as RuleLen>::SQL, "char_length");
+    assert_eq!(<[u8] as RuleLen>::SQL, "cardinality");
+}
+
+// covers: R-0295
+#[test]
+fn a_model_without_rules_has_only_the_empty_defaults() {
+    const { assert!(!<Plain as Rules>::RULES) };
+    const { assert!(!<Plain as Rules>::CLEAN) };
+    const { assert!(!<Plain as Rules>::CLEAN_BLOCKING) };
+    let mut row = Plain {
+        id: 1,
+        name: String::new(),
+    };
+    assert!(broken(&row).is_empty());
+    assert!(check_rules(&row).is_ok());
+    row.clean().unwrap();
+    row.clean_blocking().unwrap();
+}
+
+/// `db_check` on each rule, beside fields without it.
+#[model(table = "checked", no_default)]
+pub struct Checked {
+    #[col(pk)]
+    pub id: i64,
+    #[col(min = 1, max = 100, db_check)]
+    pub qty: i32,
+    #[col(len = "3..=65", db_check)]
+    pub username: String,
+    #[col(choices = "admin,user,o'brien", db_check)]
+    pub kind: String,
+    #[col(len = "..=3", db_check)]
+    pub tags: Vec<String>,
+    #[col(len = "1..=2", db_check)]
+    pub bytes: Vec<u8>,
+    #[col(len = "4..=4", choices = "abcd,wxyz", db_check)]
+    pub code: Option<String>,
+    #[col(min = 0.1, max = 2.5, db_check)]
+    pub ratio: f32,
+    #[col(min = -5, db_check)]
+    pub delta: Option<i64>,
+    #[col(min = 1)]
+    pub unchecked: i32,
+}
+
+/// The rules CHECK on `column`, if there is one.
+fn rules_check(meta: &ModelMeta, column: &str) -> Option<&'static str> {
+    let name = format!("__CHK_{}_{column}_rules__", meta.table);
+    meta.constraints.iter().find(|c| c.name == name).map(|c| {
+        assert_eq!(c.kind, ConstraintKind::Check);
+        c.definition
+    })
+}
+
+// covers: R-0302, R-0176
+#[test]
+fn db_check_writes_each_rule_as_a_check() {
+    let meta = Checked::__MORM_META;
+    let def = |column| rules_check(&meta, column);
+    assert_eq!(
+        def("qty"),
+        Some("CHECK (\"qty\" >= '1' AND \"qty\" <= '100')")
+    );
+    assert_eq!(
+        def("username"),
+        Some("CHECK (char_length(\"username\") >= 3 AND char_length(\"username\") <= 65)")
+    );
+    assert_eq!(
+        def("kind"),
+        Some("CHECK (\"kind\" IN ('admin', 'user', 'o''brien'))")
+    );
+    assert_eq!(def("tags"), Some("CHECK (cardinality(\"tags\") <= 3)"));
+    assert_eq!(
+        def("bytes"),
+        Some("CHECK (octet_length(\"bytes\") >= 1 AND octet_length(\"bytes\") <= 2)")
+    );
+    assert_eq!(
+        def("code"),
+        Some("CHECK (char_length(\"code\") = 4 AND \"code\" IN ('abcd', 'wxyz'))")
+    );
+    assert_eq!(
+        def("ratio"),
+        Some("CHECK (\"ratio\" >= '0.1' AND \"ratio\" <= '2.5')")
+    );
+    assert_eq!(def("delta"), Some("CHECK (\"delta\" >= '-5')"));
+    // Without db_check, a rule is the app's only.
+    assert_eq!(def("unchecked"), None);
+    let rules = meta
+        .constraints
+        .iter()
+        .filter(|c| c.name.ends_with("_rules__"))
+        .count();
+    assert_eq!(rules, 8);
+    // R-0292's example has no db_check, so no rules CHECK.
+    assert!(
+        Account::__MORM_META
+            .constraints
+            .iter()
+            .all(|c| !c.name.ends_with("_rules__"))
+    );
+}

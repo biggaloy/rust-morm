@@ -232,11 +232,7 @@ impl RuleBound for f64 {
 
 /// Whether `T`, the value a `min` or `max` compares, holds the integer
 /// bound: [`takes_int`] with [`RuleBound`]'s message where `T` takes none.
-pub const fn bound_takes_int<T: RuleBound>(
-    negative: bool,
-    magnitude: u128,
-    fit: FloatFit,
-) -> bool {
+pub const fn bound_takes_int<T: RuleBound>(negative: bool, magnitude: u128, fit: FloatFit) -> bool {
     takes_int::<T>(negative, magnitude, fit)
 }
 
