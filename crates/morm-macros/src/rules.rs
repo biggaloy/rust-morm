@@ -661,3 +661,318 @@ fn db_check(table: &str, col: &ColDef, r: &ColRules) -> TokenStream {
         #definition
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use proc_macro2::TokenStream;
+    use quote::quote;
+
+    use super::*;
+
+    fn ir(item: TokenStream) -> StructIr {
+        StructIr::parse(Kind::Model, quote!(table = "t"), item).unwrap()
+    }
+
+    /// This feature's own output for `item`.
+    fn own(item: TokenStream) -> String {
+        let mut out = TokenStream::new();
+        expand(&ir(item), &mut out).unwrap();
+        out.to_string()
+    }
+
+    /// The messages `#[model]` refuses `item` with.
+    fn errors(item: TokenStream) -> Vec<String> {
+        match crate::expand::expand(&ir(item)) {
+            Ok(_) => Vec::new(),
+            Err(e) => e.into_iter().map(|e| e.to_string()).collect(),
+        }
+    }
+
+    // covers: R-0295
+    #[test]
+    fn a_field_without_rules_generates_no_code() {
+        // No rules anywhere: the empty impl, whose defaults do nothing.
+        let none = own(quote!(
+            struct S {
+                #[col(pk)]
+                id: i64,
+                #[col(sql = "text", default = "'x'")]
+                name: String,
+                note: Option<String>,
+            }
+        ));
+        assert_eq!(
+            none,
+            quote!(impl ::morm::__private::Rules for S {}).to_string()
+        );
+        // One field with a rule beside two without: only it is read.
+        let one = own(quote!(
+            struct S {
+                #[col(pk)]
+                id: i64,
+                #[col(min = 1)]
+                qty: i32,
+                note: String,
+            }
+        ));
+        assert!(one.contains("self . qty"), "{one}");
+        assert!(!one.contains("self . id"), "{one}");
+        assert!(!one.contains("note"), "{one}");
+        assert!(!one.contains("fn clean"), "{one}");
+        // The whole expansion of a model with no rules names none of the
+        // rule traits.
+        let all = crate::expand::expand(&ir(quote!(
+            struct S {
+                a: i32,
+                b: String,
+            }
+        )))
+        .unwrap()
+        .to_string();
+        for name in [
+            "Ruled",
+            "RuleBound",
+            "RuleLen",
+            "RuleText",
+            "Cleaned",
+            "check_rules",
+        ] {
+            assert!(!all.contains(name), "{name} in {all}");
+        }
+    }
+
+    // covers: R-0295, R-0291
+    #[test]
+    fn rules_are_inline_and_clean_is_a_direct_call() {
+        let out = own(quote!(
+            struct S {
+                #[col(min = 1, max = 100)]
+                qty: i32,
+                #[col(len = "3..=65")]
+                username: String,
+                #[col(choices = "admin,user,system")]
+                kind: String,
+                #[col(clean = "hash_password", blocking)]
+                password: String,
+                #[col(clean = "crate::text::trim")]
+                name: String,
+            }
+        ));
+        // A comparison per bound, a length check and a match, in place.
+        assert!(out.contains("if ! (value >= &"), "{out}");
+        assert!(out.contains("if ! (value <= &"), "{out}");
+        assert!(
+            out.contains(":: len_in (value , 3usize , 65u32 as usize)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("\"admin\" | \"user\" | \"system\" => { }"),
+            "{out}"
+        );
+        // Each clean function is called by its path, the blocking one in
+        // clean_blocking.
+        let call = |f: &str, field: &str| {
+            format!(
+                "{f} (:: morm :: __private :: Cleaned :: take_for_clean (& mut self . {field}))"
+            )
+        };
+        let blocking_at = out.find("fn clean_blocking").unwrap();
+        let clean_at = out.find("fn clean (").unwrap();
+        let hash_at = out.find(&call("hash_password", "password")).unwrap();
+        let trim_at = out.find(&call("crate :: text :: trim", "name")).unwrap();
+        assert!(clean_at < trim_at && trim_at < blocking_at && blocking_at < hash_at);
+        // Nothing is called through a pointer or a trait object.
+        for pointer in ["fn (", "dyn ", "as fn"] {
+            assert!(!out.contains(pointer), "{pointer} in {out}");
+        }
+    }
+
+    // covers: R-0176, R-0292
+    #[test]
+    fn bounds_are_checked_against_the_fields_type_at_compile_time() {
+        let out = own(quote!(
+            struct S {
+                #[col(min = -5, max = 2.5)]
+                x: f64,
+            }
+        ));
+        let value = "< f64 as :: morm :: __private :: Ruled > :: Value";
+        assert!(
+            out.contains(&format!("bound_takes_int :: < {value} > (true , 5u128")),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "bound_takes_decimal :: < {value} > (1u32 , 1u32 , 2u32"
+            )),
+            "{out}"
+        );
+        assert!(out.contains("decimal (\"2.5\" , 2.5f32 , 2.5f64)"), "{out}");
+    }
+
+    /// The one message `#[model]` refuses a struct of `field` with.
+    fn refused(field: TokenStream) -> String {
+        let all = errors(quote!(
+            struct S {
+                #field
+            }
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.into_iter().next().unwrap()
+    }
+
+    // covers: R-0176, R-0292
+    #[test]
+    fn bounds_that_cant_work_are_refused() {
+        assert_eq!(
+            refused(quote!(#[col(min = 5, max = 4)] a: i32)),
+            "`min = 5` is above `max = 4`, so no value passes"
+        );
+        assert_eq!(
+            refused(quote!(#[col(min = -1, max = -2)] a: i32)),
+            "`min = -1` is above `max = -2`, so no value passes"
+        );
+        assert_eq!(
+            refused(quote!(#[col(min = 0.25, max = 0.2)] a: f64)),
+            "`min = 0.25` is above `max = 0.2`, so no value passes"
+        );
+        assert!(
+            errors(quote!(
+                struct S {
+                    #[col(min = 2, max = 2)]
+                    a: i32,
+                }
+            ))
+            .is_empty()
+        );
+        assert!(
+            errors(quote!(
+                struct S {
+                    #[col(min = -2, max = 0.5)]
+                    a: f64,
+                }
+            ))
+            .is_empty()
+        );
+        for bad in [
+            quote!(min = "1"),
+            quote!(min = x),
+            quote!(min),
+            quote!(min = 1 + 1),
+        ] {
+            assert_eq!(
+                refused(quote!(#[col(#bad)] a: i32)),
+                "`min` takes a number, as in `min = 1`, `min = -5` or `min = 0.5`"
+            );
+        }
+        assert_eq!(
+            refused(quote!(#[col(max = 5i32)] a: i32)),
+            "write `max` without a type suffix: the field's type is the bound's"
+        );
+        assert_eq!(
+            refused(quote!(#[col(max = 1e5000)] a: f64)),
+            "`max = 1e5000` is too large or too small to be a bound"
+        );
+        assert_eq!(
+            refused(quote!(#[col(min = 1, min = 2)] a: i32)),
+            "`min` is given twice"
+        );
+    }
+
+    // covers: R-0176, R-0292, R-0302
+    #[test]
+    fn other_rules_that_cant_work_are_refused() {
+        for bad in ["3", "a..b", "3..=x", "..=", "-1..3"] {
+            assert_eq!(
+                refused(quote!(#[col(len = #bad)] a: String)),
+                "`len` takes a range of lengths, as in `len = \"3..=65\"`, `\"3..65\"`, \
+                 `\"3..\"`, `\"..=65\"` or `\"..65\"`",
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            refused(quote!(#[col(len = "")] a: String)),
+            "`len` can't be empty"
+        );
+        for empty in ["5..3", "..0", "3..3", "4..=3"] {
+            assert_eq!(
+                refused(quote!(#[col(len = #empty)] a: String)),
+                format!("`len = \"{empty}\"` holds no length, so no value passes")
+            );
+        }
+        for all in ["0..", ".."] {
+            assert_eq!(
+                refused(quote!(#[col(len = #all)] a: String)),
+                format!("`len = \"{all}\"` holds every length, so it checks nothing")
+            );
+        }
+        assert_eq!(
+            refused(quote!(#[col(choices = "a,,b")] a: String)),
+            "`choices` has an empty choice: write them as `choices = \"a,b,c\"`"
+        );
+        assert_eq!(
+            refused(quote!(#[col(choices = "a, b,a")] a: String)),
+            "`choices` names `a` twice"
+        );
+        assert_eq!(
+            refused(quote!(#[col(clean = "not a path")] a: String)),
+            "`clean` takes a function's path, as in `clean = \"hash_password\"`, a \
+             `fn(T) -> morm::Result<T>` with `T` the field's type"
+        );
+        assert_eq!(
+            refused(quote!(#[col(blocking)] a: String)),
+            "`blocking` marks a slow `clean`, so it needs `clean` beside it"
+        );
+        assert_eq!(
+            refused(quote!(#[col(blocking = true, clean = "f")] a: String)),
+            "`blocking` takes no value: write `blocking` on its own"
+        );
+        assert_eq!(
+            refused(quote!(#[col(db_check, clean = "f")] a: String)),
+            "`db_check` writes the field's `min`, `max`, `len` and `choices` as a CHECK, so \
+             it needs one of them beside it"
+        );
+        assert_eq!(
+            refused(quote!(#[col(expr = "1", min = 0)] a: i32)),
+            "rules and `clean` check what the app writes, and `a` is computed (`expr`), so \
+             the app never writes it"
+        );
+        assert_eq!(
+            refused(quote!(#[col(generated = "b * 2", clean = "f")] a: i32)),
+            "rules and `clean` check what the app writes, and `a` is generated \
+             (`generated`), so the app never writes it"
+        );
+    }
+
+    #[test]
+    fn len_ranges_read_as_rust_ranges() {
+        assert_eq!(parse_len("3..=65"), Some((3, Some(65), true)));
+        assert_eq!(parse_len(" 3 ..= 65 "), Some((3, Some(65), true)));
+        assert_eq!(parse_len("3..65"), Some((3, Some(64), true)));
+        assert_eq!(parse_len("3.."), Some((3, None, true)));
+        assert_eq!(parse_len("..=65"), Some((0, Some(65), true)));
+        assert_eq!(parse_len("..65"), Some((0, Some(64), true)));
+        assert_eq!(parse_len("..0"), Some((0, None, false)));
+        assert_eq!(parse_len("3..="), None);
+        assert_eq!(parse_len("-1..3"), None);
+        assert_eq!(parse_len("3"), None);
+    }
+
+    #[test]
+    fn bounds_compare_as_numbers() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        let n = |s: &str| number(s).unwrap();
+        for (a, b, want) in [
+            ("1", "2", Less),
+            ("10", "9", Greater),
+            ("0.5", "0.45", Greater),
+            ("-0.5", "-0.45", Less),
+            ("-1", "0", Less),
+            ("0", "-0", Equal),
+            ("1e3", "1000", Equal),
+            ("2.50", "2.5", Equal),
+        ] {
+            assert_eq!(compare(&n(a), &n(b)), want, "{a} vs {b}");
+        }
+    }
+}
