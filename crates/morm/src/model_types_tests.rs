@@ -301,8 +301,17 @@ pub struct Shapes {
     pub more_tags: Option<Vec<String>>,
     #[col(sql = "int2[]")]
     pub small: Vec<u8>,
+    // S5-16: arrays by Postgres's `_` names.
+    #[col(sql = "_text")]
+    pub named: Vec<String>,
+    #[col(sql = "\"_text\"")]
+    pub quoted_named: Option<Vec<String>>,
+    #[col(sql = "pg_catalog._text")]
+    pub catalog_named: Vec<Option<String>>,
     pub raw: Vec<u8>,
     pub maybe_raw: Option<Vec<u8>>,
+    #[col(sql = "pg_catalog.\"bytea\"")]
+    pub named_raw: Vec<u8>,
     pub one: u16,
 }
 
@@ -339,7 +348,16 @@ fn each_list_gets_its_element_and_shape_checks() {
     );
     // S5-14: every list column, one dimension and no NULL element unless the
     // element is an Option.
-    for name in ["letters", "ones", "u16s", "tags", "more_tags", "small"] {
+    for name in [
+        "letters",
+        "ones",
+        "u16s",
+        "tags",
+        "more_tags",
+        "small",
+        "named",
+        "quoted_named",
+    ] {
         assert_eq!(
             def(name, "shape").map(str::to_owned),
             Some(format!(
@@ -349,7 +367,7 @@ fn each_list_gets_its_element_and_shape_checks() {
             "{name}"
         );
     }
-    for name in ["maybe_letters", "maybe_u16s"] {
+    for name in ["maybe_letters", "maybe_u16s", "catalog_named"] {
         assert_eq!(
             def(name, "shape").map(str::to_owned),
             Some(format!("CHECK (array_ndims(\"{name}\") = 1)")),
@@ -357,11 +375,11 @@ fn each_list_gets_its_element_and_shape_checks() {
         );
     }
     // Not a list column: bytea, or a single value.
-    for name in ["id", "raw", "maybe_raw", "one"] {
+    for name in ["id", "raw", "maybe_raw", "named_raw", "one"] {
         assert_eq!(def(name, "shape"), None, "{name}");
     }
     // Range: letters, maybe_letters, u16s, maybe_u16s, small, one.
-    assert_eq!(meta.constraints.len(), 6 + 8);
+    assert_eq!(meta.constraints.len(), 6 + 11);
 }
 
 #[test]

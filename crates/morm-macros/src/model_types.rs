@@ -29,7 +29,7 @@ use crate::ir::{Kind, StructIr};
 use crate::model_core::{
     ColDef, ItemDef, Literal, ModelDef, Wrapper, default_value, parse, quote_ident,
 };
-use crate::sql_type::{IntCol, column_tokens, int_column, is_array, is_bytea};
+use crate::sql_type::{IntCol, column_tokens, int_column, is_bytea};
 
 /// The feature's entry in [`crate::expand::FEATURES`]. It reads the keys
 /// `model_core` owns, through [`parse`], and gives `model_core` the row
@@ -133,20 +133,18 @@ fn some_check(name: &str) -> TokenStream {
 
 /// The shape CHECK a list field's array column needs,
 /// `__CHK_{table}_{column}_shape__` (R-0190, S5-14): one dimension, and no
-/// `NULL` element unless the element is an `Option`. A `Vec<u8>` is a list
-/// only on an array `sql`; with none it's `bytea`.
+/// `NULL` element unless the element is an `Option`. Every list gets it,
+/// whatever its `sql` spells, `_text` and a domain over an array included
+/// (S5-16): a list on an `sql` that isn't an array is refused at compile
+/// time, by R-0201 or by step 13. The one exception is a `Vec<u8>` on
+/// `bytea`, with no `sql` or one naming it, where it isn't a list.
 fn shape_check(table: &str, col: &ColDef) -> TokenStream {
     let ty = value_ty(col);
     let q = quote_ident(&col.name);
     let name = format!("__CHK_{table}_{}_shape__", col.name);
     let p = quote!(::morm::__private);
-    let array = match &col.sql {
-        Some(sql) => {
-            let array = is_array(sql);
-            quote!(#array)
-        }
-        None => quote!(!::core::matches!(KIND, #p::Kind::Bytes)),
-    };
+    let bytea = col.sql.as_deref().is_none_or(is_bytea);
+    let array = quote!(!(#bytea && ::core::matches!(KIND, #p::Kind::Bytes)));
     let kind = probe(col, "KIND");
     let tail = some_check(&name);
     quote!({

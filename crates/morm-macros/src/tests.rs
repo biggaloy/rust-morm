@@ -2155,35 +2155,6 @@ fn bytea_is_read_in_every_spelling() {
     }
 }
 
-// covers: R-0190
-#[test]
-fn an_array_is_read_after_any_type() {
-    // S5-14: a list field's `sql` gets the shape CHECK only on an array.
-    use crate::sql_type::is_array;
-    for sql in [
-        "text[]",
-        "varchar(5)[]",
-        "int4 ARRAY",
-        "int4 array[3]",
-        "numeric(10, 0)[][]",
-        "public.\"my type\"[2]",
-        "jsonb /* c */ [ ]",
-    ] {
-        assert!(is_array(sql), "{sql}");
-    }
-    for sql in [
-        "text",
-        "bytea",
-        "\"text[]\"",
-        "[]",
-        "int4[",
-        "varchar(5)",
-        "/* [] */ text",
-    ] {
-        assert!(!is_array(sql), "{sql}");
-    }
-}
-
 // covers: R-0200, R-0763, T-0024
 #[test]
 fn usize_and_isize_are_refused_naming_the_field() {
