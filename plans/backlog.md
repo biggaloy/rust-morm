@@ -118,3 +118,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 11's focused check 4 (`reviews/step-11-check-4.md`, 2026-12-17), nit
 
 - **S11-12** (PR #15's body, choice 30): says a server message naming none of the login statement's functions can't be caused on a stock server; revoking `USAGE` on `pg_catalog` causes one. The code handles it. Fix: correct the record, and add a real-server test for that case.
+
+### From step 06's review 1 (`reviews/step-06-review-1.md`, 2026-12-17), nit
+
+- **S6-10** (PR #17's body, tests): stale `decisions_by_step.py` totals; the merge with PR #16 conflicts in four files, not only the shared helpers and `FEATURES`; `option_alias.rs` says its table comes from the metadata but it's written by hand.
