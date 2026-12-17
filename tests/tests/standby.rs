@@ -88,12 +88,11 @@ async fn a_held_connection_ended_by_a_recovery_conflict_is_connection_lost_namin
     // SAFETY: the one test in this binary.
     unsafe { std::env::set_var("MORM_CONFIG", &config) };
     let db = Db::connect().await.unwrap();
-    assert_eq!(
+    assert!(
         exec(&db.hold().await.unwrap(), "SELECT pg_is_in_recovery()")
             .await
             .unwrap()[0]
             .get::<_, bool>(0),
-        true,
         "the pool is on the standby"
     );
 
