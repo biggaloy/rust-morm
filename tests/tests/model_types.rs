@@ -827,3 +827,104 @@ async fn each_list_check_refuses_exactly_what_morm_refuses_to_read() {
     assert_eq!(first.maybe_u16s, Some(vec![Some(1), None]));
     assert_eq!(first.more_tags, None);
 }
+
+/// Every form a `Vec<u8>` compiles on (the owner's answer to step 05's
+/// check 4, S5-20 and S5-21): `bytea` in each spelling `#[model]` reads, and
+/// integer arrays the integer rules read. Any other `sql` is a compile error
+/// (`ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs`). The CHECKs
+/// these columns get are pinned in morm's `model_types_tests.rs` and run in
+/// the test above; this one reads values back.
+#[morm::model(table = "byte_forms", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct ByteForms {
+    #[col(pk)]
+    pub id: i64,
+    pub own: Vec<u8>,
+    #[col(sql = "BYTEA")]
+    pub upper: Vec<u8>,
+    #[col(sql = "\"bytea\"")]
+    pub quoted: Vec<u8>,
+    #[col(sql = "pg_catalog.bytea")]
+    pub catalog: Option<Vec<u8>>,
+    #[col(sql = "int2[]")]
+    pub int2s: Vec<u8>,
+    #[col(sql = "smallint ARRAY")]
+    pub smallints: Vec<u8>,
+    #[col(sql = "int4[]")]
+    pub int4s: Option<Vec<u8>>,
+    #[col(sql = "int8[]")]
+    pub int8s: Vec<u8>,
+    #[col(sql = "numeric[]")]
+    pub numerics: Vec<u8>,
+    #[col(sql = "numeric(3)[]")]
+    pub numeric3s: Vec<u8>,
+}
+
+// covers: R-0201
+#[tokio::test]
+async fn a_byte_list_reads_back_on_each_form_it_compiles_on() {
+    let client = connect().await;
+    schema(&client, "morm_step05_byte_forms").await;
+    simple_rows(
+        &client,
+        "CREATE TABLE byte_forms (
+            id int8 PRIMARY KEY,
+            own bytea NOT NULL,
+            upper BYTEA NOT NULL,
+            quoted \"bytea\" NOT NULL,
+            catalog pg_catalog.bytea,
+            int2s int2[] NOT NULL,
+            smallints smallint ARRAY NOT NULL,
+            int4s int4[],
+            int8s int8[] NOT NULL,
+            numerics numeric[] NOT NULL,
+            numeric3s numeric(3)[] NOT NULL
+        )",
+    )
+    .await;
+    let bytes = "'\\x0102'";
+    let list = "'{1,2}'";
+    let row = |id: i64, b: &str, l: &str| {
+        format!(
+            "INSERT INTO byte_forms VALUES ({id}, {b}, {b}, {b}, {b}, {l}, {l}, {l}, {l}, {l}, {l})"
+        )
+    };
+    simple_rows(&client, &row(1, bytes, list)).await;
+    simple_rows(&client, &row(2, "''", "'{}'")).await;
+    simple_rows(&client, &row(3, "''", "'{}'")).await;
+    simple_rows(
+        &client,
+        "UPDATE byte_forms SET catalog = NULL, int4s = NULL WHERE id = 3",
+    )
+    .await;
+    let form = |id: i64, v: &[u8], maybe: Option<&[u8]>| ByteForms {
+        id,
+        own: v.to_vec(),
+        upper: v.to_vec(),
+        quoted: v.to_vec(),
+        catalog: maybe.map(<[u8]>::to_vec),
+        int2s: v.to_vec(),
+        smallints: v.to_vec(),
+        int4s: maybe.map(<[u8]>::to_vec),
+        int8s: v.to_vec(),
+        numerics: v.to_vec(),
+        numeric3s: v.to_vec(),
+    };
+    let want = [
+        form(1, &[1, 2], Some(&[1, 2])),
+        form(2, &[], Some(&[])),
+        form(3, &[], None),
+    ];
+    let sql = format!("SELECT {} FROM byte_forms ORDER BY id", ByteForms::SELECT);
+    let rows = client.query(&sql, &[]).await.unwrap();
+    assert_eq!(rows.len(), want.len());
+    for (row, want) in rows.iter().zip(&want) {
+        assert_eq!(&ByteForms::from_row(row).unwrap(), want);
+        assert_eq!(&ByteForms::from_row_named(row).unwrap(), want);
+        let r = ByteFormsRef::from_row(row).unwrap();
+        assert_eq!(&r.own[..], &want.own[..]);
+        assert_eq!(&r.quoted[..], &want.quoted[..]);
+        assert_eq!(&r.int2s[..], &want.int2s[..]);
+        assert_eq!(&r.numeric3s[..], &want.numeric3s[..]);
+    }
+}
