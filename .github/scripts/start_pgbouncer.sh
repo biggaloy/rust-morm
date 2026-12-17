@@ -26,14 +26,15 @@
 # is UTC (T-0300). Each apt command is cut off after 5 minutes, so a mirror
 # that hangs counts as a failure.
 #
-# Reads PG_MAJOR, GITHUB_OUTPUT and RUNNER_TEMP; RETRY_DELAY exists for
-# tests/tests/repo_policy.rs.
+# Reads PG_MAJOR, GITHUB_OUTPUT and RUNNER_TEMP; RETRY_DELAY and READY_PAUSE
+# exist for tests/tests/repo_policy.rs.
 # covers: R-1238
 set -euo pipefail
 
 pg=$PG_MAJOR
 output=$GITHUB_OUTPUT
 retry_delay=${RETRY_DELAY:-10}
+ready_pause=${READY_PAUSE:-1}
 configs="$PWD/.github/pgbouncer"
 work="$RUNNER_TEMP/pgbouncer"
 image=ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202610260932-trixie@sha256:7e21afe7cfd4f77fde5bcf80237b99538ac9c35550faae6b1ff8cf744188dd7c
@@ -77,6 +78,20 @@ setting() {
   sed -n "s/^$2 = //p" "$1"
 }
 
+# Whether PgBouncer answers on host and port. pg_isready gives up at once when
+# nothing listens yet, as before a container's PgBouncer has started, so it's
+# asked again, once every READY_PAUSE seconds, 30 times.
+ready() {
+  local tries=0
+  until pg_isready -h "$1" -p "$2" -t 5; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 30 ]; then
+      return 1
+    fi
+    sleep "$ready_pause"
+  done
+}
+
 # Fails the job unless the instance answers on its port, and on its socket
 # directory when it has one, and SHOW VERSION reports the version it stands
 # for: exactly "PgBouncer <version>", or a value starting "PgBouncer 1.22."
@@ -87,7 +102,7 @@ check() {
   port=$(setting "$config" listen_port)
   dir=$(setting "$config" unix_socket_dir)
   for host in 127.0.0.1 $dir; do
-    if ! pg_isready -h "$host" -p "$port" -t 30; then
+    if ! ready "$host" "$port"; then
       echo "::error::PgBouncer $version ($(basename "$config")) didn't answer on $host:$port."
       if [ -n "$container" ]; then
         docker logs "$container" 2>&1
