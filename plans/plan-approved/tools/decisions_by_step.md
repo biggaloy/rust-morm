@@ -108,7 +108,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-0190; spans: 7 here; `__CHK_{table}_{name}__` in 06)
 - in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-1298; spans: 3 here)
 - in text: Step 05 built (2026-12-16) (names the step; spans: 3 here)
-- in text: Step 05's questions (2026-12-16) (names the step; spans: 5 here; `bench.yml` in 48; `int2[]` in 13)
+- in text: Step 05's questions (2026-12-16) (names the step; spans: 6 here; `bench.yml` in 48)
 - in text: Step 05's review 1 (2026-12-16) (names the step; spans: 8 here; 1 explained below)
 - in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 6 here)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 5 here)
@@ -127,7 +127,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's review 1 (2026-12-10) (IDs here: R-0326; spans: 7 here; `no_default` in 04; 1 explained below)
 - in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-0127, R-0326; spans: 8 here)
 - in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-0127, R-0326, R-1297; spans: 3 here)
-- in text: Step 05's questions (2026-12-16) (names the step; spans: 3 here; `<> 0` in 05, 13; `bench.yml` in 48; `bytea` in 05, 13; `int2[]` in 13)
+- in text: Step 05's questions (2026-12-16) (names the step; spans: 3 here; `<> 0` in 05, 13; `bench.yml` in 48; `bytea` in 05, 13; `int2[]` in 05, 13)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 3 here; `Error::OutOfRange` in 05, 13, 50; `varchar` in 04, 05, 13, 50)
 - in text: Step 05's fix round 2 (2026-12-17) (IDs here: R-0328)
 
@@ -768,7 +768,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Three stale-copy cases closed (IDs here: R-1269; spans: 2 here; `"several"` in 14, 20, 50; `RECONNECT` in 14, 20, 50; `end_confirm` in 14, 20; `servers = "several"` in 14, 20, 50)
 - in text: Retries run unnamed; one attempt per stale thing; open in slot after `53300` (IDs here: R-1269; spans: 4 here; `.retry(2)` in 14, 20, 50; `53300` in 14, 20; `RECONNECT` in 14, 20, 50; `no_extra` in 14, 20; `server_lifetime` in 14, 20, 50)
 - in text: No `<n>` read inside a transaction; a failed start read fails the pool (EV2, EV4) (IDs here: R-1269; spans: 3 here; `--cfg morm_loom` in 14, 20; `Db::connect` in 14, 20, 41; `finish_take` in 14, 20, 41; `loom` in 14, 20; `on_moved` in 14, 20, 41)
-- in text: Step 05's questions (2026-12-16) (names the step; spans: 4 here; `<> 0` in 05, 13; `bytea` in 05, 13; `int2[]` in 13)
+- in text: Step 05's questions (2026-12-16) (names the step; spans: 4 here; `<> 0` in 05, 13; `bytea` in 05, 13; `int2[]` in 05, 13)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 3 here; `Error::OutOfRange` in 05, 13, 50; `varchar` in 04, 05, 13, 50)
 
 ## Step 49: Lock-order detector and hardening
