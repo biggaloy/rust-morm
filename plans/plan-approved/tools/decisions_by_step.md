@@ -205,7 +205,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -221,6 +221,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 11's fix round 1 (2026-12-17) (IDs here: R-0629, R-0650)
 - in text: Step 11's review 2 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 2 choices (2026-12-17) (names the step)
+- in text: Step 11's fix 2 (2026-12-17) (IDs here: R-0629, R-0650)
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 

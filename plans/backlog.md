@@ -105,3 +105,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 05's focused check 6 (`reviews/step-05-check-6.md`, 2026-12-17), nit
 
 - **S5-22** (`fit`, R-0201): a `Vec<u8>` on `uuid[]` is refused with "Use `u128`" instead of the `int2[]`/`bytea` message. Fix: send `IntColumn::Uuid` to `BytesNotBytea` in `fit`'s `Kind::Bytes` arm, with a trybuild case.
+
+### From step 11's fix 2 (2026-12-17), CI hardening
+
+- **CI timeouts** (`.github/workflows/`): no job sets `timeout-minutes`, so a hung job (the `msrv` job hung 20 minutes in `setup-rust` on `180b4d8`'s first run) would run for 6 hours. Fix: a `timeout-minutes` on every job, sized from its usual run time.
