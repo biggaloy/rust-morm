@@ -137,7 +137,7 @@ async fn one(client: &Client, sql: &str) -> String {
 /// Whether `db`'s session uses TLS, by `pg_stat_ssl`.
 async fn ssl(db: &Db) -> bool {
     one(
-        db.__client(),
+        &db.__client().await.unwrap(),
         "select ssl from pg_stat_ssl where pid = pg_backend_pid()",
     )
     .await
@@ -146,7 +146,28 @@ async fn ssl(db: &Db) -> bool {
 
 /// Whether `db`'s session came over a Unix socket.
 async fn on_socket(db: &Db) -> bool {
-    one(db.__client(), "select inet_server_addr() is null").await == "t"
+    one(
+        &db.__client().await.unwrap(),
+        "select inet_server_addr() is null",
+    )
+    .await
+        == "t"
+}
+
+/// The warnings `capture` took, apart from the pool's when it lowers `min` or
+/// `max` to the connection budget or keeps 1 connection over it (step 11,
+/// R-0650), which depend on this machine's cores and the pools already open in
+/// the process.
+fn config_warnings(capture: Capture) -> Vec<String> {
+    capture
+        .finish()
+        .into_iter()
+        .filter(|w| {
+            !(w.starts_with("pool ")
+                && (w.contains(" lowered to ")
+                    || w.contains(" keeps 1 connection over the connection budget ")))
+        })
+        .collect()
 }
 
 fn config_message(result: morm::Result<Db>) -> String {
@@ -368,9 +389,11 @@ async fn an_app_connects_from_morm_toml_alone_over_a_socket_and_tcp() {
         full.display(),
         e.user
     ));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(on_socket(&db).await);
     s.file(&tcp(e, "sslmode = \"disable\"\n"));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(!on_socket(&db).await);
 }
@@ -404,10 +427,12 @@ async fn an_app_connects_from_environment_variables_alone() {
             e.user, e.tcp.0, e.tcp.1
         ),
     );
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(!on_socket(&db).await);
     s.set("MORM_DB_HOST", e.socket.0.to_str().unwrap());
     s.set("MORM_DB_PORT", &e.socket.1.to_string());
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(
         on_socket(&db).await,
@@ -440,6 +465,7 @@ async fn with_tls_an_app_connects_over_tls_from_environment_variables_alone() {
     s.set("MORM_DB_PORT", &e.tcp.1.to_string());
     s.set("MORM_DB_USER", &e.user);
     s.set("MORM_DB_NAME", "postgres");
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(!on_socket(&db).await);
     assert!(ssl(&db).await, "MORM_DB_* alone give TLS");
@@ -470,7 +496,7 @@ async fn the_shipped_morm_toml_starts_the_app_exactly_as_no_file_does() {
         let without = Db::connect().await.unwrap();
         s.file(include_str!("../../crates/morm-core/morm.toml"));
         let with = Db::connect().await.unwrap();
-        assert_eq!(capture.finish(), Vec::<String>::new(), "no warning");
+        assert_eq!(config_warnings(capture), Vec::<String>::new(), "no warning");
         assert_eq!(with.__opened(), without.__opened(), "{url}");
         assert_eq!(on_socket(&with).await, on_socket(&without).await);
     }
@@ -552,17 +578,26 @@ async fn sessions_run_in_utc_whatever_the_server_and_the_role_say() {
     for file in [socket(e, ""), tcp(e, "sslmode = \"disable\"\n")] {
         s.file(&file);
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "show timezone").await,
+            "UTC"
+        );
         s.file(&file.replace(
             &format!("user = \"{}\"", e.user),
             &format!("user = \"{role}\""),
         ));
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(db.__client(), "select current_user").await, role);
-        assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "select current_user").await,
+            role
+        );
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "show timezone").await,
+            "UTC"
+        );
         assert_eq!(
             one(
-                db.__client(),
+                &db.__client().await.unwrap(),
                 "select ('2026-01-01 00:00:00+00'::timestamptz)::timestamp::text"
             )
             .await,
@@ -711,14 +746,22 @@ async fn search_path_is_set_on_every_connection() {
     };
     s.file(&as_role(socket(e, "")));
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(db.__client(), "show search_path").await, "public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "public"
+    );
     s.file(&as_role(socket(e, "search_path = \"app, public\"\n")));
-    let db = Db::connect().await.unwrap();
-    assert_eq!(one(db.__client(), "show search_path").await, "app, public");
-    s.set("MORM_DB_SEARCH_PATH", "\"$user\", public");
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert_eq!(
-        one(db.__client(), "show search_path").await,
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "app, public"
+    );
+    s.set("MORM_DB_SEARCH_PATH", "\"$user\", public");
+    drop(db);
+    let db = Db::connect().await.unwrap();
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
         "\"$user\", public"
     );
 }
@@ -769,9 +812,18 @@ async fn a_search_path_that_would_inject_startup_settings_is_refused_before_conn
     // The same file without it opens a session in UTC, with no timeout.
     s.file(&file);
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(db.__client(), "show timezone").await, "UTC");
-    assert_eq!(one(db.__client(), "show statement_timeout").await, "0");
-    assert_eq!(one(db.__client(), "show search_path").await, "public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show timezone").await,
+        "UTC"
+    );
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show statement_timeout").await,
+        "0"
+    );
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "public"
+    );
 }
 
 // covers: R-0109
@@ -809,12 +861,22 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
             s.set("MORM_DB_SEARCH_PATH", value);
         }
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(db.__client(), "show search_path").await, value);
         assert_eq!(
-            one(db.__client(), "select current_schemas(false)::text").await,
+            one(&db.__client().await.unwrap(), "show search_path").await,
+            value
+        );
+        assert_eq!(
+            one(
+                &db.__client().await.unwrap(),
+                "select current_schemas(false)::text"
+            )
+            .await,
             "{città,Ünï,public}"
         );
-        assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "show timezone").await,
+            "UTC"
+        );
         s.unset("MORM_DB_SEARCH_PATH");
     }
     // Text that would set TimeZone if split is one name, and Postgres folds
@@ -831,20 +893,31 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
     s.set("MORM_DB_SEARCH_PATH", "xÀ-cTimeZone=America/Lima, public");
     let db = Db::connect().await.unwrap();
     assert_eq!(
-        one(db.__client(), "show search_path").await,
+        one(&db.__client().await.unwrap(), "show search_path").await,
         "xÀ-cTimeZone=America/Lima, public"
     );
-    assert_eq!(one(db.__client(), "show timezone").await, "UTC");
     assert_eq!(
-        one(db.__client(), "select current_schemas(false)::text").await,
+        one(&db.__client().await.unwrap(), "show timezone").await,
+        "UTC"
+    );
+    assert_eq!(
+        one(
+            &db.__client().await.unwrap(),
+            "select current_schemas(false)::text"
+        )
+        .await,
         "{xÀ-ctimezone=america/lima,public}"
     );
     s.unset("MORM_DB_SEARCH_PATH");
     // An ASCII one still goes at login, so it's in place for the driver's
     // own first statement.
     s.file(&format!("{file}search_path = \"app, public\"\n"));
+    drop(db);
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(db.__client(), "show search_path").await, "app, public");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show search_path").await,
+        "app, public"
+    );
 }
 
 // covers: R-0109
@@ -873,14 +946,20 @@ async fn a_reset_returns_a_non_ascii_search_path_to_the_roles_and_the_shipped_fi
         ] {
             s.file(&format!("{file}search_path = \"{value}\"\n"));
             let db = Db::connect().await.unwrap();
-            assert_eq!(one(db.__client(), "show search_path").await, value);
-            simple_rows(db.__client(), reset).await;
             assert_eq!(
-                one(db.__client(), "show search_path").await,
+                one(&db.__client().await.unwrap(), "show search_path").await,
+                value
+            );
+            simple_rows(&db.__client().await.unwrap(), reset).await;
+            assert_eq!(
+                one(&db.__client().await.unwrap(), "show search_path").await,
                 after,
                 "{value:?} after {reset}"
             );
-            assert_eq!(one(db.__client(), "show timezone").await, "UTC");
+            assert_eq!(
+                one(&db.__client().await.unwrap(), "show timezone").await,
+                "UTC"
+            );
         }
     }
     // The shipped file's comment on search_path says so, and what to do.
@@ -1014,10 +1093,14 @@ async fn two_long_names_sharing_their_first_63_bytes_stay_two_outside_utf8() {
             e.user
         ));
         let db = Db::connect().await.unwrap();
-        let session = one(db.__client(), "show search_path").await;
+        let session = one(&db.__client().await.unwrap(), "show search_path").await;
         assert_eq!(session, x, "{encoding}");
         assert_eq!(
-            one(db.__client(), "select current_schemas(false)::text").await,
+            one(
+                &db.__client().await.unwrap(),
+                "select current_schemas(false)::text"
+            )
+            .await,
             format!("{{{x}}}"),
             "{encoding}: the session resolves to the whole name"
         );
@@ -1106,16 +1189,19 @@ async fn a_non_ascii_search_path_cant_set_anything_where_the_locale_splits_optio
             }
             let db = Db::connect().await.unwrap();
             assert_eq!(
-                one(db.__client(), "show timezone").await,
+                one(&db.__client().await.unwrap(), "show timezone").await,
                 "UTC",
                 "{value:?}"
             );
             assert_eq!(
-                one(db.__client(), "show statement_timeout").await,
+                one(&db.__client().await.unwrap(), "show statement_timeout").await,
                 "0",
                 "{value:?}"
             );
-            assert_eq!(one(db.__client(), "show search_path").await, value);
+            assert_eq!(
+                one(&db.__client().await.unwrap(), "show search_path").await,
+                value
+            );
             s.unset("MORM_DB_SEARCH_PATH");
         }
     }
@@ -1148,11 +1234,20 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
         db.__opened().pool.max,
         morm_core::config::AutoCount::Fixed(20)
     );
-    assert_eq!(one(db.__client(), "select current_user").await, e.user);
-    assert_eq!(one(db.__client(), "show application_name").await, "step10");
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "select current_user").await,
+        e.user
+    );
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "show application_name").await,
+        "step10"
+    );
     let jobs = Db::connect_as("jobs").await.unwrap();
     assert_eq!(jobs.__opened().name.as_deref(), Some("jobs"));
-    assert_eq!(one(jobs.__client(), "select current_user").await, role);
+    assert_eq!(
+        one(&jobs.__client().await.unwrap(), "select current_user").await,
+        role
+    );
     assert_eq!(
         jobs.__opened().pool.min,
         morm_core::config::AutoCount::Fixed(1)
@@ -1160,18 +1255,23 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
     // MORM_POOL=jobs with plain connect() does the same.
     s.set("MORM_POOL", "jobs");
     let jobs = Db::connect().await.unwrap();
-    assert_eq!(one(jobs.__client(), "select current_user").await, role);
+    assert_eq!(
+        one(&jobs.__client().await.unwrap(), "select current_user").await,
+        role
+    );
     s.unset("MORM_POOL");
     // connect_as names a profile that must exist.
     let message = config_message(Db::connect_as("nightly").await);
     assert!(message.contains("[pools.nightly]"), "{message}");
     // Options in code win over the file and the environment.
     s.set("MORM_POOL_MAX", "7");
+    drop(db);
     let db = Db::options().max(4).connect_as("jobs").await.unwrap();
     assert_eq!(
         db.__opened().pool.max,
         morm_core::config::AutoCount::Fixed(4)
     );
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert_eq!(
         db.__opened().pool.max,
@@ -1183,6 +1283,7 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
         e.socket.0.display(),
         e.socket.1
     );
+    drop(db);
     let db = Db::options()
         .min(10)
         .max(90)
@@ -1193,11 +1294,13 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
     assert_eq!(opened.pool.min, morm_core::config::AutoCount::Fixed(10));
     assert_eq!(opened.pool.max, morm_core::config::AutoCount::Fixed(90));
     assert!(on_socket(&db).await);
+    drop(db);
     let db = Db::connect_to(&url).await.unwrap();
     assert_eq!(
         db.__opened().pool.max,
         morm_core::config::AutoCount::Fixed(7)
     );
+    drop(db);
     let db = Db::options().min(2).connect().await.unwrap();
     assert_eq!(
         db.__opened().pool.min,
@@ -1225,6 +1328,7 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
         e.tcp.0,
         e.tcp.1
     ));
+    drop(db);
     let db = Db::connect_as("replica").await.unwrap();
     assert!(ssl(&db).await);
     // verify-ca and verify-full check the certificate against sslrootcert;
@@ -1237,6 +1341,7 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
         assert!(ssl(&db).await, "{mode}");
     }
     s.file(&tcp(e, &format!("sslmode = \"verify-ca\"\n{root}")).replace("127.0.0.1", "localhost"));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(ssl(&db).await, "verify-ca doesn't check the name");
     s.file(
@@ -1339,10 +1444,13 @@ async fn a_client_certificate_logs_in_where_the_server_asks_for_one() {
     for mode in ["verify-full", "require"] {
         s.file(&format!("{base}sslmode = \"{mode}\"\n{pair}"));
         let db = Db::connect().await.unwrap();
-        assert_eq!(one(db.__client(), "select current_user").await, CERT_USER);
+        assert_eq!(
+            one(&db.__client().await.unwrap(), "select current_user").await,
+            CERT_USER
+        );
         assert_eq!(
             one(
-                db.__client(),
+                &db.__client().await.unwrap(),
                 "select client_dn from pg_stat_ssl where pid = pg_backend_pid()"
             )
             .await,
@@ -1355,7 +1463,10 @@ async fn a_client_certificate_logs_in_where_the_server_asks_for_one() {
     s.set("MORM_DB_SSLCERT", cert.to_str().unwrap());
     s.set("MORM_DB_SSLKEY", key.to_str().unwrap());
     let db = Db::connect().await.unwrap();
-    assert_eq!(one(db.__client(), "select current_user").await, CERT_USER);
+    assert_eq!(
+        one(&db.__client().await.unwrap(), "select current_user").await,
+        CERT_USER
+    );
     s.unset("MORM_DB_SSLCERT");
     s.unset("MORM_DB_SSLKEY");
     // Without them the server refuses the login.
@@ -1480,7 +1591,7 @@ async fn without_tls_a_tcp_host_needs_it_and_prefer_warns() {
         server_ssl(on).await;
         let capture = Capture::start();
         let db = Db::connect().await.unwrap();
-        let warnings = capture.finish();
+        let warnings = config_warnings(capture);
         assert!(!ssl(&db).await, "ssl = {on}");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(
@@ -1517,6 +1628,7 @@ async fn a_mixed_host_list_gives_each_host_its_own_mode() {
     assert!(on_socket(&db).await, "the socket host, first and writable");
     assert!(!ssl(&db).await);
     system(Server::Second, "default_transaction_read_only", "on").await;
+    drop(db);
     let db = Db::connect().await;
     reset(Server::Second, "default_transaction_read_only").await;
     let db = db.unwrap();

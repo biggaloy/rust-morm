@@ -151,7 +151,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 - **R-0627** **Errors:** a pool wait timeout becomes a typed `PoolBusy`.
 - **R-0628** **Sizing:** warm start, idle shrinking and limit checks, below.
 
-**R-0629** Each query takes a connection, runs, and releases it. Connections are not shared between tasks, so one slow query only holds its own connection, a dropped connection fails only its own request, and timeouts work normally.
+**R-0629** Each query takes a connection, runs, and releases it. Connections are not shared between tasks, so one slow query only holds its own connection, a dropped connection fails only its own request, and timeouts work normally. A request dropped mid-statement sends a cancel request for its statement, and its connection keeps counting against the pool's `max` and the connection budget until it has closed, even if the pool closes first.
 
 **R-0631** Everything goes through `db`, so the pool can be replaced later without changing application code.
 
@@ -190,7 +190,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 budget = (max_connections - reserved - safety margin) / processes
 ```
 
-**R-0650** Pools open in one process share the budget, so `db.pool("jobs")` beside the default pool can't double it. If `min` or `max` exceed the budget, including explicit values, morm lowers them and emits a warning, through `tracing` when enabled and stderr otherwise.
+**R-0650** Pools open in one process share the budget, so `db.pool("jobs")` beside the default pool can't double it. If `min` or `max` exceed the budget, including explicit values, morm lowers them and emits a warning, through `tracing` when enabled and stderr otherwise. Pools share a budget when they reach one server, however they reach it: the server is known by `pg_control_system().system_identifier` and `pg_is_in_recovery()`, read at login. A pool opened when the process's other pools on that server have used the whole budget keeps 1 connection over it, with a loud warning; at most one pool per server may go over, and a further one is refused with `Error::Config` saying why. A pool that closes closes its idle connections at once and gives its share of the budget back once its last closing connection has ended. A role that can't run a function the login statement runs, `pg_control_system()`, `pg_is_in_recovery()` or `current_setting`, opens no pool: `Error::Config` names the function the server refused and the `GRANT EXECUTE` that fixes it, with the server's own message; when that message names none of them, the error quotes the server and names no grant.
 
 **R-0652**
 

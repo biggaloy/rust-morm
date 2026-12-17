@@ -8,7 +8,8 @@ use std::task::{Context, Poll};
 
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio_postgres::{Client, NoTls};
+use tokio::task::JoinHandle;
+use tokio_postgres::{CancelToken, Client, NoTls};
 
 use crate::{Error, Result};
 
@@ -72,7 +73,7 @@ impl Connector {
     /// Opens one connection, trying each host in order, and returns the first
     /// that answers and meets `target_session_attrs`, or the last host's
     /// error.
-    pub(crate) async fn open(&self) -> Result<Client> {
+    pub(crate) async fn open(&self) -> Result<Link> {
         let mut last = None;
         for host in &self.connection.hosts {
             match self.open_host(host).await {
@@ -83,7 +84,7 @@ impl Connector {
         Err(last.expect("a connection has at least one host"))
     }
 
-    async fn open_host(&self, host: &Host) -> Result<Client> {
+    async fn open_host(&self, host: &Host) -> Result<Link> {
         let c = &self.connection;
         let mode = c.sslmode_for(host);
         let mut config = tokio_postgres::Config::new();
@@ -118,20 +119,35 @@ impl Connector {
             config.password(password.expose());
         }
         let open = async {
-            let client = async {
+            // The server's version comes with the login, in its
+            // server_version parameter, so checking it costs no round trip.
+            let (client, version, task, tls) = async {
                 #[cfg(feature = "tls")]
                 if mode != SslMode::Disable
                     && let Some(tls) = &self.tls
                 {
                     let (client, connection) = config.connect(tls.maker()).await?;
-                    tokio::spawn(connection);
-                    return Ok::<_, tokio_postgres::Error>(client);
+                    let version = connection.parameter("server_version").and_then(version_num);
+                    let task = tokio::spawn(async move {
+                        let _ = connection.await;
+                    });
+                    return Ok::<_, tokio_postgres::Error>((client, version, task, true));
                 }
                 let (client, connection) = config.connect(NoTls).await?;
-                tokio::spawn(connection);
-                Ok(client)
+                let version = connection.parameter("server_version").and_then(version_num);
+                let task = tokio::spawn(async move {
+                    let _ = connection.await;
+                });
+                Ok((client, version, task, false))
             }
             .await?;
+            // R-0603: refused before anything runs on it. Dropping the client
+            // closes the connection.
+            if let Some(version_num) = version
+                && version_num < MIN_VERSION_NUM
+            {
+                return Ok(Err(Error::ServerTooOld { version_num }));
+            }
             if let Some(path) = search_path_after_login(c) {
                 // Before anything else runs on the connection. The value is a
                 // bound parameter, so it never becomes SQL, and set_config
@@ -145,10 +161,10 @@ impl Connector {
                     )
                     .await?;
             }
-            Ok::<_, tokio_postgres::Error>(client)
+            Ok::<_, tokio_postgres::Error>(Ok(Link { client, task, tls }))
         };
         match tokio::time::timeout(c.connect_timeout, open).await {
-            Ok(Ok(client)) => Ok(client),
+            Ok(Ok(opened)) => opened,
             Ok(Err(e)) if no_tls_offered(&e) => Err(Error::Connect(Box::new(
                 driver_error(format!(
                     "the server at {host} doesn't offer TLS, and sslmode is \"{}\" (\"require\" \
@@ -170,6 +186,63 @@ impl Connector {
             ))),
         }
     }
+}
+
+/// An open connection: its client, and the task that drives its socket.
+pub(crate) struct Link {
+    pub(crate) client: Client,
+    /// Ends once the server has answered everything sent on the connection
+    /// and the socket has closed, which happens only after the client drops.
+    pub(crate) task: JoinHandle<()>,
+    /// Whether it was opened with the TLS connector, which a cancel request
+    /// for it then uses too.
+    pub(crate) tls: bool,
+}
+
+impl Connector {
+    /// Sends a cancel request for the statement running on the connection
+    /// `token` came from, over a connection of its own with the same TLS
+    /// setting, bounded by `connect_timeout`. Whether it was sent; a statement
+    /// already finished ignores it.
+    pub(crate) async fn cancel(&self, token: &CancelToken, tls: bool) -> bool {
+        let send = async {
+            #[cfg(feature = "tls")]
+            if tls && let Some(maker) = &self.tls {
+                return token.cancel_query(maker.maker()).await;
+            }
+            let _ = tls;
+            token.cancel_query(NoTls).await
+        };
+        matches!(
+            tokio::time::timeout(self.connection.connect_timeout, send).await,
+            Ok(Ok(()))
+        )
+    }
+}
+
+/// The oldest server morm connects to, as `server_version_num`: Postgres 15
+/// (R-0603, R-0004).
+const MIN_VERSION_NUM: u32 = 150_000;
+
+/// `server_version_num` from the `server_version` a server reports at login,
+/// such as `18.1`, `17.2 (Debian 17.2-1.pgdg120+1)`, `16beta1` or `9.6.24`:
+/// the major version times 10000 plus the minor, or for 9.x and older, as
+/// `9.6.24` is `90624`. `None` when it doesn't start with a number.
+fn version_num(text: &str) -> Option<u32> {
+    let release = text
+        .split(|c: char| c != '.' && !c.is_ascii_digit())
+        .next()?;
+    let mut parts = release.split('.').map(|p| p.parse::<u32>().ok());
+    let major = parts.next()??;
+    let mut next = || parts.next().flatten().unwrap_or(0);
+    Some(if major >= 10 {
+        major
+            .saturating_mul(10_000)
+            .saturating_add(next().min(9_999))
+    } else {
+        let minor = next().min(99);
+        major * 10_000 + minor * 100 + next().min(99)
+    })
 }
 
 /// Whether `search_path` goes in the `options` startup parameter: straight
@@ -379,6 +452,78 @@ mod tests {
             warnings[0].contains("can only be unencrypted"),
             "{warnings:?}"
         );
+    }
+
+    // covers: R-0603
+    #[test]
+    fn the_version_comes_from_server_version_as_postgres_numbers_it() {
+        for (text, num) in [
+            ("18.1", 180_001),
+            ("17.2 (Debian 17.2-1.pgdg120+1)", 170_002),
+            ("16beta1", 160_000),
+            ("15.0", 150_000),
+            ("14.11", 140_011),
+            ("10.23", 100_023),
+            ("9.6.24", 90_624),
+            ("19devel", 190_000),
+        ] {
+            assert_eq!(version_num(text), Some(num), "{text}");
+        }
+        assert_eq!(version_num(""), None);
+        assert_eq!(version_num("PostgreSQL"), None);
+    }
+
+    /// A server on 127.0.0.1 that logs any client in, reporting
+    /// `server_version` as `version`, and runs nothing.
+    async fn server_reporting(version: &'static str) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let len = socket.read_u32().await.unwrap();
+            let mut startup = vec![0; len as usize - 4];
+            socket.read_exact(&mut startup).await.unwrap();
+            // AuthenticationOk, ParameterStatus, BackendKeyData,
+            // ReadyForQuery.
+            let mut reply = b"R\0\0\0\x08\0\0\0\0S".to_vec();
+            let param = format!("server_version\0{version}\0");
+            reply.extend((param.len() as u32 + 4).to_be_bytes());
+            reply.extend(param.as_bytes());
+            reply.extend(b"K\0\0\0\x0c\0\0\0\x01\0\0\0\x02Z\0\0\0\x05I");
+            socket.write_all(&reply).await.unwrap();
+            let mut rest = Vec::new();
+            let _ = socket.read_to_end(&mut rest).await;
+        });
+        port
+    }
+
+    // covers: R-0603
+    #[tokio::test]
+    async fn a_server_below_15_is_refused_at_login() {
+        let file = |port: u16| {
+            format!(
+                "[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"app\"\nname = \
+                 \"app\"\nsslmode = \"disable\"\n"
+            )
+        };
+        let port = server_reporting("14.11").await;
+        let connector = Connector::new(connection(&file(port))).unwrap();
+        match connector.open().await {
+            Err(
+                e @ Error::ServerTooOld {
+                    version_num: 140_011,
+                },
+            ) => {
+                assert!(e.to_string().contains("140011"), "{e}");
+            }
+            Err(other) => panic!("expected ServerTooOld, got {other}"),
+            Ok(_) => panic!("a 14 server was accepted"),
+        }
+        let port = server_reporting("15.0").await;
+        let connector = Connector::new(connection(&file(port))).unwrap();
+        let link = connector.open().await.unwrap();
+        assert!(!link.client.is_closed());
     }
 
     #[tokio::test]
