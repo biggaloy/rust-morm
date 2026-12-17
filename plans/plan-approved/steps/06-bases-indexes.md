@@ -167,7 +167,7 @@ indexes(
 
 **R-0327** `{name}` is the `name` you give, or the column names joined by `_`. For an `expr` index with no `name`, it's the expression with everything but letters, digits and `_` collapsed to `_`, so `lower(email)` gives `lower_email`. `Product::UK` uses the same `{name}`. A primary key keeps the Postgres name `{table}_pkey`, and an identity column's sequence keeps `{table}_{column}_seq`.
 
-- **R-0328** **63-byte limit:** Postgres silently cuts longer names, so two long names could collide. morm counts bytes, not characters. A longer name is cut and ends in 8 hex characters of its full SHA-256, as `__IDX_{start of name}_{hash}__`, so it stays at 63 bytes, is stable across builds and still shows the table.
+- **R-0328** **63-byte limit:** Postgres silently cuts longer names, so two long names could collide. morm counts bytes, not characters. A longer name is cut and ends in 8 hex characters of its full SHA-256, as `__IDX_{start of name}_{hash}__`, so it stays at 63 bytes, is stable across builds and still shows the table. The range CHECKs of a model's integer and `char` columns, named `__CHK_{table}_{column}_range__`, and the shape CHECKs of its list columns, `__CHK_{table}_{column}_shape__`, which the model types' feature writes into the metadata's constraints, go through `fit_name` the same way, since they too can pass 63 bytes.
 - **R-0329** A generated name used twice in one model, for example two partial indexes on one column, is a compile error asking for an explicit `name`.
 - **R-0330** An explicit `name` is used as written. Over 63 bytes is a compile error.
 

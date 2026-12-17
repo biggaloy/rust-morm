@@ -180,3 +180,59 @@ fn converting_a_plain_key_by_reference_allocates_nothing() {
     convert();
     assert_eq!(allocations(convert), 0);
 }
+
+/// Proof 6's rows: text, bytes and a nullable field, with integers beside
+/// them that morm decodes itself.
+#[morm::model(table = "doc")]
+pub struct Doc {
+    #[col(pk)]
+    pub id: i64,
+    pub title: String,
+    pub note: Option<String>,
+    pub body: Vec<u8>,
+    pub size: u32,
+    pub rank: Option<u16>,
+}
+
+// Step 05, proof 6: decoding 1,000 rows into DocRef, and writing each as JSON
+// into the caller's buffer, allocates nothing; the owned model allocates for
+// each String and Vec<u8> (R-0215, R-0925).
+// covers: R-0215, R-0925
+#[tokio::test]
+async fn a_borrowed_row_decodes_with_no_allocation() {
+    use morm::Model;
+
+    let client = connect().await;
+    for sql in [
+        "DROP SCHEMA IF EXISTS morm_step05_alloc CASCADE",
+        "CREATE SCHEMA morm_step05_alloc",
+        "SET search_path TO morm_step05_alloc",
+        "CREATE TABLE doc (id int8 PRIMARY KEY, title text NOT NULL, note text,
+            body bytea NOT NULL, size int8 NOT NULL, rank int4)",
+        "INSERT INTO doc SELECT i, 'title ' || i, CASE WHEN i % 2 = 0 THEN 'n' END,
+            decode(lpad(to_hex(i), 8, '0'), 'hex'), i,
+            CASE WHEN i % 3 = 0 THEN i % 60000 END
+            FROM generate_series(1, 1000) i",
+    ] {
+        client.batch_execute(sql).await.unwrap();
+    }
+    let sql = format!("SELECT {} FROM doc ORDER BY id", Doc::SELECT);
+    let rows = client.query(&sql, &[]).await.unwrap();
+    assert_eq!(rows.len(), 1000);
+    // The caller's buffer, big enough up front.
+    let mut out = Vec::with_capacity(1 << 20);
+    let n = allocations(|| {
+        for row in &rows {
+            let r = DocRef::from_row(row).unwrap();
+            serde_json::to_writer(&mut out, &r).unwrap();
+        }
+    });
+    assert_eq!(n, 0, "DocRef allocated {n} times");
+    assert!(out.starts_with(b"{\"id\":1,\"title\":\"title 1\",\"note\":null"));
+    let owned = allocations(|| {
+        for row in &rows {
+            std::hint::black_box(Doc::from_row(row).unwrap());
+        }
+    });
+    assert!(owned >= 2000, "the owned model allocated {owned} times");
+}

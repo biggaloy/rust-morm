@@ -63,7 +63,9 @@ pub trait PkValue: Send + Sync + 'static {}
 // type; a domain's base type's carrier for a domain), as &'static Type. A parameter bound
 // through a field (builders, F, sql!'s ${v: M::F.field}, model inserts and updates) is
 // written into the SQL as ($n::cast) and declared as the carrier, so Postgres never infers
-// its type
+// its type. A list field's column (Vec<T>, Option<Vec<T>>) has cast_list "" and
+// list_carrier unknown, since a list of lists has none: sql!'s [] form and .any refuse
+// such a column at compile time, naming the field
 pub struct Column<M, T, Cap> { /* private */ }  // Copy; hidden const fn new(..); const fn
                                                 // name(), cast(), cast_list(), carrier(), list_carrier()
 pub mod cap { pub trait Set {} pub trait By {} pub trait SetExpr {} }
@@ -581,7 +583,7 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 | The internal transaction with confirmed commit, implemented in step 17 for `insert_many` and chunked paths, before `db.transaction` exists | `Db::confirmed_transaction` (hidden) | Inserts, updates, upsert, transactions |
 | `PoolStats`, with every counter the plan names, as listed above: the pool's wait time and busy, idle and waiting connections (R-0647), each hold with its age and where it was created (R-0700), deadlocks, retries, lock timeouts and `NestedConnection` errors (R-0474), the outbox's pending, failed and oldest-pending age (R-0515), connections replaced for a stale generation, stale statements and pending statements run unnamed, straight to Postgres and behind a pooler, the stale-session machine's epochs started, stale-driven replacements, pool-wide actions taken and deferred, salts added and markers adopted, the sizes of the pending and cool-down tables, the four stale-session settings in force, and the pool's current marker, `g<n>` or `g<n>.<salt>` (SD, MA, MB) | `morm::PoolStats`, `morm::HoldStat` | Pool, hold-pooler, locks, outbox, telemetry |
 | The internal warning sink: stderr now, `tracing` when enabled | `morm_core::warn` | Every step that warns |
-| Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function | `morm-macros`'s `expand` module | Model steps, `manifest`, `rolling` |
+| Expansion layout: `#[model]` calls one module per feature, so model steps add a module and don't edit one shared function. `model_core` takes two hooks from the features: each feature's column constraints, which it collects from every feature into the metadata's `constraints`, and the row reader each of `Model`'s readers calls per field, which one feature gives (type inference's). A field's column type and `F`'s casts come from `SqlType` and `morm::__private::Probe`, which a step extends in `morm` | `morm-macros`'s `expand` module | Model steps, `manifest`, `rolling` |
 | The config structs | `morm_core::config`, fields from step 10 | `morm`, `morm-migrate`, `morm-admin` |
 | The SQL text scanner, which renumbers each `$n` in a fragment and writes its cast as `($n::cast)` (DH2) | `morm_core::scan`, step 14 | Statements, `sql!` |
 

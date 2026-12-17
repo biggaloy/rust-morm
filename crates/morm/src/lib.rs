@@ -8,9 +8,11 @@ mod column;
 mod conn;
 mod connect;
 pub mod convert;
+mod decode;
 mod error;
 mod groups;
 mod hooks;
+mod infer;
 mod model;
 mod model_support;
 mod param;
@@ -27,6 +29,8 @@ extern crate self as morm;
 
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod model_types_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.
@@ -58,7 +62,13 @@ pub mod __private {
     pub use serde;
     pub use tokio_postgres;
 
+    pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
     pub use crate::hooks::overrides;
+    pub use crate::infer::{
+        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotRanged, Ranged, SqlColumn,
+        TextColumn, check, check_text, checks, count_checks, fit, identity_column, max_text,
+        min_text, own_column, shape_text,
+    };
     pub use crate::model_support::{
         DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
         FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,

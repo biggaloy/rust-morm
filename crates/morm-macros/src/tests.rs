@@ -1688,8 +1688,11 @@ fn a_flattened_set_is_expanded_inline_with_prefixed_names() {
     has("pub billing : __OrderColumns_billing");
     has("Column :: new (\"billing_zip\" ,");
     // The set is built through its constructor, read in order.
-    has("shipping : Address :: __morm_new (row . try_get (1usize)");
-    has("billing : Address :: __morm_new (row . try_get (\"billing_city\")");
+    // Each flattened column is read through its decoder (step 05), by
+    // position or by its prefixed name.
+    has("shipping : Address :: __morm_new (:: morm :: __private :: Probe :: <");
+    has("(row , 1usize , \"shipping_city\")");
+    has("(row , \"billing_city\" , \"billing_city\")");
     // The literal default, and the metadata's names.
     has(
         "< < Address as :: morm :: __private :: FlatColumn < 2usize > > :: Ty as :: morm :: __private :: DefaultLiteral > :: int (false , 1u128)",
@@ -1901,7 +1904,7 @@ fn a_flattened_field_takes_a_prefix_and_its_old_one() {
     has(&out, "name : \"ship_zip\" , field : \"shipping.code\"");
     has(&out, "was : & [\"ship_postcode\"]");
     has(&out, "pub shipping : __OrderColumns_shipping");
-    has(&out, "row . try_get (\"ship_city\")");
+    has(&out, "(row , \"ship_city\" , \"ship_city\")");
     // The old prefix through the length check; it may have uppercase
     // letters, as any old name may.
     let long = "s".repeat(60);
@@ -2051,4 +2054,235 @@ fn a_column_set_writes_its_macro_and_constructor() {
     // Two sets of one name in one crate get different macro names.
     assert_ne!(crate::salt("a.rs:1:1"), crate::salt("b.rs:1:1"));
     assert_eq!(crate::salt("a.rs:1:1").len(), 16);
+}
+
+// covers: R-0201, R-0203, R-1131
+#[test]
+fn an_integer_column_is_read_in_every_spelling() {
+    use crate::sql_type::{IntCol, int_column};
+    for (sql, col, list) in [
+        ("smallint", IntCol::Int2, false),
+        ("INT2", IntCol::Int2, false),
+        ("integer", IntCol::Int4, false),
+        ("int", IntCol::Int4, false),
+        ("pg_catalog.int4", IntCol::Int4, false),
+        ("\"int4\"", IntCol::Int4, false),
+        ("BigInt", IntCol::Int8, false),
+        ("pg_catalog.\"int8\"", IntCol::Int8, false),
+        ("numeric", IntCol::NumericAny, false),
+        ("decimal(20)", IntCol::Numeric { whole: 20 }, false),
+        ("numeric ( 20 , 0 )", IntCol::Numeric { whole: 20 }, false),
+        // S5-1: a scale above 0 stores fractions.
+        ("numeric(12, 2)", IntCol::NumericScaled, false),
+        ("numeric(12, 0)", IntCol::Numeric { whole: 12 }, false),
+        ("numeric(1, 1)", IntCol::NumericScaled, false),
+        ("dec('39')", IntCol::Numeric { whole: 39 }, false),
+        ("numeric(10, -2)", IntCol::NumericRounds, false),
+        ("numeric(2, 5)", IntCol::NumericRounds, false),
+        ("numeric(p)", IntCol::NumericRounds, false),
+        ("uuid", IntCol::Uuid, false),
+        ("int8[]", IntCol::Int8, true),
+        ("bigint array", IntCol::Int8, true),
+        ("integer[3][]", IntCol::Int4, true),
+        ("/* id */ bigint -- the key", IntCol::Int8, false),
+        ("\"integer\"", IntCol::Other, false),
+        ("text", IntCol::Other, false),
+        ("int16", IntCol::Other, false),
+        ("bigint not null", IntCol::Other, false),
+        ("myschema.int8", IntCol::Other, false),
+    ] {
+        assert_eq!(int_column(sql), (col, list), "{sql}");
+    }
+    assert!(IntCol::Int2.takes_identity() && IntCol::Int8.takes_identity());
+    assert!(!IntCol::NumericAny.takes_identity() && !IntCol::Uuid.takes_identity());
+}
+
+// covers: R-0199, R-0201
+#[test]
+fn a_text_column_is_read_in_every_spelling() {
+    use crate::sql_type::{TextCol, text_column};
+    for (sql, col, list) in [
+        ("text", TextCol::Text, false),
+        ("varchar", TextCol::Text, false),
+        ("VARCHAR(1)", TextCol::Text, false),
+        ("character varying(10)", TextCol::Text, false),
+        ("national char varying", TextCol::Text, false),
+        ("pg_catalog.\"varchar\"(4)", TextCol::Text, false),
+        ("text[]", TextCol::Text, true),
+        // S5-3: a one-character bpchar, in each spelling.
+        ("char", TextCol::Bpchar1, false),
+        ("character", TextCol::Bpchar1, false),
+        ("nchar", TextCol::Bpchar1, false),
+        ("national character", TextCol::Bpchar1, false),
+        ("char(1)", TextCol::Bpchar1, false),
+        ("character('1')", TextCol::Bpchar1, false),
+        ("bpchar(1)", TextCol::Bpchar1, false),
+        ("pg_catalog.bpchar(1)", TextCol::Bpchar1, false),
+        ("char[]", TextCol::Bpchar1, true),
+        ("char(1) array", TextCol::Bpchar1, true),
+        // Anything else: a longer or unbounded bpchar, citext, json, the
+        // one-byte "char", and what morm can't read.
+        ("bpchar", TextCol::Other, false),
+        ("char(2)", TextCol::Other, false),
+        ("\"char\"", TextCol::Other, false),
+        ("pg_catalog.char", TextCol::Other, false),
+        ("citext", TextCol::Other, false),
+        ("json", TextCol::Other, false),
+        ("int4", TextCol::Other, false),
+        ("varchar(0)", TextCol::Other, false),
+        ("varchar(n)", TextCol::Other, false),
+        ("text collate \"C\"", TextCol::Other, false),
+    ] {
+        assert_eq!(text_column(sql), (col, list), "{sql}");
+    }
+}
+
+// covers: R-0215
+#[test]
+fn bytea_is_read_in_every_spelling() {
+    use crate::sql_type::is_bytea;
+    for sql in [
+        "bytea",
+        "BYTEA",
+        "\"bytea\"",
+        "pg_catalog.bytea",
+        "pg_catalog . \"bytea\"",
+    ] {
+        assert!(is_bytea(sql), "{sql}");
+        // What fit reads to let a Vec<u8> on it compile (check 4).
+        let tokens = crate::sql_type::column_tokens(sql).to_string();
+        assert!(tokens.contains("bytea : true"), "{sql}: {tokens}");
+    }
+    for sql in ["bytea[]", "int2[]", "text", "public.bytea", "\"BYTEA\""] {
+        assert!(!is_bytea(sql), "{sql}");
+        let tokens = crate::sql_type::column_tokens(sql).to_string();
+        assert!(tokens.contains("bytea : false"), "{sql}: {tokens}");
+    }
+}
+
+// covers: R-0200, R-0763, T-0024
+#[test]
+fn usize_and_isize_are_refused_naming_the_field() {
+    for (ty, machine) in [
+        (quote!(usize), "usize"),
+        (quote!(Option<isize>), "isize"),
+        (quote!(Vec<usize>), "usize"),
+        (quote!(core::primitive::usize), "usize"),
+        (quote!(morm::OrDefault<isize>), "isize"),
+    ] {
+        let e = one_error(
+            quote!(),
+            quote!(
+                struct S {
+                    #[col(pk)]
+                    id: i64,
+                    n: #ty,
+                }
+            ),
+        );
+        assert!(
+            e.starts_with(&format!(
+                "`n` is an `{machine}`, whose size depends on the machine"
+            )),
+            "{e}"
+        );
+    }
+}
+
+// covers: R-1131, T-0237
+#[test]
+fn identity_with_an_sql_needs_one_of_three_types() {
+    for sql in ["numeric(20,0)", "text", "uuid", "int8[]", "numeric"] {
+        let e = one_error(
+            quote!(),
+            quote!(
+                struct S {
+                    #[col(pk, identity, sql = #sql)]
+                    id: i64,
+                }
+            ),
+        );
+        assert_eq!(
+            e,
+            format!(
+                "`identity` on `id` needs a `smallint`, `integer` or `bigint` column, the three \
+                 types Postgres allows identity on, but its `sql` is `{sql}`"
+            )
+        );
+    }
+    for sql in ["smallint", "integer", "bigint", "int4", "int8", "int2"] {
+        assert!(
+            errors(
+                quote!(),
+                quote!(
+                    struct S {
+                        #[col(pk, identity, sql = #sql)]
+                        id: i64,
+                    }
+                )
+            )
+            .is_empty(),
+            "{sql}"
+        );
+    }
+    // With no `sql`, a const assertion on the type's column.
+    let out = expand(
+        quote!(),
+        quote!(
+            struct S {
+                #[col(pk, identity)]
+                id: u64,
+            }
+        ),
+    );
+    assert!(
+        out.contains(":: morm :: __private :: identity_column"),
+        "{out}"
+    );
+}
+
+// covers: R-0201, R-0202, R-0215, R-0925, T-0023
+#[test]
+fn step_05_writes_its_checks_readers_and_product_ref() {
+    let out = expand(
+        quote!(table = "t"),
+        quote!(
+            pub struct T {
+                #[col(pk)]
+                pub id: i64,
+                #[col(sql = "bigint")]
+                pub n: i32,
+                pub name: String,
+                pub blob: Option<Vec<u8>>,
+            }
+        ),
+    );
+    let has = |s: &str| assert!(out.contains(s), "missing {s} in {out}");
+    // R-0201: an `sql` gets the fit assertion, naming the field.
+    has(":: morm :: __private :: fit (");
+    has(":: morm :: __private :: IntColumn :: Int8");
+    has(":: morm :: __private :: TextColumn :: Other");
+    has("list : false");
+    has("bytea : false");
+    has("`n`'s column `bigint` is narrower than its Rust type");
+    // The decoder is built against the column `sql` names.
+    has(
+        "Probe :: < i32 > :: read :: < _ , { :: morm :: __private :: col :: INT8 } > (row , \
+         1usize , \"n\")",
+    );
+    has(
+        "Probe :: < i64 > :: read :: < _ , { :: morm :: __private :: col :: OWN } > (row , \
+         0usize , \"id\")",
+    );
+    has("use :: morm :: __private :: ReadFromSql as _ ;");
+    // ProductRef<'r>, borrowing text and bytes.
+    has("pub struct TRef < 'r >");
+    has("pub name : & 'r str");
+    has("pub blob : :: core :: option :: Option < & 'r [u8] >");
+    has("pub fn from_row_named (row : & 'r :: morm :: __private :: tokio_postgres :: Row)");
+    has("decoders : & :: morm :: Decoders < T >");
+    has("impl :: morm :: __private :: serde :: Serialize for TRef < '_ >");
+    // The range CHECK, by name, and a shape CHECK beside each.
+    has("\"__CHK_t_n_range__\"");
+    has("\"__CHK_t_n_shape__\"");
 }

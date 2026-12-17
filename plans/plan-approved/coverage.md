@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1301 requirements, 337 test obligations.
+Totals: 1302 requirements, 338 test obligations.
 
 ## Requirements
 
@@ -1311,6 +1311,7 @@ Totals: 1301 requirements, 337 test obligations.
 | R-1299 | code | 13 | 0 | - **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultL… |
 | R-1300 | code | 04 | 0 | - **A model has no write-only field.** A model reads every field, and `morm::WriteOnly<T>`… |
 | R-1301 | code | 17 | 0 | - **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, w… |
+| R-1302 | code | 13 | 0 | - **Reading a field on an explicit `sql` of another type it carries.** A field whose expli… |
 
 ## Test obligations
 
@@ -1653,3 +1654,4 @@ Totals: 1301 requirements, 337 test obligations.
 | T-0335 | suite | 56 | **Each derive registers its type:** in a crate with no `morm::field_value!` line, a `#[der… |
 | T-0336 | trybuild | 04 | **`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from anothe… |
 | T-0337 | integration | 17 | **`OrDefault<T>` as a model field, on Postgres 15–18:** a model with an `OrDefault<i64>` f… |
+| T-0338 | integration | 13 | **Reading on an explicit `sql`, on Postgres 15–18:** with the session's `TimeZone` not UTC… |

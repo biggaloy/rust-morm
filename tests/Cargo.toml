@@ -24,6 +24,8 @@ mgr = []
 # Step 03's hand-written encoders take BytesMut, and its hand-written Conn
 # reads tokio-postgres's RowStream with StreamExt; both already in Cargo.lock.
 bytes = "1.12.1"
+# Step 05: the chrono types #[model] infers a column for, in a test model.
+chrono = { version = "0.4.45", default-features = false }
 futures-util = "0.3.34"
 morm.workspace = true
 morm-core.workspace = true
@@ -48,6 +50,13 @@ required-features = ["ui"]
 [[test]]
 name = "model_meta"
 required-features = ["mgr"]
+
+# Step 05 (R-0925): #[model]'s decoding against hand-written tokio-postgres
+# decoding, on rows from the test server: `cargo bench -p morm-tests --bench
+# decode`.
+[[bench]]
+name = "decode"
+harness = false
 
 [lints.rust]
 # morm-mgr's build flag, which tests/model_meta.rs needs (R-0223).

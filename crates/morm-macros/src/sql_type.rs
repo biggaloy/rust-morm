@@ -284,6 +284,341 @@ pub(crate) fn stores(sql: &str) -> Stores {
     }
 }
 
+/// An integer column, as a field's `sql` names it (step 05): what R-0201's
+/// check, the range CHECK (R-0190, R-0202) and the decoder read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntCol {
+    /// `smallint`, `int2`.
+    Int2,
+    /// `integer`, `int`, `int4`.
+    Int4,
+    /// `bigint`, `int8`.
+    Int8,
+    /// `numeric(p)` or `numeric(p, 0)`: `whole` is `p`, the digits it holds.
+    Numeric { whole: u32 },
+    /// `numeric` with no precision.
+    NumericAny,
+    /// `numeric(p, s)` with `s > 0`, which stores fractions (S5-1).
+    NumericScaled,
+    /// `numeric(p, s)` with `s < 0`, which rounds an integer, or a `numeric`
+    /// whose modifiers morm can't read.
+    NumericRounds,
+    /// `uuid`.
+    Uuid,
+    /// Any other type.
+    Other,
+}
+
+impl IntCol {
+    /// The tokens of the same column in `morm::__private::IntColumn`.
+    pub(crate) fn tokens(self) -> proc_macro2::TokenStream {
+        let path = quote::quote!(::morm::__private::IntColumn);
+        match self {
+            IntCol::Int2 => quote::quote!(#path::Int2),
+            IntCol::Int4 => quote::quote!(#path::Int4),
+            IntCol::Int8 => quote::quote!(#path::Int8),
+            IntCol::Numeric { whole } => quote::quote!(#path::Numeric { whole: #whole }),
+            IntCol::NumericAny => quote::quote!(#path::NumericAny),
+            IntCol::NumericScaled => quote::quote!(#path::NumericScaled),
+            IntCol::NumericRounds => quote::quote!(#path::NumericRounds),
+            IntCol::Uuid => quote::quote!(#path::Uuid),
+            IntCol::Other => quote::quote!(#path::Other),
+        }
+    }
+
+    /// The decoder's column, `morm::__private::col`'s constant.
+    pub(crate) fn code(self) -> proc_macro2::TokenStream {
+        let name = match self {
+            IntCol::Int2 => "INT2",
+            IntCol::Int4 => "INT4",
+            IntCol::Int8 => "INT8",
+            IntCol::Numeric { .. }
+            | IntCol::NumericAny
+            | IntCol::NumericScaled
+            | IntCol::NumericRounds => "NUMERIC",
+            IntCol::Uuid => "UUID",
+            IntCol::Other => "OWN",
+        };
+        let name = proc_macro2::Ident::new(name, proc_macro2::Span::call_site());
+        quote::quote!(::morm::__private::col::#name)
+    }
+
+    /// One of the three types Postgres allows identity on (R-1131).
+    pub(crate) fn takes_identity(self) -> bool {
+        matches!(self, IntCol::Int2 | IntCol::Int4 | IntCol::Int8)
+    }
+}
+
+/// The integer column `sql` names, and whether it's a list of it (`[]`, in
+/// any of Postgres's spellings, or `array`). Every spelling Postgres 17.11
+/// and 18.6 take: the keywords (`smallint`, `integer`, `int`, `bigint`,
+/// `numeric`, `decimal`, `dec`), the names in `pg_catalog` (`int2`, `int4`,
+/// `int8`, `numeric`, `uuid`), quoted or not, with or without
+/// `pg_catalog.`, and comments and spacing between the tokens.
+pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
+    let Some(toks) = tokens(sql) else {
+        return (IntCol::Other, false);
+    };
+    let at = |i: usize| toks.get(i);
+    let catalog = |n: &str| match n {
+        "int2" => Some(IntCol::Int2),
+        "int4" => Some(IntCol::Int4),
+        "int8" => Some(IntCol::Int8),
+        "numeric" => Some(IntCol::NumericAny),
+        "uuid" => Some(IntCol::Uuid),
+        _ => None,
+    };
+    let (found, mut p) = match (at(0), at(1), at(2)) {
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) if s == "pg_catalog" => (catalog(n), 3),
+        (Some(Tok::Quoted(n)), _, _) => (catalog(n), 1),
+        (Some(Tok::Word(w)), _, _) => (
+            match w.as_str() {
+                "smallint" => Some(IntCol::Int2),
+                "integer" | "int" => Some(IntCol::Int4),
+                "bigint" => Some(IntCol::Int8),
+                "decimal" | "dec" => Some(IntCol::NumericAny),
+                n => catalog(n),
+            },
+            1,
+        ),
+        _ => (None, 0),
+    };
+    let Some(mut col) = found else {
+        return (IntCol::Other, false);
+    };
+    // A numeric's precision and scale.
+    if col == IntCol::NumericAny && at(p) == Some(&Tok::Punct('(')) {
+        let mut mods = Vec::new();
+        p += 1;
+        loop {
+            let mut negative = false;
+            while at(p) == Some(&Tok::Punct('-')) {
+                negative = !negative;
+                p += 1;
+            }
+            let value = match at(p) {
+                Some(Tok::Int(v)) => Some(if negative { -v } else { *v }),
+                Some(Tok::Str(s)) if !negative => string_int(s),
+                _ => None,
+            };
+            let Some(value) = value else {
+                return (IntCol::NumericRounds, false);
+            };
+            mods.push(value);
+            p += 1;
+            match at(p) {
+                Some(Tok::Punct(',')) => p += 1,
+                Some(Tok::Punct(')')) => {
+                    p += 1;
+                    break;
+                }
+                _ => return (IntCol::NumericRounds, false),
+            }
+        }
+        col = match mods.as_slice() {
+            [precision] => whole(*precision, 0),
+            [precision, scale] => whole(*precision, *scale),
+            _ => IntCol::NumericRounds,
+        };
+    }
+    // `[]`, `[n]`, each as often as written, or `array` and `array[n]`.
+    let mut list = false;
+    loop {
+        match (at(p), at(p + 1), at(p + 2)) {
+            (Some(Tok::Punct('[')), Some(Tok::Punct(']')), _) => p += 2,
+            (Some(Tok::Punct('[')), Some(Tok::Int(_)), Some(Tok::Punct(']'))) => p += 3,
+            (Some(Tok::Word(w)), _, _) if w == "array" && !list => p += 1,
+            _ => break,
+        }
+        list = true;
+    }
+    if p != toks.len() {
+        return (IntCol::Other, false);
+    }
+    (col, list)
+}
+
+/// `numeric(precision, scale)` as an integer column: a scale above 0 stores
+/// fractions (S5-1).
+fn whole(precision: i64, scale: i64) -> IntCol {
+    if scale < 0 || precision < 1 || scale > precision {
+        return IntCol::NumericRounds;
+    }
+    if scale > 0 {
+        return IntCol::NumericScaled;
+    }
+    u32::try_from(precision).map_or(IntCol::NumericRounds, |whole| IntCol::Numeric { whole })
+}
+
+/// A text column a `char` field may sit on (R-0199, S5-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextCol {
+    /// `text`, or `varchar` with any length or none.
+    Text,
+    /// A one-character `bpchar`: `char`, `character`, `nchar` and `national
+    /// character` bare or with length 1, and `bpchar(1)`.
+    Bpchar1,
+    /// Any other type: `bpchar` of another length or none, `citext`, the
+    /// one-byte `"char"`, `json` and the rest.
+    Other,
+}
+
+/// A type modifier list from `toks[*p]`, `(` integers or strings `,` `)`,
+/// each as Postgres reads it into an integer; `Some(empty)` when there is
+/// none, `None` when morm can't read it.
+fn modifiers(toks: &[Tok], p: &mut usize) -> Option<Vec<i64>> {
+    let at = |i: usize| toks.get(i);
+    let mut mods = Vec::new();
+    if at(*p) != Some(&Tok::Punct('(')) {
+        return Some(mods);
+    }
+    *p += 1;
+    loop {
+        let mut negative = false;
+        while at(*p) == Some(&Tok::Punct('-')) {
+            negative = !negative;
+            *p += 1;
+        }
+        let value = match at(*p) {
+            Some(Tok::Int(v)) => Some(if negative { -v } else { *v }),
+            Some(Tok::Str(s)) if !negative => string_int(s),
+            _ => None,
+        }?;
+        mods.push(value);
+        *p += 1;
+        match at(*p) {
+            Some(Tok::Punct(',')) => *p += 1,
+            Some(Tok::Punct(')')) => {
+                *p += 1;
+                return Some(mods);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Whether `toks[*p..]` is an array suffix, `[]`, `[n]` as often as written,
+/// or `array` and `array[n]`, moving `*p` past it.
+fn array_suffix(toks: &[Tok], p: &mut usize) -> bool {
+    let at = |i: usize| toks.get(i);
+    let mut list = false;
+    loop {
+        match (at(*p), at(*p + 1), at(*p + 2)) {
+            (Some(Tok::Punct('[')), Some(Tok::Punct(']')), _) => *p += 2,
+            (Some(Tok::Punct('[')), Some(Tok::Int(_)), Some(Tok::Punct(']'))) => *p += 3,
+            (Some(Tok::Word(w)), _, _) if w == "array" && !list => *p += 1,
+            _ => return list,
+        }
+        list = true;
+    }
+}
+
+/// The text column `sql` names, for a `char` field, and whether it's a list
+/// of it: every spelling of `text`, `varchar` and `bpchar` Postgres 17.11
+/// and 18.6 take, as [`stores`] reads them, and an array of any.
+pub(crate) fn text_column(sql: &str) -> (TextCol, bool) {
+    let Some(toks) = tokens(sql) else {
+        return (TextCol::Other, false);
+    };
+    let at = |i: usize| toks.get(i);
+    let word = |i: usize| match at(i) {
+        Some(Tok::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    // What the name is: text or varchar, or bpchar, whose bare form is
+    // unbounded, or a keyword spelling of char, whose bare form is char(1).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Name {
+        Text,
+        Bpchar { bare_is_one: bool },
+    }
+    let catalog = |n: &str| match n {
+        "text" | "varchar" => Some(Name::Text),
+        "bpchar" => Some(Name::Bpchar { bare_is_one: false }),
+        _ => None,
+    };
+    let keyword_char = |i: usize| -> (Option<Name>, usize) {
+        if word(i) == Some("varying") {
+            (Some(Name::Text), i + 1)
+        } else {
+            (Some(Name::Bpchar { bare_is_one: true }), i)
+        }
+    };
+    let (found, mut p) = match (at(0), at(1), at(2)) {
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) if s == "pg_catalog" => (catalog(n), 3),
+        (Some(Tok::Quoted(n)), _, _) => (catalog(n), 1),
+        (Some(Tok::Word(w)), _, _) => match w.as_str() {
+            "char" | "character" | "nchar" => keyword_char(1),
+            "national" if matches!(word(1), Some("char" | "character")) => keyword_char(2),
+            n => (catalog(n), 1),
+        },
+        _ => (None, 0),
+    };
+    let Some(name) = found else {
+        return (TextCol::Other, false);
+    };
+    let Some(mods) = modifiers(&toks, &mut p) else {
+        return (TextCol::Other, false);
+    };
+    let col = match (name, mods.as_slice()) {
+        (Name::Text, []) => TextCol::Text,
+        (Name::Text, [n]) if *n >= 1 => TextCol::Text,
+        (Name::Bpchar { bare_is_one: true }, []) | (Name::Bpchar { .. }, [1]) => TextCol::Bpchar1,
+        _ => TextCol::Other,
+    };
+    let list = array_suffix(&toks, &mut p);
+    if p != toks.len() {
+        return (TextCol::Other, false);
+    }
+    (col, list)
+}
+
+/// Whether `sql` is `bytea`, with or without `pg_catalog.`, quoted or not:
+/// the column `ProductRef<'r>` borrows a `Vec<u8>` from as `&'r [u8]`, the
+/// one column a `Vec<u8>` field gets no shape CHECK on (S5-16), and, with
+/// an integer array, the only one it compiles on (S5-20, S5-21).
+pub(crate) fn is_bytea(sql: &str) -> bool {
+    let Some(toks) = tokens(sql) else {
+        return false;
+    };
+    let bytea = |t: &Tok| matches!(t, Tok::Word(n) | Tok::Quoted(n) if n == "bytea");
+    match toks.as_slice() {
+        [name] => bytea(name),
+        [Tok::Word(s) | Tok::Quoted(s), Tok::Punct('.'), name] => s == "pg_catalog" && bytea(name),
+        _ => false,
+    }
+}
+
+/// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an
+/// integer column and as a text column, whether it's a list, and whether
+/// it's `bytea`.
+pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
+    let bytea = is_bytea(sql);
+    let (int, int_list) = int_column(sql);
+    let (text, text_list) = text_column(sql);
+    let list = int_list || text_list;
+    let int = int.tokens();
+    let text = match text {
+        TextCol::Text => quote::quote!(Text),
+        TextCol::Bpchar1 => quote::quote!(Bpchar1),
+        TextCol::Other => quote::quote!(Other),
+    };
+    quote::quote!(::morm::__private::SqlColumn {
+        int: #int,
+        text: ::morm::__private::TextColumn::#text,
+        list: #list,
+        bytea: #bytea,
+    })
+}
+
 /// Postgres's whitespace between tokens.
 fn space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')

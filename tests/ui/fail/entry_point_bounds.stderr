@@ -34,8 +34,8 @@ error[E0277]: the trait bound `(): SqlType` is not satisfied
             Float8
             Int8
             Moment
-            Option<T>
-            State
+            NonZero<i128>
+            NonZero<i16>
           and $N others
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `update`
@@ -138,8 +138,8 @@ error[E0277]: the trait bound `(): SqlType` is not satisfied
             Float8
             Int8
             Moment
-            Option<T>
-            State
+            NonZero<i128>
+            NonZero<i16>
           and $N others
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `delete`
