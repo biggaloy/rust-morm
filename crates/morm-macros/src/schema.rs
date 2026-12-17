@@ -955,8 +955,8 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
         .flatten()
         .map(|(s, _)| s);
 
-    duplicates(def, &indexes, &mut errors);
-    names(&indexes, &fks, &checks, &mut errors);
+    let dup = duplicates(def, &indexes, &mut errors);
+    names(&indexes, &dup, &fks, &checks, &mut errors);
     keys(&indexes, &mut errors);
     errors.finish()?;
     Ok(SchemaDef {
@@ -998,7 +998,10 @@ fn action(errors: &mut Errors, metas: &[Meta], k: &str) -> Option<String> {
 /// R-0317, R-0770: a second index with the same method and columns, in the
 /// same order, as another index or the primary key, and the same `ops`,
 /// `filter`, `expr` and `include`.
-fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) {
+/// Returns which of `indexes` it refused, so their names aren't reported
+/// again.
+fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) -> Vec<bool> {
+    let mut dup = vec![false; indexes.len()];
     let pk: Vec<String> = def
         .cols
         .iter()
@@ -1022,6 +1025,7 @@ fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) {
                     ix.what
                 ),
             ));
+            dup[i] = true;
             continue;
         }
         if let Some(other) = indexes[..i].iter().find(|o| o.identity() == id) {
@@ -1038,14 +1042,22 @@ fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) {
                     ix.what, other.what, ix.using
                 ),
             ));
+            dup[i] = true;
         }
     }
+    dup
 }
 
 /// R-0329, R-0330: a name two of the model's objects share.
-fn names(indexes: &[IndexDef], fks: &[FkDef], checks: &[CheckDef], errors: &mut Errors) {
+fn names(
+    indexes: &[IndexDef],
+    dup: &[bool],
+    fks: &[FkDef],
+    checks: &[CheckDef],
+    errors: &mut Errors,
+) {
     let mut all: Vec<(&str, bool, String, Span)> = Vec::new();
-    for ix in indexes {
+    for (ix, _) in indexes.iter().zip(dup).filter(|(_, d)| !**d) {
         all.push((&ix.name, ix.explicit, ix.what.clone(), ix.span));
     }
     for fk in fks {

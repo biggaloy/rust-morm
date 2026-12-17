@@ -245,16 +245,34 @@ error[E0277]: `Column<Event, Code, EventCode>` is not a unique key of `Event`
    |                  required by a bound introduced by this call
    |
    = note: declare the column unique on the model, or name a key from `Event::UK`
-help: the trait `UniqueKey<Order>` is implemented for `Column<Order, Code, OrderCode>`
-  --> src/contracts.rs
+help: the following other types implement trait `UniqueKey<M>`
+  --> src/models.rs
+   |
+   | #[model(table = "order", ordering = "-no, type", was = "orders")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Column<Purchase, Int8, morm_tests::models::__morm_Purchase::id>` implements `UniqueKey<Purchase>`
+...
+   | #[morm::columns]
+   | ^^^^^^^^^^^^^^^^
+   | |
+   | `Column<Parcel, Int8, morm_tests::models::__morm_Parcel::id>` implements `UniqueKey<Parcel>`
+   | `Column<Shipment, Int8, morm_tests::models::__morm_Shipment::id>` implements `UniqueKey<Shipment>`
+...
+   | #[model(table = "parcel")]
+   | -------------------------- in this attribute macro expansion
+...
+   | #[model(table = "shipment")]
+   | ---------------------------- in this attribute macro expansion
+   |
+  ::: src/contracts.rs
    |
    | impl UniqueKey<Order> for Column<Order, Code, marker::OrderCode> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Column<Order, Code, OrderCode>` implements `UniqueKey<Order>`
 note: required by a bound in `upsert`
   --> $WORKSPACE/crates/morm/src/conn.rs
    |
    |     fn upsert<'a, M: Hooks, U: UniqueKey<M>>(
    |                                ^^^^^^^^^^^^ required by this bound in `Conn::upsert`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: a write by key takes a value that converts into the key type `morm_tests::contracts::Id`
   --> ui/fail/entry_point_bounds.rs:12:34

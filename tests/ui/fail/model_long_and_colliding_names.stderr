@@ -1,0 +1,40 @@
+error: index name `an_index_name_that_is_much_longer_than_sixty_three_bytes_in_all_of_it` is 69 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses an explicit name that long
+  --> ui/fail/model_long_and_colliding_names.rs:11:12
+   |
+11 |     name = "an_index_name_that_is_much_longer_than_sixty_three_bytes_in_all_of_it",
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `index(cols = "a", filter = "a < 0")` and `index(cols = "a", filter = "a > 0")` both get the generated name `__IDX_two_partial_a_btree__`: give one an explicit `name`, as in `index(.., name = "..")`
+  --> ui/fail/model_long_and_colliding_names.rs:22:5
+   |
+22 |     index(cols = "a", filter = "a < 0"),
+   |     ^^^^^
+
+error: the name `same` is used twice in this model, by `index(name = "same", cols = "a")` and by `index(name = "same", cols = "b")`: give one another `name`
+  --> ui/fail/model_long_and_colliding_names.rs:30:51
+   |
+30 | #[model(indexes(index(name = "same", cols = "a"), index(name = "same", cols = "b")))]
+   |                                                   ^^^^^
+
+error: `checks(name = "a")` and `#[col(check)]` on `a` both get the name `__CHK_check_twice_a__`: give the `checks(..)` entry another name
+  --> ui/fail/model_long_and_colliding_names.rs:38:23
+   |
+38 | #[model(checks(name = "a", sql = "a > 0"))]
+   |                       ^^^
+
+error[E0080]: evaluation panicked: model `GeneratedClash`: two of its constraints are named `__CHK_generated_clash_v_range__`: `CHECK ("v" >= 0 AND "v" <= 255)` and `CHECK (v_range > 0)`, and Postgres refuses a table with both. A CHECK morm writes for a column (its `_range`, `_shape` or `_rules` CHECK) takes the name a column's `check` gets on a column whose name ends that way, and a `checks(..)` entry gets the same name for that `name`: move the column's `check` into `checks(name = "..", sql = "..")` with another name, or give the `checks(..)` entry another name, or rename the column
+  --> ui/fail/model_long_and_colliding_names.rs:46:1
+   |
+46 | #[model]
+   | ^^^^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `morm::__private::no_shared_name`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: $WORKSPACE/crates/morm/src/schema_support.rs
+   |
+   |                 panic!("{}", m.as_str());
+   |                 ------------------------ in this macro invocation

@@ -1,0 +1,61 @@
+error: `on_delete` takes one of `cascade`, `restrict`, `set null`, `set default`, `no action`
+  --> ui/fail/model_foreign_keys_are_typed.rs:53:40
+   |
+53 |     #[col(fk = Parent::id, on_delete = "explode", on_update = "cascade")]
+   |                                        ^^^^^^^^^
+
+error: `on_delete` on `loose` goes with `fk`
+  --> ui/fail/model_foreign_keys_are_typed.rs:56:9
+   |
+56 |     pub loose: i64,
+   |         ^^^^^
+
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' types differ; a foreign key's column has its target's type
+  --> ui/fail/model_foreign_keys_are_typed.rs:21:11
+   |
+21 |     #[col(fk = Parent::id)]
+   |           ^^ evaluation of `_` failed here
+
+error[E0277]: `Column<Parent, i64, plain>` is not a unique key of `Parent`
+  --> ui/fail/model_foreign_keys_are_typed.rs:29:11
+   |
+29 |     #[col(fk = Parent::plain)]
+   |           ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, plain>`
+   |
+   = note: declare the column unique on the model, or name a key from `Parent::UK`
+help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __morm_Parent::id>`
+  --> ui/fail/model_foreign_keys_are_typed.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `_::{closure#0}::unique_key`
+  --> ui/fail/model_foreign_keys_are_typed.rs:29:11
+   |
+29 |     #[col(fk = Parent::plain)]
+   |           ^^ required by this bound in `unique_key`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Column<Parent, i64, later>` is not a unique key of `Parent`
+  --> ui/fail/model_foreign_keys_are_typed.rs:37:11
+   |
+37 |     #[col(fk = Parent::later)]
+   |           ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, later>`
+   |
+   = note: declare the column unique on the model, or name a key from `Parent::UK`
+help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __morm_Parent::id>`
+  --> ui/fail/model_foreign_keys_are_typed.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `_::{closure#0}::unique_key`
+  --> ui/fail/model_foreign_keys_are_typed.rs:37:11
+   |
+37 |     #[col(fk = Parent::later)]
+   |           ^^ required by this bound in `unique_key`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `on_delete = "set null"` on `parent` needs a nullable column: make the field an `Option`
+  --> ui/fail/model_foreign_keys_are_typed.rs:45:11
+   |
+45 |     #[col(fk = Parent::id, on_delete = "set null")]
+   |           ^^ evaluation of `_` failed here

@@ -98,6 +98,19 @@ fn base_ref(args: &[Meta]) -> syn::Result<Option<BaseRef>> {
     }
 }
 
+/// `base = ".."`'s string, when it's one.
+fn take_str(args: &[Meta]) -> Option<String> {
+    match crate::model_core::take(args, "base").ok().flatten()? {
+        Meta::NameValue(nv) => match &nv.value {
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(s), ..
+            }) => Some(s.value()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether `args` hold a base's fields already.
 fn has_fields(args: &[Meta]) -> bool {
     args.iter()
@@ -181,6 +194,11 @@ pub(crate) fn splice(ir: &mut StructIr) -> syn::Result<()> {
             "`__base_fields` is morm's own",
         ));
     };
+    // The base as the user wrote it: `"common"`, or its path.
+    let shown = match take_str(&ir.args) {
+        Some(name) => format!("\"{name}\""),
+        None => quote!(#path).to_string().replace(' ', ""),
+    };
     let mut errors = Errors::default();
     for own in &ir.fields {
         if handed.fields.iter().any(|f| f.ident == own.ident) {
@@ -190,7 +208,7 @@ pub(crate) fn splice(ir: &mut StructIr) -> syn::Result<()> {
                     "`{}` is a field of the base `{}` too: a field is defined once, in the base \
                      or in the {}. Remove it here, or rename it",
                     own.ident,
-                    quote!(#path).to_string().replace(' ', ""),
+                    shown,
                     match ir.kind {
                         Kind::Base => "base that extends it",
                         _ => "model",

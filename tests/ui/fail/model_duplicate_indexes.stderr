@@ -1,0 +1,29 @@
+error: `#[col(index)]` on `email` duplicates `#[col(unique)]` on `email`: both are a btree index on (email), and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or `include` are allowed
+  --> ui/fail/model_duplicate_indexes.rs:14:19
+   |
+14 |     #[col(unique, index)]
+   |                   ^^^^^
+
+error: `index(cols = "email")` duplicates `#[col(unique)]` on `email`: both are a btree index on (email), and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or `include` are allowed
+  --> ui/fail/model_duplicate_indexes.rs:18:17
+   |
+18 | #[model(indexes(index(cols = "email")))]
+   |                 ^^^^^
+
+error: `index(cols = "a, b DESC")` duplicates `index(cols = "a, b")`: both are a btree index on (a, b), and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or `include` are allowed
+  --> ui/fail/model_duplicate_indexes.rs:26:39
+   |
+26 | #[model(indexes(index(cols = "a, b"), index(cols = "a, b DESC")))]
+   |                                       ^^^^^
+
+error: `index(cols = "id")` duplicates the primary key: Postgres already has a unique btree index on (id). Remove it
+  --> ui/fail/model_duplicate_indexes.rs:34:17
+   |
+34 | #[model(indexes(index(cols = "id")))]
+   |                 ^^^^^
+
+error: `index(cols = "owner")` duplicates `#[col(index)]` on `owner`: both are a btree index on (owner), and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or `include` are allowed
+  --> ui/fail/model_duplicate_indexes.rs:46:31
+   |
+46 | #[model(base = Owned, indexes(index(cols = "owner")))]
+   |                               ^^^^^

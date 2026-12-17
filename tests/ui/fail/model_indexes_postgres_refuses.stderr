@@ -1,0 +1,95 @@
+error: `ordering` names `nope`, which isn't a column of this model
+  --> ui/fail/model_indexes_postgres_refuses.rs:11:5
+   |
+11 |     ordering = "nope",
+   |     ^^^^^^^^
+
+error: `deferrable` on `c` goes with `unique` or `fk`
+  --> ui/fail/model_indexes_postgres_refuses.rs:35:9
+   |
+35 |     pub c: i32,
+   |         ^
+
+error: `cols` names `missing`, which isn't a stored column of this model; its columns are `id`, `a`, `b`, `j`, `c`
+  --> ui/fail/model_indexes_postgres_refuses.rs:13:22
+   |
+13 |         index(cols = "missing"),
+   |                      ^^^^^^^^^
+
+error: `include` names `gone`, which isn't a stored column of this model; its columns are `id`, `a`, `b`, `j`, `c`
+  --> ui/fail/model_indexes_postgres_refuses.rs:14:37
+   |
+14 |         index(cols = "a", include = "gone"),
+   |                                     ^^^^^^
+
+error: an index needs `cols`, as in `index(cols = "a, b")`, or `expr`, as in `index(expr = "lower(email)")`
+  --> ui/fail/model_indexes_postgres_refuses.rs:15:9
+   |
+15 |         index(using = "btree"),
+   |         ^^^^^
+
+error: an index takes `cols` or `expr`, not both
+  --> ui/fail/model_indexes_postgres_refuses.rs:16:9
+   |
+16 |         index(cols = "a", expr = "a + 1"),
+   |         ^^^^^
+
+error: `using = "rtree"` isn't an index method: use one of `btree`, `hash`, `gin`, `gist`, `brin`, `spgist`
+  --> ui/fail/model_indexes_postgres_refuses.rs:17:35
+   |
+17 |         index(cols = "a", using = "rtree"),
+   |                                   ^^^^^^^
+
+error: a unique index is a `btree`: Postgres's `hash` doesn't support unique indexes
+  --> ui/fail/model_indexes_postgres_refuses.rs:18:9
+   |
+18 |         index(cols = "a", unique, using = "hash"),
+   |         ^^^^^
+
+error: Postgres's `hash` doesn't support `include`: only `btree`, `gist` and `spgist` do
+  --> ui/fail/model_indexes_postgres_refuses.rs:19:9
+   |
+19 |         index(cols = "a", using = "hash", include = "b"),
+   |         ^^^^^
+
+error: `ASC`, `DESC` and `NULLS FIRST`/`LAST` are `btree`'s: Postgres's `gin` doesn't support them
+  --> ui/fail/model_indexes_postgres_refuses.rs:20:9
+   |
+20 |         index(cols = "j DESC", using = "gin"),
+   |         ^^^^^
+
+error: Postgres's `hash` doesn't support an index on several columns
+  --> ui/fail/model_indexes_postgres_refuses.rs:21:9
+   |
+21 |         index(cols = "a, b", using = "hash"),
+   |         ^^^^^
+
+error: `deferrable` goes with `unique`: only a unique key is a constraint
+  --> ui/fail/model_indexes_postgres_refuses.rs:22:9
+   |
+22 |         index(cols = "b", deferrable),
+   |         ^^^^^
+
+error: `nulls_not_distinct` goes with `unique`
+  --> ui/fail/model_indexes_postgres_refuses.rs:23:9
+   |
+23 |         index(cols = "b", nulls_not_distinct),
+   |         ^^^^^
+
+error: only a unique constraint can be `deferrable`: a unique key with `filter`, `expr`, `ops` or a sort order is an index, which Postgres can't defer
+  --> ui/fail/model_indexes_postgres_refuses.rs:24:9
+   |
+24 |         index(cols = "b", unique, deferrable, filter = "b > 0"),
+   |         ^^^^^
+
+error: `a sideways` in `cols`: after a column come only `ASC` or `DESC`, then `NULLS FIRST` or `NULLS LAST`
+  --> ui/fail/model_indexes_postgres_refuses.rs:25:22
+   |
+25 |         index(cols = "a sideways"),
+   |                      ^^^^^^^^^^^^
+
+error: `index(cols = "b", nulls_not_distinct)` duplicates `index(cols = "b", deferrable)`: both are a btree index on (b), and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or `include` are allowed
+  --> ui/fail/model_indexes_postgres_refuses.rs:23:9
+   |
+23 |         index(cols = "b", nulls_not_distinct),
+   |         ^^^^^
