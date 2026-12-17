@@ -725,7 +725,9 @@ pub const fn shape_text(list: bool, null_elems: bool, q: &'static str) -> CheckT
     if null_elems {
         return t.push(")");
     }
-    t.push(" AND array_position(").push(q).push(", NULL) IS NULL)")
+    t.push(" AND array_position(")
+        .push(q)
+        .push(", NULL) IS NULL)")
 }
 
 /// The smallest value of `kind`, as SQL text, or `""`.
@@ -1234,9 +1236,8 @@ mod tests {
     #[test]
     fn a_list_gets_the_shape_check() {
         // S5-14: one dimension, and no NULL element unless it's an Option.
-        let shape = |list: bool, null_elems: bool| {
-            shape_text(list, null_elems, "\"c\"").parts().concat()
-        };
+        let shape =
+            |list: bool, null_elems: bool| shape_text(list, null_elems, "\"c\"").parts().concat();
         assert_eq!(
             shape(true, false),
             r#"CHECK (array_ndims("c") = 1 AND array_position("c", NULL) IS NULL)"#
@@ -1262,7 +1263,10 @@ mod tests {
             ),
             (Probe::<Vec<u8>>::IS_LIST, Probe::<Vec<u8>>::NULL_ELEMS),
             (Probe::<u16>::IS_LIST, Probe::<u16>::NULL_ELEMS),
-            (Probe::<Option<String>>::IS_LIST, Probe::<Option<String>>::NULL_ELEMS),
+            (
+                Probe::<Option<String>>::IS_LIST,
+                Probe::<Option<String>>::NULL_ELEMS,
+            ),
         ];
         assert_eq!(
             FACTS,

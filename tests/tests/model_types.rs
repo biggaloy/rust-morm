@@ -774,7 +774,12 @@ async fn each_list_check_refuses_exactly_what_morm_refuses_to_read() {
         );
         let read = client.query_one(&sql, &[]).await.unwrap();
         let owned = Shapes::from_row(&read);
-        assert_eq!(owned.is_ok(), takes == Yes, "{at}: {:?}", owned.as_ref().err());
+        assert_eq!(
+            owned.is_ok(),
+            takes == Yes,
+            "{at}: {:?}",
+            owned.as_ref().err()
+        );
         assert_eq!(ShapesRef::from_row(&read).is_ok(), takes == Yes, "{at}");
         if takes == Yes {
             // What went in is what comes out.

@@ -2171,7 +2171,15 @@ fn an_array_is_read_after_any_type() {
     ] {
         assert!(is_array(sql), "{sql}");
     }
-    for sql in ["text", "bytea", "\"text[]\"", "[]", "int4[", "varchar(5)", "/* [] */ text"] {
+    for sql in [
+        "text",
+        "bytea",
+        "\"text[]\"",
+        "[]",
+        "int4[",
+        "varchar(5)",
+        "/* [] */ text",
+    ] {
         assert!(!is_array(sql), "{sql}");
     }
 }
