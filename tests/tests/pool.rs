@@ -1589,3 +1589,123 @@ fn the_pool_is_deadpools_core_with_morms_own_manager_not_deadpool_postgres() {
     let pool = include_str!("../../crates/morm/src/pool.rs");
     assert!(pool.contains("impl managed::Manager for Manager"));
 }
+
+// Check 4's own probe K (local only, never committed): each revoke, the
+// refusal's text, then the grant the refusal names, run as given.
+#[tokio::test]
+async fn zz_check4_probe_k() {
+    let mut s = scene().await;
+    let admin = connect().await;
+    simple_rows(
+        &admin,
+        "do $$ begin
+           if not exists (select from pg_roles where rolname = 'morm_pool_plain') then
+             create role morm_pool_plain login;
+           end if;
+         end $$",
+    )
+    .await;
+    s.file(&database("\n[pools.plain]\nuser = \"morm_pool_plain\"\n"));
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "A pg_control_system",
+            &["revoke execute on function pg_catalog.pg_control_system() from public"],
+            &["grant execute on function pg_catalog.pg_control_system() to public"],
+        ),
+        (
+            "B pg_is_in_recovery",
+            &["revoke execute on function pg_catalog.pg_is_in_recovery() from public"],
+            &["grant execute on function pg_catalog.pg_is_in_recovery() to public"],
+        ),
+        (
+            "C current_setting(text)",
+            &["revoke execute on function pg_catalog.current_setting(text) from public"],
+            &["grant execute on function pg_catalog.current_setting(text) to public"],
+        ),
+        (
+            "D current_setting(text, boolean)",
+            &["revoke execute on function pg_catalog.current_setting(text, boolean) from public"],
+            &["grant execute on function pg_catalog.current_setting(text, boolean) to public"],
+        ),
+        (
+            "E current_setting(text) and pg_control_system",
+            &[
+                "revoke execute on function pg_catalog.current_setting(text) from public",
+                "revoke execute on function pg_catalog.pg_control_system() from public",
+            ],
+            &[
+                "grant execute on function pg_catalog.current_setting(text) to public",
+                "grant execute on function pg_catalog.pg_control_system() to public",
+            ],
+        ),
+        (
+            "F current_setting(text), the follow-up's functions too",
+            &[
+                "revoke execute on function pg_catalog.current_setting(text) from public",
+                "revoke execute on function pg_catalog.has_function_privilege(oid, text) from public",
+                "revoke execute on function pg_catalog.quote_ident(text) from public",
+            ],
+            &[
+                "grant execute on function pg_catalog.current_setting(text) to public",
+                "grant execute on function pg_catalog.has_function_privilege(oid, text) to public",
+                "grant execute on function pg_catalog.quote_ident(text) to public",
+            ],
+        ),
+        (
+            "G usage on pg_catalog",
+            &["revoke usage on schema pg_catalog from public"],
+            &["grant usage on schema pg_catalog to public"],
+        ),
+    ];
+    for (name, revoke, restore) in cases {
+        for sql in *revoke {
+            simple_rows(&admin, sql).await;
+        }
+        let mut grants_run = Vec::new();
+        let mut outcome = String::new();
+        for round in 0..4 {
+            match Db::connect_as("plain").await {
+                Ok(db) => {
+                    select_1(&db).await.unwrap();
+                    outcome = format!("opened after {round} refusal(s)");
+                    break;
+                }
+                Err(Error::Config { message }) => {
+                    eprintln!("PROBE {name} round {round}: {message}");
+                    let grants: Vec<String> = message
+                        .split("GRANT ")
+                        .skip(1)
+                        .map(|g| format!("GRANT {}", &g[..=g.find(';').unwrap()]))
+                        .collect();
+                    if grants.is_empty() {
+                        outcome = format!("refused with no grant at round {round}");
+                        break;
+                    }
+                    if grants.iter().any(|g| g.contains("<role>")) {
+                        outcome = format!("refused with a <role> placeholder at round {round}");
+                        break;
+                    }
+                    for g in grants {
+                        simple_rows(&admin, &g).await;
+                        grants_run.push(g);
+                    }
+                }
+                Err(e) => {
+                    outcome = format!("other error: {e:?}");
+                    break;
+                }
+            }
+        }
+        // Back as it was: each grant made to the role taken back, PUBLIC's restored.
+        for g in &grants_run {
+            let r = g.replacen("GRANT", "REVOKE", 1).replacen(" TO ", " FROM ", 1);
+            simple_rows(&admin, &r).await;
+        }
+        for sql in *restore {
+            simple_rows(&admin, sql).await;
+        }
+        eprintln!("PROBE {name}: {outcome}; grants run: {grants_run:?}");
+    }
+    let db = Db::connect_as("plain").await.unwrap();
+    select_1(&db).await.unwrap();
+}
