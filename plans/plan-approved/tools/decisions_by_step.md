@@ -155,12 +155,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
 - in text: Step 09's question (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
+- in text: Step 09's fix round 1 (2026-12-17) (names the step; spans: 1 here)
 
 ## Step 10: Config, TLS and connecting
 
@@ -266,7 +267,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-24 Decisions; 0 read, 24 in text.
+25 Decisions; 0 read, 25 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -292,6 +293,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's fix 3 (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
+- in text: Step 09's fix round 1 (2026-12-17) (IDs here: R-1299; spans: 1 here)
 
 ## Step 14: Statement caches and fragments
 
@@ -410,7 +412,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-13 Decisions; 0 read, 13 in text.
+14 Decisions; 0 read, 14 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -425,6 +427,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's fix round 3 landed (2026-12-10) (IDs here: R-1301, T-0337; spans: 6 here; `varchar(n)` in 04)
 - in text: Steps 04 and 10, review 3 choices (2026-12-10) (IDs here: R-1301, T-0337; spans: 12 here; `SQL_ASCII` in 04, 41; `nightly.yml` in 10, 41; `release.yml` in 10, 41; `varchar(n)` in 04, 41)
 - in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-1301, T-0337; spans: 4 here)
+- in text: Step 09's fix round 1 (2026-12-17) (IDs here: T-0337; spans: 1 here)
 
 ## Step 18: Updates and deletes
 
@@ -535,10 +538,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 24: Hooks and write ordering
 
-2 Decisions; 0 read, 2 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
+- in text: Step 09's fix round 1 (2026-12-17) (IDs here: R-0237, R-0296, R-0299; spans: 1 here)
 
 ## Step 25: Hooks on upsert, batches and shutdown
 
@@ -693,7 +697,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-44 Decisions; 0 read, 44 in text.
+45 Decisions; 0 read, 45 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -739,6 +743,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's fix round 4 landed (2026-12-16) (IDs here: R-1234, T-0297; spans: 4 here)
 - in text: S10-27 and S10-28 (2026-12-16) (IDs here: T-0297; spans: 4 here)
 - in text: Step 10's fix round 5 landed (2026-12-16) (IDs here: R-1234, T-0297; spans: 2 here)
+- in text: Step 09's fix round 1 (2026-12-17) (names the step; spans: 1 here)
 
 ## Step 42: `morm-admin init` and project setup
 
