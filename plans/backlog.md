@@ -92,3 +92,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 05's review 2 (`reviews/step-05-review-2.md`, 2026-12-17), nit
 
 - **S5-15** (PR #14's body): the S5-4 line says `String` on `citext`/`bpchar` and `char` on `varchar`/`char(1)` fail until step 13, but they read today; the top section still says "No IDs added or changed".
+
+### From step 05's review 3 (`reviews/step-05-review-3.md`, 2026-12-17), nits
+
+- **S5-18** (shape CHECK): on element types with no equality operator (`json[]`, `xml[]`, `point[]`), `array_position` refuses a NULL element with 42883 instead of 23514 naming the CHECK. Fix: `array_position("c"::text[], NULL)`.
+- **S5-19** (step 06): a list column `v` and a column `v_shape` with `#[col(check)]` both get `__CHK_t_v_shape__` (the same holds for `_range__`); Postgres refuses the table (42710), and R-0329's remedy, an explicit `name`, doesn't fit. Fix in step 06's naming.
