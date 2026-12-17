@@ -114,3 +114,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S9-8** (rules): `NonZero*` types take no `min`/`max`, and `char` takes no `choices`; PR #16's body names `Box<str>` and `Cow<str>` fields, which no model can have before step 13.
 - **S9-9** (PR #16's body): the end-to-end wording is slightly imprecise.
+
+### From step 11's focused check 4 (`reviews/step-11-check-4.md`, 2026-12-17), nit
+
+- **S11-12** (PR #15's body, choice 30): says a server message naming none of the login statement's functions can't be caused on a stock server; revoking `USAGE` on `pg_catalog` causes one. The code handles it. Fix: correct the record, and add a real-server test for that case.

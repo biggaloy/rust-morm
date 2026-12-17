@@ -1,6 +1,6 @@
 # Brief: step 11, focused check 4 (fix 3)
 
-Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-11-check-4.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-11-check-4.md` at `e621192`, nothing blocks, S11-12 nit, 2026-12-17. Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-11-check-4.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 
