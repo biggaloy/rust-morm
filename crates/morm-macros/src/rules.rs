@@ -3,11 +3,16 @@
 //! `choices = "admin,user,system"`, `clean = "hash_password"` with
 //! `blocking` beside a slow one, and `db_check`.
 //!
-//! The model's `morm::__private::Rules` impl holds them all, written inline:
-//! a comparison per `min` and `max`, a length check per `len`, a `match` per
-//! `choices`, and a direct call of each `clean` function by its path, so
-//! nothing goes through a function pointer. A field with no rules adds
-//! nothing to it, and a model with none gets an empty impl.
+//! Each field's rules and `clean` are written inline in
+//! `morm::__private::FieldRules` on its column's marker type in `F`, so an
+//! update, `changes.set` and a view reach one field's alone: a comparison
+//! per `min` and `max`, a length check per `len`, a `match` per `choices`,
+//! and a direct call of its `clean` function by its path, so nothing goes
+//! through a function pointer. The model's `morm::__private::Rules` impl is
+//! their sum, calling each directly. A field with no rules gets an empty
+//! `FieldRules`, and a model with none an empty `Rules`. Every column but
+//! one whose `clean` is `blocking` gets `CleanNow`, so a call that runs
+//! `clean` as a value is set refuses that one at compile time.
 //!
 //! - `min` and `max` take a number, which a const assertion checks the
 //!   field's type holds exactly (a float: as a finite value), as a literal
@@ -23,8 +28,17 @@
 //!   each bound as a quoted literal Postgres reads as the column's own type,
 //!   so it rounds a float bound as the field's type does.
 //!
-//! Rules check what the app writes, so a field that's never written (`expr`,
-//! `generated`) takes none.
+//! Rules check what the app writes, so a field the app never writes, or
+//! writes only as a placeholder the database replaces (`expr`, `generated`,
+//! `identity`, `db_set`, `deprecated`), takes none (S9-1). A text rule is
+//! refused where the column measures or compares text otherwise than the
+//! app (`len` and `choices` on `bpchar`, `choices` on `citext`, S9-2); with
+//! `db_check`, a rule is refused where its CHECK wouldn't be SQL Postgres
+//! takes and reads as the app does (S9-3): `len` and `choices` on text only
+//! over `text` and `varchar` (and `len` over `citext`), `min` and `max` only
+//! over integer, `numeric` and float columns. A literal `default` the
+//! field's own rules refuse is refused too (S9-4); a default the macro can't
+//! read, such as `now()`, isn't checked.
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -292,8 +306,8 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
             .unwrap_or(first)
     };
     // Where the column compares text otherwise than the app (S9-2).
-    let text = col.sql.as_deref().map(text_rules);
-    if let (Some((_, span)), Some(TextRules::Pads | TextRules::Citext)) = (&r.choices, text) {
+    let column = col.sql.as_deref().map(text_rules);
+    if let (Some((_, span)), Some(TextRules::Pads | TextRules::Citext)) = (&r.choices, column) {
         push(syn::Error::new(
             *span,
             format!("`choices` on `{field}`: {}", differs(col)),
@@ -303,7 +317,7 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
     // the app does (S9-3).
     if r.db_check {
         let sql = col.sql.as_deref().unwrap_or_default();
-        if r.choices.is_some() && text == Some(TextRules::Other) {
+        if r.choices.is_some() && column == Some(TextRules::Other) {
             push(syn::Error::new_spanned(
                 span_of("db_check"),
                 format!(
