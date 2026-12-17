@@ -11,9 +11,11 @@
 //! It isn't public: everything goes through `db`, so the pool can be replaced
 //! later without changing application code (R-0631).
 
+use std::collections::HashMap;
 use std::ops::Deref;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::panic::Location;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use deadpool::Runtime;
@@ -26,7 +28,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::connect::Connector;
-use crate::stats::PoolStats;
+use crate::stats::{HoldStat, PoolStats};
 use crate::{Error, Result};
 
 /// What a `recycle_when` rule sees of a connection as it returns to the pool
@@ -48,12 +50,18 @@ pub(crate) type Rule = Arc<dyn Fn(&ConnInfo) -> bool + Send + Sync>;
 pub(crate) struct Slot {
     /// Taken only when it retires with a statement in flight, so its
     /// connection can end while the slot still counts against `max`.
-    client: Option<Client>,
+    pub(crate) client: Option<Client>,
     /// The task driving its socket, which ends after the client drops and
     /// the server has answered everything sent.
-    task: tokio::task::JoinHandle<()>,
+    pub(crate) task: tokio::task::JoinHandle<()>,
     /// Whether it uses TLS, as its cancel request must.
     tls: bool,
+    /// Whether it reaches the server over TCP.
+    pub(crate) tcp: bool,
+    /// The error that closed it, kept by its task (R-0697).
+    pub(crate) closed_by: Arc<OnceLock<tokio_postgres::Error>>,
+    /// Its entry in [`Tasks`], removed when it drops.
+    _entry: TaskEntry,
     /// The pool's statement generation when it opened (R-0975).
     generation: u64,
     /// The queries it has run, through [`Pooled::finished`].
@@ -76,6 +84,53 @@ pub(crate) struct Manager {
     wait_nanos: AtomicU64,
     /// Connections replaced at checkout for a stale generation.
     replaced_stale_generation: AtomicU64,
+    /// The task of every connection open now, so `db.close()` can end the
+    /// ones still busy when `shutdown_timeout` runs out.
+    tasks: Arc<Tasks>,
+}
+
+/// The socket task of every connection a pool has open, by id: a lock taken
+/// only when a connection opens or closes, never on a checkout.
+#[derive(Default)]
+pub(crate) struct Tasks {
+    next: AtomicU64,
+    open: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
+}
+
+impl Tasks {
+    fn add(self: &Arc<Self>, task: &tokio::task::JoinHandle<()>) -> TaskEntry {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.lock().insert(id, task.abort_handle());
+        TaskEntry {
+            tasks: Arc::clone(self),
+            id,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, tokio::task::AbortHandle>> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Ends every connection still open, by stopping its socket task: the
+    /// socket closes, the server ends the session, and the client sees the
+    /// connection closed.
+    fn end_all(&self) {
+        for task in self.lock().values() {
+            task.abort();
+        }
+    }
+}
+
+/// A connection's entry in [`Tasks`], removed when the connection drops.
+struct TaskEntry {
+    tasks: Arc<Tasks>,
+    id: u64,
+}
+
+impl Drop for TaskEntry {
+    fn drop(&mut self) {
+        self.tasks.lock().remove(&self.id);
+    }
 }
 
 /// The first pause before retrying "too many clients", doubled each time up
@@ -99,8 +154,11 @@ impl managed::Manager for Manager {
                 Ok(link) => {
                     return Ok(Slot {
                         client: Some(link.client),
+                        _entry: self.tasks.add(&link.task),
                         task: link.task,
                         tls: link.tls,
+                        tcp: link.tcp,
+                        closed_by: link.closed_by,
                         generation: self.generation.load(Ordering::Acquire),
                         queries: 0,
                         returned: Instant::now(),
@@ -134,7 +192,7 @@ impl managed::Manager for Manager {
 }
 
 impl Slot {
-    fn client(&self) -> &Client {
+    pub(crate) fn client(&self) -> &Client {
         self.client.as_ref().expect("open until it retires")
     }
 }
@@ -178,6 +236,91 @@ pub(crate) struct Pool {
     share: Option<Arc<Share>>,
     /// The idle-shrinking task, stopped when the pool closes.
     reaper: Option<tokio::task::AbortHandle>,
+    /// What the pool shares with its held connections, which don't borrow
+    /// it.
+    shared: Arc<Shared>,
+}
+
+/// What a pool shares with its held connections (R-0450, R-0700).
+pub(crate) struct Shared {
+    /// Set by `db.close()`: no checkout or hold starts after it.
+    closing: AtomicBool,
+    /// `max_holds` as the pool runs it: `"auto"` is a quarter of `max`, at
+    /// least 1, worked out from `max` after the budget lowered it.
+    max_holds: AtomicUsize,
+    /// Each hold now, oldest first: one lock, taken when a hold starts or
+    /// ends and by `pool_stats()`, never by a query.
+    holds: Mutex<Vec<HoldEntry>>,
+    next_hold: AtomicU64,
+}
+
+/// One hold, in [`Shared`].
+struct HoldEntry {
+    id: u64,
+    since: Instant,
+    created_at: &'static Location<'static>,
+}
+
+impl Shared {
+    fn holds(&self) -> std::sync::MutexGuard<'_, Vec<HoldEntry>> {
+        self.holds.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Counts a new hold, or refuses it with `PoolBusy` past `max_holds`
+    /// (R-0450), or once the pool is closing. Its id, for
+    /// [`Shared::end_hold`].
+    pub(crate) fn start_hold(&self, created_at: &'static Location<'static>) -> Result<u64> {
+        if self.closing.load(Ordering::Acquire) {
+            return Err(Error::PoolBusy);
+        }
+        let mut holds = self.holds();
+        if holds.len() >= self.max_holds.load(Ordering::Relaxed) {
+            return Err(Error::PoolBusy);
+        }
+        let id = self.next_hold.fetch_add(1, Ordering::Relaxed);
+        holds.push(HoldEntry {
+            id,
+            since: Instant::now(),
+            created_at,
+        });
+        Ok(id)
+    }
+
+    /// Stops counting a hold.
+    pub(crate) fn end_hold(&self, id: u64) {
+        self.holds().retain(|h| h.id != id);
+    }
+
+    /// Whether a hold is still counted.
+    pub(crate) fn holding(&self, id: u64) -> bool {
+        self.holds().iter().any(|h| h.id == id)
+    }
+
+    /// Whether `db.close()` has started.
+    pub(crate) fn closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    /// Each hold's age and where it was created, oldest first (R-0700).
+    fn hold_stats(&self) -> Vec<HoldStat> {
+        let now = Instant::now();
+        self.holds()
+            .iter()
+            .map(|h| HoldStat {
+                age: now.saturating_duration_since(h.since),
+                created_at: h.created_at,
+            })
+            .collect()
+    }
+}
+
+/// `max_holds` from its setting and the pool's `max`: `"auto"` is a quarter
+/// of `max`, at least 1 (R-0450).
+fn max_holds(setting: AutoCount, max: u32) -> usize {
+    match setting {
+        AutoCount::Fixed(n) => n as usize,
+        AutoCount::Auto => (max / 4).max(1) as usize,
+    }
 }
 
 impl Pool {
@@ -202,7 +345,14 @@ impl Pool {
             wait_timeout: opened.pool.wait_timeout,
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
+            tasks: Arc::default(),
         };
+        let shared = Arc::new(Shared {
+            closing: AtomicBool::new(false),
+            max_holds: AtomicUsize::new(max_holds(opened.pool.max_holds, limits.1)),
+            holds: Mutex::new(Vec::new()),
+            next_hold: AtomicU64::new(0),
+        });
         // The wait is never infinite: wait_timeout can't be off (R-0643).
         // Last in, first out, so a light load keeps reusing the same few
         // connections and the rest go idle and close (R-0634).
@@ -221,16 +371,33 @@ impl Pool {
             rule,
             share: None,
             reaper: None,
+            shared,
         })
     }
 
     async fn start(mut self) -> Result<Pool> {
         let first = self.deadpool.get().await.map_err(pool_error)?;
-        let server = Server::read(first.client()).await?;
-        let (min, max) = self.limits;
-        let (min, max, share) = fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
+        let (min, max) = if self.opened.connection.pooler == Pooler::Transaction {
+            // Behind PgBouncer, max_connections is Postgres's limit, not the
+            // real one, PgBouncer's pool size, which morm can't see: the
+            // startup adjustment is skipped, and max was set explicitly
+            // (R-0675).
+            check_zone(&read_zone(first.client()).await?, &self.opened)?;
+            self.limits
+        } else {
+            let server = Server::read(first.client()).await?;
+            check_zone(&server.zone, &self.opened)?;
+            let (min, max) = self.limits;
+            let (min, max, share) =
+                fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
+            self.share = Some(Arc::new(share));
+            (min, max)
+        };
         self.limits = (min, max);
-        self.share = Some(Arc::new(share));
+        self.shared.max_holds.store(
+            max_holds(self.opened.pool.max_holds, max),
+            Ordering::Relaxed,
+        );
         self.deadpool.resize(max as usize);
         // The warm start: min connections, the first among them, opened at
         // once. min isn't a floor: idle ones close later (R-0638).
@@ -284,18 +451,51 @@ impl Pool {
     /// for it, then `PoolBusy` (R-0629, R-0643, R-0627). The connection
     /// isn't shared: it returns to the pool when the [`Pooled`] drops.
     pub(crate) async fn checkout(&self) -> Result<Pooled<'_>> {
-        let start = Instant::now();
-        let got = self.deadpool.get().await;
-        let waited = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.deadpool
-            .manager()
-            .wait_nanos
-            .fetch_add(waited, Ordering::Relaxed);
         Ok(Pooled {
-            object: Some(got.map_err(pool_error)?),
+            object: Some(take(&self.deadpool, &self.shared).await?),
             pool: self,
             in_flight: false,
         })
+    }
+
+    /// The pool side of `db.close()`: stops new checkouts and holds, waits up
+    /// to `shutdown_timeout` for every connection checked out, held ones
+    /// among them, to come back or be released, then closes every
+    /// connection, ending any still busy.
+    pub(crate) async fn close(&self) {
+        self.shared.closing.store(true, Ordering::Release);
+        if let Some(reaper) = &self.reaper {
+            reaper.abort();
+        }
+        let deadline = Instant::now() + self.opened.pool.shutdown_timeout;
+        loop {
+            let status = self.deadpool.status();
+            if status.size == status.available || Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(CLOSE_POLL).await;
+        }
+        // The idle ones close now, and every one checked out closes when it
+        // comes back: a closed deadpool keeps nothing.
+        self.deadpool.close();
+        self.deadpool.manager().tasks.end_all();
+    }
+
+    /// The pool's `deadpool` core, which a held connection keeps to take a
+    /// new connection after losing one.
+    pub(crate) fn core(&self) -> &managed::Pool<Manager> {
+        &self.deadpool
+    }
+
+    /// What the pool shares with its held connections.
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
+    /// Its part of the connection budget, which a held connection keeps until
+    /// it has closed.
+    pub(crate) fn budget_share(&self) -> Option<Arc<Share>> {
+        self.share.clone()
     }
 
     /// Raises the statement generation, so every connection opened before
@@ -324,6 +524,7 @@ impl Pool {
             idle: status.available,
             waiting: status.waiting,
             size: status.size,
+            holds: self.shared.hold_stats(),
             replaced_stale_generation: manager.replaced_stale_generation.load(Ordering::Relaxed),
             stale_cooldown: settings.stale_cooldown,
             stale_cooldown_max: settings.stale_cooldown_max as usize,
@@ -362,19 +563,41 @@ impl Drop for Pool {
     }
 }
 
+/// How often `db.close()` looks whether every connection has come back.
+const CLOSE_POLL: Duration = Duration::from_millis(5);
+
+/// Takes one connection out of the pool, waiting up to `wait_timeout` for
+/// it, then `PoolBusy` (R-0629, R-0643, R-0627), and counts the wait. After
+/// `db.close()` has started, nothing is taken: `PoolBusy`.
+pub(crate) async fn take(
+    deadpool: &managed::Pool<Manager>,
+    shared: &Shared,
+) -> Result<Object<Manager>> {
+    if shared.closing() {
+        return Err(Error::PoolBusy);
+    }
+    let start = Instant::now();
+    let got = deadpool.get().await;
+    let waited = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    deadpool
+        .manager()
+        .wait_nanos
+        .fetch_add(waited, Ordering::Relaxed);
+    got.map_err(pool_error)
+}
+
 /// A `deadpool` error as morm's: a wait past `wait_timeout` is `PoolBusy`
-/// (R-0627); a connection that couldn't open, its own error.
+/// (R-0627); a connection that couldn't open, its own error; a pool
+/// `db.close()` closed has no connection to give, `PoolBusy` too.
 fn pool_error(e: PoolError<Error>) -> Error {
     match e {
         PoolError::Backend(e) => e,
-        PoolError::Timeout(TimeoutType::Wait) => Error::PoolBusy,
+        PoolError::Timeout(TimeoutType::Wait) | PoolError::Closed => Error::PoolBusy,
         // morm sets no create or recycle timeout (connect_timeout bounds an
-        // open), sets a runtime and adds no hook, and closes a pool only when
-        // it drops, after which nothing can check out of it.
-        PoolError::Timeout(_)
-        | PoolError::Closed
-        | PoolError::NoRuntimeSpecified
-        | PoolError::PostCreateHook(_) => unreachable!("a pool error morm never sets up: {e}"),
+        // open), sets a runtime and adds no hook.
+        PoolError::Timeout(_) | PoolError::NoRuntimeSpecified | PoolError::PostCreateHook(_) => {
+            unreachable!("a pool error morm never sets up: {e}")
+        }
     }
 }
 
@@ -406,6 +629,16 @@ fn limits(opened: &Opened) -> Result<(u32, u32)> {
             .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX))
     });
     let pool = &opened.pool;
+    if opened.connection.pooler == Pooler::Transaction && pool.max == AutoCount::Auto {
+        return Err(Error::Config {
+            message: "with pooler = \"transaction\", the pool's max can't be \"auto\": \
+                      Postgres's max_connections isn't the limit behind PgBouncer, its \
+                      max_client_conn and pool size are, and morm can't see them. Set [pool] max \
+                      (or MORM_POOL_MAX, or Db::options().max(n)) to this process's share of the \
+                      PgBouncer pool size for this database and user"
+                .into(),
+        });
+    }
     let mut min = match pool.min {
         AutoCount::Fixed(n) => n,
         AutoCount::Auto => cores.saturating_mul(2),
@@ -445,6 +678,8 @@ struct Server {
     /// Which server it is, so pools on one server share its budget however
     /// they reach it: by its socket, over TCP or by another name (R-0650).
     id: ServerId,
+    /// The session's `TimeZone`, read in the same statement (R-0670).
+    zone: String,
 }
 
 /// A server as the budget tells it apart: its `system_identifier`, which
@@ -475,7 +710,8 @@ impl Server {
                  pg_catalog.current_setting('superuser_reserved_connections'), \
                  COALESCE(pg_catalog.current_setting('reserved_connections', true), '0'), \
                  (pg_catalog.pg_control_system()).system_identifier, \
-                 pg_catalog.pg_is_in_recovery()",
+                 pg_catalog.pg_is_in_recovery(), \
+                 pg_catalog.current_setting('TimeZone')",
             )
             .await;
         let messages = match messages {
@@ -496,8 +732,75 @@ impl Server {
                 system_identifier: field(3).and_then(|v| v.parse().ok()).unwrap_or(0),
                 in_recovery: field(4) == Some("t"),
             },
+            zone: field(5).unwrap_or_default().to_owned(),
         })
     }
+}
+
+/// Reads the session's `TimeZone` behind a pooler, where the budget
+/// statement doesn't run (R-0675): over the simple protocol, which PgBouncer
+/// in transaction mode accepts.
+async fn read_zone(client: &Client) -> Result<String> {
+    let messages = client
+        .simple_query("SELECT pg_catalog.current_setting('TimeZone')")
+        .await
+        .map_err(|e| Error::Postgres(Box::new(e)))?;
+    Ok(messages
+        .iter()
+        .find_map(|m| match m {
+            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
+            _ => None,
+        })
+        .unwrap_or_default())
+}
+
+/// The zone names a session may report and still run in UTC: those proven a
+/// permanent zero offset with no daylight saving and no other history, in
+/// tzdata's spelling, which Postgres reports however the zone was set (DI1,
+/// DI3), and the POSIX string `UTC0` (DI4).
+const UTC_NAMES: &[&str] = &[
+    "UTC",
+    "Etc/UTC",
+    "Etc/UCT",
+    "UCT",
+    "Etc/Universal",
+    "Universal",
+    "Etc/Zulu",
+    "Zulu",
+    "Etc/GMT",
+    "Etc/GMT0",
+    "GMT0",
+    "Etc/GMT+0",
+    "GMT+0",
+    "Etc/GMT-0",
+    "GMT-0",
+    "Etc/Greenwich",
+    "Greenwich",
+    "GMT",
+    "UTC0",
+];
+
+/// Refuses a pool whose sessions report a zone other than UTC (R-0670): a
+/// pooler dropped the `TimeZone=UTC` morm sends at startup, as PgBouncer
+/// 1.26.1 or later does with `TimeZone` in `ignore_startup_parameters`, and
+/// the session is in the role's zone, while morm reads and writes times as
+/// UTC.
+fn check_zone(zone: &str, opened: &Opened) -> Result<()> {
+    if UTC_NAMES.contains(&zone) {
+        return Ok(());
+    }
+    let role = opened.connection.user.as_deref().unwrap_or("<role>");
+    Err(Error::Config {
+        message: format!(
+            "this pool's sessions report TimeZone '{zone}', not UTC: something between morm and \
+             Postgres, such as PgBouncer with TimeZone in its ignore_startup_parameters, dropped \
+             the TimeZone=UTC morm sends at startup, and morm reads and writes times as UTC. Let \
+             the pooler pass TimeZone (take it out of ignore_startup_parameters), or set the \
+             role's timezone to UTC: ALTER ROLE \"{}\" SET timezone = 'UTC'",
+            role.replace('"', "\"\"")
+        )
+        .into(),
+    })
 }
 
 /// The error for the startup statement: one a function it runs caused
@@ -621,7 +924,7 @@ struct Entry {
 }
 
 /// A pool's part of the budget, given back when it drops.
-struct Share {
+pub(crate) struct Share {
     id: u64,
 }
 
@@ -848,7 +1151,7 @@ const MAX_CANCEL_PAUSE: Duration = Duration::from_secs(5);
 /// is sent again while the connection stays open, since one that reached the
 /// server before the statement started does nothing; one that finds no
 /// statement running is ignored.
-async fn cancel_and_close(
+pub(crate) async fn cancel_and_close(
     pool: managed::Pool<Manager>,
     share: Option<Arc<Share>>,
     object: Object<Manager>,
@@ -969,6 +1272,7 @@ mod tests {
                 system_identifier,
                 in_recovery,
             },
+            zone: "UTC".to_owned(),
         }
     }
 

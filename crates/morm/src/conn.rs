@@ -1,9 +1,9 @@
 //! `Db`, `Tx` and `Conn`: where queries run (proof 4, DA, DF2, DH5).
 
+use crate::hold::{Held, HoldOptions};
 use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
-use std::panic::Location;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -404,7 +404,7 @@ pub trait RowSink: Send {
 /// Everything goes through `db`, so the pool behind it can be replaced later
 /// without changing application code (R-0631).
 pub struct Db {
-    pool: Pool,
+    pub(crate) pool: Pool,
 }
 
 /// A transaction. Every query entry point of [`Conn`] runs inside it.
@@ -496,22 +496,36 @@ impl Db {
     /// `pool_stats()` (R-0700), at no run-time cost. It isn't an `async fn`
     /// because `#[track_caller]` does nothing on one (owner decision, "Step
     /// 03's question 14").
+    ///
+    /// The connection is taken out of the pool: it counts against `max`, no
+    /// limit or idle rule touches it, and `max_holds` caps how many there are
+    /// at once, so holds can't starve queries; past it, `PoolBusy` at once
+    /// (R-0450, R-0690). Released with [`Db::release`] or
+    /// [`Held::release`], or dropped, it's closed, never reused, and its slot
+    /// is free at once (R-0698). Behind PgBouncer in transaction mode
+    /// (`pooler = "transaction"`) a session can't be kept, so it returns
+    /// `PoolerMode` (R-0673).
     #[track_caller]
     pub fn hold(&self) -> impl Future<Output = Result<Held>> + Send {
-        let created_at = Location::caller();
-        #[cfg(test)]
-        tests::HOLD_CREATED_AT.set(Some(created_at));
-        async move {
-            let _ = (self, created_at);
-            unimplemented!("step 12")
+        self.hold_options().hold()
+    }
+
+    /// Starts a held connection's options, such as `.on_connect(..)`,
+    /// ending in `.hold()`:
+    /// `db.hold_options().on_connect(..).hold().await?`.
+    pub fn hold_options(&self) -> HoldOptions<'_> {
+        HoldOptions {
+            db: self,
+            on_connect: None,
         }
     }
 
-    /// Starts a held connection's options, such as `.on_connect(..)` (step
-    /// 12), ending in `.hold()`:
-    /// `db.hold_options().on_connect(..).hold().await?`.
-    pub fn hold_options(&self) -> HoldOptions<'_> {
-        HoldOptions { db: self }
+    /// Releases a held connection: closes it, never reusing it, so the
+    /// session state it carries (`LISTEN`, temp tables, `SET` values,
+    /// advisory locks) can't leak into another query, and frees its slot at
+    /// once (R-0692, R-0698). The same as `held.release().await`.
+    pub async fn release(&self, held: Held) {
+        held.release().await;
     }
 
     /// Runs `f` in a transaction, committing when it returns `Ok` and rolling
@@ -602,8 +616,13 @@ impl Db {
     /// Stops new checkouts, waits up to `shutdown_timeout` for running
     /// transactions, `after_commit` handlers and holds, then closes every
     /// connection.
+    ///
+    /// Call it after the app stops accepting requests, so a deploy doesn't
+    /// cut work off. After it, a checkout or `db.hold()` returns `PoolBusy`,
+    /// and a held connection still open when the wait ends is closed: its
+    /// next use returns `ConnectionLost`. Calling it again does nothing more.
     pub async fn close(&self) {
-        unimplemented!("step 12")
+        self.pool.close().await;
     }
 
     /// A snapshot of the pool's counters and settings: plain atomic
@@ -749,63 +768,6 @@ impl ConnectOptions {
 impl fmt::Debug for ConnectOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConnectOptions").finish_non_exhaustive()
-    }
-}
-
-/// `db.hold_options()`: a held connection's options, before it's taken.
-///
-/// Not a future, and it has no `IntoFuture`: it ends in `.hold()`, returning
-/// `impl Future<Output = Result<Held>> + Send`, so nothing is boxed (owner
-/// decision, "Step 03's questions 10 to 12"). Step 12 adds `.on_connect(..)`
-/// and has `.hold()` apply it.
-pub struct HoldOptions<'d> {
-    db: &'d Db,
-}
-
-impl HoldOptions<'_> {
-    /// Takes the held connection with these options:
-    /// `db.hold_options().on_connect(..).hold().await?`.
-    ///
-    /// `#[track_caller]`, as [`Db::hold`] is, so the hold records the file
-    /// and line that called `.hold()` (R-0700; owner decision, "Step 03's
-    /// question 14"). With no option to apply yet, it is `db.hold()`.
-    #[track_caller]
-    pub fn hold(self) -> impl Future<Output = Result<Held>> + Send {
-        self.db.hold()
-    }
-}
-
-impl fmt::Debug for HoldOptions<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HoldOptions").finish_non_exhaustive()
-    }
-}
-
-/// `db.hold()`: one pool connection kept, with its session state, until it's
-/// released, and closed then, never reused. Queries run on it as on `db`.
-pub struct Held {
-    // Step 12 gives it its connection.
-    _private: (),
-}
-
-impl Conn for Held {
-    fn tx(&self) -> Option<&Tx> {
-        None
-    }
-
-    #[expect(unused_variables, reason = "step 12 implements it")]
-    async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
-    where
-        P: Params + ?Sized,
-        S: RowSink,
-    {
-        unimplemented!("step 12")
-    }
-}
-
-impl fmt::Debug for Held {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Held").finish_non_exhaustive()
     }
 }
 
@@ -1093,59 +1055,5 @@ impl Conn for Tx {
 impl fmt::Debug for Tx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Tx").finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-    use std::panic::Location;
-
-    use super::*;
-
-    thread_local! {
-        /// The location the last `db.hold()` on this thread captured. Step 12
-        /// keeps it in the hold, for `HoldStat::created_at`, and removes this.
-        pub(super) static HOLD_CREATED_AT: Cell<Option<&'static Location<'static>>> =
-            const { Cell::new(None) };
-    }
-
-    /// The location the hold `make` creates captures, without running it.
-    fn created_at<F>(make: impl FnOnce() -> F) -> &'static Location<'static> {
-        HOLD_CREATED_AT.set(None);
-        drop(make());
-        HOLD_CREATED_AT
-            .take()
-            .expect("db.hold() captures its caller")
-    }
-
-    // R-0700, owner decision "Step 03's question 14": db.hold() and the
-    // options builder's .hold() are #[track_caller] functions returning the
-    // future, so the location each captures is its caller's line, here, and
-    // not a line in morm.
-    /// A `Db` on a client whose server, in memory, answers its login and
-    /// nothing else, for tests that build calls without running them.
-    async fn detached() -> Db {
-        let config = Config::load_from(
-            Some(morm_core::config::File {
-                path: "morm.toml",
-                text: "[database]\nhost = \"/nonexistent\"\nuser = \"morm\"\nname = \"morm\"\n",
-            }),
-            &|_| None,
-        )
-        .unwrap();
-        let opened = config.open(None).unwrap();
-        Db {
-            pool: Pool::build(opened, Arc::new(config), None).unwrap(),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_hold_records_the_callers_file_and_line() {
-        let db = detached().await;
-        let (plain, line) = (created_at(|| db.hold()), line!());
-        assert_eq!((plain.file(), plain.line()), (file!(), line));
-        let (options, line) = (created_at(|| db.hold_options().hold()), line!());
-        assert_eq!((options.file(), options.line()), (file!(), line));
     }
 }

@@ -4,7 +4,9 @@
 
 use std::io;
 use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -99,6 +101,10 @@ impl Connector {
             .application_name(&c.application_name)
             .options(options(c))
             .connect_timeout(c.connect_timeout)
+            .keepalives(true)
+            .keepalives_idle(KEEPALIVE_IDLE)
+            .keepalives_interval(KEEPALIVE_INTERVAL)
+            .keepalives_retries(KEEPALIVE_RETRIES)
             .target_session_attrs(match c.target_session_attrs {
                 TargetSessionAttrs::Any => tokio_postgres::config::TargetSessionAttrs::Any,
                 TargetSessionAttrs::ReadWrite => {
@@ -121,6 +127,8 @@ impl Connector {
         let open = async {
             // The server's version comes with the login, in its
             // server_version parameter, so checking it costs no round trip.
+            let closed_by = Arc::new(OnceLock::new());
+            let kept = Arc::clone(&closed_by);
             let (client, version, task, tls) = async {
                 #[cfg(feature = "tls")]
                 if mode != SslMode::Disable
@@ -128,16 +136,12 @@ impl Connector {
                 {
                     let (client, connection) = config.connect(tls.maker()).await?;
                     let version = connection.parameter("server_version").and_then(version_num);
-                    let task = tokio::spawn(async move {
-                        let _ = connection.await;
-                    });
+                    let task = tokio::spawn(drive(connection, kept));
                     return Ok::<_, tokio_postgres::Error>((client, version, task, true));
                 }
                 let (client, connection) = config.connect(NoTls).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
-                let task = tokio::spawn(async move {
-                    let _ = connection.await;
-                });
+                let task = tokio::spawn(drive(connection, kept));
                 Ok((client, version, task, false))
             }
             .await?;
@@ -161,7 +165,13 @@ impl Connector {
                     )
                     .await?;
             }
-            Ok::<_, tokio_postgres::Error>(Ok(Link { client, task, tls }))
+            Ok::<_, tokio_postgres::Error>(Ok(Link {
+                client,
+                task,
+                tls,
+                tcp: !host.is_socket(),
+                closed_by,
+            }))
         };
         match tokio::time::timeout(c.connect_timeout, open).await {
             Ok(Ok(opened)) => opened,
@@ -176,7 +186,12 @@ impl Connector {
                 ))
                 .await,
             ))),
-            Ok(Err(e)) => Err(Error::Connect(Box::new(e))),
+            Ok(Err(e)) => match old_pgbouncer(&e) {
+                Some(message) => Err(Error::Config {
+                    message: options_refused(message, c.pooler).into(),
+                }),
+                None => Err(Error::Connect(Box::new(e))),
+            },
             Err(_) => Err(Error::Connect(Box::new(
                 driver_error(format!(
                     "opening a connection to {host} took longer than connect_timeout, {:?}",
@@ -197,6 +212,67 @@ pub(crate) struct Link {
     /// Whether it was opened with the TLS connector, which a cancel request
     /// for it then uses too.
     pub(crate) tls: bool,
+    /// Whether it reaches its server over TCP, not a Unix socket.
+    pub(crate) tcp: bool,
+    /// The error that closed the connection, kept by its task once it has
+    /// ended: a `FATAL` the server sent, such as a recovery conflict's
+    /// `40001` or an admin shutdown's `57P01`, or a broken socket. Empty
+    /// while it's open, and when it closed cleanly (R-0697).
+    pub(crate) closed_by: Arc<OnceLock<tokio_postgres::Error>>,
+}
+
+/// Drives a connection's socket until it closes, then keeps the error that
+/// closed it, if any, where the client's side can read it (R-0697): the
+/// driver reports a `FATAL` sent while no statement was running only here,
+/// and the next statement sees just "connection closed".
+async fn drive<S, T>(
+    connection: tokio_postgres::Connection<S, T>,
+    closed_by: Arc<OnceLock<tokio_postgres::Error>>,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    if let Err(e) = connection.await {
+        let _ = closed_by.set(e);
+    }
+}
+
+/// TCP keepalives on every connection morm opens over TCP, so a server or
+/// network that has gone away is noticed within about a minute: the first
+/// probe after 20 s idle, then one every 10 s, the connection dropped after
+/// 4 unanswered (R-0696). A held connection also has the server keep the
+/// same on its side, so the server clears the session as soon.
+pub(crate) const KEEPALIVE_IDLE: Duration = Duration::from_secs(20);
+pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+pub(crate) const KEEPALIVE_RETRIES: u32 = 4;
+
+/// PgBouncer's refusal of the `options` startup parameter, which it accepts
+/// only from 1.20 (R-0670, DK1): its message, when `e` is that. PgBouncer
+/// doesn't translate its messages, so the text is stable.
+fn old_pgbouncer(e: &tokio_postgres::Error) -> Option<&str> {
+    let db = e.as_db_error()?;
+    db.message()
+        .starts_with("unsupported startup parameter: options")
+        .then_some(db.message())
+}
+
+/// `Error::Config`'s message for PgBouncer's refusal of `options`: it quotes
+/// PgBouncer and names both fixes, and with `pooler = "none"` first says to
+/// set `pooler = "transaction"` (R-0670).
+fn options_refused(message: &str, pooler: Pooler) -> String {
+    let first = if pooler == Pooler::None {
+        "This connection reaches PgBouncer: first set pooler = \"transaction\" in [database], \
+         or in the pool's [pools.<name>]. Then: "
+    } else {
+        ""
+    };
+    format!(
+        "PgBouncer refused the connection with \"{message}\". {first}morm sends TimeZone=UTC in \
+         the options startup parameter, which PgBouncer accepts from 1.20 on. Fix it one of two \
+         ways: upgrade PgBouncer to 1.20 or later; or add options to its \
+         ignore_startup_parameters and set the role's timezone to UTC (ALTER ROLE <role> SET \
+         timezone = 'UTC'), which morm checks when a pool starts"
+    )
 }
 
 impl Connector {

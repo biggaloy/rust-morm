@@ -11,6 +11,7 @@ pub mod convert;
 mod decode;
 mod error;
 mod groups;
+mod hold;
 mod hooks;
 mod infer;
 mod model;
@@ -43,11 +44,12 @@ pub use morm_macros::columns;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
-    Cache, Conn, ConnectOptions, Db, ExtraConn, Groups, Held, HoldOptions, Isolation, Once, Query,
-    Retry, RowSink, Tx, TxOptions,
+    Cache, Conn, ConnectOptions, Db, ExtraConn, Groups, Isolation, Once, Query, Retry, RowSink, Tx,
+    TxOptions,
 };
 pub use error::{Error, FieldError, Result, SchemaFinding, ValidationErrors};
 pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo};
+pub use hold::{Held, HoldOptions};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
