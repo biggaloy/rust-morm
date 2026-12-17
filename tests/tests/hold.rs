@@ -454,7 +454,16 @@ async fn a_lost_held_connection_returns_connection_lost_and_frees_its_slot() {
     else {
         panic!("a hold across a restart is ConnectionLost");
     };
-    pid(&held).await;
+    // Once the server is back, the next use opens a new session. Until then,
+    // as a service container's Postgres still starts, it fails to connect.
+    let start = Instant::now();
+    while let Err(e) = exec(&held, "SELECT 1").await {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "no new session after the restart: {e}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     held.release().await;
 }
 
