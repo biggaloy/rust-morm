@@ -754,6 +754,131 @@ async fn requests_dropped_mid_statement_are_cancelled_and_never_put_the_pool_ove
     select_1(&db).await.unwrap();
 }
 
+/// A statement that ignores cancel requests until it can take the advisory
+/// lock `key`, as a backend that can't take the cancel yet does.
+fn deaf_to_cancels(key: u32) -> String {
+    format!(
+        "DO $$ BEGIN LOOP BEGIN \
+           EXIT WHEN pg_catalog.pg_try_advisory_lock({key}); \
+           PERFORM pg_catalog.pg_sleep(0.05); \
+         EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; END $$"
+    )
+}
+
+/// The pids of the server connections with `application_name` `name`,
+/// sorted.
+async fn backends(admin: &Client, name: &str) -> Vec<i32> {
+    let sql =
+        format!("select pid from pg_stat_activity where application_name = '{name}' order by pid");
+    simple_rows(admin, &sql)
+        .await
+        .iter()
+        .map(|row| row.get(0).unwrap().parse().unwrap())
+        .collect()
+}
+
+// covers: R-0629, R-0650, R-0652, T-0086
+#[tokio::test]
+async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_until_it_ends() {
+    let mut s = scene().await;
+    let app = "morm_pool_closing";
+    s.file(&database(&format!("application_name = \"{app}\"\n")));
+    let (per_process, why) = budget(1).await;
+    let admin = connect().await;
+    // The statement dropped below can't end while this lock is held.
+    let key = 7_011_008;
+    simple_rows(&admin, &format!("select pg_advisory_lock({key})")).await;
+    // A pool with the whole budget, two connections open.
+    let old = Db::options()
+        .min(2)
+        .max(per_process)
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(old.__limits(), (2, per_process));
+    let mut c = old.__client().await.unwrap();
+    let stuck = pid(&mut c).await;
+    let late = tokio::time::timeout(
+        Duration::from_millis(300),
+        run(&mut c, &deaf_to_cancels(key)),
+    )
+    .await;
+    assert!(late.is_err(), "timed out");
+    drop(c);
+    until(&old, Duration::from_secs(5), |s| s.busy == 1 && s.idle == 1).await;
+    assert_eq!(backends(&admin, app).await.len(), 2);
+    // Closed, its idle connection closes at once; the one still closing
+    // stays, and so does the pool's share of the budget.
+    drop(old);
+    let start = Instant::now();
+    while backends(&admin, app).await != [stuck] {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            backends(&admin, app).await
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(backends(&admin, app).await, [stuck], "still closing");
+    // So a pool opened next finds the budget used: it keeps 1 connection over
+    // it, loudly, and a further one is refused.
+    let capture = Capture::start();
+    let next = Db::options()
+        .min(per_process)
+        .max(per_process)
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(next.__limits(), (1, 1));
+    let warnings = capture.finish();
+    assert!(
+        warnings.iter().any(|w| w.starts_with(&format!(
+            "pool keeps 1 connection over the connection budget ({why}, {per_process} used by \
+             other pools in this process)"
+        ))),
+        "{warnings:?}"
+    );
+    select_1(&next).await.unwrap();
+    let Err(Error::Config { message }) = Db::options().min(1).max(4).connect().await else {
+        panic!("a second pool over the budget is refused");
+    };
+    assert!(
+        message.contains("a pool with no name already keeps 1 connection over it"),
+        "{message}"
+    );
+    // The app never holds more than the budget: the old pool's one closing
+    // connection and the next pool's one.
+    assert_eq!(backends(&admin, app).await.len(), 2);
+    // Once the statement can end, the connection closes and the share goes
+    // back: a pool opened then gets the whole budget but the next pool's 1.
+    simple_rows(&admin, &format!("select pg_advisory_unlock({key})")).await;
+    let gone = backend_gone(&admin, stuck, Duration::from_secs(10)).await;
+    assert!(gone < Duration::from_secs(10), "{gone:?}");
+    let start = Instant::now();
+    loop {
+        let capture = Capture::start();
+        let opened = Db::options().min(1).max(per_process).connect().await;
+        let warnings = capture.finish();
+        match opened {
+            Ok(db) if db.__limits() == (1, per_process - 1) => {
+                assert_eq!(
+                    warnings,
+                    [format!(
+                        "pool max {per_process} lowered to {} ({why}, 1 used by other pools in \
+                         this process)",
+                        per_process - 1
+                    )]
+                );
+                break;
+            }
+            // The cancel task may not have seen the connection end yet.
+            _ => assert!(start.elapsed() < Duration::from_secs(5), "{warnings:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The connection budget.
 
@@ -983,6 +1108,63 @@ async fn a_plain_login_role_reads_the_servers_identity_and_shares_its_budget() {
         )]
     );
     select_1(&plain).await.unwrap();
+}
+
+// covers: R-0650
+#[tokio::test]
+async fn a_role_that_cant_read_the_servers_identity_is_refused_naming_the_grant() {
+    let mut s = scene().await;
+    let admin = connect().await;
+    simple_rows(
+        &admin,
+        "do $$ begin
+           if not exists (select from pg_roles where rolname = 'morm_pool_plain') then
+             create role morm_pool_plain login;
+           end if;
+         end $$",
+    )
+    .await;
+    s.file(&database("\n[pools.plain]\nuser = \"morm_pool_plain\"\n"));
+    for function in ["pg_control_system", "pg_is_in_recovery"] {
+        simple_rows(
+            &admin,
+            &format!("revoke execute on function pg_catalog.{function}() from public"),
+        )
+        .await;
+        let refused = Db::connect_as("plain").await;
+        // Granted back before anything is checked, so a failure here leaves
+        // the server as it was.
+        simple_rows(
+            &admin,
+            &format!("grant execute on function pg_catalog.{function}() to public"),
+        )
+        .await;
+        let Err(Error::Config { message }) = refused else {
+            panic!("{function}: refused with a config error: {refused:?}");
+        };
+        assert!(
+            message.starts_with(&format!(
+                "this role can't run pg_catalog.{function}(), which morm runs at login to tell \
+                 which server a pool reaches"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!(
+                "GRANT EXECUTE ON FUNCTION pg_catalog.{function}() TO morm_pool_plain;"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!(
+                "(the server said: permission denied for function {function} (42501))"
+            )),
+            "{message}"
+        );
+    }
+    // Granted back, the role opens a pool.
+    let db = Db::connect_as("plain").await.unwrap();
+    select_1(&db).await.unwrap();
 }
 
 // covers: R-0653
