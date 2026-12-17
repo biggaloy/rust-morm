@@ -48,7 +48,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Views and groups / Views: restricted models
 
-- **R-0237** Only the definition is migrated. `clean` and declarative rules apply to every view. `impl Hooks` is per type, so a write through a view doesn't run the full model's hooks. A rule that must hold for every write belongs in `clean`, a CHECK or a trigger.
+- **R-0237** Only the definition is migrated. `clean` and declarative rules apply to every view. `impl Hooks` is per type, so a write through a view doesn't run the full model's hooks. A rule that must hold for every write belongs in `clean`, a CHECK or a trigger. This step implements the hidden `Rules` for each view, from its model's columns' `FieldRules` for the fields the view holds, as `contracts.md` says, so a view's `insert` and `update` run them.
 
 ### Views and groups / Public input and output
 
@@ -58,10 +58,10 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 - **R-0293** `Hooks::validate(&self)` handles rules across fields on insert, and `Hooks::validate_changes(&Changes<Self>)` on update.
 - **R-0294** A rule that needs the whole row on update must be a `CHECK` constraint, or its hook fetches the row visibly.
-- **R-0296** **Runs only on write,** and on updates only for values passed to `.set()`. Reads are never validated. `clean`, declarative rules and `validate` run per row on bulk inserts, and they do no I/O.
+- **R-0296** **Runs only on write,** and on updates only for values passed to `.set()`. Reads are never validated. `clean`, declarative rules and `validate` run per row on bulk inserts, and they do no I/O. An update reaches each value's `clean` and rules through its column's `FieldRules` (`check_field`, `clean_field`), which `contracts.md` describes, so only the fields sent are checked and cleaned.
 - **R-0297** **Runs once,** in order: `clean` and declarative rules, then pre hooks, then `validate`, then SQL. `clean` comes first so that slow work never holds a connection: it runs before one is checked out.
 - **R-0298** **Trade-off:** `clean` runs even if a pre hook then rejects the request, so a slow hash can be spent on it. Do cheap rejections, such as checking whether an email is taken, in the handler before `insert`. The unique constraint is still the real guarantee, and endpoints running a slow `clean` need rate limits.
-- **R-0299** A value a pre hook sets through `changes.set` runs through that field's `clean` and rules as it's set. On a `blocking` field `changes.set` is a compile error, and `changes.set_blocking(...).await` is the form to use. Fields `pre_insert` changes on a row are the hook's responsibility, and `validate` still sees them.
+- **R-0299** A value a pre hook sets through `changes.set` runs through that field's `clean` and rules as it's set. On a `blocking` field `changes.set` is a compile error, and `changes.set_blocking(...).await` is the form to use: `changes.set` runs the column's `FieldRules` and asks for `CleanNow`, which a column with a `blocking` `clean` lacks, and `set_blocking` runs its `clean` off the async threads. Fields `pre_insert` changes on a row are the hook's responsibility, and `validate` still sees them.
 - **R-0300** **`clean` changes the row you passed.** After a failed `insert`, `p.password` already holds the hash, so inserting `p` again would hash it twice. Build the row again, as `.retry()` closures do.
 - **R-0301** **`blocking`** runs a slow `clean`, such as password hashing, through `spawn_blocking`, because 50–100ms of CPU on an async thread stalls other requests. Inside `db.transaction` the connection is already held, so hash before opening the transaction.
 

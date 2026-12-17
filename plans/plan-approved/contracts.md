@@ -461,7 +461,19 @@ impl Tx {
 // DB, DF3)
 pub struct Overrides<M: ?Sized>(/* private */);
 pub enum Hook { Validate, PreInsert, PostInsert, ValidateChanges, PreUpdate, PostUpdate, PreDelete, PostDelete, AfterCommit }
-pub trait Hooks: Model {
+// Hidden, step 09: #[model] implements __private::Rules for every model (RULES, CLEAN,
+// CLEAN_BLOCKING; check_rules(&self, &mut ValidationErrors), clean(&mut self),
+// clean_blocking(&mut self), all defaulted), the sum of its columns' FieldRules<T>, which it
+// implements on each column's marker C in Column<M, T, C> (RULES, CLEAN, BLOCKING;
+// check(&T, &mut ValidationErrors), clean(T) -> Result<T>), with CleanNow on every marker
+// whose clean isn't blocking. check_field(column, &value, errors) and clean_field(column,
+// value) reach one column's. Step 24 calls these: for an update's .set() and .apply(), only
+// on the fields sent; in changes.set, whose C: CleanNow bound refuses a blocking field at
+// compile time, while set_blocking runs C::clean off the async threads; and in the Rules it
+// implements for each view, from its model's columns for the fields the view holds. min and
+// max read a field through __private::Ruled and RuleBound: Rust's integers and floats, Decimal
+// and Numeric in step 13
+pub trait Hooks: Model + __private::Rules {
     const OVERRIDES: Overrides<Self>;
     fn validate(&self) -> Result<()> { Ok(()) }
     fn pre_insert(rows: &mut [Self], db: &impl Conn) -> impl Future<Output = Result<()>> + Send { async { Ok(()) } }
