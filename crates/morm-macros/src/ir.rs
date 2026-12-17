@@ -21,6 +21,8 @@ pub(crate) enum Kind {
     View,
     /// `#[morm::columns]`: a reusable set of columns a model flattens.
     Columns,
+    /// `#[morm::base]`: a base whose fields a model takes as its own.
+    Base,
 }
 
 impl Kind {
@@ -30,6 +32,7 @@ impl Kind {
             Kind::Model => "#[model]",
             Kind::View => "#[view]",
             Kind::Columns => "#[morm::columns]",
+            Kind::Base => "#[morm::base]",
         }
     }
 }
@@ -67,6 +70,10 @@ pub(crate) struct FieldIr {
     pub(crate) ident: Ident,
     /// Its type, as written.
     pub(crate) ty: Type,
+    /// The type the struct declares and generated code names, when it isn't
+    /// `ty`: a base's field, as `<Base as morm::__private::BaseField<I>>::Ty`,
+    /// so it resolves where the base is written (step 06).
+    pub(crate) emit_ty: Option<Type>,
 }
 
 impl StructIr {
@@ -117,6 +124,7 @@ pub(crate) fn fields_ir(named: syn::FieldsNamed) -> syn::Result<Vec<FieldIr>> {
             vis: field.vis,
             ident,
             ty: field.ty,
+            emit_ty: None,
         });
     }
     Ok(fields)
@@ -128,7 +136,8 @@ impl StructIr {
         let (attrs, vis, ident, generics) = (&self.attrs, &self.vis, &self.ident, &self.generics);
         let where_clause = &generics.where_clause;
         let fields = self.fields.iter().map(|f| {
-            let (attrs, vis, ident, ty) = (&f.attrs, &f.vis, &f.ident, &f.ty);
+            let (attrs, vis, ident) = (&f.attrs, &f.vis, &f.ident);
+            let ty = f.emit_ty.as_ref().unwrap_or(&f.ty);
             quote::quote!(#(#attrs)* #vis #ident: #ty)
         });
         quote::quote!(
