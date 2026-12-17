@@ -582,8 +582,9 @@ pub(crate) fn text_column(sql: &str) -> (TextCol, bool) {
 }
 
 /// Whether `sql` is `bytea`, with or without `pg_catalog.`, quoted or not:
-/// the column `ProductRef<'r>` borrows a `Vec<u8>` from as `&'r [u8]`, and
-/// the one column a `Vec<u8>` field gets no shape CHECK on (S5-16).
+/// the column `ProductRef<'r>` borrows a `Vec<u8>` from as `&'r [u8]`, the
+/// one column a `Vec<u8>` field gets no shape CHECK on (S5-16), and, with
+/// an integer array, the only one it compiles on (S5-20, S5-21).
 pub(crate) fn is_bytea(sql: &str) -> bool {
     let Some(toks) = tokens(sql) else {
         return false;
@@ -597,8 +598,10 @@ pub(crate) fn is_bytea(sql: &str) -> bool {
 }
 
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an
-/// integer column and as a text column, and whether it's a list.
+/// integer column and as a text column, whether it's a list, and whether
+/// it's `bytea`.
 pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
+    let bytea = is_bytea(sql);
     let (int, int_list) = int_column(sql);
     let (text, text_list) = text_column(sql);
     let list = int_list || text_list;
@@ -612,6 +615,7 @@ pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
         int: #int,
         text: ::morm::__private::TextColumn::#text,
         list: #list,
+        bytea: #bytea,
     })
 }
 

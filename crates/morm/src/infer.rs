@@ -175,6 +175,10 @@ pub struct SqlColumn {
     pub text: TextColumn,
     /// An array of it.
     pub list: bool,
+    /// `bytea`, in a spelling `#[model]` reads: with or without
+    /// `pg_catalog.`, quoted or not. A domain over `bytea` isn't, since its
+    /// `sql` text doesn't say what it's over (S5-20).
+    pub bytea: bool,
 }
 
 /// What an integer type holds.
@@ -436,6 +440,10 @@ pub enum Fit {
     ListOnScalar,
     /// `Vec<u8>` on a scalar integer column, `numeric` or `uuid`.
     BytesOnScalar,
+    /// `Vec<u8>` on a column that is neither `bytea` nor an integer array
+    /// these rules read: `_int2`, a domain, `text`, `jsonb` and any other,
+    /// none of which morm reads it from (S5-20, S5-21).
+    BytesNotBytea,
     /// `char` on a column other than `text`, `varchar` or a one-character
     /// `bpchar` (S5-3).
     NotText,
@@ -450,8 +458,10 @@ pub const fn fit(kind: Kind, column: SqlColumn) -> Fit {
         Kind::Int(info) => (info, false),
         Kind::IntList(info) => (info, true),
         Kind::Bytes => match column.int {
-            // bytea, or a type the integer rules don't read (step 13).
-            IntColumn::Other => return Fit::Ok,
+            // bytea, or an integer array these rules read; nothing else
+            // (the owner's answer to step 05's check 4).
+            IntColumn::Other if column.bytea => return Fit::Ok,
+            IntColumn::Other => return Fit::BytesNotBytea,
             _ if !column.list => return Fit::BytesOnScalar,
             _ => match U8 {
                 Kind::Int(info) => (info, true),
@@ -503,7 +513,12 @@ pub const fn own_column(kind: Kind) -> SqlColumn {
         Kind::CharList => (IntColumn::Other, TextColumn::Text, true),
         Kind::Bytes | Kind::Other => (IntColumn::Other, TextColumn::Other, false),
     };
-    SqlColumn { int, text, list }
+    SqlColumn {
+        int,
+        text,
+        list,
+        bytea: matches!(kind, Kind::Bytes),
+    }
 }
 
 /// The CHECK a column needs so nothing outside its field's type is stored by
@@ -1030,6 +1045,7 @@ mod tests {
             int,
             text: TextColumn::Other,
             list: false,
+            bytea: false,
         }
     }
 
@@ -1047,6 +1063,7 @@ mod tests {
             int: IntColumn::Other,
             text,
             list,
+            bytea: false,
         }
     }
 
@@ -1167,10 +1184,32 @@ mod tests {
             Fit::Fraction
         );
         // Vec<u8>: bytea, or on an integer array a list of u8, each element
-        // checked (question 2's note); never on a scalar integer column.
+        // checked (question 2's note); never on a scalar integer column, and
+        // never on any other column: `_int2`, a domain, text (check 4).
+        let bytea = SqlColumn {
+            bytea: true,
+            ..int(IntColumn::Other)
+        };
+        assert_eq!(k(Probe::<Vec<u8>>::KIND, bytea), (Fit::Ok, String::new()));
         assert_eq!(
-            k(Probe::<Vec<u8>>::KIND, int(IntColumn::Other)),
+            k(Probe::<Option<Vec<u8>>>::KIND, bytea),
             (Fit::Ok, String::new())
+        );
+        for other in [
+            int(IntColumn::Other),
+            texts(TextColumn::Text, false),
+            texts(TextColumn::Text, true),
+            ints(IntColumn::Other),
+        ] {
+            assert_eq!(fit(Probe::<Vec<u8>>::KIND, other), Fit::BytesNotBytea);
+            assert_eq!(
+                fit(Probe::<Option<Vec<u8>>>::KIND, other),
+                Fit::BytesNotBytea
+            );
+        }
+        assert_eq!(
+            fit(Probe::<Vec<u8>>::KIND, own_column(Probe::<Vec<u8>>::KIND)),
+            Fit::Ok
         );
         assert_eq!(
             k(Probe::<Vec<u8>>::KIND, ints(IntColumn::Int2)),

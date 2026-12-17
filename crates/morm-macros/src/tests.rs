@@ -2149,9 +2149,14 @@ fn bytea_is_read_in_every_spelling() {
         "pg_catalog . \"bytea\"",
     ] {
         assert!(is_bytea(sql), "{sql}");
+        // What fit reads to let a Vec<u8> on it compile (check 4).
+        let tokens = crate::sql_type::column_tokens(sql).to_string();
+        assert!(tokens.contains("bytea : true"), "{sql}: {tokens}");
     }
     for sql in ["bytea[]", "int2[]", "text", "public.bytea", "\"BYTEA\""] {
         assert!(!is_bytea(sql), "{sql}");
+        let tokens = crate::sql_type::column_tokens(sql).to_string();
+        assert!(tokens.contains("bytea : false"), "{sql}: {tokens}");
     }
 }
 
@@ -2258,6 +2263,7 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
     has(":: morm :: __private :: IntColumn :: Int8");
     has(":: morm :: __private :: TextColumn :: Other");
     has("list : false");
+    has("bytea : false");
     has("`n`'s column `bigint` is narrower than its Rust type");
     // The decoder is built against the column `sql` names.
     has(

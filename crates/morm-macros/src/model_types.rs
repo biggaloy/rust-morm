@@ -320,6 +320,14 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
                  array such as `int2[]`"
             ),
             format!(
+                "`{field}` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers \
+                 on an integer array such as `int2[]`, but its `sql` is `{sql}`, which is \
+                 neither. Postgres's `_int2` spelling isn't read as an integer array, and an \
+                 `sql` naming a domain doesn't say what the domain is over, so both are \
+                 refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out \
+                 for `bytea`"
+            ),
+            format!(
                 "`{field}` holds a `char`, so its column must hold one character: `text` or \
                  `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds \
                  exactly one, but its `sql` is `{sql}`. A longer `char(n)` pads a `char` with \
@@ -337,6 +345,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             scalar,
             list,
             bytes,
+            not_bytea,
             text,
         ] = messages;
         let p = quote!(::morm::__private);
@@ -352,6 +361,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
                     #p::Fit::ScalarOnList => ::core::panic!(#scalar),
                     #p::Fit::ListOnScalar => ::core::panic!(#list),
                     #p::Fit::BytesOnScalar => ::core::panic!(#bytes),
+                    #p::Fit::BytesNotBytea => ::core::panic!(#not_bytea),
                     #p::Fit::NotText => ::core::panic!(#text),
                 };
             ),
