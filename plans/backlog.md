@@ -109,3 +109,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 11's fix 2 (2026-12-17), CI hardening
 
 - **CI timeouts** (`.github/workflows/`): no job sets `timeout-minutes`, so a hung job (the `msrv` job hung 20 minutes in `setup-rust` on `180b4d8`'s first run) would run for 6 hours. Fix: a `timeout-minutes` on every job, sized from its usual run time.
+
+### From step 09's review 1 (`reviews/step-09-review-1.md`, 2026-12-17), nits
+
+- **S9-8** (rules): `NonZero*` types take no `min`/`max`, and `char` takes no `choices`; PR #16's body names `Box<str>` and `Cow<str>` fields, which no model can have before step 13.
+- **S9-9** (PR #16's body): the end-to-end wording is slightly imprecise.

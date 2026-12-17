@@ -127,7 +127,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-10 Decisions; 0 read, 10 in text.
+11 Decisions; 0 read, 11 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -139,6 +139,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 3 here; `Error::OutOfRange` in 05, 13, 50; `varchar` in 04, 05, 13, 50)
 - in text: Step 05's fix round 2 (2026-12-17) (IDs here: R-0328)
 - in text: S5-23 choice (2026-12-17) (names the step; spans: 1 here)
+- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 0 here; `bytea` in 13; `db_check` in 09; 1 explained below)
 
 ## Step 07: Views, input, patch and secret
 
@@ -153,10 +154,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-2 Decisions; 0 read, 2 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
 - in text: Step 09's question (2026-12-17) (names the step; spans: 1 here)
+- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 1 here; `bytea` in 13; 1 explained below)
 
 ## Step 10: Config, TLS and connecting
 
@@ -260,7 +262,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-22 Decisions; 0 read, 22 in text.
+23 Decisions; 0 read, 23 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -284,6 +286,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's review 2 (2026-12-17) (IDs here: R-1208; spans: 1 here; 1 explained below)
 - in text: Step 05's fix round 2 (2026-12-17) (names the step)
 - in text: Step 05's fix 3 (2026-12-17) (names the step; spans: 1 here)
+- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 1 here; `db_check` in 09; 1 explained below)
 
 ## Step 14: Statement caches and fragments
 
@@ -527,8 +530,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 24: Hooks and write ordering
 
-0 Decisions; 0 read, 0 in text.
+1 Decisions; 0 read, 1 in text.
 
+- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 0 here; `bytea` in 13; `db_check` in 09; 1 explained below)
 
 ## Step 25: Hooks on upsert, batches and shutdown
 
