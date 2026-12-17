@@ -172,8 +172,10 @@ pub(crate) struct Pool {
     /// lowered to the budget.
     limits: (u32, u32),
     rule: Option<Rule>,
-    /// Its part of the connection budget, given back when it closes.
-    share: Option<Share>,
+    /// Its part of the connection budget, given back once it has closed and
+    /// so has every connection it was closing: each [`cancel_and_close`]
+    /// task holds a clone (R-0629, R-0650).
+    share: Option<Arc<Share>>,
     /// The idle-shrinking task, stopped when the pool closes.
     reaper: Option<tokio::task::AbortHandle>,
 }
@@ -228,7 +230,7 @@ impl Pool {
         let (min, max) = self.limits;
         let (min, max, share) = fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
         self.limits = (min, max);
-        self.share = Some(share);
+        self.share = Some(Arc::new(share));
         self.deadpool.resize(max as usize);
         // The warm start: min connections, the first among them, opened at
         // once. min isn't a floor: idle ones close later (R-0638).
@@ -348,10 +350,15 @@ impl Pool {
 }
 
 impl Drop for Pool {
+    /// Closes the pool: its idle connections close at once, and its budget
+    /// share goes back once every connection it was still closing has ended
+    /// (owner decision, step 11's S11-8).
     fn drop(&mut self) {
         if let Some(reaper) = self.reaper.take() {
             reaper.abort();
         }
+        // Drops the idle connections; dropping a client closes it.
+        self.deadpool.close();
     }
 }
 
@@ -362,8 +369,8 @@ fn pool_error(e: PoolError<Error>) -> Error {
         PoolError::Backend(e) => e,
         PoolError::Timeout(TimeoutType::Wait) => Error::PoolBusy,
         // morm sets no create or recycle timeout (connect_timeout bounds an
-        // open), sets a runtime and adds no hook, and closes no pool before
-        // step 12.
+        // open), sets a runtime and adds no hook, and closes a pool only when
+        // it drops, after which nothing can check out of it.
         PoolError::Timeout(_)
         | PoolError::Closed
         | PoolError::NoRuntimeSpecified
@@ -455,6 +462,11 @@ impl Server {
     /// from Postgres 16 `reserved_connections` too) and the server's
     /// identity, in one statement at login. Over the simple protocol, which
     /// PgBouncer in transaction mode accepts, with every function qualified.
+    ///
+    /// A role that can't run the identity functions, as when an administrator
+    /// revoked them or a hosted server removed them, opens no pool:
+    /// `Error::Config` says why morm reads them and names the grant that fixes
+    /// it, with the server's own message (owner decision, step 11's S11-9 (a)).
     async fn read(client: &Client) -> Result<Server> {
         let messages = client
             .simple_query(
@@ -464,8 +476,11 @@ impl Server {
                  (pg_catalog.pg_control_system()).system_identifier, \
                  pg_catalog.pg_is_in_recovery()",
             )
-            .await
-            .map_err(|e| Error::Postgres(Box::new(e)))?;
+            .await;
+        let messages = match messages {
+            Ok(messages) => messages,
+            Err(e) => return Err(identity_error(client, e).await),
+        };
         let field = |i: usize| -> Option<&str> {
             messages.iter().find_map(|m| match m {
                 SimpleQueryMessage::Row(row) => row.get(i),
@@ -481,6 +496,51 @@ impl Server {
                 in_recovery: field(4) == Some("t"),
             },
         })
+    }
+}
+
+/// The error for the startup statement: one the identity functions caused
+/// (`42501` no privilege, `42883` no such function) is `Error::Config`,
+/// naming the function, the role, the grant and the server's own message;
+/// any other, the server's error.
+async fn identity_error(client: &Client, e: tokio_postgres::Error) -> Error {
+    let Some(db) = e.as_db_error() else {
+        return Error::Postgres(Box::new(e));
+    };
+    let code = db.code();
+    if *code != SqlState::INSUFFICIENT_PRIVILEGE && *code != SqlState::UNDEFINED_FUNCTION {
+        return Error::Postgres(Box::new(e));
+    }
+    // pg_is_in_recovery() can be revoked too; the server's message names the
+    // one it refused.
+    let function = if db.message().contains("pg_is_in_recovery") {
+        "pg_is_in_recovery"
+    } else {
+        "pg_control_system"
+    };
+    // The role as the server has it, quoted as the grant needs it.
+    let role = match client
+        .simple_query("SELECT pg_catalog.quote_ident(pg_catalog.current_user())")
+        .await
+    {
+        Ok(messages) => messages.iter().find_map(|m| match m {
+            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
+            _ => None,
+        }),
+        Err(_) => None,
+    }
+    .unwrap_or_else(|| "<role>".to_owned());
+    Error::Config {
+        message: format!(
+            "this role can't run pg_catalog.{function}(), which morm runs at login to tell which \
+             server a pool reaches, so pools on one server share its connection budget however \
+             they reach it; no pool opens without it. Grant it to the role morm logs in as: \
+             GRANT EXECUTE ON FUNCTION pg_catalog.{function}() TO {role}; (the server said: {} \
+             ({}))",
+            db.message(),
+            code.code()
+        )
+        .into(),
     }
 }
 
@@ -611,7 +671,8 @@ fn fit(
 /// on the server, so it's never handed to the next request: a cancel request
 /// goes for its statement, and the connection keeps its place in the pool's
 /// `max`, and so in the connection budget, until it has closed (R-0629,
-/// R-0650); meanwhile `pool_stats()` counts it as busy. The limits, `max_queries`, `max_lifetime` and
+/// R-0650), even if the pool closes first; meanwhile `pool_stats()` counts it
+/// as busy. The limits, `max_queries`, `max_lifetime` and
 /// `recycle_when`, are checked only when it returns, so they never interrupt
 /// work (R-0639).
 ///
@@ -697,7 +758,11 @@ impl Drop for Pooled<'_> {
             && !slot.client().is_closed()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn(cancel_and_close(pool.deadpool.clone(), object));
+            runtime.spawn(cancel_and_close(
+                pool.deadpool.clone(),
+                pool.share.clone(),
+                object,
+            ));
             return;
         }
         // Out of the pool for good; dropping the client closes it.
@@ -715,11 +780,20 @@ const MAX_CANCEL_PAUSE: Duration = Duration::from_secs(5);
 /// cancel request goes for the statement, the client drops so the connection
 /// closes once the server answers, and only then does the connection leave
 /// the pool, so until it has closed it still counts against the pool's `max`
-/// and the connection budget (owner decision S11-1 (a)). The cancel request
+/// and the connection budget (owner decision S11-1 (a)). It holds the pool's
+/// budget share, so a pool closed meanwhile gives its share back only once
+/// this connection has closed too (S11-8). The cancel request
 /// is sent again while the connection stays open, since one that reached the
 /// server before the statement started does nothing; one that finds no
 /// statement running is ignored.
-async fn cancel_and_close(pool: managed::Pool<Manager>, object: Object<Manager>) {
+async fn cancel_and_close(
+    pool: managed::Pool<Manager>,
+    share: Option<Arc<Share>>,
+    object: Object<Manager>,
+) {
+    // Declared before `closing`, so it drops after: the share goes back only
+    // once the connection has left the pool, even if this task is stopped.
+    let _share = share;
     let mut closing = Closing(Some(object));
     let slot = &mut **closing.0.as_mut().expect("held until the end");
     let client = slot.client.take().expect("open until it retires");
