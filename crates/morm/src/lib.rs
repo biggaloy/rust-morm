@@ -33,6 +33,8 @@ extern crate self as morm;
 mod model_tests;
 #[cfg(test)]
 mod model_types_tests;
+#[cfg(test)]
+mod schema_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.

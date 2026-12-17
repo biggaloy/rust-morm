@@ -218,16 +218,7 @@ impl IndexDef {
 
     /// What R-0317 compares: method, columns in order, `ops`, `filter`,
     /// `expr` and `include`.
-    fn identity(
-        &self,
-    ) -> (
-        String,
-        Vec<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Vec<String>,
-    ) {
+    fn identity(&self) -> Identity {
         (
             self.using.clone(),
             self.cols.iter().map(|c| c.name.clone()).collect(),
@@ -238,6 +229,16 @@ impl IndexDef {
         )
     }
 }
+
+/// An index's method, columns, `ops`, `filter`, `expr` and `include`.
+type Identity = (
+    String,
+    Vec<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+);
 
 /// One foreign key (R-0167).
 pub(crate) struct FkDef {
@@ -833,7 +834,7 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
                     ) {
                         Ok(inner) => {
                             let inner: Vec<Meta> = inner.into_iter().collect();
-                            let what = format!("`{}`", quote!(#item).to_string());
+                            let what = format!("`{}`", quote!(#item));
                             let mut cx = IndexCx {
                                 def,
                                 errors: &mut errors,
@@ -1295,6 +1296,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             };
             out.extend(crate::model_core::respan(
                 quote!(
+                    #[allow(clippy::assertions_on_constants)]
                     const _: () = ::core::assert!(#ok, #message);
                 ),
                 fk.span,

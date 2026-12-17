@@ -380,6 +380,11 @@ pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
                 "smallint" => Some(IntCol::Int2),
                 "integer" | "int" => Some(IntCol::Int4),
                 "bigint" => Some(IntCol::Int8),
+                // The serial pseudo-types, for matching an existing table
+                // (R-0136, R-0137): their columns are int2, int4 and int8.
+                "smallserial" | "serial2" => Some(IntCol::Int2),
+                "serial" | "serial4" => Some(IntCol::Int4),
+                "bigserial" | "serial8" => Some(IntCol::Int8),
                 "decimal" | "dec" => Some(IntCol::NumericAny),
                 n => catalog(n),
             },

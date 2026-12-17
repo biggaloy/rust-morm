@@ -114,9 +114,8 @@ impl Message {
         while take > 0 && b[take] & 0xC0 == 0x80 {
             take -= 1;
         }
-        match core::str::from_utf8(b.split_at(take).0) {
-            Ok(head) => self.push(head),
-            Err(_) => {}
+        if let Ok(head) = core::str::from_utf8(b.split_at(take).0) {
+            self.push(head);
         }
         self.push("...");
     }
