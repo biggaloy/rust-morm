@@ -938,7 +938,9 @@ mod tests {
     // covers: R-0295
     #[test]
     fn a_field_without_rules_generates_no_code() {
-        // No rules anywhere: the empty impl, whose defaults do nothing.
+        // No rules anywhere: the empty impl, whose defaults do nothing, and
+        // an empty FieldRules and CleanNow on each column's marker, which
+        // generic code asks for and which hold no code either.
         let none = own(quote!(
             struct S {
                 #[col(pk)]
@@ -950,9 +952,19 @@ mod tests {
         ));
         assert_eq!(
             none,
-            quote!(impl ::morm::__private::Rules for S {}).to_string()
+            quote!(
+                impl ::morm::__private::Rules for S {}
+                impl ::morm::__private::FieldRules<i64> for __morm_S::id {}
+                impl ::morm::__private::CleanNow for __morm_S::id {}
+                impl ::morm::__private::FieldRules<String> for __morm_S::name {}
+                impl ::morm::__private::CleanNow for __morm_S::name {}
+                impl ::morm::__private::FieldRules<Option<String> > for __morm_S::note {}
+                impl ::morm::__private::CleanNow for __morm_S::note {}
+            )
+            .to_string()
         );
-        // One field with a rule beside two without: only it is read.
+        // One field with a rule beside two without: only it is read, and
+        // only its FieldRules has a body.
         let one = own(quote!(
             struct S {
                 #[col(pk)]
@@ -964,8 +976,18 @@ mod tests {
         ));
         assert!(one.contains("self . qty"), "{one}");
         assert!(!one.contains("self . id"), "{one}");
-        assert!(!one.contains("note"), "{one}");
+        assert!(!one.contains("self . note"), "{one}");
         assert!(!one.contains("fn clean"), "{one}");
+        for empty in [
+            "FieldRules < i64 > for __morm_S :: id { }",
+            "FieldRules < String > for __morm_S :: note { }",
+        ] {
+            assert!(one.contains(empty), "{empty} in {one}");
+        }
+        assert!(
+            one.contains("FieldRules < i32 > for __morm_S :: qty { const RULES"),
+            "{one}"
+        );
         // The whole expansion of a model with no rules names none of the
         // rule traits.
         let all = crate::expand::expand(&ir(quote!(
@@ -1016,18 +1038,51 @@ mod tests {
             out.contains("\"admin\" | \"user\" | \"system\" => { }"),
             "{out}"
         );
-        // Each clean function is called by its path, the blocking one in
+        // Each field's checks and clean are its column's FieldRules, which
+        // the whole row's methods call directly, the blocking clean in
         // clean_blocking.
-        let call = |f: &str, field: &str| {
+        let call = |field: &str| {
             format!(
-                "{f} (:: morm :: __private :: Cleaned :: take_for_clean (& mut self . {field}))"
+                "< __morm_S :: {field} as :: morm :: __private :: FieldRules < String >> :: \
+                 clean (:: morm :: __private :: Cleaned :: take_for_clean (& mut self . {field}))"
             )
         };
         let blocking_at = out.find("fn clean_blocking").unwrap();
-        let clean_at = out.find("fn clean (").unwrap();
-        let hash_at = out.find(&call("hash_password", "password")).unwrap();
-        let trim_at = out.find(&call("crate :: text :: trim", "name")).unwrap();
+        let clean_at = out.find("fn clean (& mut self)").unwrap();
+        let hash_at = out.find(&call("password")).unwrap();
+        let trim_at = out.find(&call("name")).unwrap();
         assert!(clean_at < trim_at && trim_at < blocking_at && blocking_at < hash_at);
+        for field in ["qty", "username", "kind"] {
+            assert!(
+                out.contains(&format!(":: check (& self . {field} , errors) ;")),
+                "{field} in {out}"
+            );
+        }
+        // Each clean function is called by its path, in its column's
+        // FieldRules, which says whether it's blocking; only that column
+        // lacks CleanNow.
+        assert!(
+            out.contains(
+                "for __morm_S :: password { const CLEAN : bool = true ; \
+                 const BLOCKING : bool = true ; # [inline] \
+                 fn clean (value : String) -> :: morm :: Result < String > { hash_password (value) } }"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "const BLOCKING : bool = false ; # [inline] \
+                 fn clean (value : String) -> :: morm :: Result < String > { crate :: text :: trim (value) } }"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("CleanNow for __morm_S :: password"), "{out}");
+        for field in ["qty", "username", "kind", "name"] {
+            assert!(
+                out.contains(&format!("CleanNow for __morm_S :: {field} {{ }}")),
+                "{field} in {out}"
+            );
+        }
         // Nothing is called through a pointer or a trait object.
         for pointer in ["fn (", "dyn ", "as fn"] {
             assert!(!out.contains(pointer), "{pointer} in {out}");
@@ -1188,6 +1243,220 @@ mod tests {
             refused(quote!(#[col(generated = "b * 2", clean = "f")] a: i32)),
             "rules and `clean` check what the app writes, and `a` is generated \
              (`generated`), so the app never writes it"
+        );
+    }
+
+    // covers: R-0176, R-0292
+    #[test]
+    fn rules_on_fields_the_app_never_writes_are_refused() {
+        // S9-1: a value the database fills, or one the app never sends.
+        assert_eq!(
+            refused(quote!(#[col(pk, identity, min = 1)] id: i64)),
+            "rules and `clean` check what the app writes, and `id` is an `identity` column, \
+             which the database fills, so the app never writes it"
+        );
+        assert_eq!(
+            refused(quote!(#[col(db_set, sql = "integer", default = "5", min = 1)] a: i32)),
+            "rules and `clean` check what the app writes, and `a` is set by the database \
+             (`db_set`), so the app never writes it"
+        );
+        assert_eq!(
+            refused(quote!(#[col(deprecated, clean = "f")] a: Option<i32>)),
+            "rules and `clean` check what the app writes, and `a` is `deprecated`, so the app \
+             neither writes nor reads it"
+        );
+        assert_eq!(
+            refused(quote!(#[col(deprecated, min = 1)] a: Option<i32>)),
+            "rules and `clean` check what the app writes, and `a` is `deprecated`, so the app \
+             neither writes nor reads it"
+        );
+    }
+
+    // covers: R-0176, R-0292, R-0302
+    #[test]
+    fn choices_where_the_column_compares_otherwise_are_refused() {
+        // S9-2: trailing spaces on bpchar, in each spelling, and case on
+        // citext, in any schema, with or without db_check.
+        for sql in [
+            "char(3)",
+            "character(3)",
+            "char",
+            "bpchar",
+            "bpchar(3)",
+            "pg_catalog.bpchar",
+            "\"bpchar\"",
+            "nchar(3)",
+            "national character(3)",
+            "char(3) collate \"C\"",
+        ] {
+            for db_check in [quote!(), quote!(, db_check)] {
+                let message = refused(quote!(#[col(sql = #sql, choices = "a,b" #db_check)] a: String));
+                assert_eq!(
+                    message,
+                    format!(
+                        "`choices` on `a`: the `sql` is `{sql}`: a `char(n)` (`bpchar`) column \
+                         pads text with spaces and ignores trailing spaces in its length and \
+                         comparisons, and the rule counts and matches them, so the app would \
+                         refuse rows it wrote itself once they're read back padded. Use `text` \
+                         or `varchar(n)`, or do the rule in a `clean` function and a `check` of \
+                         your own"
+                    ),
+                    "{sql}"
+                );
+            }
+        }
+        for sql in ["citext", "public.citext", "\"citext\"", "ext.\"citext\""] {
+            assert_eq!(
+                refused(quote!(#[col(sql = #sql, choices = "admin,user")] a: String)),
+                format!(
+                    "`choices` on `a`: the `sql` is `{sql}`: a `citext` column ignores case when \
+                     it compares text, and the rule doesn't, so a value the database takes, such \
+                     as one in capitals, is one the app refuses. Use `text` or `varchar(n)`, or \
+                     do the rule in a `clean` function and a `check` of your own"
+                ),
+                "{sql}"
+            );
+        }
+        // Text and varchar compare as the app does, with db_check too.
+        for sql in [
+            "text",
+            "varchar",
+            "varchar(3)",
+            "character varying(3)",
+            "pg_catalog.varchar(3)",
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = #sql, choices = "a,b", db_check)]
+                        a: String,
+                    }
+                ))
+                .is_empty(),
+                "{sql}"
+            );
+        }
+    }
+
+    // covers: R-0302
+    #[test]
+    fn db_check_where_postgres_cant_take_the_check_is_refused() {
+        // S9-3: choices only on text and varchar.
+        for sql in ["jsonb", "json", "ltree", "hstore", "text collate \"C\"", "my_domain"] {
+            assert_eq!(
+                refused(quote!(#[col(sql = #sql, choices = "a,b", db_check)] a: String)),
+                format!(
+                    "`db_check` writes `choices` as a CHECK only on a `text` or `varchar` \
+                     column, and `a`'s `sql` is `{sql}`, which Postgres may compare otherwise \
+                     or not at all: drop `db_check`, or use `check` for a CHECK of your own"
+                ),
+                "{sql}"
+            );
+            // Without db_check, the rule is the app's alone.
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = #sql, choices = "a,b")]
+                        a: String,
+                    }
+                ))
+                .is_empty(),
+                "{sql}"
+            );
+        }
+        // min and max only on integer, numeric and float columns.
+        assert_eq!(
+            refused(quote!(#[col(sql = "uuid", min = 1, db_check)] a: u128)),
+            "`db_check` writes `min` and `max` as a CHECK only on an integer, `numeric`, `real` \
+             or `double precision` column, and `a`'s `sql` is `uuid`: drop `db_check`, or use \
+             `check` for a CHECK of your own"
+        );
+        for (sql, ty) in [
+            ("smallint", quote!(i16)),
+            ("int8", quote!(i64)),
+            ("pg_catalog.int4", quote!(i32)),
+            ("numeric", quote!(u128)),
+            ("numeric(39)", quote!(u128)),
+            ("real", quote!(f32)),
+            ("float8", quote!(f64)),
+            ("double precision", quote!(f64)),
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = #sql, min = 1, max = 2, db_check)]
+                        a: #ty,
+                    }
+                ))
+                .is_empty(),
+                "{sql}"
+            );
+        }
+        // u128 on uuid without db_check: the app's rule alone.
+        assert!(
+            errors(quote!(
+                struct S {
+                    #[col(sql = "uuid", min = 1)]
+                    a: u128,
+                }
+            ))
+            .is_empty()
+        );
+    }
+
+    // covers: R-0292, R-0302
+    #[test]
+    fn a_literal_default_the_rules_refuse_is_refused() {
+        // S9-4: the default is what a row that leaves the field to the
+        // database holds.
+        let message = |default: &str, rule: &str| {
+            format!(
+                "`default = \"{default}\"` breaks `a`'s own `{rule}`: a row that leaves `a` to \
+                 the database would hold a value its rules refuse. Change the default or the rule"
+            )
+        };
+        assert_eq!(
+            refused(quote!(#[col(default = "0", min = 1)] a: Option<i32>)),
+            message("0", "min = 1")
+        );
+        assert_eq!(
+            refused(quote!(#[col(default = "-0.5", min = -0.25, db_check)] a: f64)),
+            message("-0.5", "min = -0.25")
+        );
+        assert_eq!(
+            refused(quote!(#[col(default = "101", min = 1, max = 100)] a: i32)),
+            message("101", "max = 100")
+        );
+        assert_eq!(
+            refused(quote!(#[col(default = "'x'", choices = "ab,cd")] a: Option<String>)),
+            message("'x'", "choices")
+        );
+        // A default the rules take, or one the macro can't read, compiles.
+        for (default, rules) in [
+            ("1", quote!(min = 1, max = 100)),
+            ("100", quote!(min = 1, max = 100)),
+            ("0.5", quote!(min = 0.25)),
+            ("1 + 1", quote!(min = 5)),
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(default = #default, #rules)]
+                        a: Option<f64>,
+                    }
+                ))
+                .is_empty(),
+                "{default}"
+            );
+        }
+        assert!(
+            errors(quote!(
+                struct S {
+                    #[col(default = "'cd'", choices = "ab,cd")]
+                    a: Option<String>,
+                }
+            ))
+            .is_empty()
         );
     }
 
