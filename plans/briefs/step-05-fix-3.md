@@ -1,6 +1,6 @@
 # Brief: step 05, focused fix 3 (review 3)
 
-Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-05-model-types` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: S5-16 and S5-17 fixed, head `fc05530`, CI green; one open question (`Vec<u8>` on `_int2`), 2026-12-17. Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-05-model-types` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
