@@ -4,7 +4,7 @@ error[E0080]: evaluation panicked: `len` on `code`: the `sql` is `char(4)`: a `c
 13 |     #[col(sql = "char(4)", len = "3..=4")]
    |                                  ^^^^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `db_check` writes a text's `len` as a CHECK only on a `text`, `varchar` or `citext` column, and `doc`'s `sql` is `jsonb`, which Postgres may measure otherwise or not at all: drop `db_check`, or use `check` for a CHECK of your own
+error[E0080]: evaluation panicked: `len` on `doc`: the `sql` is `jsonb`: `jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys), so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
   --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:15:32
    |
 15 |     #[col(sql = "jsonb", len = "..=8", db_check)]
@@ -21,3 +21,9 @@ error[E0080]: evaluation panicked: `default = "'x'"` breaks `word`'s own `len`: 
    |
 19 |     #[col(default = "'x'", len = "2..")]
    |                     ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `loose`: the `sql` is `jsonb`: `jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys), so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:25:32
+   |
+25 |     #[col(sql = "jsonb", len = "..=8")]
+   |                                ^^^^^^ evaluation of `_` failed here

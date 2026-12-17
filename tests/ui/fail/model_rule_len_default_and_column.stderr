@@ -1,0 +1,5 @@
+error: `len` takes a range of lengths, as in `len = "3..=65"`, `"3..65"`, `"3.."`, `"..=65"` or `"..65"`
+  --> ui/fail/model_rule_len_default_and_column.rs:31:35
+   |
+31 |     #[col(sql = "\"char\"", len = "1")]
+   |                                   ^^^
