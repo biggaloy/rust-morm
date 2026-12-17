@@ -325,6 +325,10 @@ fn ci_runs_every_check_the_plan_names() {
             &[
                 SPACE_LOCALE,
                 "cargo test --locked -p morm-tests",
+                // Step 06: tables built from the schema metadata.
+                "cargo test --locked -p morm-tests --features mgr --test schema 2>&1 | tee \
+                 schema.out",
+                "grep -q \"test result: ok. 1 passed\" schema.out",
                 "cargo test --locked -p morm-tests --features tls --test config",
                 "cargo test --locked -p morm-migrate --all-features",
             ],

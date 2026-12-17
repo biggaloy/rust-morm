@@ -38,16 +38,30 @@ use crate::ir::{Kind, StructIr};
 /// }
 /// ```
 ///
-/// Model options: `table`, `keep_case`, `ordering`, `was`, `no_default`.
-/// Field options, in `#[col(..)]`: `sql`, `default`, `pk`, `not_null`,
-/// `expr`, `generated`, `identity`, `deprecated`, `help`, `auto_now`,
-/// `db_set`, `name`, `keep_case`, `was`, and `flatten` for a
-/// [`macro@columns`] set.
+/// Model options: `table`, `schema`, `base`, `keep_case`, `ordering`,
+/// `was`, `no_default`, `indexes(index(..), ..)`, `checks(name = "..", sql
+/// = "..")`, `storage`, `extensions`. Field options, in `#[col(..)]`: `sql`,
+/// `default`, `pk`, `not_null`, `expr`, `generated`, `identity`,
+/// `deprecated`, `help`, `auto_now`, `db_set`, `name`, `keep_case`, `was`,
+/// `unique`, `index`, `index = "hash,btree"`, `index(..)`, `deferrable`,
+/// `fk = Model::field` with `on_delete` and `on_update`, `check`, and
+/// `flatten` for a [`macro@columns`] set. A `///` doc comment on the model
+/// or a field is its table's or column's comment.
+///
+/// `index(..)` takes `cols` (each column with `ASC`/`DESC` and `NULLS
+/// FIRST`/`LAST`) or `expr`, and `unique`, `deferrable`,
+/// `nulls_not_distinct`, `using`, `ops`, `filter`, `include` and `name`. A
+/// unique key over plain columns is one `UNIQUE` constraint; a duplicate
+/// index, a name used twice, or an explicit name over 63 bytes is a compile
+/// error; generated names follow `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_`,
+/// shortened with a hash at 63 bytes.
 ///
 /// It generates `Product::F`, the SQL constants (`SELECT`, `GET`, `INSERT`,
 /// `DELETE`, `RETURNING`, `ORDER_BY`), `Default` (unless `no_default`),
 /// `Product::new(..)`, `Debug`, `Serialize`, `morm::Model`, `morm::HasPk`
-/// for a model with a primary key, and the schema metadata `morm-mgr`
+/// for a model with a primary key, `Product::UK`, one key per unique
+/// constraint and unique index that isn't deferrable, for upserts, and the
+/// schema metadata `morm-mgr`
 /// reads.
 ///
 /// A numeric literal `default` reaches any type that holds it exactly, and
