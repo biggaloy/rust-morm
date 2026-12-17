@@ -99,7 +99,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-12 Decisions; 0 read, 12 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -113,6 +113,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's review 1 choices (2026-12-16) (names the step; spans: 5 here; `varchar` in 13)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 4 here; `varchar` in 04, 13, 50)
 - in text: Step 05's review 2 (2026-12-17) (IDs here: R-0201; spans: 1 here; 1 explained below)
+- in text: Step 05's review 2 choices (2026-12-17) (names the step; spans: 2 here)
 
 ## Step 06: Bases, indexes and constraint names
 
@@ -195,7 +196,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-10 Decisions; 0 read, 10 in text.
+11 Decisions; 0 read, 11 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -207,6 +208,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
+- in text: Step 11's review 1 choices (2026-12-17) (names the step)
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
