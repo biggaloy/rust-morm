@@ -158,13 +158,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-5 Decisions; 0 read, 5 in text.
+6 Decisions; 0 read, 6 in text.
 
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
 - in text: Step 09's question (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 - in text: Step 09's fix round 1 (2026-12-17) (names the step; spans: 1 here)
+- in text: Step 09's review 2 (2026-12-17) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
