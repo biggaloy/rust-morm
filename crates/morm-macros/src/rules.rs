@@ -33,11 +33,11 @@ use syn::{Expr, ExprLit, ExprUnary, Lit, Meta, UnOp};
 use crate::expand::Feature;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    ColDef, FloatColumn, ModelDef, Number, flag, float_column, number, parse, quote_ident, respan,
-    take, text,
+    ColDef, FloatColumn, Literal, ModelDef, Number, flag, float_column, marker, number, parse,
+    quote_ident, respan, take, text,
 };
 use crate::model_types::probe;
-use crate::sql_type::is_bytea;
+use crate::sql_type::{TextRules, compares_numbers, is_bytea, text_rules};
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
@@ -265,20 +265,84 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
     };
     let mut push = |e: syn::Error| add(&mut errors, e);
     let field = &col.path;
+    // What the app never writes, or writes only as a placeholder the
+    // database replaces (S9-1).
     if let Some(why) = if col.expr.is_some() {
-        Some("computed (`expr`)")
+        Some("computed (`expr`), so the app never writes it")
     } else if col.generated.is_some() {
-        Some("generated (`generated`)")
+        Some("generated (`generated`), so the app never writes it")
+    } else if col.identity {
+        Some("an `identity` column, which the database fills, so the app never writes it")
+    } else if col.db_set {
+        Some("set by the database (`db_set`), so the app never writes it")
+    } else if col.deprecated {
+        Some("`deprecated`, so the app neither writes nor reads it")
     } else {
         None
     } {
         push(syn::Error::new_spanned(
             first,
-            format!(
-                "rules and `clean` check what the app writes, and `{field}` is {why}, so the \
-                 app never writes it"
-            ),
+            format!("rules and `clean` check what the app writes, and `{field}` is {why}"),
         ));
+    }
+    let span_of = |k: &str| {
+        metas
+            .iter()
+            .find(|m| crate::ir::key(m).is_some_and(|i| i == k))
+            .unwrap_or(first)
+    };
+    // Where the column compares text otherwise than the app (S9-2).
+    let text = col.sql.as_deref().map(text_rules);
+    if let (Some((_, span)), Some(TextRules::Pads | TextRules::Citext)) = (&r.choices, text) {
+        push(syn::Error::new(
+            *span,
+            format!("`choices` on `{field}`: {}", differs(col)),
+        ));
+    }
+    // What a `db_check` can't write as a CHECK Postgres takes and reads as
+    // the app does (S9-3).
+    if r.db_check {
+        let sql = col.sql.as_deref().unwrap_or_default();
+        if r.choices.is_some() && text == Some(TextRules::Other) {
+            push(syn::Error::new_spanned(
+                span_of("db_check"),
+                format!(
+                    "`db_check` writes `choices` as a CHECK only on a `text` or `varchar` column, \
+                     and `{field}`'s `sql` is `{sql}`, which Postgres may compare otherwise or \
+                     not at all: drop `db_check`, or use `check` for a CHECK of your own"
+                ),
+            ));
+        }
+        if (r.min.is_some() || r.max.is_some()) && col.sql.is_some() && !compares_numbers(sql) {
+            push(syn::Error::new_spanned(
+                span_of("db_check"),
+                format!(
+                    "`db_check` writes `min` and `max` as a CHECK only on an integer, `numeric`, \
+                     `real` or `double precision` column, and `{field}`'s `sql` is `{sql}`: drop \
+                     `db_check`, or use `check` for a CHECK of your own"
+                ),
+            ));
+        }
+    }
+    // A literal default the rules refuse (S9-4).
+    if let Some((literal, span)) = &col.literal {
+        if let Literal::Number(n) = literal {
+            for (k, b, refused) in [
+                ("min", &r.min, std::cmp::Ordering::Less),
+                ("max", &r.max, std::cmp::Ordering::Greater),
+            ] {
+                if let Some(b) = b
+                    && compare(n, &b.n) == refused
+                {
+                    push(breaks_default(col, *span, &format!("{k} = {}", b.written)));
+                }
+            }
+        }
+        if let (Literal::Str(s), Some((choices, _))) = (literal, &r.choices)
+            && !choices.iter().any(|c| c == s)
+        {
+            push(breaks_default(col, *span, "choices"));
+        }
     }
     if let (Some(min), Some(max)) = (&r.min, &r.max)
         && compare(&min.n, &max.n).is_gt()
@@ -314,6 +378,40 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
         Some(e) => Err(e),
         None => Ok(Some(r)),
     }
+}
+
+/// Why a text rule on `col`, whose `sql` is `bpchar` or `citext`, would
+/// disagree with its column (S9-2).
+fn differs(col: &ColDef) -> String {
+    let sql = col.sql.as_deref().unwrap_or_default();
+    let why = match col.sql.as_deref().map(text_rules) {
+        Some(TextRules::Citext) => {
+            "a `citext` column ignores case when it compares text, and the rule doesn't, so a \
+             value the database takes, such as one in capitals, is one the app refuses"
+        }
+        _ => {
+            "a `char(n)` (`bpchar`) column pads text with spaces and ignores trailing spaces in \
+             its length and comparisons, and the rule counts and matches them, so the app would \
+             refuse rows it wrote itself once they're read back padded"
+        }
+    };
+    format!(
+        "the `sql` is `{sql}`: {why}. Use `text` or `varchar(n)`, or do the rule in a `clean` \
+         function and a `check` of your own"
+    )
+}
+
+/// The error for a literal `default` the field's own `rule` refuses (S9-4).
+fn breaks_default(col: &ColDef, span: Span, rule: &str) -> syn::Error {
+    let field = &col.path;
+    let default = col.default.as_deref().unwrap_or_default();
+    syn::Error::new(
+        span,
+        format!(
+            "`default = \"{default}\"` breaks `{field}`'s own `{rule}`: a row that leaves `{field}` \
+             to the database would hold a value its rules refuse. Change the default or the rule"
+        ),
+    )
 }
 
 /// Adds `e` to `errors`.
@@ -434,12 +532,12 @@ fn rounds_alike(col: &ColDef, k: &str, b: &Bound) -> Option<TokenStream> {
     };))
 }
 
-/// One field's checks, for `check_rules`, and their const assertions.
+/// One field's checks, the body of its `FieldRules::check` reading `value`,
+/// and their const assertions.
 fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream {
     let p = quote!(::morm::__private);
     let v = value(col);
     let ty = &col.emit_ty;
-    let member = &col.member;
     let field = &col.path;
     let refuse = |code: &str, message: String| {
         quote!(errors.push(::morm::FieldError::new(
@@ -477,6 +575,38 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
             Some(hi) => format!("length must be {} to {hi}", len.lo),
             None => format!("length must be at least {}", len.lo),
         };
+        // What only text, not a list, can break: Postgres measuring the
+        // column otherwise (S9-2, S9-3), or a default outside the range
+        // (S9-4).
+        let mut text_only = |span: Span, message: String| {
+            let text = respan(quote!(<#v as #p::RuleLen>::TEXT), span);
+            let assert = respan(quote!(::core::assert!(!TEXT, #message);), span);
+            asserts.extend(quote!(const _: () = {
+                const TEXT: bool = #text;
+                #assert
+            };));
+        };
+        let sql = col.sql.as_deref().unwrap_or_default();
+        match col.sql.as_deref().map(text_rules) {
+            Some(TextRules::Pads) => text_only(len.span, format!("`len` on `{field}`: {}", differs(col))),
+            Some(TextRules::Other) if r.db_check => text_only(len.span, format!(
+                "`db_check` writes a text's `len` as a CHECK only on a `text`, `varchar` or \
+                 `citext` column, and `{field}`'s `sql` is `{sql}`, which Postgres may measure \
+                 otherwise or not at all: drop `db_check`, or use `check` for a CHECK of your own"
+            )),
+            _ => {}
+        }
+        if let Some((Literal::Str(s), span)) = &col.literal {
+            let n = s.chars().count();
+            if n < len.lo as usize || len.hi.is_some_and(|hi| n > hi as usize) {
+                let default = col.default.as_deref().unwrap_or_default();
+                text_only(*span, format!(
+                    "`default = \"{default}\"` breaks `{field}`'s own `len`: a row that leaves \
+                     `{field}` to the database would hold a value its rules refuse. Change the \
+                     default or the rule"
+                ));
+            }
+        }
         let no = refuse("len", message);
         let len_in = respan(quote!(<#v as #p::RuleLen>::len_in), len.span);
         body.extend(quote!(if !#len_in(value, #lo, #hi) { #no }));
@@ -494,7 +624,7 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
         return body;
     }
     let read = respan(
-        quote!(<#ty as #p::Ruled>::ruled(&self.#member)),
+        quote!(<#ty as #p::Ruled>::ruled(value)),
         span.unwrap_or_else(Span::call_site),
     );
     quote!(
@@ -504,15 +634,16 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
     )
 }
 
-/// One field's `clean`, for `clean` or `clean_blocking`.
-fn clean_call(col: &ColDef, path: &syn::Path, span: Span) -> TokenStream {
+/// One field's `clean` in `clean` or `clean_blocking`, through its
+/// column's `FieldRules`.
+fn clean_call(col: &ColDef, field_rules: &TokenStream, span: Span) -> TokenStream {
     let member = &col.member;
-    // The whole call points at the `clean`, so a function of another
-    // signature is refused there.
+    // The whole call points at the `clean`, so a field type without
+    // `Default` is refused there.
     respan(
         quote!(
             ::morm::__private::put_back(
-                #path(::morm::__private::Cleaned::take_for_clean(&mut self.#member)),
+                #field_rules::clean(::morm::__private::Cleaned::take_for_clean(&mut self.#member)),
                 &mut self.#member,
             )?;
         ),
@@ -533,34 +664,93 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let Ok(def) = parse(ir) else {
         return Ok(());
     };
+    let ident = &ir.ident;
+    let p = quote!(::morm::__private);
     let mut errors: Option<syn::Error> = None;
     let mut asserts = TokenStream::new();
+    // Each column's FieldRules and CleanNow, on its marker type.
+    let mut per_column = TokenStream::new();
     let mut check = TokenStream::new();
     let mut clean = TokenStream::new();
     let mut blocking = TokenStream::new();
+    let mut rules = Vec::new();
     for (col, r) in ruled(&def) {
-        let r = match r {
-            Ok(Some(r)) => r,
-            Ok(None) => continue,
-            Err(e) => {
-                add(&mut errors, e);
-                continue;
-            }
-        };
-        check.extend(checks(col, &r, &mut asserts));
-        if let Some((path, span)) = &r.clean {
-            let call = clean_call(col, path, *span);
-            if r.blocking {
-                blocking.extend(call);
-            } else {
-                clean.extend(call);
-            }
+        match r {
+            Ok(Some(r)) => rules.push((col, r)),
+            Ok(None) => {}
+            Err(e) => add(&mut errors, e),
         }
     }
     if let Some(e) = errors {
         return Err(e);
     }
-    let ident = &ir.ident;
+    // Every column `F` holds; one with rules is never `deprecated`, the one
+    // kind `F` leaves out, since `read` refuses them there.
+    for col in def.cols.iter().filter(|c| c.read()) {
+        let ty = &col.emit_ty;
+        let m = marker(ident, &def, col);
+        let r = rules
+            .iter()
+            .find(|(c, _)| std::ptr::eq(*c, col))
+            .map(|(_, r)| r);
+        let Some(r) = r else {
+            per_column.extend(quote!(
+                impl #p::FieldRules<#ty> for #m {}
+                impl #p::CleanNow for #m {}
+            ));
+            continue;
+        };
+        let field_rules = quote!(<#m as #p::FieldRules<#ty>>);
+        let body = checks(col, r, &mut asserts);
+        let member = &col.member;
+        let check_fn = (!body.is_empty()).then(|| {
+            check.extend(quote!(#field_rules::check(&self.#member, errors);));
+            quote!(
+                const RULES: bool = true;
+                #[inline]
+                fn check(value: &#ty, errors: &mut ::morm::ValidationErrors) {
+                    #body
+                }
+            )
+        });
+        let clean_fn = r.clean.as_ref().map(|(path, span)| {
+            let call = clean_call(col, &field_rules, *span);
+            if r.blocking {
+                blocking.extend(call);
+            } else {
+                clean.extend(call);
+            }
+            // The call points at the `clean`, so a function of another
+            // signature or error type is refused there, naming both types.
+            // In the marker's impl `Self` is the marker, so a path from
+            // `Self` names the model.
+            let mut path = path.clone();
+            if path.leading_colon.is_none()
+                && let Some(first) = path.segments.first_mut()
+                && first.ident == "Self"
+            {
+                first.ident = syn::Ident::new(&ident.to_string(), first.ident.span());
+            }
+            let call = respan(quote!(#path(value)), *span);
+            let blocking = r.blocking;
+            quote!(
+                const CLEAN: bool = true;
+                const BLOCKING: bool = #blocking;
+                #[inline]
+                fn clean(value: #ty) -> ::morm::Result<#ty> {
+                    #call
+                }
+            )
+        });
+        let now = (!r.blocking).then(|| quote!(impl #p::CleanNow for #m {}));
+        per_column.extend(quote!(
+            impl #p::FieldRules<#ty> for #m {
+                #check_fn
+                #clean_fn
+            }
+            #now
+        ));
+    }
     let check = (!check.is_empty()).then(|| {
         quote!(
             const RULES: bool = true;
@@ -591,11 +781,12 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         )
     });
     out.extend(quote!(
-        impl ::morm::__private::Rules for #ident {
+        impl #p::Rules for #ident {
             #check
             #clean
             #blocking
         }
+        #per_column
         #asserts
     ));
     Ok(())

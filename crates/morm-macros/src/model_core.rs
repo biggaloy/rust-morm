@@ -1967,6 +1967,21 @@ fn bare(ident: &Ident) -> String {
     s.strip_prefix("r#").unwrap_or(&s).to_owned()
 }
 
+/// The path of `c`'s marker type in `F`, for model `ident`: one per column
+/// `F` holds, so each column is its own type (proof 8). A flattened set's
+/// markers sit in a module named for its field.
+pub(crate) fn marker(ident: &Ident, def: &ModelDef, c: &ColDef) -> TokenStream {
+    let markers_mod = format_ident!("__morm_{}", ident);
+    let m = &c.member;
+    match c.flat {
+        None => quote!(#markers_mod::#m),
+        Some(j) => {
+            let set = &def.flats[j].field;
+            quote!(#markers_mod::#set::#m)
+        }
+    }
+}
+
 /// Appends the core items for `ir`.
 fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let def = parse(ir)?;
@@ -1978,16 +1993,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     // F: one zero-sized marker per column, so each column is its own type
     // (proof 8), with the capability traits on it. A flattened set's markers
     // sit in a module named for its field.
-    let marker = |c: &ColDef| -> TokenStream {
-        let m = &c.member;
-        match c.flat {
-            None => quote!(#markers_mod::#m),
-            Some(j) => {
-                let set = &def.flats[j].field;
-                quote!(#markers_mod::#set::#m)
-            }
-        }
-    };
+    let marker = |c: &ColDef| marker(ident, &def, c);
     let own_markers = def
         .cols
         .iter()

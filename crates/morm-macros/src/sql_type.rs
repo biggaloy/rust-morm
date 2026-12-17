@@ -581,6 +581,80 @@ pub(crate) fn text_column(sql: &str) -> (TextCol, bool) {
     (col, list)
 }
 
+/// How a column `sql` names measures and compares text, for step 09's `len`
+/// and `choices` on a text field (S9-2, S9-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextRules {
+    /// `text`, or `varchar` with any length or none, in any spelling
+    /// [`text_column`] reads: `char_length` and `=` read the text as the app
+    /// does.
+    Exact,
+    /// `bpchar` in any spelling, any length or none: Postgres ignores
+    /// trailing spaces in its length and comparisons, and pads the value.
+    Pads,
+    /// `citext`, in any schema: Postgres ignores case in its comparisons.
+    Citext,
+    /// Anything else: `json`, `jsonb`, a domain, a type morm doesn't know,
+    /// a collation, or a spelling morm can't read.
+    Other,
+}
+
+/// What `sql` is for a text rule: any spelling of `bpchar` or `citext` is
+/// one whatever follows its name, an array of it included.
+pub(crate) fn text_rules(sql: &str) -> TextRules {
+    if text_column(sql) == (TextCol::Text, false) {
+        return TextRules::Exact;
+    }
+    let Some(toks) = tokens(sql) else {
+        return TextRules::Other;
+    };
+    let at = |i: usize| toks.get(i);
+    let word = |i: usize| match at(i) {
+        Some(Tok::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let keyword_char = |i: usize| {
+        if word(i) == Some("varying") {
+            TextRules::Other
+        } else {
+            TextRules::Pads
+        }
+    };
+    match (at(0), at(1), at(2)) {
+        (Some(Tok::Word(s) | Tok::Quoted(s)), Some(Tok::Punct('.')), Some(Tok::Word(n) | Tok::Quoted(n))) => {
+            match n.as_str() {
+                "citext" => TextRules::Citext,
+                "bpchar" if s == "pg_catalog" => TextRules::Pads,
+                _ => TextRules::Other,
+            }
+        }
+        (Some(Tok::Quoted(n)), _, _) => match n.as_str() {
+            "citext" => TextRules::Citext,
+            "bpchar" => TextRules::Pads,
+            _ => TextRules::Other,
+        },
+        (Some(Tok::Word(w)), _, _) => match w.as_str() {
+            "citext" => TextRules::Citext,
+            "bpchar" => TextRules::Pads,
+            "char" | "character" | "nchar" => keyword_char(1),
+            "national" if matches!(word(1), Some("char" | "character")) => keyword_char(2),
+            _ => TextRules::Other,
+        },
+        _ => TextRules::Other,
+    }
+}
+
+/// Whether `sql` is a number column a `db_check` `min` or `max` compares a
+/// quoted bound with: an integer type, `numeric` or a float, in any spelling
+/// [`int_column`] and [`stores`] read, and not a list (S9-3).
+pub(crate) fn compares_numbers(sql: &str) -> bool {
+    match int_column(sql) {
+        (IntCol::Other | IntCol::Uuid, _) => {}
+        (_, list) => return !list,
+    }
+    matches!(stores(sql), Stores::Float4 | Stores::Float8)
+}
+
 /// Whether `sql` is `bytea`, with or without `pg_catalog.`, quoted or not:
 /// the column `ProductRef<'r>` borrows a `Vec<u8>` from as `&'r [u8]`, the
 /// one column a `Vec<u8>` field gets no shape CHECK on (S5-16), and, with

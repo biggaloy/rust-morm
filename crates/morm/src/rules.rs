@@ -9,13 +9,21 @@
 //! through a pointer at run time, and a field with no rules adds no code; a
 //! model with none gets an empty impl, whose defaults do nothing.
 //!
+//! Each column's rules are also reachable on their own, through
+//! [`FieldRules`] on the column's marker type, for what checks or cleans one
+//! value at a time: an update's `.set()`, `changes.set` and a view.
+//!
 //! When the rules and `clean` run in a write is step 24's. Here they're
 //! functions it calls: [`check`] for the rules, [`Rules::clean`] and
-//! [`Rules::clean_blocking`] for `clean`.
+//! [`Rules::clean_blocking`] for `clean`, each the sum of the fields'
+//! [`FieldRules`]; [`check_field`] and [`clean_field`] for one value; and
+//! [`CleanNow`], which a column whose `clean` is `blocking` lacks, so a call
+//! that would run it where the value is set doesn't compile.
 
 use std::borrow::Cow;
 
 use crate::Result;
+use crate::column::Column;
 use crate::error::ValidationErrors;
 use crate::model_support::{DefaultLiteral, FloatFit, takes_decimal, takes_int};
 use crate::values::OrDefault;
@@ -54,6 +62,63 @@ pub trait Rules {
     fn clean_blocking(&mut self) -> Result<()> {
         Ok(())
     }
+}
+
+/// One column's rules and `clean`, which `#[model]` implements on the
+/// column's marker type (`C` in `Column<M, T, C>`) for every column `F`
+/// holds, `T` the field's type: with every default for a column without
+/// them. A model's [`Rules`] is the sum of its columns'.
+pub trait FieldRules<T> {
+    /// Whether the column has a `min`, `max`, `len` or `choices` rule.
+    const RULES: bool = false;
+    /// Whether the column has a `clean`.
+    const CLEAN: bool = false;
+    /// Whether that `clean` is marked `blocking`, to run off the async
+    /// threads.
+    const BLOCKING: bool = false;
+
+    /// Adds a [`FieldError`](crate::FieldError) to `errors` for each rule
+    /// `value` breaks, in the order `min`, `max`, `len`, `choices`.
+    #[inline]
+    fn check(value: &T, errors: &mut ValidationErrors) {
+        let _ = (value, errors);
+    }
+
+    /// `value` through the column's `clean` function, blocking or not, or
+    /// `value` itself when it has none.
+    #[inline]
+    fn clean(value: T) -> Result<T> {
+        Ok(value)
+    }
+}
+
+/// A column whose `clean`, if it has one, isn't `blocking`, so it may run
+/// where a value is set: `#[model]` implements it on every column's marker
+/// type but those.
+#[diagnostic::on_unimplemented(
+    message = "the column `{Self}` has a `blocking` `clean`, which can't run as its value is set",
+    label = "a column with a `blocking` `clean`",
+    note = "a `blocking` `clean` runs off the async threads: use `changes.set_blocking(..).await`"
+)]
+pub trait CleanNow {}
+
+/// Adds an error to `errors` for each rule `value` breaks, as `column`'s
+/// rules say: for a view's field, or a value set on its own.
+#[inline]
+pub fn check_field<M, T, C: FieldRules<T>>(
+    column: Column<M, T, C>,
+    value: &T,
+    errors: &mut ValidationErrors,
+) {
+    let _ = column;
+    C::check(value, errors);
+}
+
+/// `value` through `column`'s `clean`, or `value` itself when it has none.
+#[inline]
+pub fn clean_field<M, T, C: FieldRules<T>>(column: Column<M, T, C>, value: T) -> Result<T> {
+    let _ = column;
+    C::clean(value)
 }
 
 /// Checks `row`'s rules: `Ok` when it keeps them all, or else
@@ -263,6 +328,8 @@ pub const fn bound_takes_decimal<T: RuleBound>(
             inside `Option` or `morm::OrDefault`"
 )]
 pub trait RuleLen {
+    /// Whether it is text, measured in characters, rather than a list.
+    const TEXT: bool;
     /// The Postgres function a `db_check` measures the column with.
     const SQL: &'static str;
     /// Whether the length is `lo` to `hi`, both included.
@@ -270,6 +337,7 @@ pub trait RuleLen {
 }
 
 impl RuleLen for str {
+    const TEXT: bool = true;
     const SQL: &'static str = "char_length";
 
     #[inline]
@@ -290,6 +358,7 @@ impl RuleLen for str {
 }
 
 impl<T> RuleLen for [T] {
+    const TEXT: bool = false;
     const SQL: &'static str = "cardinality";
 
     #[inline]
