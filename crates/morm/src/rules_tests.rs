@@ -8,8 +8,10 @@ use std::borrow::Cow;
 
 use morm_core::meta::{ConstraintKind, ModelMeta};
 
-use crate::__private::{Rules, check_rules};
-use crate::{Error, FieldError, OrDefault, Result, ValidationErrors, model};
+use crate::__private::{CleanNow, FieldRules, Rules, check_field, check_rules, clean_field};
+use crate::{
+    Column, Error, FieldError, Hooks, OrDefault, Overrides, Result, ValidationErrors, model,
+};
 
 /// A stand-in for a slow password hash: refuses an empty password.
 pub fn hash_password(password: String) -> Result<String> {
@@ -441,6 +443,86 @@ fn clean_replaces_each_field_with_what_its_function_returns() {
     assert_eq!(errors.errors()[0].code, "empty");
     assert_eq!(row.name, "Ann");
     assert_eq!(row.password, "");
+}
+
+/// `FieldRules`'s consts for `column`: rules, clean, blocking.
+fn field_consts<M, T, C: FieldRules<T>>(_: Column<M, T, C>) -> (bool, bool, bool) {
+    (C::RULES, C::CLEAN, C::BLOCKING)
+}
+
+/// The codes `value` breaks in `column`'s rules.
+fn field_broken<M, T, C: FieldRules<T>>(column: Column<M, T, C>, value: &T) -> Vec<&'static str> {
+    let mut errors = ValidationErrors::new();
+    check_field(column, value, &mut errors);
+    errors.errors().iter().map(|e| e.code).collect()
+}
+
+/// Only a column whose `clean` may run where its value is set.
+fn clean_now<M, T, C: FieldRules<T> + CleanNow>(column: Column<M, T, C>, value: T) -> Result<T> {
+    clean_field(column, value)
+}
+
+// covers: R-0291, R-0292, R-0295
+#[test]
+fn each_columns_rules_and_clean_work_on_their_own() {
+    // What an update's .set(), changes.set and a view reach: one column's
+    // rules and clean, through its marker in F.
+    assert_eq!(field_consts(Account::F.qty), (true, false, false));
+    assert_eq!(field_consts(Account::F.password), (false, true, true));
+    assert_eq!(field_consts(Account::F.note), (false, false, false));
+    assert_eq!(field_consts(Account::F.id), (false, false, false));
+    assert_eq!(field_consts(People::F.name), (true, true, false));
+    assert_eq!(field_broken(Account::F.qty, &0), ["min"]);
+    assert_eq!(field_broken(Account::F.qty, &1), Vec::<&str>::new());
+    assert_eq!(field_broken(Account::F.qty, &101), ["max"]);
+    assert_eq!(field_broken(Account::F.username, &"ab".to_owned()), ["len"]);
+    assert_eq!(field_broken(Account::F.kind, &"root".to_owned()), ["choices"]);
+    assert_eq!(field_broken(Account::F.note, &"anything".to_owned()), Vec::<&str>::new());
+    // Each field's checks are what the whole row's check_rules reports.
+    let mut row = account();
+    row.qty = 0;
+    row.kind = "root".to_owned();
+    assert_eq!(broken(&row), [("qty", "min"), ("kind", "choices")]);
+    // clean through the column, blocking or not; a column without one
+    // gives the value back.
+    assert_eq!(clean_field(People::F.name, "  Ann ".to_owned()).unwrap(), "Ann");
+    assert_eq!(clean_now(People::F.name, " B ".to_owned()).unwrap(), "B");
+    assert_eq!(clean_field(People::F.secret, "abc".to_owned()).unwrap(), "***");
+    assert_eq!(clean_field(Account::F.password, "pw".to_owned()).unwrap(), "hashed:2");
+    assert!(clean_field(Account::F.password, String::new()).is_err());
+    assert_eq!(clean_now(Account::F.note, " x ".to_owned()).unwrap(), " x ");
+    assert_eq!(
+        clean_field(People::F.email, Some("A@B.org".to_owned())).unwrap().as_deref(),
+        Some("a@b.org")
+    );
+}
+
+/// A model with a hand-written `impl Hooks`, as `#[model(hooks)]` gives.
+#[model(table = "hooked", no_default)]
+pub struct Hooked {
+    #[col(pk)]
+    pub id: i64,
+    #[col(min = 1)]
+    pub qty: i32,
+}
+
+impl Hooks for Hooked {
+    const OVERRIDES: Overrides<Self> = crate::__private::overrides(&[]);
+}
+
+/// Generic code over `Hooks`, as step 24's writes are.
+fn rules_of<M: Hooks>(row: &M) -> Result<()> {
+    check_rules(row)
+}
+
+// covers: R-0291
+#[test]
+fn generic_code_reaches_the_rules_through_hooks() {
+    assert!(rules_of(&Hooked { id: 1, qty: 1 }).is_ok());
+    let Err(Error::Validation(errors)) = rules_of(&Hooked { id: 1, qty: 0 }) else {
+        panic!("qty = 0 breaks min = 1");
+    };
+    assert_eq!(errors.errors()[0].code, "min");
 }
 
 /// No rules on any field.
