@@ -248,7 +248,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -273,6 +273,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0700; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 - in text: Step 03's question 14 (2026-12-09) (IDs here: R-0700; spans: 5 here)
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (IDs here: R-0670; spans: 9 here)
+- in text: Step 12 built (2026-12-18) (names the step)
 
 ## Step 13: Numbers and special types
 
