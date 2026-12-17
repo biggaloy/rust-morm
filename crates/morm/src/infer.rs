@@ -351,6 +351,8 @@ impl<E: SqlType> Probe<Vec<E>> {
     pub const LIST_CAST: &'static str = "";
     /// No list carrier: `unknown`, which nothing binds.
     pub const LIST_CARRIER: &'static Type = &Type::UNKNOWN;
+    /// A list, which gets the shape CHECK on an array column (S5-14).
+    pub const IS_LIST: bool = true;
 }
 
 impl<E: SqlType> Probe<Option<Vec<E>>> {
@@ -358,6 +360,21 @@ impl<E: SqlType> Probe<Option<Vec<E>>> {
     pub const LIST_CAST: &'static str = "";
     /// No list carrier: `unknown`, which nothing binds.
     pub const LIST_CARRIER: &'static Type = &Type::UNKNOWN;
+    /// A list, which gets the shape CHECK on an array column (S5-14).
+    pub const IS_LIST: bool = true;
+}
+
+/// A list whose element is an `Option`: its shape CHECK lets in a `NULL`
+/// element (S5-14).
+impl<E: SqlType> Probe<Vec<Option<E>>> {
+    /// Its element may be `NULL`.
+    pub const NULL_ELEMS: bool = true;
+}
+
+/// As for `Vec<Option<E>>`.
+impl<E: SqlType> Probe<Option<Vec<Option<E>>>> {
+    /// Its element may be `NULL`.
+    pub const NULL_ELEMS: bool = true;
 }
 
 /// [`Probe`]'s list consts for a field that isn't a list: its type's own
@@ -367,6 +384,11 @@ pub trait ListOf {
     const LIST_CAST: &'static str;
     /// `LIST_CARRIER`.
     const LIST_CARRIER: &'static Type;
+    /// Not a list: the inherent const on a `Vec` comes first.
+    const IS_LIST: bool = false;
+    /// No `Option` element: the inherent const on a `Vec<Option<E>>` comes
+    /// first.
+    const NULL_ELEMS: bool = false;
 }
 
 impl<T: SqlType + ?Sized> ListOf for Probe<T> {
@@ -500,6 +522,9 @@ pub struct Check {
     pub nil_uuid: bool,
     /// `char_length(v) = 1`: `char` on `text` or `varchar`.
     pub char_length: bool,
+    /// Each element one character, through casts: a list of `char` on a
+    /// `text` or `varchar` array (S5-13).
+    pub char_list: bool,
     /// Each term on every element, with `ALL`.
     pub list: bool,
     /// The type's smallest value, as SQL text.
@@ -515,13 +540,15 @@ const NO_CHECK: Check = Check {
     nonzero: false,
     nil_uuid: false,
     char_length: false,
+    char_list: false,
     list: false,
     min: "",
     max: "",
 };
 
-/// The CHECK a field of `kind` on `column` needs. A `Vec<char>` gets none:
-/// no CHECK expression checks each element's length without a function.
+/// The CHECK a field of `kind` on `column` needs. A `Vec<char>` on a `text`
+/// or `varchar` array gets the cast-based one (S5-13), and on a
+/// one-character `bpchar` array none.
 pub const fn check(kind: Kind, column: SqlColumn) -> Check {
     let (info, list) = match kind {
         Kind::Int(info) => (info, false),
@@ -536,7 +563,13 @@ pub const fn check(kind: Kind, column: SqlColumn) -> Check {
                 ..NO_CHECK
             };
         }
-        Kind::CharList | Kind::Other => return NO_CHECK,
+        Kind::CharList => {
+            return Check {
+                char_list: column.list && matches!(column.text, TextColumn::Text),
+                ..NO_CHECK
+            };
+        }
+        Kind::Other => return NO_CHECK,
     };
     if matches!(column.int, IntColumn::Uuid) {
         return Check {
@@ -599,18 +632,30 @@ const NIL: &str = "'00000000-0000-0000-0000-000000000000'";
 /// forms, or for a list `CHECK (MIN <= ALL ("c") AND MAX >= ALL ("c") AND
 /// "c" = "c"::numeric(1000,0)[] AND 0 <> ALL ("c"))`, since `trunc` takes no
 /// array: the cast rounds each element, so it changes the list only when an
-/// element isn't whole.
+/// element isn't whole. A list of `char` gets `CHECK ("c"::text[] =
+/// "c"::varchar(1)[]::text[] AND '' <> ALL ("c"))`: the cast cuts each
+/// element to its first character, so the list changes only when one is
+/// longer, and `''` is the one shorter element (S5-13).
 pub const fn check_text(c: Check, q: &'static str) -> CheckText {
     let mut t = CheckText {
         parts: [""; 24],
         len: 0,
     };
-    if !(c.range || c.nonzero || c.nil_uuid || c.char_length) {
+    if !(c.range || c.nonzero || c.nil_uuid || c.char_length || c.char_list) {
         return t;
     }
     t = t.push("CHECK (");
     if c.char_length {
         return t.push("char_length(").push(q).push(") = 1)");
+    }
+    if c.char_list {
+        return t
+            .push(q)
+            .push("::text[] = ")
+            .push(q)
+            .push("::varchar(1)[]::text[] AND '' <> ALL (")
+            .push(q)
+            .push("))");
     }
     if c.nil_uuid {
         return if c.list {
@@ -661,6 +706,26 @@ pub const fn check_text(c: Check, q: &'static str) -> CheckText {
         };
     }
     t.push(")")
+}
+
+/// A list column's shape CHECK, `__CHK_{table}_{column}_shape__`, for the
+/// column `q`, quoted as an identifier (S5-14): `CHECK (array_ndims("c") = 1
+/// AND array_position("c", NULL) IS NULL)`, or with `null_elems`, a list of
+/// `Option`, only `CHECK (array_ndims("c") = 1)`; none when `list` is false.
+/// `array_ndims` is `NULL` for an empty list and a `NULL` column, which pass.
+pub const fn shape_text(list: bool, null_elems: bool, q: &'static str) -> CheckText {
+    let t = CheckText {
+        parts: [""; 24],
+        len: 0,
+    };
+    if !list {
+        return t;
+    }
+    let t = t.push("CHECK (array_ndims(").push(q).push(") = 1");
+    if null_elems {
+        return t.push(")");
+    }
+    t.push(" AND array_position(").push(q).push(", NULL) IS NULL)")
 }
 
 /// The smallest value of `kind`, as SQL text, or `""`.

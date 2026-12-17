@@ -18,7 +18,7 @@
 //!   with no allocation of its own.
 //!
 //! `model_core` takes this feature's two hooks (`expand::Feature`): the row
-//! reader, [`read`], and the range CHECKs, [`constraints`].
+//! reader, [`read`], and the range and shape CHECKs, [`constraints`].
 
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
@@ -29,11 +29,11 @@ use crate::ir::{Kind, StructIr};
 use crate::model_core::{
     ColDef, ItemDef, Literal, ModelDef, Wrapper, default_value, parse, quote_ident,
 };
-use crate::sql_type::{IntCol, column_tokens, int_column, is_bytea};
+use crate::sql_type::{IntCol, column_tokens, int_column, is_array, is_bytea};
 
 /// The feature's entry in [`crate::expand::FEATURES`]. It reads the keys
 /// `model_core` owns, through [`parse`], and gives `model_core` the row
-/// reader and the range CHECKs.
+/// reader and the range and shape CHECKs.
 pub(crate) const FEATURE: Feature = Feature {
     name: "model types",
     kinds: &[Kind::Model],
@@ -102,29 +102,21 @@ fn column(col: &ColDef) -> TokenStream {
     }
 }
 
-/// Each stored column's range CHECK, for `model_core`'s metadata
-/// (`Feature::constraints`).
+/// Each stored column's range CHECK and, for a list, its shape CHECK, for
+/// `model_core`'s metadata (`Feature::constraints`).
 fn constraints(def: &ModelDef) -> Vec<TokenStream> {
     def.cols
         .iter()
         .filter(|c| c.stored())
-        .map(|c| range_check(&def.table, c))
+        .flat_map(|c| [range_check(&def.table, c), shape_check(&def.table, c)])
         .collect()
 }
 
-/// The range CHECK a stored column needs, `__CHK_{table}_{column}_range__`,
-/// as an `Option<ConstraintMeta>` expression (R-0190, R-0198, R-0199,
-/// R-0202, and each element's for an integer list): `None` when the column
-/// holds exactly its field's type.
-fn range_check(table: &str, col: &ColDef) -> TokenStream {
-    let kind = probe(col, "KIND");
-    let column = column(col);
-    let q = quote_ident(&col.name);
-    let name = format!("__CHK_{table}_{}_range__", col.name);
+/// `Some` CHECK named `name` with the text `TEXT` holds, or `None` when it's
+/// empty, as an `Option<ConstraintMeta>` expression's tail.
+fn some_check(name: &str) -> TokenStream {
     let p = quote!(::morm::__private);
-    quote!({
-        const KIND: #p::Kind = #kind;
-        const TEXT: #p::CheckText = #p::check_text(#p::check(KIND, #column), #q);
+    quote!(
         const LEN: usize = TEXT.text_len();
         const BYTES: &[u8] = &TEXT.text::<LEN>();
         if LEN == 0 {
@@ -136,6 +128,53 @@ fn range_check(table: &str, col: &ColDef) -> TokenStream {
                 definition: #p::utf8(BYTES),
             })
         }
+    )
+}
+
+/// The shape CHECK a list field's array column needs,
+/// `__CHK_{table}_{column}_shape__` (R-0190, S5-14): one dimension, and no
+/// `NULL` element unless the element is an `Option`. A `Vec<u8>` is a list
+/// only on an array `sql`; with none it's `bytea`.
+fn shape_check(table: &str, col: &ColDef) -> TokenStream {
+    let ty = value_ty(col);
+    let q = quote_ident(&col.name);
+    let name = format!("__CHK_{table}_{}_shape__", col.name);
+    let p = quote!(::morm::__private);
+    let array = match &col.sql {
+        Some(sql) => {
+            let array = is_array(sql);
+            quote!(#array)
+        }
+        None => quote!(!::core::matches!(KIND, #p::Kind::Bytes)),
+    };
+    let kind = probe(col, "KIND");
+    let tail = some_check(&name);
+    quote!({
+        #[allow(unused_imports)]
+        use #p::ListOf as _;
+        const KIND: #p::Kind = #kind;
+        const LIST: bool = #p::Probe::<#ty>::IS_LIST && #array;
+        const TEXT: #p::CheckText =
+            #p::shape_text(LIST, #p::Probe::<#ty>::NULL_ELEMS, #q);
+        #tail
+    })
+}
+
+/// The range CHECK a stored column needs, `__CHK_{table}_{column}_range__`,
+/// as an `Option<ConstraintMeta>` expression (R-0190, R-0198, R-0199,
+/// R-0202, and each element's for an integer or `char` list): `None` when
+/// the column holds exactly its field's type.
+fn range_check(table: &str, col: &ColDef) -> TokenStream {
+    let kind = probe(col, "KIND");
+    let column = column(col);
+    let q = quote_ident(&col.name);
+    let name = format!("__CHK_{table}_{}_range__", col.name);
+    let p = quote!(::morm::__private);
+    let tail = some_check(&name);
+    quote!({
+        const KIND: #p::Kind = #kind;
+        const TEXT: #p::CheckText = #p::check_text(#p::check(KIND, #column), #q);
+        #tail
     })
 }
 

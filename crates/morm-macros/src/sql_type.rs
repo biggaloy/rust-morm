@@ -581,6 +581,21 @@ pub(crate) fn text_column(sql: &str) -> (TextCol, bool) {
     (col, list)
 }
 
+/// Whether `sql` is an array of any type: it ends in an array suffix, `[]`,
+/// `[n]` as often as written, or `array` and `array[n]`, which no other type
+/// ends in (`array` is a reserved word). A list field's column gets the
+/// shape CHECK only then (S5-14); a list on an `sql` that isn't an array is
+/// refused by the shape rule here or by step 13's `CARRIES` check.
+pub(crate) fn is_array(sql: &str) -> bool {
+    let Some(toks) = tokens(sql) else {
+        return false;
+    };
+    (1..toks.len()).any(|from| {
+        let mut p = from;
+        array_suffix(&toks, &mut p) && p == toks.len()
+    })
+}
+
 /// Whether `sql` is `bytea`, with or without `pg_catalog.`, quoted or not:
 /// the column `ProductRef<'r>` borrows a `Vec<u8>` from as `&'r [u8]`.
 pub(crate) fn is_bytea(sql: &str) -> bool {
