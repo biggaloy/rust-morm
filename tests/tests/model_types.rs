@@ -922,8 +922,8 @@ async fn a_byte_list_reads_back_on_each_form_it_compiles_on() {
         assert_eq!(&ByteForms::from_row(row).unwrap(), want);
         assert_eq!(&ByteForms::from_row_named(row).unwrap(), want);
         let r = ByteFormsRef::from_row(row).unwrap();
-        assert_eq!(&r.own[..], &want.own[..]);
-        assert_eq!(&r.quoted[..], &want.quoted[..]);
+        assert_eq!(r.own, &want.own[..]);
+        assert_eq!(r.quoted, &want.quoted[..]);
         assert_eq!(&r.int2s[..], &want.int2s[..]);
         assert_eq!(&r.numeric3s[..], &want.numeric3s[..]);
     }
