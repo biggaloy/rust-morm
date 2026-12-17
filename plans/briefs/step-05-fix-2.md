@@ -1,6 +1,6 @@
 # Brief: step 05, fix round 2 (review 2, the owner's answers)
 
-Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-05-model-types` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: S5-12 to S5-14 fixed as decided, head `b08d958`, CI green, no new IDs, 2026-12-17. Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-05-model-types` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
