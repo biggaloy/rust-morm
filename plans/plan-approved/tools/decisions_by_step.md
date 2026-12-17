@@ -99,7 +99,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -119,6 +119,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's fix 3 (2026-12-17) (IDs here: R-0201; spans: 1 here)
 - in text: Step 05's focused check 4 (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 05's check 4 choice (2026-12-17) (names the step; spans: 1 here)
+- in text: Step 05's fix 5 (2026-12-17) (IDs here: R-0201; spans: 1 here)
 
 ## Step 06: Bases, indexes and constraint names
 
