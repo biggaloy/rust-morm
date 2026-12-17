@@ -207,8 +207,12 @@ fn each_narrower_type_gets_its_range_check() {
             .iter()
             .all(|c| c.kind == ConstraintKind::Check)
     );
-    assert_eq!(meta.constraints.len(), 13);
+    // 13 range CHECKs, and the list's shape CHECK after its range CHECK.
+    assert_eq!(meta.constraints.len(), 14);
     assert_eq!(meta.constraints[0].name, "__CHK_ints_a_i8_range__");
+    let names: Vec<_> = meta.constraints.iter().map(|c| c.name).collect();
+    let at = names.iter().position(|n| *n == "__CHK_ints_list_range__");
+    assert_eq!(names[at.unwrap() + 1], "__CHK_ints_list_shape__");
 }
 
 #[test]
@@ -277,6 +281,79 @@ fn a_wider_column_gets_the_range_check_too() {
         (&w.small_list, w.raw)
     }
     let _ = shape;
+}
+
+/// Lists of every kind, for their element and shape CHECKs (S5-13, S5-14).
+// covers: R-0190
+#[model(table = "shapes", no_default)]
+pub struct Shapes {
+    #[col(pk)]
+    pub id: i64,
+    pub letters: Vec<char>,
+    #[col(sql = "varchar(5)[]")]
+    pub maybe_letters: Vec<Option<char>>,
+    #[col(sql = "char(1)[]")]
+    pub ones: Vec<char>,
+    pub u16s: Vec<u16>,
+    pub maybe_u16s: Option<Vec<Option<u16>>>,
+    pub tags: Vec<String>,
+    #[col(sql = "text ARRAY")]
+    pub more_tags: Option<Vec<String>>,
+    #[col(sql = "int2[]")]
+    pub small: Vec<u8>,
+    pub raw: Vec<u8>,
+    pub maybe_raw: Option<Vec<u8>>,
+    pub one: u16,
+}
+
+#[test]
+fn each_list_gets_its_element_and_shape_checks() {
+    // covers: R-0190
+    let meta = Shapes::__MORM_META;
+    let def = |name: &str, what: &str| {
+        meta.constraints
+            .iter()
+            .find(|c| c.name == format!("__CHK_shapes_{name}_{what}__"))
+            .map(|c| c.definition)
+    };
+    // S5-13: each char one character, through casts, on text or varchar;
+    // char(1) holds one already.
+    for name in ["letters", "maybe_letters"] {
+        assert_eq!(
+            def(name, "range").map(str::to_owned),
+            Some(format!(
+                "CHECK (\"{name}\"::text[] = \"{name}\"::varchar(1)[]::text[] AND '' <> \
+                 ALL (\"{name}\"))"
+            )),
+            "{name}"
+        );
+    }
+    assert_eq!(def("ones", "range"), None);
+    // S5-14: every list column, one dimension and no NULL element unless the
+    // element is an Option.
+    for name in ["letters", "ones", "u16s", "tags", "more_tags", "small"] {
+        assert_eq!(
+            def(name, "shape").map(str::to_owned),
+            Some(format!(
+                "CHECK (array_ndims(\"{name}\") = 1 AND array_position(\"{name}\", NULL) IS \
+                 NULL)"
+            )),
+            "{name}"
+        );
+    }
+    for name in ["maybe_letters", "maybe_u16s"] {
+        assert_eq!(
+            def(name, "shape").map(str::to_owned),
+            Some(format!("CHECK (array_ndims(\"{name}\") = 1)")),
+            "{name}"
+        );
+    }
+    // Not a list column: bytea, or a single value.
+    for name in ["id", "raw", "maybe_raw", "one"] {
+        assert_eq!(def(name, "shape"), None, "{name}");
+    }
+    // Range: letters, maybe_letters, u16s, maybe_u16s, small, one.
+    assert_eq!(meta.constraints.len(), 6 + 8);
 }
 
 #[test]

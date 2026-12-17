@@ -983,7 +983,7 @@ mod tests {
         assert_eq!(own(Probe::<Vec<u8>>::KIND), "");
         assert_eq!(own(Probe::<Option<Vec<u8>>>::KIND), "");
         // The owner's answer to question 2: an integer list gets the same
-        // terms on each element; a list of char gets none.
+        // terms on each element; a list of char the cast-based one (S5-13).
         assert_eq!(
             own(Probe::<Vec<u16>>::KIND),
             r#"CHECK (0 <= ALL ("c") AND 65535 >= ALL ("c"))"#
@@ -997,7 +997,14 @@ mod tests {
             r#"CHECK (0 <> ALL ("c"))"#
         );
         assert_eq!(own(Probe::<Vec<i64>>::KIND), "");
-        assert_eq!(own(Probe::<Vec<char>>::KIND), "");
+        assert_eq!(
+            own(Probe::<Vec<char>>::KIND),
+            r#"CHECK ("c"::text[] = "c"::varchar(1)[]::text[] AND '' <> ALL ("c"))"#
+        );
+        assert_eq!(
+            own(Probe::<Vec<Option<char>>>::KIND),
+            own(Probe::<Vec<char>>::KIND)
+        );
         assert_eq!(
             (min_text(Probe::<i8>::KIND), max_text(Probe::<i8>::KIND)),
             ("-128", "127")
@@ -1208,9 +1215,66 @@ mod tests {
             k(Probe::<Vec<char>>::KIND, texts(TextColumn::Bpchar1, true)),
             (Fit::Ok, String::new())
         );
+        // S5-13: on a text or varchar array, each element one character,
+        // through casts.
+        assert_eq!(
+            k(Probe::<Vec<char>>::KIND, texts(TextColumn::Text, true)),
+            (
+                Fit::Ok,
+                r#"CHECK ("c"::text[] = "c"::varchar(1)[]::text[] AND '' <> ALL ("c"))"#.into()
+            )
+        );
         assert_eq!(
             fit(Probe::<Vec<char>>::KIND, texts(TextColumn::Text, false)),
             Fit::ListOnScalar
+        );
+    }
+
+    // covers: R-0190
+    #[test]
+    fn a_list_gets_the_shape_check() {
+        // S5-14: one dimension, and no NULL element unless it's an Option.
+        let shape = |list: bool, null_elems: bool| {
+            shape_text(list, null_elems, "\"c\"").parts().concat()
+        };
+        assert_eq!(
+            shape(true, false),
+            r#"CHECK (array_ndims("c") = 1 AND array_position("c", NULL) IS NULL)"#
+        );
+        assert_eq!(shape(true, true), r#"CHECK (array_ndims("c") = 1)"#);
+        assert_eq!(shape(false, false), "");
+        // Which a field's type is, through `Probe`.
+        #[allow(unused_imports)]
+        use super::ListOf as _;
+        const FACTS: [(bool, bool); 7] = [
+            (Probe::<Vec<u16>>::IS_LIST, Probe::<Vec<u16>>::NULL_ELEMS),
+            (
+                Probe::<Vec<Option<u16>>>::IS_LIST,
+                Probe::<Vec<Option<u16>>>::NULL_ELEMS,
+            ),
+            (
+                Probe::<Option<Vec<String>>>::IS_LIST,
+                Probe::<Option<Vec<String>>>::NULL_ELEMS,
+            ),
+            (
+                Probe::<Option<Vec<Option<char>>>>::IS_LIST,
+                Probe::<Option<Vec<Option<char>>>>::NULL_ELEMS,
+            ),
+            (Probe::<Vec<u8>>::IS_LIST, Probe::<Vec<u8>>::NULL_ELEMS),
+            (Probe::<u16>::IS_LIST, Probe::<u16>::NULL_ELEMS),
+            (Probe::<Option<String>>::IS_LIST, Probe::<Option<String>>::NULL_ELEMS),
+        ];
+        assert_eq!(
+            FACTS,
+            [
+                (true, false),
+                (true, true),
+                (true, false),
+                (true, true),
+                (true, false),
+                (false, false),
+                (false, false),
+            ]
         );
     }
 
