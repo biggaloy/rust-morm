@@ -1,7 +1,8 @@
 // covers: R-0176, R-0292, R-0302
 // A text's `len` is refused where Postgres measures the column otherwise
-// (a `char(n)` column, S9-2), where a `db_check` CHECK would be SQL
-// Postgres refuses (`jsonb`, a type morm doesn't know, S9-3), and where a
+// (a `char(n)` column, S9-2; `jsonb`, which rewrites text, with or without
+// `db_check`, review 2's question), where a `db_check` CHECK would be SQL
+// Postgres refuses (a type morm doesn't know, S9-3), and where a
 // literal `default` breaks it (S9-4). A list's `len` counts elements, which
 // every array column measures alike, so `char(3)[]` and `ltree[]` compile.
 use morm::model;

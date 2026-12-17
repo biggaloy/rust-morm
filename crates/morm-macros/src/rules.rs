@@ -32,13 +32,24 @@
 //! writes only as a placeholder the database replaces (`expr`, `generated`,
 //! `identity`, `db_set`, `deprecated`), takes none (S9-1). A text rule is
 //! refused where the column measures or compares text otherwise than the
-//! app (`len` and `choices` on `bpchar`, `choices` on `citext`, S9-2); with
+//! app (`len` and `choices` on `bpchar`, `choices` on `citext`, S9-2), or
+//! stores text otherwise than the app sends it (`jsonb`, the one-byte
+//! `"char"`, `name`; review 2's question), and a `len` whose minimum is past
+//! a `varchar(n)`'s `n` (S9-11). On a type morm doesn't know, a domain or a
+//! collation, a text rule checks the text as the app sends it. With
 //! `db_check`, a rule is refused where its CHECK wouldn't be SQL Postgres
 //! takes and reads as the app does (S9-3): `len` and `choices` on text only
 //! over `text` and `varchar` (and `len` over `citext`), `min` and `max` only
-//! over integer, `numeric` and float columns. A literal `default` the
-//! field's own rules refuse is refused too (S9-4); a default the macro can't
-//! read, such as `now()`, isn't checked.
+//! over integer, `numeric` and float columns.
+//!
+//! A literal `default` is checked against the field's own rules as Postgres
+//! stores it (S9-4, S9-10): a quoted number on a number field as the number
+//! (`NaN` breaking any bound, `Infinity` a `max`, `-Infinity` a `min`), a
+//! bare number or boolean on a text field as the text Postgres writes, a
+//! list's elements as `array_in` counts them and a `bytea`'s bytes as
+//! `byteain` does. One beside a rule that the macro can't read as such, or
+//! a list or `bytea` it can't count for certain, is refused, saying why. A
+//! default that isn't a literal, such as `now()`, isn't checked.
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -436,8 +447,9 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
     }
 }
 
-/// Why a text rule on `col`, whose `sql` is `bpchar` or `citext`, would
-/// disagree with its column (S9-2).
+/// Why a text rule on `col`, whose `sql` is `bpchar` or `citext` (S9-2), or
+/// a type that rewrites text (review 2's question), would disagree with its
+/// column.
 fn differs(col: &ColDef) -> String {
     let sql = col.sql.as_deref().unwrap_or_default();
     if let Some(why) = rewrites_text(sql) {
@@ -725,8 +737,8 @@ fn default_len(col: &ColDef, len: &Len, text: bool, asserts: &mut TokenStream) {
                 array_count(s)
             } else {
                 Err(
-                    "the `sql` names a type morm doesn't know the element separator of, so it \
-                     can't count the elements",
+                    "the `sql` names a type whose element separator morm doesn't know (`box` \
+                     uses `;`, and a type of an extension may pick its own)",
                 )
             }
         }),

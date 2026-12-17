@@ -1,0 +1,65 @@
+error: `default = "'0'"` breaks `quoted_int`'s own `min = 1`: a row that leaves `quoted_int` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:15:21
+   |
+15 |     #[col(default = "'0'", min = 1, db_check)]
+   |                     ^^^^^
+
+error: `default = "'0'"` breaks `quoted_on_integer`'s own `min = 1`: a row that leaves `quoted_on_integer` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:17:38
+   |
+17 |     #[col(sql = "integer", default = "'0'", min = 1)]
+   |                                      ^^^^^
+
+error: `default = "'NaN'"` breaks `nan_default`'s own `min = 0`: a row that leaves `nan_default` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:19:21
+   |
+19 |     #[col(default = "'NaN'", min = 0, db_check)]
+   |                     ^^^^^^^
+
+error: `default = "'Infinity'"` breaks `too_high`'s own `max = 10`: a row that leaves `too_high` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:21:21
+   |
+21 |     #[col(default = "'Infinity'", max = 10)]
+   |                     ^^^^^^^^^^^^
+
+error: `default = "'-inf'"` breaks `too_low`'s own `min = 0`: a row that leaves `too_low` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:23:21
+   |
+23 |     #[col(default = "'-inf'", min = 0)]
+   |                     ^^^^^^^^
+
+error: `default = "'0x10'"` beside `unread`'s `min` or `max`: morm reads quoted text on a number field only as a plain number, `NaN` or `Infinity`, the forms every number type reads alike, so morm can't check it against the rule. Write the default as a plain number, or drop the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:25:21
+   |
+25 |     #[col(default = "'0x10'", min = 1)]
+   |                     ^^^^^^^^
+
+error: `default = "5"` breaks `num_text`'s own `choices`: a row that leaves `num_text` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:27:21
+   |
+27 |     #[col(default = "5", choices = "5.0,6")]
+   |                     ^^^
+
+error: `default = "true"` breaks `flag_text`'s own `choices`: a row that leaves `flag_text` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:29:21
+   |
+29 |     #[col(default = "true", choices = "yes,no")]
+   |                     ^^^^^^
+
+error: `choices` on `doc`: the `sql` is `jsonb`: `jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys), so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:31:36
+   |
+31 |     #[col(sql = "jsonb", choices = "a,b")]
+   |                                    ^^^^^
+
+error: `choices` on `one_byte`: the `sql` is `"char"`: the one-byte `"char"` keeps only the text's first byte, so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:33:39
+   |
+33 |     #[col(sql = "\"char\"", choices = "a,b")]
+   |                                       ^^^^^
+
+error: `choices` on `label`: the `sql` is `name`: `name` cuts the text to 63 bytes, so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_default_breaks_a_bound_or_choices.rs:35:35
+   |
+35 |     #[col(sql = "name", choices = "a,b", db_check)]
+   |                                   ^^^^^

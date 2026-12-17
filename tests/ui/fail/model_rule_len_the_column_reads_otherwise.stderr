@@ -1,23 +1,29 @@
 error[E0080]: evaluation panicked: `len` on `code`: the `sql` is `char(4)`: a `char(n)` (`bpchar`) column pads text with spaces and ignores trailing spaces in its length and comparisons, and the rule counts and matches them, so the app would refuse rows it wrote itself once they're read back padded. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
-  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:13:34
+  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:14:34
    |
-13 |     #[col(sql = "char(4)", len = "3..=4")]
+14 |     #[col(sql = "char(4)", len = "3..=4")]
    |                                  ^^^^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `db_check` writes a text's `len` as a CHECK only on a `text`, `varchar` or `citext` column, and `doc`'s `sql` is `jsonb`, which Postgres may measure otherwise or not at all: drop `db_check`, or use `check` for a CHECK of your own
-  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:15:32
+error[E0080]: evaluation panicked: `len` on `doc`: the `sql` is `jsonb`: `jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys), so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:16:32
    |
-15 |     #[col(sql = "jsonb", len = "..=8", db_check)]
+16 |     #[col(sql = "jsonb", len = "..=8", db_check)]
    |                                ^^^^^^ evaluation of `_` failed here
 
 error[E0080]: evaluation panicked: `db_check` writes a text's `len` as a CHECK only on a `text`, `varchar` or `citext` column, and `path`'s `sql` is `ltree`, which Postgres may measure otherwise or not at all: drop `db_check`, or use `check` for a CHECK of your own
-  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:17:32
+  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:18:32
    |
-17 |     #[col(sql = "ltree", len = "1..", db_check)]
+18 |     #[col(sql = "ltree", len = "1..", db_check)]
    |                                ^^^^^ evaluation of `_` failed here
 
 error[E0080]: evaluation panicked: `default = "'x'"` breaks `word`'s own `len`: a row that leaves `word` to the database would hold a value its rules refuse. Change the default or the rule
-  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:19:21
+  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:20:21
    |
-19 |     #[col(default = "'x'", len = "2..")]
+20 |     #[col(default = "'x'", len = "2..")]
    |                     ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `loose`: the `sql` is `jsonb`: `jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys), so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_len_the_column_reads_otherwise.rs:26:32
+   |
+26 |     #[col(sql = "jsonb", len = "..=8")]
+   |                                ^^^^^^ evaluation of `_` failed here
