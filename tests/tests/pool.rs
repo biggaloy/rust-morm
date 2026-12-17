@@ -358,6 +358,37 @@ async fn the_pool_starts_warm_grows_on_demand_and_shrinks_to_1_then_0_when_idle(
     assert_eq!(db.pool_stats().size, 1);
 }
 
+// covers: R-0632, R-0633
+#[tokio::test]
+async fn a_min_or_max_of_0_set_in_code_is_refused_as_the_file_refuses_it() {
+    let mut s = scene().await;
+    s.file(&database(""));
+    for (options, call) in [
+        (Db::options().min(0), "min"),
+        (Db::options().max(0), "max"),
+        (Db::options().min(0).max(0), "min"),
+    ] {
+        let Err(Error::Config { message }) = options.connect().await else {
+            panic!("{call}(0) is refused");
+        };
+        assert!(
+            message.contains(&format!("Db::options().{call}(0)")),
+            "{message}"
+        );
+        assert!(message.contains("1 or more"), "{message}");
+    }
+    let Err(Error::Config { message }) = Db::options().max(0).connect_to(&url()).await else {
+        panic!("max(0) is refused on connect_to too");
+    };
+    assert!(message.contains("Db::options().max(0)"), "{message}");
+    // As the file refuses it.
+    s.file(&database("\n[pool]\nmax = 0\n"));
+    let Err(Error::Config { message }) = Db::connect().await else {
+        panic!("max = 0 in morm.toml is refused");
+    };
+    assert!(message.contains("1 or more"), "{message}");
+}
+
 // covers: R-0632, R-0633, R-0641
 #[tokio::test]
 async fn min_defaults_to_twice_the_server_cores_and_max_to_ten_times_min() {
@@ -620,7 +651,7 @@ async fn each_query_holds_only_its_own_connection() {
         select_1(&db).await.unwrap();
     }
     // A timeout works normally: the request it ends gives up its
-    // connection, which is closed, not handed on still running.
+    // connection, which is cancelled and closed, not handed on still running.
     let mut c = db.__client().await.unwrap();
     let timed_out = pid(&mut c).await;
     let late = tokio::time::timeout(
@@ -633,7 +664,94 @@ async fn each_query_holds_only_its_own_connection() {
     let start = Instant::now();
     assert!(!pids(&db, 3).await.contains(&timed_out));
     assert!(start.elapsed() < Duration::from_secs(5));
-    simple_rows(&admin, &format!("select pg_terminate_backend({timed_out})")).await;
+    let gone = backend_gone(&admin, timed_out, Duration::from_secs(5)).await;
+    assert!(gone < Duration::from_secs(5), "{gone:?}");
+}
+
+/// Waits up to `limit` until the backend `pid` has ended, and returns how
+/// long that took.
+async fn backend_gone(admin: &Client, pid: i32, limit: Duration) -> Duration {
+    let start = Instant::now();
+    loop {
+        let sql = format!("select count(*) from pg_stat_activity where pid = {pid}");
+        if one(admin, &sql).await == "0" {
+            return start.elapsed();
+        }
+        assert!(
+            start.elapsed() < limit,
+            "backend {pid} still there after {limit:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+// covers: R-0629, R-0633, R-0650, T-0043
+#[tokio::test]
+async fn requests_dropped_mid_statement_are_cancelled_and_never_put_the_pool_over_max() {
+    let mut s = scene().await;
+    s.file(&database(
+        "application_name = \"morm_pool_drops\"\n\n[pool]\nmin = 1\nmax = 2\n",
+    ));
+    let db = Arc::new(Db::connect().await.unwrap());
+    let admin = connect().await;
+    let ours = "select count(*) from pg_stat_activity where application_name = 'morm_pool_drops'";
+    // Two tasks at once, each dropping four requests inside pg_sleep(30),
+    // as a timeout does.
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let db = Arc::clone(&db);
+        tasks.push(tokio::spawn(async move {
+            for _ in 0..4 {
+                let mut c = db.__client().await.unwrap();
+                let late = tokio::time::timeout(
+                    Duration::from_millis(300),
+                    run(&mut c, "SELECT pg_sleep(30)"),
+                )
+                .await;
+                assert!(late.is_err(), "timed out inside pg_sleep");
+            }
+        }));
+    }
+    // The server never has more of the pool's connections than max, nor
+    // does the pool count more, while the dropped ones close.
+    let mut most = 0;
+    let mut samples = 0;
+    while !tasks.iter().all(|t| t.is_finished()) {
+        let now: u32 = one(&admin, ours).await.parse().unwrap();
+        most = most.max(now);
+        samples += 1;
+        assert!(db.pool_stats().size <= 2, "{:?}", db.pool_stats());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert!(most <= 2, "{most} server connections for a pool of max 2");
+    assert!(samples > 10, "{samples} samples");
+    // The cancelled statements end: no pg_sleep(30) is left running, well
+    // before its 30 seconds.
+    let start = Instant::now();
+    loop {
+        let left = one(
+            &admin,
+            "select count(*) from pg_stat_activity where application_name = 'morm_pool_drops' \
+             and query = 'SELECT pg_sleep(30)' and state = 'active'",
+        )
+        .await;
+        if left == "0" {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{left} cancelled statements still running"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    until(&db, Duration::from_secs(5), |s| s.busy == 0).await;
+    let now: u32 = one(&admin, ours).await.parse().unwrap();
+    assert!(now <= 2, "{now}");
+    // The pool works on.
+    select_1(&db).await.unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -690,7 +808,13 @@ async fn a_pool_over_the_max_connections_budget_is_lowered_with_a_warning() {
 #[tokio::test]
 async fn pools_open_in_one_process_share_the_budget() {
     let mut s = scene().await;
-    s.file(&database("\n[pools.jobs]\nmax = 20\n"));
+    // [pools.tcp] reaches the same server over TCP, the default pool by its
+    // socket.
+    let (tcp_host, tcp_port) = &endpoints().tcp;
+    s.file(&database(&format!(
+        "\n[pools.jobs]\nmax = 20\n\n[pools.tcp]\nhost = \"{tcp_host}\"\nport = {tcp_port}\n\
+         sslmode = \"disable\"\nmax = 20\n"
+    )));
     let (per_process, why) = budget(1).await;
     let capture = Capture::start();
     let db = Db::options()
@@ -700,7 +824,33 @@ async fn pools_open_in_one_process_share_the_budget() {
         .await
         .unwrap();
     assert_eq!(capture.finish(), Vec::<String>::new());
-    // db.pool("jobs") beside it can't double the budget.
+    // db.pool("tcp") beside it can't double the budget, though it reaches
+    // the server another way: the budget goes by the server's identity.
+    let capture = Capture::start();
+    let tcp = db.pool("tcp").await.unwrap();
+    assert_eq!(tcp.__limits(), (1, 10));
+    assert_eq!(
+        capture.finish(),
+        [format!(
+            "pool `tcp` max 20 lowered to 10 ({why}, {} used by other pools in this process)",
+            per_process - 10
+        )]
+    );
+    let mut c = tcp.__client().await.unwrap();
+    assert_eq!(
+        value(&mut c, "select inet_server_addr() is null").await,
+        "f"
+    );
+    drop(c);
+    let mut c = db.__client().await.unwrap();
+    assert_eq!(
+        value(&mut c, "select inet_server_addr() is null").await,
+        "t"
+    );
+    drop(c);
+    select_1(&tcp).await.unwrap();
+    drop(tcp);
+    // db.pool("jobs") the same.
     let capture = Capture::start();
     let jobs = db.pool("jobs").await.unwrap();
     assert_eq!(jobs.__limits(), (1, 10));
@@ -726,16 +876,39 @@ async fn pools_open_in_one_process_share_the_budget() {
         .await
         .unwrap();
     assert_eq!(other.__limits(), (1, 20));
-    // With nothing left, a pool keeps 1 connection, over the budget, and
-    // says so.
+    // With nothing left, one pool keeps 1 connection, over the budget, and
+    // says so loudly; a further one on this server, whichever way it reaches
+    // it, is refused.
     let capture = Capture::start();
     let last = db.pool("jobs").await.unwrap();
     assert_eq!(last.__limits(), (1, 1));
     let warnings = capture.finish();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert!(
-        warnings[0].ends_with("the budget is used up, so this pool keeps 1 connection over it"),
+        warnings[1].starts_with(&format!(
+            "pool `jobs` keeps 1 connection over the connection budget ({why}, {per_process} \
+             used by other pools in this process): this process's other pools on this server \
+             use it all, so the server's other clients may be refused with \"too many \
+             clients\""
+        )),
         "{warnings:?}"
     );
+    select_1(&last).await.unwrap();
+    for name in ["tcp", "jobs"] {
+        let Err(Error::Config { message }) = db.pool(name).await else {
+            panic!("{name}: a second pool over the budget is refused");
+        };
+        assert!(
+            message.starts_with(&format!(
+                "pool `{name}` can't open: this process's other pools"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains("pool `jobs` already keeps 1 connection over it"),
+            "{message}"
+        );
+    }
     drop(last);
     // A closed pool gives its share back.
     drop(jobs);
@@ -752,6 +925,64 @@ async fn pools_open_in_one_process_share_the_budget() {
         panic!("an unknown profile is refused");
     };
     assert!(message.contains("[pools.nightly]"), "{message}");
+}
+
+// covers: T-0086, R-0650
+#[tokio::test]
+async fn a_plain_login_role_reads_the_servers_identity_and_shares_its_budget() {
+    let mut s = scene().await;
+    let admin = connect().await;
+    simple_rows(
+        &admin,
+        "do $$ begin
+           if not exists (select from pg_roles where rolname = 'morm_pool_plain') then
+             create role morm_pool_plain login;
+           end if;
+         end $$",
+    )
+    .await;
+    // What the pool reads at login, as a role with no privileges granted:
+    // CI runs this on Postgres 15 to 18.
+    let e = endpoints();
+    let plain = connect_to(&format!(
+        "host={} port={} user=morm_pool_plain dbname=postgres",
+        e.socket.0.display(),
+        e.socket.1
+    ))
+    .await;
+    let row = &simple_rows(
+        &plain,
+        "select (pg_catalog.pg_control_system()).system_identifier, \
+         pg_catalog.pg_is_in_recovery(), \
+         (select rolsuper from pg_roles where rolname = current_user)",
+    )
+    .await[0];
+    assert!(row.get(0).unwrap().parse::<u64>().unwrap() > 0);
+    assert_eq!((row.get(1), row.get(2)), (Some("f"), Some("f")));
+    drop(plain);
+    // A pool logged in as that role shares the budget with one logged in
+    // as the tests' role: one server.
+    s.file(&database(
+        "\n[pools.plain]\nuser = \"morm_pool_plain\"\nmax = 20\n",
+    ));
+    let (per_process, why) = budget(1).await;
+    let db = Db::options()
+        .min(1)
+        .max(per_process - 5)
+        .connect()
+        .await
+        .unwrap();
+    let capture = Capture::start();
+    let plain = db.pool("plain").await.unwrap();
+    assert_eq!(plain.__limits(), (1, 5));
+    assert_eq!(
+        capture.finish(),
+        [format!(
+            "pool `plain` max 20 lowered to 5 ({why}, {} used by other pools in this process)",
+            per_process - 5
+        )]
+    );
+    select_1(&plain).await.unwrap();
 }
 
 // covers: R-0653

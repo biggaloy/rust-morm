@@ -192,6 +192,30 @@ jobs:
         run: bash .github/scripts/start_pgbouncer.sh
       - run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
 
+  # R-0603 on a real server below 15: Db::connect() refuses it.
+  old-server:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      MORM_TEST_OLD_SERVER: 127.0.0.1:5432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - run: cargo test --locked -p morm-tests --features old-server --test old_server
+
   msrv:
     runs-on: ubuntu-24.04
     steps:
@@ -217,7 +241,7 @@ jobs:
   # covers: R-0796
   ci:
     if: always()
-    needs: [coverage, fmt, clippy, unit, trybuild, doc, integration, pooler, msrv, features]
+    needs: [coverage, fmt, clippy, unit, trybuild, doc, integration, pooler, old-server, msrv, features]
     runs-on: ubuntu-24.04
     steps:
       - env:
