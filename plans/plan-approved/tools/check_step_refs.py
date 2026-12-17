@@ -56,7 +56,7 @@ _PROOF = "names a proof's record in `proofs.md`, which this step's \"Reads\" lis
 NOT_READ = {   # (step, step it names): (mentions, why this step needs none of that step's text)
     ("04", "41"): (1, "says which step refuses a `SQL_ASCII` database; how this step counts characters is its "
                       "own"),
-    ("05", "13"): (1, _OWN), ("05", "56"): (1, _OWN),
+    ("05", "13"): (2, _OWN), ("05", "56"): (1, _OWN),
     ("10", "14"): (2, "step 14's settings point here, and its ceilings are an example of a bound T-0320 "
                       "catches in any setting the table holds"),
     ("10", "41"): (1, _OWN),
