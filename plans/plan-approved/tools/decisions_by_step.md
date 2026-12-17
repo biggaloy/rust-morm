@@ -160,7 +160,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-7 Decisions; 0 read, 7 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
 - in text: Step 09's question (2026-12-17) (names the step; spans: 1 here)
@@ -169,6 +169,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's fix round 1 (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 09's review 2 (2026-12-17) (names the step)
 - in text: Step 09's review 2 choices (2026-12-17) (names the step)
+- in text: Step 09's fix 2 (2026-12-18) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -818,7 +819,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-102 Decisions; 3 read, 99 in text.
+103 Decisions; 3 read, 100 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -921,6 +922,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: S10-24 and step 14's budget (2026-12-10) (names the step; spans: 2 here; `parse_ident` in 14, 41)
 - in text: Step 10's fix round 4 landed (2026-12-16) (IDs here: R-1237; spans: 3 here; `parse_ident` in 14, 41)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 5 here)
+- in text: Step 09's fix 2 (2026-12-18) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
