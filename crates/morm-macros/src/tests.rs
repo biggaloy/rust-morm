@@ -385,16 +385,10 @@ fn literal_defaults_are_read() {
 // covers: R-0166, R-0168, R-0170, R-0163, R-0173
 #[test]
 fn contradictory_options_are_refused() {
+    // `not_null` on a type not written as `Option<..>` is a const assertion
+    // now, since an alias may hide an `Option` (S5-23):
+    // `ui/fail/model_option_alias_nullability.rs`.
     for (item, message) in [
-        (
-            quote!(
-                struct P {
-                    #[col(not_null)]
-                    a: i64,
-                }
-            ),
-            "`not_null` is for an `Option<T>` field",
-        ),
         (
             quote!(
                 struct P {

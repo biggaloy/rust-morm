@@ -65,9 +65,9 @@ pub mod __private {
     pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
     pub use crate::hooks::overrides;
     pub use crate::infer::{
-        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotRanged, Ranged, SqlColumn,
-        TextColumn, check, check_text, checks, count_checks, fit, identity_column, max_text,
-        min_text, own_column, shape_text,
+        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotNullable, NotRanged, Ranged,
+        SqlColumn, TextColumn, check, check_text, checks, count_checks, fit, identity_column,
+        max_text, min_text, own_column, shape_text,
     };
     pub use crate::model_support::{
         DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,

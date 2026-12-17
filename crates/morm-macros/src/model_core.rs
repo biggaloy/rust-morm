@@ -296,10 +296,70 @@ impl ColDef {
             && !self.deprecated
     }
 
-    /// Whether the column may hold `NULL`.
+    /// Whether the column may hold `NULL`, as far as the type as written
+    /// shows: an `Option` behind a type alias isn't seen here, so the
+    /// metadata reads [`nullable_tokens`] instead (S5-23).
     pub(crate) fn nullable(&self) -> bool {
         self.option && !self.not_null
     }
+}
+
+/// `Probe::<T>::NULLABLE` for the field's value type, inside `OrDefault`: true
+/// for every spelling of `Option<T>`, a type alias included (R-0186, S5-23).
+fn probe_nullable(col: &ColDef) -> TokenStream {
+    let ty = value_ty(col);
+    quote!({
+        #[allow(unused_imports)]
+        use ::morm::__private::NotNullable as _;
+        ::morm::__private::Probe::<#ty>::NULLABLE
+    })
+}
+
+/// Whether the column may hold `NULL`, as a `bool` const expression: the
+/// field's type is an `Option`, however it's spelled, and it isn't
+/// `not_null` (S5-23).
+pub(crate) fn nullable_tokens(col: &ColDef) -> TokenStream {
+    if col.option {
+        let n = col.nullable();
+        return quote!(#n);
+    }
+    let probe = probe_nullable(col);
+    let not_null = col.not_null;
+    quote!((#probe && !#not_null))
+}
+
+/// The checks on a field whose type isn't written as `Option<..>` but may be
+/// one behind a type alias (S5-23): `not_null` needs an `Option`, and a
+/// primary key or identity column can't be one.
+fn nullability_checks(col: &ColDef) -> Option<TokenStream> {
+    if col.option {
+        return None;
+    }
+    let field = &col.path;
+    let probe = probe_nullable(col);
+    let mut out = TokenStream::new();
+    if col.not_null {
+        let message = format!(
+            "`not_null` is for an `Option<T>` field that's NOT NULL in the database; \
+             `{field}` isn't an `Option`, so its column is NOT NULL already"
+        );
+        out.extend(quote!(
+            const _: () = ::core::assert!(#probe, #message);
+        ));
+    }
+    if col.pk {
+        let message = format!("primary key `{field}` can't be an `Option`: a key is never NULL");
+        out.extend(quote!(
+            const _: () = ::core::assert!(!#probe, #message);
+        ));
+    }
+    if col.identity {
+        let message = format!("identity column `{field}` can't be an `Option`: it's never NULL");
+        out.extend(quote!(
+            const _: () = ::core::assert!(!#probe, #message);
+        ));
+    }
+    (!out.is_empty()).then(|| respan(out, col.ty_span))
 }
 
 /// `name` quoted as an SQL identifier.
@@ -937,15 +997,6 @@ fn parse_col(
             .map_or(span, Spanned::span)
     };
     let mut refuse = |k: &str, message: String| e.push(syn::Error::new(where_(k), message));
-    if not_null && !option {
-        refuse(
-            "not_null",
-            format!(
-                "`not_null` is for an `Option<T>` field that's NOT NULL in the database; \
-                 `{field_name}` isn't an `Option`, so its column is NOT NULL already"
-            ),
-        );
-    }
     if pk && option {
         refuse(
             "pk",
@@ -1888,7 +1939,7 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 })
             }
         };
-        let nullable = c.nullable();
+        let nullable = nullable_tokens(c);
         let default = opt_str(c.default.as_ref());
         let identity = c.identity;
         let generated = opt_str(c.generated.as_ref());
@@ -2102,7 +2153,11 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     });
 
     // Default and new (R-0218, R-0212, R-0367).
-    let literal_checks = def.cols.iter().filter_map(literal_check);
+    let literal_checks = def
+        .cols
+        .iter()
+        .filter_map(literal_check)
+        .chain(def.cols.iter().filter_map(nullability_checks));
     let defaults = fields_of(&def, &|_, c| default_value(c));
     let default_impl = (!def.no_default).then(|| {
         quote!(

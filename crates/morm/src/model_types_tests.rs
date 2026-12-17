@@ -462,3 +462,38 @@ fn product_ref_borrows_text_and_bytes() {
     );
     assert!(format!("{d:?}").starts_with("DocRef { id: 1, title: \"T\""));
 }
+
+type OptI = Option<i32>;
+type OptBytes = Option<Vec<u8>>;
+type OptText = Option<String>;
+type Plain = i32;
+
+/// S5-23: an `Option` written through a type alias, beside the same types
+/// written out.
+#[model(table = "via_alias", no_default)]
+pub struct ViaAlias {
+    #[col(pk)]
+    pub id: Plain,
+    pub direct_i: Option<i32>,
+    pub via_i: OptI,
+    pub direct_bytes: Option<Vec<u8>>,
+    pub via_bytes: OptBytes,
+    #[col(not_null)]
+    pub via_kept: OptText,
+    pub plain: Plain,
+}
+
+#[test]
+fn an_option_behind_a_type_alias_is_nullable() {
+    // covers: R-0186
+    let meta = ViaAlias::__MORM_META;
+    let nullable = |n: &str| column(&meta, n).nullable;
+    for n in ["direct_i", "via_i", "direct_bytes", "via_bytes"] {
+        assert!(nullable(n), "{n}");
+    }
+    for n in ["id", "via_kept", "plain"] {
+        assert!(!nullable(n), "{n}");
+    }
+    assert_eq!(column(&meta, "via_i").sql_type, "int4");
+    assert_eq!(column(&meta, "via_bytes").sql_type, "bytea");
+}
