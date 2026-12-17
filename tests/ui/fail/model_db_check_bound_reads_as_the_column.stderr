@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: `min = 0.7` with `db_check` on `level`: the `double precision` column reads the bound as `0.7` and `f32` as `0.699999988079071`, so the field's type and the CHECK would disagree at the bound. Write the bound as both read it, or make the field's type match the column
+  --> ui/fail/model_db_check_bound_reads_as_the_column.rs:13:43
+   |
+13 |     #[col(sql = "double precision", min = 0.7, db_check)]
+   |                                           ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `max = -0.1` with `db_check` on `dip`: the `double precision` column reads the bound as `-0.1` and `f32` as `-0.10000000149011612`, so the field's type and the CHECK would disagree at the bound. Write the bound as both read it, or make the field's type match the column
+  --> ui/fail/model_db_check_bound_reads_as_the_column.rs:15:43
+   |
+15 |     #[col(sql = "double precision", max = -0.1, db_check)]
+   |                                           ^ evaluation of `_` failed here
