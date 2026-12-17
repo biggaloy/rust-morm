@@ -476,8 +476,14 @@ fn each_columns_rules_and_clean_work_on_their_own() {
     assert_eq!(field_broken(Account::F.qty, &1), Vec::<&str>::new());
     assert_eq!(field_broken(Account::F.qty, &101), ["max"]);
     assert_eq!(field_broken(Account::F.username, &"ab".to_owned()), ["len"]);
-    assert_eq!(field_broken(Account::F.kind, &"root".to_owned()), ["choices"]);
-    assert_eq!(field_broken(Account::F.note, &"anything".to_owned()), Vec::<&str>::new());
+    assert_eq!(
+        field_broken(Account::F.kind, &"root".to_owned()),
+        ["choices"]
+    );
+    assert_eq!(
+        field_broken(Account::F.note, &"anything".to_owned()),
+        Vec::<&str>::new()
+    );
     // Each field's checks are what the whole row's check_rules reports.
     let mut row = account();
     row.qty = 0;
@@ -485,14 +491,25 @@ fn each_columns_rules_and_clean_work_on_their_own() {
     assert_eq!(broken(&row), [("qty", "min"), ("kind", "choices")]);
     // clean through the column, blocking or not; a column without one
     // gives the value back.
-    assert_eq!(clean_field(People::F.name, "  Ann ".to_owned()).unwrap(), "Ann");
+    assert_eq!(
+        clean_field(People::F.name, "  Ann ".to_owned()).unwrap(),
+        "Ann"
+    );
     assert_eq!(clean_now(People::F.name, " B ".to_owned()).unwrap(), "B");
-    assert_eq!(clean_field(People::F.secret, "abc".to_owned()).unwrap(), "***");
-    assert_eq!(clean_field(Account::F.password, "pw".to_owned()).unwrap(), "hashed:2");
+    assert_eq!(
+        clean_field(People::F.secret, "abc".to_owned()).unwrap(),
+        "***"
+    );
+    assert_eq!(
+        clean_field(Account::F.password, "pw".to_owned()).unwrap(),
+        "hashed:2"
+    );
     assert!(clean_field(Account::F.password, String::new()).is_err());
     assert_eq!(clean_now(Account::F.note, " x ".to_owned()).unwrap(), " x ");
     assert_eq!(
-        clean_field(People::F.email, Some("A@B.org".to_owned())).unwrap().as_deref(),
+        clean_field(People::F.email, Some("A@B.org".to_owned()))
+            .unwrap()
+            .as_deref(),
         Some("a@b.org")
     );
 }
@@ -611,6 +628,25 @@ pub struct Checked {
     pub unchecked: i32,
 }
 
+/// `db_check` on each other column family it writes a CHECK for (S9-3):
+/// `varchar(n)` and `citext` text, `smallint`, `numeric`, and `varchar`
+/// with `choices`.
+#[model(table = "families", no_default)]
+pub struct Families {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "varchar(8)", len = "2..=4", db_check)]
+    pub short: String,
+    #[col(sql = "citext", len = "2..=3", db_check)]
+    pub name: String,
+    #[col(sql = "smallint", min = -3, max = 3, db_check)]
+    pub small: i16,
+    #[col(sql = "numeric", min = 10, max = 20, db_check)]
+    pub big: i64,
+    #[col(sql = "character varying", choices = "on,off", db_check)]
+    pub state: String,
+}
+
 /// The rules CHECK on `column`, if there is one.
 fn rules_check(meta: &ModelMeta, column: &str) -> Option<&'static str> {
     let name = format!("__CHK_{}_{column}_rules__", meta.table);
@@ -664,6 +700,28 @@ fn db_check_writes_each_rule_as_a_check() {
     );
     // Without db_check, a rule is the app's only.
     assert_eq!(def("unchecked"), None);
+    // The other column families a CHECK is written for, each with an
+    // explicit `sql` (S9-3); `tests/tests/rules.rs` runs these too.
+    let meta = Families::__MORM_META;
+    let family = |column| rules_check(&meta, column);
+    assert_eq!(
+        family("short"),
+        Some("CHECK (char_length(\"short\") >= 2 AND char_length(\"short\") <= 4)")
+    );
+    assert_eq!(
+        family("name"),
+        Some("CHECK (char_length(\"name\") >= 2 AND char_length(\"name\") <= 3)")
+    );
+    assert_eq!(
+        family("small"),
+        Some("CHECK (\"small\" >= '-3' AND \"small\" <= '3')")
+    );
+    assert_eq!(
+        family("big"),
+        Some("CHECK (\"big\" >= '10' AND \"big\" <= '20')")
+    );
+    assert_eq!(family("state"), Some("CHECK (\"state\" IN ('on', 'off'))"));
+    let meta = Checked::__MORM_META;
     let rules = meta
         .constraints
         .iter()

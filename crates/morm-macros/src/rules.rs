@@ -588,23 +588,31 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
         };
         let sql = col.sql.as_deref().unwrap_or_default();
         match col.sql.as_deref().map(text_rules) {
-            Some(TextRules::Pads) => text_only(len.span, format!("`len` on `{field}`: {}", differs(col))),
-            Some(TextRules::Other) if r.db_check => text_only(len.span, format!(
-                "`db_check` writes a text's `len` as a CHECK only on a `text`, `varchar` or \
+            Some(TextRules::Pads) => {
+                text_only(len.span, format!("`len` on `{field}`: {}", differs(col)))
+            }
+            Some(TextRules::Other) if r.db_check => text_only(
+                len.span,
+                format!(
+                    "`db_check` writes a text's `len` as a CHECK only on a `text`, `varchar` or \
                  `citext` column, and `{field}`'s `sql` is `{sql}`, which Postgres may measure \
                  otherwise or not at all: drop `db_check`, or use `check` for a CHECK of your own"
-            )),
+                ),
+            ),
             _ => {}
         }
         if let Some((Literal::Str(s), span)) = &col.literal {
             let n = s.chars().count();
             if n < len.lo as usize || len.hi.is_some_and(|hi| n > hi as usize) {
                 let default = col.default.as_deref().unwrap_or_default();
-                text_only(*span, format!(
-                    "`default = \"{default}\"` breaks `{field}`'s own `len`: a row that leaves \
+                text_only(
+                    *span,
+                    format!(
+                        "`default = \"{default}\"` breaks `{field}`'s own `len`: a row that leaves \
                      `{field}` to the database would hold a value its rules refuse. Change the \
                      default or the rule"
-                ));
+                    ),
+                );
             }
         }
         let no = refuse("len", message);
@@ -1290,7 +1298,8 @@ mod tests {
             "char(3) collate \"C\"",
         ] {
             for db_check in [quote!(), quote!(, db_check)] {
-                let message = refused(quote!(#[col(sql = #sql, choices = "a,b" #db_check)] a: String));
+                let message =
+                    refused(quote!(#[col(sql = #sql, choices = "a,b" #db_check)] a: String));
                 assert_eq!(
                     message,
                     format!(
@@ -1342,7 +1351,14 @@ mod tests {
     #[test]
     fn db_check_where_postgres_cant_take_the_check_is_refused() {
         // S9-3: choices only on text and varchar.
-        for sql in ["jsonb", "json", "ltree", "hstore", "text collate \"C\"", "my_domain"] {
+        for sql in [
+            "jsonb",
+            "json",
+            "ltree",
+            "hstore",
+            "text collate \"C\"",
+            "my_domain",
+        ] {
             assert_eq!(
                 refused(quote!(#[col(sql = #sql, choices = "a,b", db_check)] a: String)),
                 format!(

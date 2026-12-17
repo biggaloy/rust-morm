@@ -36,6 +36,43 @@ pub struct Checked {
     pub unchecked: i32,
 }
 
+/// `db_check` on each other column family it writes a CHECK for (S9-3):
+/// `varchar(n)` and `citext` text, `smallint`, `numeric`, and `varchar`
+/// with `choices`.
+#[morm::model(table = "families", no_default)]
+pub struct Families {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "varchar(8)", len = "2..=4", db_check)]
+    pub short: String,
+    #[col(sql = "citext", len = "2..=3", db_check)]
+    pub name: String,
+    #[col(sql = "smallint", min = -3, max = 3, db_check)]
+    pub small: i16,
+    #[col(sql = "numeric", min = 10, max = 20, db_check)]
+    pub big: i64,
+    #[col(sql = "character varying", choices = "on,off", db_check)]
+    pub state: String,
+}
+
+/// The table as morm's DDL will write it from `Families`'s metadata, its
+/// rules CHECKs as `rules_tests.rs` pins them.
+const FAMILIES: &str = "CREATE TABLE families (
+    \"id\" bigint PRIMARY KEY,
+    \"short\" varchar(8) NOT NULL,
+    \"name\" citext NOT NULL,
+    \"small\" smallint NOT NULL,
+    \"big\" numeric NOT NULL,
+    \"state\" character varying NOT NULL,
+    CONSTRAINT \"__CHK_families_short_rules__\"
+        CHECK (char_length(\"short\") >= 2 AND char_length(\"short\") <= 4),
+    CONSTRAINT \"__CHK_families_name_rules__\"
+        CHECK (char_length(\"name\") >= 2 AND char_length(\"name\") <= 3),
+    CONSTRAINT \"__CHK_families_small_rules__\" CHECK (\"small\" >= '-3' AND \"small\" <= '3'),
+    CONSTRAINT \"__CHK_families_big_rules__\" CHECK (\"big\" >= '10' AND \"big\" <= '20'),
+    CONSTRAINT \"__CHK_families_state_rules__\" CHECK (\"state\" IN ('on', 'off'))
+)";
+
 /// The table as morm's DDL will write it from `Checked`'s metadata, its
 /// rules CHECKs as `rules_tests.rs` pins them.
 const CHECKED: &str = "CREATE TABLE checked (
@@ -284,4 +321,121 @@ async fn each_db_check_refuses_what_its_rule_refuses_at_each_boundary() {
     let rows = simple_rows(&client, "SELECT count(*) FROM checked").await;
     let taken = rows[0].get(0).unwrap();
     assert_eq!(taken, "16");
+}
+
+/// `text` as a quoted SQL literal.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+// covers: R-0302, R-0176
+#[tokio::test]
+async fn each_column_family_db_check_takes_agrees_with_the_app() {
+    // S9-2 and S9-3: on varchar(n), citext (length only), smallint, numeric
+    // and varchar with choices, Postgres and the app refuse the same values,
+    // trailing spaces and case included.
+    let client = connect().await;
+    for sql in [
+        "DROP SCHEMA IF EXISTS morm_step09_families CASCADE",
+        "CREATE SCHEMA morm_step09_families",
+        "SET search_path TO morm_step09_families, public",
+        "CREATE EXTENSION IF NOT EXISTS citext",
+        FAMILIES,
+    ] {
+        simple_rows(&client, sql).await;
+    }
+    let base = |id: i64| Families {
+        id,
+        short: "ab".to_owned(),
+        name: "ab".to_owned(),
+        small: 0,
+        big: 10,
+        state: "on".to_owned(),
+    };
+    type Change = Box<dyn Fn(&mut Families)>;
+    let cases: Vec<(&str, Change, Option<&str>)> = vec![
+        ("valid", Box::new(|_| {}), None),
+        ("short 1", Box::new(|r| r.short = "a".into()), Some("short")),
+        (
+            "short 4 with spaces",
+            Box::new(|r| r.short = "ab  ".into()),
+            None,
+        ),
+        (
+            "short 5 with spaces",
+            Box::new(|r| r.short = "ab   ".into()),
+            Some("short"),
+        ),
+        (
+            "short 3 characters",
+            Box::new(|r| r.short = "é😀a".into()),
+            None,
+        ),
+        ("name 1", Box::new(|r| r.name = "a".into()), Some("name")),
+        ("name capitals", Box::new(|r| r.name = "ABC".into()), None),
+        ("name 4", Box::new(|r| r.name = "abcd".into()), Some("name")),
+        (
+            "name 2 characters",
+            Box::new(|r| r.name = "é😀".into()),
+            None,
+        ),
+        ("small -4", Box::new(|r| r.small = -4), Some("small")),
+        ("small -3", Box::new(|r| r.small = -3), None),
+        ("small 3", Box::new(|r| r.small = 3), None),
+        ("small 4", Box::new(|r| r.small = 4), Some("small")),
+        ("big 9", Box::new(|r| r.big = 9), Some("big")),
+        ("big 20", Box::new(|r| r.big = 20), None),
+        ("big 21", Box::new(|r| r.big = 21), Some("big")),
+        ("state off", Box::new(|r| r.state = "off".into()), None),
+        (
+            "state On",
+            Box::new(|r| r.state = "On".into()),
+            Some("state"),
+        ),
+        (
+            "state on with a space",
+            Box::new(|r| r.state = "on ".into()),
+            Some("state"),
+        ),
+        (
+            "state empty",
+            Box::new(|r| r.state = String::new()),
+            Some("state"),
+        ),
+    ];
+    for (i, (case, change, want)) in cases.into_iter().enumerate() {
+        let mut row = base(i64::try_from(i).unwrap());
+        change(&mut row);
+        let app = match check_rules(&row) {
+            Ok(()) => None,
+            Err(Error::Validation(errors)) => errors.errors()[0].field,
+            Err(other) => panic!("{other}"),
+        };
+        assert_eq!(app, want, "{case}: the app");
+        let sql = format!(
+            "INSERT INTO families (id, short, name, small, big, state) VALUES ({}, {}, {}, {}, {}, {})",
+            row.id,
+            quoted(&row.short),
+            quoted(&row.name),
+            row.small,
+            row.big,
+            quoted(&row.state),
+        );
+        let db = match client.simple_query(&sql).await {
+            Ok(_) => None,
+            Err(err) => {
+                let db = err.as_db_error().unwrap_or_else(|| panic!("{err}"));
+                assert_eq!(db.code().code(), "23514", "{case}: {db}");
+                let name = db.constraint().unwrap().to_owned();
+                Some(
+                    name.strip_prefix("__CHK_families_")
+                        .and_then(|n| n.strip_suffix("_rules__"))
+                        .unwrap_or_else(|| panic!("{name}"))
+                        .to_owned(),
+                )
+            }
+        };
+        assert_eq!(db.as_deref(), want, "{case}: Postgres");
+    }
+    simple_rows(&client, "DROP SCHEMA morm_step09_families CASCADE").await;
 }

@@ -621,13 +621,15 @@ pub(crate) fn text_rules(sql: &str) -> TextRules {
         }
     };
     match (at(0), at(1), at(2)) {
-        (Some(Tok::Word(s) | Tok::Quoted(s)), Some(Tok::Punct('.')), Some(Tok::Word(n) | Tok::Quoted(n))) => {
-            match n.as_str() {
-                "citext" => TextRules::Citext,
-                "bpchar" if s == "pg_catalog" => TextRules::Pads,
-                _ => TextRules::Other,
-            }
-        }
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) => match n.as_str() {
+            "citext" => TextRules::Citext,
+            "bpchar" if s == "pg_catalog" => TextRules::Pads,
+            _ => TextRules::Other,
+        },
         (Some(Tok::Quoted(n)), _, _) => match n.as_str() {
             "citext" => TextRules::Citext,
             "bpchar" => TextRules::Pads,
