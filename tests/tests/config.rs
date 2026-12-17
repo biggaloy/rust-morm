@@ -155,13 +155,18 @@ async fn on_socket(db: &Db) -> bool {
 }
 
 /// The warnings `capture` took, apart from the pool's when it lowers `min` or
-/// `max` to the connection budget (step 11, R-0650), which depend on this
-/// machine's cores and the pools already open in the process.
+/// `max` to the connection budget or keeps 1 connection over it (step 11,
+/// R-0650), which depend on this machine's cores and the pools already open in
+/// the process.
 fn config_warnings(capture: Capture) -> Vec<String> {
     capture
         .finish()
         .into_iter()
-        .filter(|w| !(w.starts_with("pool ") && w.contains(" lowered to ")))
+        .filter(|w| {
+            !(w.starts_with("pool ")
+                && (w.contains(" lowered to ")
+                    || w.contains(" keeps 1 connection over the connection budget ")))
+        })
         .collect()
 }
 
@@ -384,9 +389,11 @@ async fn an_app_connects_from_morm_toml_alone_over_a_socket_and_tcp() {
         full.display(),
         e.user
     ));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(on_socket(&db).await);
     s.file(&tcp(e, "sslmode = \"disable\"\n"));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(!on_socket(&db).await);
 }
@@ -420,10 +427,12 @@ async fn an_app_connects_from_environment_variables_alone() {
             e.user, e.tcp.0, e.tcp.1
         ),
     );
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(!on_socket(&db).await);
     s.set("MORM_DB_HOST", e.socket.0.to_str().unwrap());
     s.set("MORM_DB_PORT", &e.socket.1.to_string());
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(
         on_socket(&db).await,
@@ -456,6 +465,7 @@ async fn with_tls_an_app_connects_over_tls_from_environment_variables_alone() {
     s.set("MORM_DB_PORT", &e.tcp.1.to_string());
     s.set("MORM_DB_USER", &e.user);
     s.set("MORM_DB_NAME", "postgres");
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(!on_socket(&db).await);
     assert!(ssl(&db).await, "MORM_DB_* alone give TLS");
@@ -741,12 +751,14 @@ async fn search_path_is_set_on_every_connection() {
         "public"
     );
     s.file(&as_role(socket(e, "search_path = \"app, public\"\n")));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert_eq!(
         one(&db.__client().await.unwrap(), "show search_path").await,
         "app, public"
     );
     s.set("MORM_DB_SEARCH_PATH", "\"$user\", public");
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert_eq!(
         one(&db.__client().await.unwrap(), "show search_path").await,
@@ -900,6 +912,7 @@ async fn a_non_ascii_search_path_is_set_whole_just_after_login() {
     // An ASCII one still goes at login, so it's in place for the driver's
     // own first statement.
     s.file(&format!("{file}search_path = \"app, public\"\n"));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert_eq!(
         one(&db.__client().await.unwrap(), "show search_path").await,
@@ -1252,11 +1265,13 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
     assert!(message.contains("[pools.nightly]"), "{message}");
     // Options in code win over the file and the environment.
     s.set("MORM_POOL_MAX", "7");
+    drop(db);
     let db = Db::options().max(4).connect_as("jobs").await.unwrap();
     assert_eq!(
         db.__opened().pool.max,
         morm_core::config::AutoCount::Fixed(4)
     );
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert_eq!(
         db.__opened().pool.max,
@@ -1268,6 +1283,7 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
         e.socket.0.display(),
         e.socket.1
     );
+    drop(db);
     let db = Db::options()
         .min(10)
         .max(90)
@@ -1278,11 +1294,13 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
     assert_eq!(opened.pool.min, morm_core::config::AutoCount::Fixed(10));
     assert_eq!(opened.pool.max, morm_core::config::AutoCount::Fixed(90));
     assert!(on_socket(&db).await);
+    drop(db);
     let db = Db::connect_to(&url).await.unwrap();
     assert_eq!(
         db.__opened().pool.max,
         morm_core::config::AutoCount::Fixed(7)
     );
+    drop(db);
     let db = Db::options().min(2).connect().await.unwrap();
     assert_eq!(
         db.__opened().pool.min,
@@ -1310,6 +1328,7 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
         e.tcp.0,
         e.tcp.1
     ));
+    drop(db);
     let db = Db::connect_as("replica").await.unwrap();
     assert!(ssl(&db).await);
     // verify-ca and verify-full check the certificate against sslrootcert;
@@ -1322,6 +1341,7 @@ async fn with_tls_a_tcp_connection_uses_it_by_default() {
         assert!(ssl(&db).await, "{mode}");
     }
     s.file(&tcp(e, &format!("sslmode = \"verify-ca\"\n{root}")).replace("127.0.0.1", "localhost"));
+    drop(db);
     let db = Db::connect().await.unwrap();
     assert!(ssl(&db).await, "verify-ca doesn't check the name");
     s.file(
@@ -1608,8 +1628,10 @@ async fn a_mixed_host_list_gives_each_host_its_own_mode() {
     assert!(on_socket(&db).await, "the socket host, first and writable");
     assert!(!ssl(&db).await);
     system(Server::Second, "default_transaction_read_only", "on").await;
+    drop(db);
     let db = Db::connect().await;
     reset(Server::Second, "default_transaction_read_only").await;
+    drop(db);
     let db = db.unwrap();
     assert!(
         !on_socket(&db).await,
