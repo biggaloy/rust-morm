@@ -101,3 +101,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 11's review 2 (`reviews/step-11-review-2.md`, 2026-12-17), nit
 
 - **S11-10** (PR #15's body): says `pool.rs` has 16 integration tests (now 19), and that a closing connection keeps its budget slot, which doesn't hold once the pool closes (S11-8).
+
+### From step 05's focused check 6 (`reviews/step-05-check-6.md`, 2026-12-17), nit
+
+- **S5-22** (`fit`, R-0201): a `Vec<u8>` on `uuid[]` is refused with "Use `u128`" instead of the `int2[]`/`bytea` message. Fix: send `IntColumn::Uuid` to `BytesNotBytea` in `fit`'s `Kind::Bytes` arm, with a trybuild case.

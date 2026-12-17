@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-30 Decisions; 0 read, 30 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -96,10 +96,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04 merged (2026-12-16) (names the step; spans: 1 here)
 - in text: Step 10's fix round 5 landed (2026-12-16) (names the step; spans: 2 here)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 4 here; `Error::OutOfRange` in 05, 13, 50)
+- in text: Step 05's focused check 6 and merge (2026-12-17) (names the step; spans: 2 here; 1 explained below)
 
 ## Step 05: Type inference and decoding
 
-19 Decisions; 0 read, 19 in text.
+20 Decisions; 0 read, 20 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -120,6 +121,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's focused check 4 (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 05's check 4 choice (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 05's fix 5 (2026-12-17) (IDs here: R-0201; spans: 1 here)
+- in text: Step 05's focused check 6 and merge (2026-12-17) (IDs here: R-0186; spans: 2 here; 1 explained below)
 
 ## Step 06: Bases, indexes and constraint names
 
