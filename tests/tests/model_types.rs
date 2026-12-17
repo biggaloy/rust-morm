@@ -597,7 +597,8 @@ async fn list_and_numeric_checks_and_one_character_bpchar_hold() {
 
 /// Lists of every kind (S5-13, S5-14): `char` on `text`, on `varchar` with
 /// `Option` elements and on `char(1)`, integers with and without `Option`
-/// elements, text, and `Vec<u8>` on `int2[]`.
+/// elements, text, `Vec<u8>` on `int2[]`, and text on arrays spelled by
+/// Postgres's `_` names (S5-16).
 #[morm::model(table = "shapes", no_default)]
 #[derive(Clone, PartialEq)]
 pub struct Shapes {
@@ -615,6 +616,12 @@ pub struct Shapes {
     pub more_tags: Option<Vec<String>>,
     #[col(sql = "int2[]")]
     pub small: Vec<u8>,
+    #[col(sql = "_text")]
+    pub named: Vec<String>,
+    #[col(sql = "\"_text\"")]
+    pub quoted_named: Option<Vec<String>>,
+    #[col(sql = "pg_catalog._text")]
+    pub catalog_named: Vec<Option<String>>,
 }
 
 /// The table as morm's DDL will write it from `Shapes`'s metadata, the
@@ -629,6 +636,9 @@ const SHAPES: &str = "CREATE TABLE shapes (
     tags text[] NOT NULL,
     more_tags text ARRAY,
     small int2[] NOT NULL,
+    named _text NOT NULL,
+    quoted_named \"_text\",
+    catalog_named pg_catalog._text NOT NULL,
     CONSTRAINT \"__CHK_shapes_letters_range__\"
         CHECK (\"letters\"::text[] = \"letters\"::varchar(1)[]::text[] AND '' <> ALL (\"letters\")),
     CONSTRAINT \"__CHK_shapes_letters_shape__\"
@@ -651,7 +661,13 @@ const SHAPES: &str = "CREATE TABLE shapes (
         CHECK (array_ndims(\"more_tags\") = 1 AND array_position(\"more_tags\", NULL) IS NULL),
     CONSTRAINT \"__CHK_shapes_small_range__\" CHECK (0 <= ALL (\"small\") AND 255 >= ALL (\"small\")),
     CONSTRAINT \"__CHK_shapes_small_shape__\"
-        CHECK (array_ndims(\"small\") = 1 AND array_position(\"small\", NULL) IS NULL)
+        CHECK (array_ndims(\"small\") = 1 AND array_position(\"small\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_named_shape__\"
+        CHECK (array_ndims(\"named\") = 1 AND array_position(\"named\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_quoted_named_shape__\"
+        CHECK (array_ndims(\"quoted_named\") = 1
+            AND array_position(\"quoted_named\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_catalog_named_shape__\" CHECK (array_ndims(\"catalog_named\") = 1)
 )";
 
 /// What a value does: goes in, or is refused by the column's CHECK of that
@@ -682,6 +698,9 @@ async fn each_list_check_refuses_exactly_what_morm_refuses_to_read() {
         "'{a,\"\"}'",
         "NULL",
         "'{0,255}'",
+        "'{a}'",
+        "NULL",
+        "'{a,NULL}'",
     ];
     let cases: &[(usize, &str, Takes)] = &[
         (0, "1", Yes),
@@ -722,6 +741,16 @@ async fn each_list_check_refuses_exactly_what_morm_refuses_to_read() {
         (8, "'{1,NULL}'", No("shape")),
         (8, "'{{1,2},{3,4}}'", No("shape")),
         (8, "'{256}'", No("range")),
+        // Text on `_text`, `"_text"` and `pg_catalog._text` (S5-16).
+        (9, "'{a,NULL}'", No("shape")),
+        (9, "'{NULL}'", No("shape")),
+        (9, "'{{a,b},{c,d}}'", No("shape")),
+        (9, "'{}'", Yes),
+        (10, "'{a,NULL}'", No("shape")),
+        (10, "'{{a}}'", No("shape")),
+        (10, "'{b,c}'", Yes),
+        (11, "'{NULL,b}'", Yes),
+        (11, "'{{a},{NULL}}'", No("shape")),
     ];
     let column = |i: usize| {
         [
@@ -734,6 +763,9 @@ async fn each_list_check_refuses_exactly_what_morm_refuses_to_read() {
             "tags",
             "more_tags",
             "small",
+            "named",
+            "quoted_named",
+            "catalog_named",
         ][i]
     };
     for (n, &(i, value, takes)) in cases.iter().enumerate() {
