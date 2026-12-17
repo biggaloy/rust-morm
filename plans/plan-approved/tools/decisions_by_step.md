@@ -139,7 +139,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 3 here; `Error::OutOfRange` in 05, 13, 50; `varchar` in 04, 05, 13, 50)
 - in text: Step 05's fix round 2 (2026-12-17) (IDs here: R-0328)
 - in text: S5-23 choice (2026-12-17) (names the step; spans: 1 here)
-- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 0 here; `bytea` in 13; `db_check` in 09; 1 explained below)
+- in text: Step 09's review 1 (2026-12-17) (names the step)
 
 ## Step 07: Views, input, patch and secret
 
@@ -158,7 +158,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
 - in text: Step 09's question (2026-12-17) (names the step; spans: 1 here)
-- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 1 here; `bytea` in 13; 1 explained below)
+- in text: Step 09's review 1 (2026-12-17) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -286,7 +286,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's review 2 (2026-12-17) (IDs here: R-1208; spans: 1 here; 1 explained below)
 - in text: Step 05's fix round 2 (2026-12-17) (names the step)
 - in text: Step 05's fix 3 (2026-12-17) (names the step; spans: 1 here)
-- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 1 here; `db_check` in 09; 1 explained below)
+- in text: Step 09's review 1 (2026-12-17) (names the step)
 
 ## Step 14: Statement caches and fragments
 
@@ -532,7 +532,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 1 Decisions; 0 read, 1 in text.
 
-- in text: Step 09's review 1 (2026-12-17) (names the step; spans: 0 here; `bytea` in 13; `db_check` in 09; 1 explained below)
+- in text: Step 09's review 1 (2026-12-17) (names the step)
 
 ## Step 25: Hooks on upsert, batches and shutdown
 
