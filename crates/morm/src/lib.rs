@@ -16,6 +16,7 @@ mod infer;
 mod model;
 mod model_support;
 mod param;
+mod pool;
 pub mod query;
 mod rules;
 mod sqltext;
@@ -53,6 +54,7 @@ pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sud
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
+pub use pool::ConnInfo;
 pub use stats::{HoldStat, PoolStats};
 pub use types::{Range, Timestamp, Uuid};
 pub use values::{OrDefault, Patch, WriteOnly};
@@ -77,6 +79,7 @@ pub mod __private {
         FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
         takes_decimal, takes_int,
     };
+    pub use crate::pool::Pooled;
     pub use crate::rules::{
         CleanNow, Cleaned, FieldRules, RuleBound, RuleLen, RuleText, Ruled, Rules,
         bound_takes_decimal, bound_takes_int, check as check_rules, check_field, clean_field,

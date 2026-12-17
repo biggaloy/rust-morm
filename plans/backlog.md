@@ -105,3 +105,16 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 05's focused check 6 (`reviews/step-05-check-6.md`, 2026-12-17), nit
 
 - **S5-22** (`fit`, R-0201): a `Vec<u8>` on `uuid[]` is refused with "Use `u128`" instead of the `int2[]`/`bytea` message. Fix: send `IntColumn::Uuid` to `BytesNotBytea` in `fit`'s `Kind::Bytes` arm, with a trybuild case.
+
+### From step 11's fix 2 (2026-12-17), CI hardening
+
+- **CI timeouts** (`.github/workflows/`): no job sets `timeout-minutes`, so a hung job (the `msrv` job hung 20 minutes in `setup-rust` on `180b4d8`'s first run) would run for 6 hours. Fix: a `timeout-minutes` on every job, sized from its usual run time.
+
+### From step 09's review 1 (`reviews/step-09-review-1.md`, 2026-12-17), nits
+
+- **S9-8** (rules): `NonZero*` types take no `min`/`max`, and `char` takes no `choices`; PR #16's body names `Box<str>` and `Cow<str>` fields, which no model can have before step 13.
+- **S9-9** (PR #16's body): the end-to-end wording is slightly imprecise.
+
+### From step 11's focused check 4 (`reviews/step-11-check-4.md`, 2026-12-17), nit
+
+- **S11-12** (PR #15's body, choice 30): says a server message naming none of the login statement's functions can't be caused on a stock server; revoking `USAGE` on `pg_catalog` causes one. The code handles it. Fix: correct the record, and add a real-server test for that case.
