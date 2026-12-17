@@ -47,11 +47,13 @@ use syn::{Expr, ExprLit, ExprUnary, Lit, Meta, UnOp};
 use crate::expand::Feature;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    ColDef, FloatColumn, Literal, ModelDef, Number, flag, float_column, marker, number, parse,
-    quote_ident, respan, take, text,
+    ColDef, FloatColumn, Literal, ModelDef, Number, flag, float_column, literal, marker, number,
+    parse, quote_ident, respan, take, text,
 };
 use crate::model_types::probe;
-use crate::sql_type::{TextRules, compares_numbers, is_bytea, text_rules};
+use crate::sql_type::{
+    Stores, TextRules, compares_numbers, counts_list, is_bytea, rewrites_text, stores, text_rules,
+};
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
@@ -307,7 +309,10 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
     };
     // Where the column compares text otherwise than the app (S9-2).
     let column = col.sql.as_deref().map(text_rules);
-    if let (Some((_, span)), Some(TextRules::Pads | TextRules::Citext)) = (&r.choices, column) {
+    let rewrites = col.sql.as_deref().and_then(rewrites_text);
+    let text_refused =
+        matches!(column, Some(TextRules::Pads | TextRules::Citext)) || rewrites.is_some();
+    if let (Some((_, span)), true) = (&r.choices, text_refused) {
         push(syn::Error::new(
             *span,
             format!("`choices` on `{field}`: {}", differs(col)),
@@ -317,7 +322,7 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
     // the app does (S9-3).
     if r.db_check {
         let sql = col.sql.as_deref().unwrap_or_default();
-        if r.choices.is_some() && column == Some(TextRules::Other) {
+        if r.choices.is_some() && column == Some(TextRules::Other) && rewrites.is_none() {
             push(syn::Error::new_spanned(
                 span_of("db_check"),
                 format!(
@@ -338,24 +343,61 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
             ));
         }
     }
-    // A literal default the rules refuse (S9-4).
-    if let Some((literal, span)) = &col.literal {
-        if let Literal::Number(n) = literal {
-            for (k, b, refused) in [
-                ("min", &r.min, std::cmp::Ordering::Less),
-                ("max", &r.max, std::cmp::Ordering::Greater),
-            ] {
-                if let Some(b) = b
-                    && compare(n, &b.n) == refused
-                {
-                    push(breaks_default(col, *span, &format!("{k} = {}", b.written)));
+    // A literal default the rules refuse, as Postgres stores it in the
+    // column (S9-4, S9-10). A `len` is checked in `checks`, where the
+    // field's type says whether it measures text, a list or bytes.
+    if let Some((literal, span)) = sent(col) {
+        let default = col.default.as_deref().unwrap_or_default();
+        if r.min.is_some() || r.max.is_some() {
+            let breaks =
+                |k: &str, b: &Bound| breaks_default(col, span, &format!("{k} = {}", b.written));
+            match number_default(&literal) {
+                Ok(NumberDefault::Number(n)) => {
+                    for (k, b, refused) in [
+                        ("min", &r.min, std::cmp::Ordering::Less),
+                        ("max", &r.max, std::cmp::Ordering::Greater),
+                    ] {
+                        if let Some(b) = b
+                            && compare(&n, &b.n) == refused
+                        {
+                            push(breaks(k, b));
+                        }
+                    }
                 }
+                // No bound takes `NaN`: the app refuses it, and Postgres
+                // orders it above every number.
+                Ok(NumberDefault::NaN) => {
+                    if let Some(b) = &r.min {
+                        push(breaks("min", b));
+                    } else if let Some(b) = &r.max {
+                        push(breaks("max", b));
+                    }
+                }
+                Ok(NumberDefault::Infinity { negative }) => {
+                    let (k, b) = if negative {
+                        ("min", &r.min)
+                    } else {
+                        ("max", &r.max)
+                    };
+                    if let Some(b) = b {
+                        push(breaks(k, b));
+                    }
+                }
+                Err(why) => push(syn::Error::new(
+                    span,
+                    format!(
+                        "`default = \"{default}\"` beside `{field}`'s `min` or `max`: {why}, so \
+                         morm can't check it against the rule. Write the default as a plain \
+                         number, or drop the default or the rule"
+                    ),
+                )),
             }
         }
-        if let (Literal::Str(s), Some((choices, _))) = (literal, &r.choices)
-            && !choices.iter().any(|c| c == s)
+        if let Some((choices, _)) = &r.choices
+            && !text_refused
+            && !text_default(&literal, default).is_some_and(|t| choices.contains(&t))
         {
-            push(breaks_default(col, *span, "choices"));
+            push(breaks_default(col, span, "choices"));
         }
     }
     if let (Some(min), Some(max)) = (&r.min, &r.max)
@@ -398,6 +440,13 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
 /// disagree with its column (S9-2).
 fn differs(col: &ColDef) -> String {
     let sql = col.sql.as_deref().unwrap_or_default();
+    if let Some(why) = rewrites_text(sql) {
+        return format!(
+            "the `sql` is `{sql}`: {why}, so the rule would check text other than what the \
+             column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and \
+             a `check` of your own"
+        );
+    }
     let why = match col.sql.as_deref().map(text_rules) {
         Some(TextRules::Citext) => {
             "a `citext` column ignores case when it compares text, and the rule doesn't, so a \
@@ -426,6 +475,283 @@ fn breaks_default(col: &ColDef, span: Span, rule: &str) -> syn::Error {
              to the database would hold a value its rules refuse. Change the default or the rule"
         ),
     )
+}
+
+/// The field's `default` read as a literal, and where it's written: every
+/// one [`literal`] reads, also where the model reads it as no literal
+/// because Postgres reads the text as a value of the column's own type (a
+/// number, a list, `bytea`), which the rules then check it as (S9-10).
+fn sent(col: &ColDef) -> Option<(Literal, Span)> {
+    let lit = literal(col.default.as_deref()?)?;
+    Some((lit, col.default_span.unwrap_or_else(Span::call_site)))
+}
+
+/// A literal default on a field `min` and `max` compare.
+enum NumberDefault {
+    Number(Number),
+    /// `'NaN'`, which no bound takes.
+    NaN,
+    /// `'Infinity'` or `'-Infinity'`.
+    Infinity {
+        negative: bool,
+    },
+}
+
+/// A space Postgres skips around a number or a list's elements.
+fn pg_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+}
+
+/// A literal default as the number Postgres stores: a quoted one is read as
+/// the number types read text, spaces around it skipped, and `NaN`,
+/// `Infinity` and `inf`, signed or not, in any case, as the floats and
+/// `numeric` read them (Postgres 17.11 and 18.6).
+fn number_default(lit: &Literal) -> Result<NumberDefault, &'static str> {
+    match lit {
+        Literal::Number(n) => Ok(NumberDefault::Number(n.clone())),
+        Literal::Bool(_) => Err("a boolean isn't a number"),
+        Literal::Str(s) => {
+            let t = s.trim_matches(pg_space);
+            match t.to_ascii_lowercase().as_str() {
+                "nan" | "+nan" | "-nan" => Ok(NumberDefault::NaN),
+                "inf" | "+inf" | "infinity" | "+infinity" => {
+                    Ok(NumberDefault::Infinity { negative: false })
+                }
+                "-inf" | "-infinity" => Ok(NumberDefault::Infinity { negative: true }),
+                _ => number(t).map(NumberDefault::Number).ok_or(
+                    "morm reads quoted text on a number field only as a plain number, `NaN` or \
+                     `Infinity`, the forms every number type reads alike",
+                ),
+            }
+        }
+    }
+}
+
+/// A bare number as the text Postgres stores it as in a text column: an
+/// integer as its digits, and one with a point or an exponent as `numeric`
+/// writes it, keeping as many digits after the point as written, less the
+/// exponent (`5.0` is `5.0`, `1.50e1` is `15.0`, `1e3` is `1000`, `-0` is
+/// `0`), as Postgres 17.11 and 18.6 store them.
+fn number_as_text(written: &str) -> Option<String> {
+    let s = written.trim();
+    let n = number(s)?;
+    let digits = s.trim_start_matches(['-', '+']);
+    let (mantissa, exponent) = match digits.find(['e', 'E']) {
+        Some(at) => (&digits[..at], digits[at + 1..].parse::<i64>().ok()?),
+        None => (digits, 0),
+    };
+    let scale = if mantissa.contains('.') || digits.len() != mantissa.len() {
+        let written = mantissa.split_once('.').map_or(0, |(_, f)| f.len());
+        usize::try_from(i64::try_from(written).ok()? - exponent).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut out = String::new();
+    if n.negative {
+        out.push('-');
+    }
+    out.push_str(if n.whole.is_empty() { "0" } else { &n.whole });
+    if scale > 0 {
+        out.push('.');
+        out.push_str(&n.fraction);
+        out.push_str(&"0".repeat(scale.saturating_sub(n.fraction.len())));
+    }
+    Some(out)
+}
+
+/// A literal default as the text a text column stores: a quoted one as
+/// written, a number as [`number_as_text`], a boolean as `true` or
+/// `false`.
+fn text_default(lit: &Literal, written: &str) -> Option<String> {
+    match lit {
+        Literal::Str(s) => Some(s.clone()),
+        Literal::Number(_) => number_as_text(written),
+        Literal::Bool(b) => Some(b.to_string()),
+    }
+}
+
+/// Why the macro can't count a list default.
+const UNCOUNTED_LIST: &str = "morm counts the elements only of a plain one-dimensional list, as \
+                              `'{}'` or `'{a,\"b c\",NULL}'`";
+
+/// The elements in an array literal, as `array_in` counts them (each
+/// element quoted or not, `NULL` among them); an error for anything else,
+/// such as a nested list or one with its dimensions written.
+fn array_count(s: &str) -> Result<usize, &'static str> {
+    let t = s.trim_matches(pg_space);
+    let inner = t
+        .strip_prefix('{')
+        .and_then(|r| r.strip_suffix('}'))
+        .ok_or(UNCOUNTED_LIST)?;
+    let chars: Vec<char> = inner.chars().collect();
+    let mut i = 0;
+    let skip = |i: &mut usize| {
+        while chars.get(*i).copied().is_some_and(pg_space) {
+            *i += 1;
+        }
+    };
+    skip(&mut i);
+    if i == chars.len() {
+        return Ok(0);
+    }
+    let mut n = 0;
+    loop {
+        skip(&mut i);
+        if chars.get(i) == Some(&'"') {
+            i += 1;
+            loop {
+                match chars.get(i) {
+                    None => return Err(UNCOUNTED_LIST),
+                    Some('\\') => i += 2,
+                    Some('"') => {
+                        i += 1;
+                        break;
+                    }
+                    Some(_) => i += 1,
+                }
+            }
+        } else {
+            let start = i;
+            loop {
+                match chars.get(i) {
+                    None | Some(',') => break,
+                    Some('\\') => i += 2,
+                    Some('{' | '}' | '"') => return Err(UNCOUNTED_LIST),
+                    Some(_) => i += 1,
+                }
+            }
+            if i == start || i > chars.len() {
+                return Err(UNCOUNTED_LIST);
+            }
+        }
+        n += 1;
+        skip(&mut i);
+        match chars.get(i) {
+            None if i == chars.len() => return Ok(n),
+            Some(',') => i += 1,
+            _ => return Err(UNCOUNTED_LIST),
+        }
+    }
+}
+
+/// Why the macro can't count a `bytea` default.
+const UNCOUNTED_BYTES: &str = "morm counts the bytes only of a `bytea` default Postgres takes, \
+                               in hex (`'\\x0102'`) or escape form (`'ab\\000'`)";
+
+/// The bytes in a `bytea` literal, as `byteain` reads it with
+/// `standard_conforming_strings` on, Postgres's default: hex, `\x` and pairs
+/// of digits with spaces between pairs, or escape form, where `\\` and
+/// `\` with three octal digits are one byte each, and any other character
+/// its UTF-8 bytes.
+fn bytea_count(s: &str) -> Result<usize, &'static str> {
+    let b = s.as_bytes();
+    if let Some(hex) = s.strip_prefix("\\x") {
+        let h = hex.as_bytes();
+        let (mut i, mut n) = (0, 0);
+        while i < h.len() {
+            if matches!(h[i], b' ' | b'\t' | b'\n' | b'\r') {
+                i += 1;
+            } else if h[i].is_ascii_hexdigit() && h.get(i + 1).is_some_and(u8::is_ascii_hexdigit) {
+                i += 2;
+                n += 1;
+            } else {
+                return Err(UNCOUNTED_BYTES);
+            }
+        }
+        return Ok(n);
+    }
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+        } else if b.get(i + 1) == Some(&b'\\') {
+            i += 2;
+        } else if matches!(b.get(i + 1), Some(b'0'..=b'3'))
+            && matches!(b.get(i + 2), Some(b'0'..=b'7'))
+            && matches!(b.get(i + 3), Some(b'0'..=b'7'))
+        {
+            i += 4;
+        } else {
+            return Err(UNCOUNTED_BYTES);
+        }
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// The checks of a literal default against the field's `len`, as Postgres
+/// stores it (S9-4, S9-10): as text, a list or `bytea`, whichever the
+/// field's type and `sql` make it, so each is a const assertion picked by
+/// the type. A default the macro can't count is refused beside `len`,
+/// saying why. `text` is false where the text's `len` is refused already.
+fn default_len(col: &ColDef, len: &Len, text: bool, asserts: &mut TokenStream) {
+    let Some((lit, span)) = sent(col) else {
+        return;
+    };
+    let p = quote!(::morm::__private);
+    let v = value(col);
+    let field = &col.path;
+    let default = col.default.as_deref().unwrap_or_default();
+    let within = |n: usize| n >= len.lo as usize && len.hi.is_none_or(|hi| n <= hi as usize);
+    let verdict = |count: Result<usize, &str>, what: &str| match count {
+        Ok(n) if within(n) => None,
+        Ok(_) => Some(format!(
+            "`default = \"{default}\"` breaks `{field}`'s own `len`: a row that leaves `{field}` \
+             to the database would hold a value its rules refuse. Change the default or the rule"
+        )),
+        Err(why) => Some(format!(
+            "`default = \"{default}\"` beside `{field}`'s `len`: {why}, so morm can't check the \
+             default against the rule. Write the default as {what}, or drop the default or the \
+             `len`"
+        )),
+    };
+    let quoted = match &lit {
+        Literal::Str(s) => Ok(s.as_str()),
+        _ => Err("a list's or `bytea`'s default is quoted text"),
+    };
+    let text_v = text
+        .then(|| {
+            verdict(
+                text_default(&lit, default)
+                    .map(|t| t.chars().count())
+                    .ok_or(""),
+                "quoted text",
+            )
+        })
+        .flatten();
+    let list_v = verdict(
+        quoted.and_then(|s| {
+            if counts_list(col.sql.as_deref()) {
+                array_count(s)
+            } else {
+                Err(
+                    "the `sql` names a type morm doesn't know the element separator of, so it \
+                     can't count the elements",
+                )
+            }
+        }),
+        "a plain list, as `'{a,b}'`",
+    );
+    let bytes_v = verdict(quoted.and_then(bytea_count), "hex, as `'\\x0102'`");
+    // Which the field is: text, `Vec<u8>` on `bytea` (measured in bytes,
+    // as `db_check` measures it), or another list.
+    let bytea = col.sql.as_deref().is_none_or(is_bytea);
+    let kind = probe(col, "KIND");
+    for (message, is) in [
+        (text_v, quote!(TEXT)),
+        (bytes_v, quote!(!TEXT && BYTES)),
+        (list_v, quote!(!TEXT && !BYTES)),
+    ] {
+        let Some(message) = message else { continue };
+        let text = respan(quote!(<#v as #p::RuleLen>::TEXT), span);
+        let assert = respan(quote!(::core::assert!(!(#is), #message);), span);
+        asserts.extend(quote!(const _: () = {
+            const TEXT: bool = #text;
+            const KIND: #p::Kind = #kind;
+            const BYTES: bool = #bytea && ::core::matches!(KIND, #p::Kind::Bytes);
+            #assert
+        };));
+    }
 }
 
 /// Adds `e` to `errors`.
@@ -601,10 +927,12 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
             };));
         };
         let sql = col.sql.as_deref().unwrap_or_default();
+        let rewrites = col.sql.as_deref().and_then(rewrites_text).is_some();
         match col.sql.as_deref().map(text_rules) {
             Some(TextRules::Pads) => {
                 text_only(len.span, format!("`len` on `{field}`: {}", differs(col)))
             }
+            _ if rewrites => text_only(len.span, format!("`len` on `{field}`: {}", differs(col))),
             Some(TextRules::Other) if r.db_check => text_only(
                 len.span,
                 format!(
@@ -615,20 +943,26 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
             ),
             _ => {}
         }
-        if let Some((Literal::Str(s), span)) = &col.literal {
-            let n = s.chars().count();
-            if n < len.lo as usize || len.hi.is_some_and(|hi| n > hi as usize) {
-                let default = col.default.as_deref().unwrap_or_default();
-                text_only(
-                    *span,
-                    format!(
-                        "`default = \"{default}\"` breaks `{field}`'s own `len`: a row that leaves \
-                     `{field}` to the database would hold a value its rules refuse. Change the \
-                     default or the rule"
-                    ),
-                );
-            }
+        // S9-11: Postgres refuses a `varchar(n)` value past `n` characters,
+        // or cuts trailing spaces to fit, so no value it holds keeps a
+        // longer minimum.
+        if let Stores::Varchar(n) = stores(sql)
+            && i64::from(len.lo) > n
+        {
+            text_only(
+                len.span,
+                format!(
+                    "`len` on `{field}` asks for at least {} characters, and no value the \
+                     `{sql}` column holds is that long: Postgres refuses a longer value, or cuts \
+                     its trailing spaces to fit, so a value the app took would be stored breaking \
+                     the rule. Lower the `len`, or widen the column",
+                    len.lo
+                ),
+            );
         }
+        // Text on a column that measures it otherwise is refused above.
+        let text = col.sql.as_deref().map(text_rules) != Some(TextRules::Pads) && !rewrites;
+        default_len(col, len, text, asserts);
         let no = refuse("len", message);
         let len_in = respan(quote!(<#v as #p::RuleLen>::len_in), len.span);
         body.extend(quote!(if !#len_in(value, #lo, #hi) { #no }));

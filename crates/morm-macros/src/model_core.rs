@@ -169,6 +169,8 @@ pub(crate) struct ColDef {
     pub(crate) sql: Option<String>,
     /// The SQL default, as written.
     pub(crate) default: Option<String>,
+    /// Where the default is written.
+    pub(crate) default_span: Option<Span>,
     /// The SQL default read as a Rust literal, when it is one.
     pub(crate) literal: Option<(Literal, Span)>,
     pub(crate) pk: bool,
@@ -1108,6 +1110,7 @@ fn parse_col(
         flat,
         name,
         sql,
+        default_span: default.as_ref().map(|(_, s)| *s),
         default: default.map(|(d, _)| d),
         literal,
         pk,

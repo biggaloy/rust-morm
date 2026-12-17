@@ -673,6 +673,117 @@ pub(crate) fn is_bytea(sql: &str) -> bool {
     }
 }
 
+/// The name `sql` starts with, unquoted, and the token after it: a name
+/// in `pg_catalog` qualified or not, quoted or not; `None` for one in
+/// another schema or a spelling of more than one word.
+fn catalog_name(toks: &[Tok]) -> Option<(&str, usize)> {
+    match toks {
+        [
+            Tok::Word(s) | Tok::Quoted(s),
+            Tok::Punct('.'),
+            Tok::Word(n) | Tok::Quoted(n),
+            ..,
+        ] if s == "pg_catalog" => Some((n, 3)),
+        [Tok::Quoted(n), ..] => Some((n, 1)),
+        // An unquoted `char` is `bpchar`'s keyword, not the one-byte type.
+        [Tok::Word(n), ..] if n != "char" => Some((n, 1)),
+        _ => None,
+    }
+}
+
+/// Why `sql` stores text otherwise than the app sends it, for a text's
+/// `len` and `choices` (the open question of step 09's review 2): `jsonb`
+/// normalizes it, the one-byte `"char"` keeps its first byte, `name` cuts
+/// it to 63 bytes. `None` for any other type, and for a list of these.
+pub(crate) fn rewrites_text(sql: &str) -> Option<&'static str> {
+    let toks = tokens(sql)?;
+    let (name, mut p) = catalog_name(&toks)?;
+    let why = match name {
+        "jsonb" => {
+            "`jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys)"
+        }
+        "char" => "the one-byte `\"char\"` keeps only the text's first byte",
+        "name" => "`name` cuts the text to 63 bytes",
+        _ => return None,
+    };
+    (!array_suffix(&toks, &mut p)).then_some(why)
+}
+
+/// Whether a list default on `sql` is one the macro counts the elements of
+/// for certain: an array of a built-in type that separates its elements
+/// with commas (every one but `box`, which uses `;`), or no `sql`, where
+/// the field's type picks one. A type morm doesn't know may pick its own
+/// separator.
+pub(crate) fn counts_list(sql: Option<&str>) -> bool {
+    let Some(sql) = sql else {
+        return true;
+    };
+    let Some(toks) = tokens(sql) else {
+        return false;
+    };
+    let known = |n: &str| {
+        matches!(
+            n,
+            "text"
+                | "varchar"
+                | "bpchar"
+                | "char"
+                | "character"
+                | "nchar"
+                | "national"
+                | "citext"
+                | "name"
+                | "int2"
+                | "int4"
+                | "int8"
+                | "smallint"
+                | "integer"
+                | "int"
+                | "bigint"
+                | "numeric"
+                | "decimal"
+                | "dec"
+                | "real"
+                | "float4"
+                | "float8"
+                | "float"
+                | "double"
+                | "bool"
+                | "boolean"
+                | "uuid"
+                | "date"
+                | "time"
+                | "timetz"
+                | "timestamp"
+                | "timestamptz"
+                | "interval"
+                | "json"
+                | "jsonb"
+                | "bytea"
+                | "inet"
+                | "cidr"
+                | "macaddr"
+                | "macaddr8"
+                | "money"
+                | "oid"
+                | "bit"
+                | "varbit"
+                | "xml"
+        )
+    };
+    // `citext` in any schema; an unquoted `char` too, as `bpchar`.
+    let name = match toks.as_slice() {
+        [Tok::Word(n), ..] => Some(n.as_str()),
+        [_, Tok::Punct('.'), Tok::Word(n) | Tok::Quoted(n), ..] if n == "citext" => Some("citext"),
+        _ => catalog_name(&toks).map(|(n, _)| n),
+    };
+    // A list: `[]`, `[n]` or `array` after the name.
+    let list = toks
+        .iter()
+        .any(|t| matches!(t, Tok::Word(w) if w == "array") || *t == Tok::Punct('['));
+    list && name.is_some_and(known)
+}
+
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an
 /// integer column and as a text column, whether it's a list, and whether
 /// it's `bytea`.
