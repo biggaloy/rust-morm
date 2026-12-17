@@ -310,6 +310,15 @@ impl RuleText for str {
     }
 }
 
+/// Puts a `clean` function's value back into its field, or returns its
+/// error: written as a call, so a function that returns another type, or
+/// another error, is refused at the `clean` naming both types.
+#[inline]
+pub fn put_back<T>(cleaned: Result<T>, field: &mut T) -> Result<()> {
+    *field = cleaned?;
+    Ok(())
+}
+
 /// A field `clean` takes the value of: its type's `Default` is left in its
 /// place while the function runs.
 #[diagnostic::on_unimplemented(

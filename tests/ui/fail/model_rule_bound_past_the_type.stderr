@@ -1,0 +1,29 @@
+error[E0080]: evaluation panicked: `min = -1` doesn't fit `small`'s type: it holds no such integer, or for a float, the number is past its range
+  --> ui/fail/model_rule_bound_past_the_type.rs:11:17
+   |
+11 |     #[col(min = -1)]
+   |                 ^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `max = 256` doesn't fit `byte`'s type: it holds no such integer, or for a float, the number is past its range
+  --> ui/fail/model_rule_bound_past_the_type.rs:13:17
+   |
+13 |     #[col(max = 256)]
+   |                 ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `min = 0.5` isn't held exactly by `whole`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_rule_bound_past_the_type.rs:15:17
+   |
+15 |     #[col(min = 0.5)]
+   |                 ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `max = 1e39` isn't held exactly by `single`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_rule_bound_past_the_type.rs:17:17
+   |
+17 |     #[col(max = 1e39)]
+   |                 ^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `min = 1e-50` isn't held exactly by `tiny`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/model_rule_bound_past_the_type.rs:19:17
+   |
+19 |     #[col(min = 1e-50)]
+   |                 ^^^^^ evaluation of `_` failed here

@@ -1,0 +1,56 @@
+error[E0308]: mismatched types
+  --> ui/fail/model_clean_takes_the_fields_type.rs:27:19
+   |
+27 |     #[col(clean = "to_len")]
+   |                   ^^^^^^^^
+   |                   |
+   |                   expected `&mut usize`, found `&mut String`
+   |                   arguments to this function are incorrect
+   |
+   = note: expected mutable reference `&mut usize`
+              found mutable reference `&mut String`
+note: function defined here
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | pub fn put_back<T>(cleaned: Result<T>, field: &mut T) -> Result<()> {
+   |        ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> ui/fail/model_clean_takes_the_fields_type.rs:29:19
+   |
+29 |     #[col(clean = "from_int")]
+   |                   ^^^^^^^^^^
+   |                   |
+   |                   expected `&mut i32`, found `&mut String`
+   |                   arguments to this function are incorrect
+   |
+   = note: expected mutable reference `&mut i32`
+              found mutable reference `&mut String`
+note: method defined here
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   |     fn take_for_clean(&mut self) -> Self;
+   |        ^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> ui/fail/model_clean_takes_the_fields_type.rs:31:19
+   |
+31 |     #[col(clean = "own_error")]
+   |                   ^^^^^^^^^^^
+   |                   |
+   |                   expected `Result<String, Error>`, found `Result<String, String>`
+   |                   arguments to this function are incorrect
+   |
+   = note: expected enum `Result<String, morm::Error>`
+              found enum `Result<String, String>`
+note: function defined here
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | pub fn put_back<T>(cleaned: Result<T>, field: &mut T) -> Result<()> {
+   |        ^^^^^^^^
+
+error[E0425]: cannot find function `no_such_fn` in this scope
+  --> ui/fail/model_clean_takes_the_fields_type.rs:33:19
+   |
+33 |     #[col(clean = "no_such_fn", blocking)]
+   |                   ^^^^^^^^^^^^ not found in this scope

@@ -392,10 +392,13 @@ fn bound_tokens(col: &ColDef, k: &str, b: &Bound) -> (TokenStream, TokenStream) 
     // keep the macro's own span, which lints don't read as the user's text.
     let ctor = respan(quote!(<#v as #p::RuleBound>::#ctor), b.span);
     let fits = respan(quote!(#p::#fits::<#v>), b.span);
-    let assert = respan(quote!(::core::assert!), b.span);
+    let assert = respan(quote!(::core::assert!(FITS, #message);), b.span);
     (
         quote!(#ctor(#args)),
-        quote!(const _: () = #assert(#fits(#fit_args), #message);),
+        quote!(const _: () = {
+            const FITS: bool = #fits(#fit_args);
+            #assert
+        };),
     )
 }
 
@@ -469,15 +472,16 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
 /// One field's `clean`, for `clean` or `clean_blocking`.
 fn clean_call(col: &ColDef, path: &syn::Path, span: Span) -> TokenStream {
     let member = &col.member;
-    let call = respan(
-        quote!(#path(::morm::__private::Cleaned::take_for_clean(&mut self.#member))),
+    // The whole call points at the `clean`, so a function of another
+    // signature is refused there.
+    respan(
+        quote!(
+            ::morm::__private::put_back(
+                #path(::morm::__private::Cleaned::take_for_clean(&mut self.#member)),
+                &mut self.#member,
+            )?;
+        ),
         span,
-    );
-    quote!(
-        self.#member = match #call {
-            ::core::result::Result::Ok(value) => value,
-            ::core::result::Result::Err(e) => return ::core::result::Result::Err(e),
-        };
     )
 }
 

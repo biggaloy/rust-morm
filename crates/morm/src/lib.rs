@@ -79,7 +79,7 @@ pub mod __private {
     };
     pub use crate::rules::{
         Cleaned, RuleBound, RuleLen, RuleText, Ruled, Rules, bound_takes_decimal, bound_takes_int,
-        check as check_rules,
+        check as check_rules, put_back,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
 
