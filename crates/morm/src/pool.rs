@@ -514,47 +514,62 @@ async fn identity_error(client: &Client, e: tokio_postgres::Error) -> Error {
     if *code != SqlState::INSUFFICIENT_PRIVILEGE && *code != SqlState::UNDEFINED_FUNCTION {
         return Error::Postgres(Box::new(e));
     }
-    let said = format!("(the server said: {} ({}))", db.message(), code.code());
-    // The server's message names the function it refused; an identifier
-    // isn't translated, so this holds under any lc_messages.
-    let function = ["pg_is_in_recovery", "pg_control_system", "current_setting"]
-        .into_iter()
-        .find(|f| db.message().contains(f));
-    let Some(function) = function else {
-        return Error::Config {
-            message: format!(
-                "the server refused the statement morm runs at login to read its connection \
-                 budget and tell which server a pool reaches; no pool opens without it. {said}"
+    let probe = if refused_function(db.message()).is_some() {
+        // The role as the server has it, quoted as the grant needs it, and
+        // whether it can run each of the statement's two current_setting
+        // signatures (null when one isn't there at all).
+        client
+            .simple_query(
+                "SELECT pg_catalog.quote_ident(pg_catalog.current_user()), \
+                 pg_catalog.has_function_privilege(\
+                 pg_catalog.to_regprocedure('pg_catalog.current_setting(text)'), 'EXECUTE'), \
+                 pg_catalog.has_function_privilege(\
+                 pg_catalog.to_regprocedure('pg_catalog.current_setting(text, boolean)'), \
+                 'EXECUTE')",
             )
-            .into(),
-        };
+            .await
+            .ok()
+    } else {
+        None
     };
-    // The role as the server has it, quoted as the grant needs it, and which
-    // of the statement's two current_setting signatures it can run (null
-    // when one isn't there at all).
-    let probe = client
-        .simple_query(
-            "SELECT pg_catalog.quote_ident(pg_catalog.current_user()), \
-             pg_catalog.has_function_privilege(\
-             pg_catalog.to_regprocedure('pg_catalog.current_setting(text)'), 'EXECUTE'), \
-             pg_catalog.has_function_privilege(\
-             pg_catalog.to_regprocedure('pg_catalog.current_setting(text, boolean)'), 'EXECUTE')",
-        )
-        .await
-        .ok();
     let field = |i: usize| -> Option<String> {
         probe.as_ref()?.iter().find_map(|m| match m {
             SimpleQueryMessage::Row(row) => row.get(i).map(str::to_owned),
             _ => None,
         })
     };
-    let role = field(0).unwrap_or_else(|| "<role>".to_owned());
+    Error::Config {
+        message: refusal(db.message(), code.code(), [field(0), field(1), field(2)]).into(),
+    }
+}
+
+/// Which of the startup statement's functions the server's message names.
+/// An identifier isn't translated, so this holds under any `lc_messages`.
+fn refused_function(server: &str) -> Option<&'static str> {
+    ["pg_is_in_recovery", "pg_control_system", "current_setting"]
+        .into_iter()
+        .find(|f| server.contains(f))
+}
+
+/// The startup statement's refusal, from the server's message and code and
+/// what was read after it: the role, quoted, and whether it can run
+/// `current_setting(text)` and `current_setting(text, boolean)` (`t`, `f`,
+/// or none when unknown or the function isn't there).
+fn refusal(server: &str, code: &str, [role, text, text_bool]: [Option<String>; 3]) -> String {
+    let said = format!("(the server said: {server} ({code}))");
+    let Some(function) = refused_function(server) else {
+        return format!(
+            "the server refused the statement morm runs at login to read its connection budget \
+             and tell which server a pool reaches; no pool opens without it. {said}"
+        );
+    };
+    let role = role.unwrap_or_else(|| "<role>".to_owned());
     let (signatures, why) = if function == "current_setting" {
         // Each signature the role isn't shown to be able to run; both when
-        // the probe couldn't tell.
-        let mut signatures: Vec<&str> = [(1, "text"), (2, "text, boolean")]
+        // that couldn't be told.
+        let mut signatures: Vec<&str> = [(text, "text"), (text_bool, "text, boolean")]
             .into_iter()
-            .filter(|&(i, _)| field(i).as_deref() != Some("t"))
+            .filter(|(can, _)| can.as_deref() != Some("t"))
             .map(|(_, signature)| signature)
             .collect();
         if signatures.is_empty() {
@@ -585,13 +600,10 @@ async fn identity_error(client: &Client, e: tokio_postgres::Error) -> Error {
         .collect::<Vec<_>>()
         .join(" ");
     let it = if signatures.len() == 1 { "it" } else { "them" };
-    Error::Config {
-        message: format!(
-            "this role can't run {named}, which morm runs at login {why}; no pool opens without \
-             {it}. Grant {it} to the role morm logs in as: {grants} {said}"
-        )
-        .into(),
-    }
+    format!(
+        "this role can't run {named}, which morm runs at login {why}; no pool opens without {it}. \
+         Grant {it} to the role morm logs in as: {grants} {said}"
+    )
 }
 
 /// Every pool this process has open, with its server and `max`, so pools on
@@ -1074,5 +1086,83 @@ mod tests {
             capture.finish(),
             ["pool max 160 lowered to 46 (max_connections=100, reserved=3, margin=5, processes=2)"]
         );
+    }
+
+    // covers: R-0650
+    #[test]
+    fn the_refusal_names_the_function_the_server_refused_or_no_grant_at_all() {
+        let some = |v: &str| Some(v.to_owned());
+        // An identity function: its reason and its grant.
+        assert_eq!(
+            refusal(
+                "permission denied for function pg_is_in_recovery",
+                "42501",
+                [some("app"), some("t"), some("t")]
+            ),
+            "this role can't run pg_catalog.pg_is_in_recovery(), which morm runs at login to \
+             tell which server a pool reaches, so pools on one server share its connection \
+             budget however they reach it; no pool opens without it. Grant it to the role morm \
+             logs in as: GRANT EXECUTE ON FUNCTION pg_catalog.pg_is_in_recovery() TO app; (the \
+             server said: permission denied for function pg_is_in_recovery (42501))"
+        );
+        // current_setting: the budget's reason, and only the signature the
+        // role can't run.
+        let one = refusal(
+            "permission denied for function current_setting",
+            "42501",
+            [some("\"App\""), some("t"), some("f")],
+        );
+        assert_eq!(
+            one,
+            "this role can't run pg_catalog.current_setting(text, boolean), which morm runs at \
+             login to read max_connections and the reserved connection slots, so pools on one \
+             server share its connection budget; no pool opens without it. Grant it to the role \
+             morm logs in as: GRANT EXECUTE ON FUNCTION pg_catalog.current_setting(text, \
+             boolean) TO \"App\"; (the server said: permission denied for function \
+             current_setting (42501))"
+        );
+        // Both signatures when the role can run neither, or when that
+        // couldn't be told; the role as a placeholder when it couldn't be read.
+        for probe in [
+            [some("app"), some("f"), None],
+            [None, None, None],
+            [None, some("t"), some("t")],
+        ] {
+            let role = probe[0].clone().unwrap_or_else(|| "<role>".to_owned());
+            let both = refusal(
+                "permission denied for function current_setting",
+                "42501",
+                probe,
+            );
+            assert!(
+                both.starts_with(
+                    "this role can't run pg_catalog.current_setting(text) and \
+                     pg_catalog.current_setting(text, boolean), which"
+                ),
+                "{both}"
+            );
+            assert!(
+                both.contains(&format!(
+                    "no pool opens without them. Grant them to the role morm logs in as: GRANT \
+                     EXECUTE ON FUNCTION pg_catalog.current_setting(text) TO {role}; GRANT \
+                     EXECUTE ON FUNCTION pg_catalog.current_setting(text, boolean) TO {role}; \
+                     (the server said:"
+                )),
+                "{both}"
+            );
+        }
+        // A message naming none of them: the server's words, no grant.
+        let none = refusal(
+            "permission denied for schema pg_catalog",
+            "42501",
+            [some("app"), some("t"), some("t")],
+        );
+        assert_eq!(
+            none,
+            "the server refused the statement morm runs at login to read its connection budget \
+             and tell which server a pool reaches; no pool opens without it. (the server said: \
+             permission denied for schema pg_catalog (42501))"
+        );
+        assert!(!none.contains("GRANT"));
     }
 }
