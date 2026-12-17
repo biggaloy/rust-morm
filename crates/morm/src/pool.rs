@@ -121,7 +121,7 @@ impl managed::Manager for Manager {
     /// pool's statement generation is replaced too, by one atomic read
     /// (R-0975).
     async fn recycle(&self, slot: &mut Slot, _: &Metrics) -> RecycleResult<Error> {
-        if slot.client().is_closed() {
+        if slot.client.as_ref().is_none_or(Client::is_closed) {
             return Err(RecycleError::message("closed"));
         }
         if slot.generation < self.generation.load(Ordering::Acquire) {
@@ -719,8 +719,9 @@ const MAX_CANCEL_PAUSE: Duration = Duration::from_secs(5);
 /// is sent again while the connection stays open, since one that reached the
 /// server before the statement started does nothing; one that finds no
 /// statement running is ignored.
-async fn cancel_and_close(pool: managed::Pool<Manager>, mut object: Object<Manager>) {
-    let slot = &mut *object;
+async fn cancel_and_close(pool: managed::Pool<Manager>, object: Object<Manager>) {
+    let mut closing = Closing(Some(object));
+    let slot = &mut **closing.0.as_mut().expect("held until the end");
     let client = slot.client.take().expect("open until it retires");
     let token = client.cancel_token();
     drop(client);
@@ -733,7 +734,19 @@ async fn cancel_and_close(pool: managed::Pool<Manager>, mut object: Object<Manag
         }
         pause = (pause * 2).min(MAX_CANCEL_PAUSE);
     }
-    drop(Object::take(object));
+}
+
+/// A connection on its way out, taken out of the pool when this drops: when
+/// [`cancel_and_close`] ends, or if its task is stopped first, as when the
+/// runtime shuts down, so it never goes back to the pool without its client.
+struct Closing(Option<Object<Manager>>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(object) = self.0.take() {
+            drop(Object::take(object));
+        }
+    }
 }
 
 impl std::fmt::Debug for Pooled<'_> {
