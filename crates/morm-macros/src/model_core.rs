@@ -26,7 +26,7 @@ use syn::parse::{ParseStream, Parser};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Token, Type};
 
-use crate::expand::Feature;
+use crate::expand::{Feature, no_constraints};
 use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
 use crate::sql_type::{Family, Stores, stores};
 
@@ -60,6 +60,8 @@ pub(crate) const FEATURE: Feature = Feature {
         "flatten",
     ],
     expand,
+    constraints: no_constraints,
+    reader: None,
 };
 
 /// The hidden argument a column set's macro calls `#[model]` back with.
@@ -1822,7 +1824,7 @@ fn respan(tokens: TokenStream, span: Span) -> TokenStream {
 /// field's value is never sent, so it takes the type's `Default`. The call
 /// to `Default` is spanned at the field's type, so a type without one is
 /// refused there, with why (S4-2).
-fn default_value(col: &ColDef) -> TokenStream {
+pub(crate) fn default_value(col: &ColDef) -> TokenStream {
     let inner = if col.option {
         quote!(::core::option::Option::None)
     } else if let Some(lit) = (!col.db_set).then(|| literal_tokens(col)).flatten() {
@@ -1865,11 +1867,25 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     let columns = def.cols.iter().filter(|c| c.stored()).map(|c| {
         let name = &c.name;
         let field = &c.path;
+        // With no `sql`, the column the field's type maps to: its
+        // `SqlType::CAST`, or for an integer type the smallest column that
+        // holds it, such as `numeric(20,0)` for `u64` (R-0190), as
+        // `morm::__private::Probe` gives it.
         let sql_type = match &c.sql {
             Some(s) => quote!(#s),
             None => {
-                let t = sql_type(c);
-                quote!(#t::CAST)
+                let ty = match c.wrapper {
+                    Wrapper::None => c.emit_ty.to_token_stream(),
+                    Wrapper::OrDefault => {
+                        let t = &c.emit_ty;
+                        quote!(<#t as ::morm::__private::Wrapper>::Inner)
+                    }
+                };
+                quote!({
+                    #[allow(unused_imports)]
+                    use ::morm::__private::NotRanged as _;
+                    ::morm::__private::Probe::<#ty>::COLUMN
+                })
             }
         };
         let nullable = c.nullable();
@@ -1893,6 +1909,8 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     });
     let pk = def.cols.iter().filter(|c| c.pk).map(|c| &c.name);
     let was = names_slice(def.was.as_ref());
+    // Each feature's column constraints (`Feature::constraints`).
+    let checks = crate::expand::constraints(def);
     quote!(::morm::__model_meta! {
         impl #ident {
             /// The model's schema metadata: built only into `morm-mgr`.
@@ -1904,7 +1922,12 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 columns: &[#(#columns),*],
                 primary_key: &[#(#pk),*],
                 indexes: &[],
-                constraints: &[],
+                constraints: {
+                    const ALL: &[::core::option::Option<#meta::ConstraintMeta>] = &[#(#checks),*];
+                    const N: usize = ::morm::__private::count_checks(ALL);
+                    const CHECKS: [#meta::ConstraintMeta; N] = ::morm::__private::checks::<N>(ALL);
+                    &CHECKS
+                },
                 was: #was,
                 comment: ::core::option::Option::None,
             };
@@ -1996,10 +2019,22 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         let ty = quote!(::morm::__private::tokio_postgres::types::Type);
         // A const's own `&` lives for 'static; one in a call's argument
         // wouldn't, since a Type has a destructor.
+        // A list field's column has list cast "" and list carrier
+        // `unknown`, where its type's would refuse a list of lists
+        // (`contracts.md`'s `Column`, R-0186).
+        let field_ty = &c.emit_ty;
         quote!({
+            #[allow(unused_imports)]
+            use ::morm::__private::ListOf as _;
             const CARRIER: &#ty = &#t::CARRIER;
-            const LIST_CARRIER: &#ty = &#t::LIST_CARRIER;
-            ::morm::Column::new(#name, #t::CAST, #t::CAST_LIST, CARRIER, LIST_CARRIER)
+            const LIST_CARRIER: &#ty = ::morm::__private::Probe::<#field_ty>::LIST_CARRIER;
+            ::morm::Column::new(
+                #name,
+                #t::CAST,
+                ::morm::__private::Probe::<#field_ty>::LIST_CAST,
+                CARRIER,
+                LIST_CARRIER,
+            )
         })
     };
     let column_type = |c: &ColDef| {
@@ -2156,15 +2191,18 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             n += 1;
         }
     }
+    // Each field through the reader a feature gives (`Feature::reader`):
+    // step 05's decoder its type picks, built against its column (R-0925).
     let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| {
         fields_of(&def, &|i, c| match positions[i] {
             Some(at) => {
                 let at = how(at, c);
-                quote!(row.try_get(#at).map_err(::morm::__private::pg_error)?)
+                crate::expand::read(c, &c.emit_ty.to_token_stream(), &at)
             }
             None => default_value(c),
         })
     };
+    let scope = crate::expand::read_scope();
     let by_position = reads(&|i, _| quote!(#i));
     let by_name = reads(&|_, c| {
         let n = &c.name;
@@ -2259,10 +2297,12 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             const SELECT: &'static str = #ident::SELECT;
 
             fn from_row(row: &#row) -> ::morm::Result<Self> {
+                #scope
                 ::core::result::Result::Ok(#ident { #(#by_position),* })
             }
 
             fn from_row_named(row: &#row) -> ::morm::Result<Self> {
+                #scope
                 ::core::result::Result::Ok(#ident { #(#by_name),* })
             }
 
@@ -2270,6 +2310,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
                 row: &#row,
                 decoders: &::morm::Decoders<Self>,
             ) -> ::morm::Result<Self> {
+                #scope
                 ::core::result::Result::Ok(#ident { #(#by_decoder),* })
             }
         }

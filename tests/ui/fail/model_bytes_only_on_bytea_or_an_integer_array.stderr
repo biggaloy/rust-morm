@@ -1,0 +1,35 @@
+error[E0080]: evaluation panicked: `underscore_int2` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers on an integer array such as `int2[]`, but its `sql` is `_int2`, which is neither. Postgres's `_int2` spelling isn't read as an integer array, and an `sql` naming a domain doesn't say what the domain is over, so both are refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out for `bytea`
+  --> ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs:17:26
+   |
+17 |     pub underscore_int2: Vec<u8>,
+   |                          ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `underscore_int4` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers on an integer array such as `int2[]`, but its `sql` is `_int4`, which is neither. Postgres's `_int2` spelling isn't read as an integer array, and an `sql` naming a domain doesn't say what the domain is over, so both are refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out for `bytea`
+  --> ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs:19:26
+   |
+19 |     pub underscore_int4: Option<Vec<u8>>,
+   |                          ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `on_text` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers on an integer array such as `int2[]`, but its `sql` is `text`, which is neither. Postgres's `_int2` spelling isn't read as an integer array, and an `sql` naming a domain doesn't say what the domain is over, so both are refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out for `bytea`
+  --> ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs:21:18
+   |
+21 |     pub on_text: Vec<u8>,
+   |                  ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `on_jsonb` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers on an integer array such as `int2[]`, but its `sql` is `jsonb`, which is neither. Postgres's `_int2` spelling isn't read as an integer array, and an `sql` naming a domain doesn't say what the domain is over, so both are refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out for `bytea`
+  --> ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs:23:19
+   |
+23 |     pub on_jsonb: Bytes,
+   |                   ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `on_a_domain` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers on an integer array such as `int2[]`, but its `sql` is `bytea_domain`, which is neither. Postgres's `_int2` spelling isn't read as an integer array, and an `sql` naming a domain doesn't say what the domain is over, so both are refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out for `bytea`
+  --> ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs:25:22
+   |
+25 |     pub on_a_domain: Vec<u8>,
+   |                      ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `quoted_upper` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers on an integer array such as `int2[]`, but its `sql` is `"BYTEA"`, which is neither. Postgres's `_int2` spelling isn't read as an integer array, and an `sql` naming a domain doesn't say what the domain is over, so both are refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out for `bytea`
+  --> ui/fail/model_bytes_only_on_bytea_or_an_integer_array.rs:27:23
+   |
+27 |     pub quoted_upper: Vec<u8>,
+   |                       ^^^ evaluation of `_` failed here

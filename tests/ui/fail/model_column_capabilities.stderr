@@ -1,0 +1,80 @@
+error[E0277]: this column can't be written with `set_expr`
+  --> ui/fail/model_column_capabilities.rs:67:22
+   |
+67 |     changes.set_expr(Stock::F.doubled);
+   |             -------- ^^^^^^^^^^^^^^^^ `doubled` doesn't allow `set_expr`
+   |             |
+   |             required by a bound introduced by this call
+   |
+help: the trait `SetExpr` is not implemented for `doubled`
+  --> ui/fail/model_column_capabilities.rs:53:1
+   |
+53 | #[model]
+   | ^^^^^^^^
+help: the trait `SetExpr` is implemented for `qty`
+  --> ui/fail/model_column_capabilities.rs:53:1
+   |
+53 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `Changes::<M>::set_expr`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn set_expr<T, C: cap::SetExpr>(&mut self, column: Column<M, T, C>) {
+   |                           ^^^^^^^^^^^^ required by this bound in `Changes::<M>::set_expr`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: this column can't be written with `set_expr`
+  --> ui/fail/model_column_capabilities.rs:68:22
+   |
+68 |     changes.set_expr(Stock::F.next);
+   |             -------- ^^^^^^^^^^^^^ `next` doesn't allow `set_expr`
+   |             |
+   |             required by a bound introduced by this call
+   |
+help: the trait `SetExpr` is not implemented for `next`
+  --> ui/fail/model_column_capabilities.rs:53:1
+   |
+53 | #[model]
+   | ^^^^^^^^
+help: the trait `SetExpr` is implemented for `qty`
+  --> ui/fail/model_column_capabilities.rs:53:1
+   |
+53 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `Changes::<M>::set_expr`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn set_expr<T, C: cap::SetExpr>(&mut self, column: Column<M, T, C>) {
+   |                           ^^^^^^^^^^^^ required by this bound in `Changes::<M>::set_expr`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: this column can't be filtered on with `.by()` or `.any()`
+  --> ui/fail/model_column_capabilities.rs:69:42
+   |
+69 |     let _ = Condition::<Stock>::new().by(Stock::F.next, Qty(1));
+   |                                       -- ^^^^^^^^^^^^^ `next` doesn't allow `.by()`
+   |                                       |
+   |                                       required by a bound introduced by this call
+   |
+help: the trait `By` is not implemented for `next`
+  --> ui/fail/model_column_capabilities.rs:53:1
+   |
+53 | #[model]
+   | ^^^^^^^^
+help: the following other types implement trait `By`
+  --> ui/fail/model_column_capabilities.rs:53:1
+   |
+53 | #[model]
+   | ^^^^^^^^
+   | |
+   | `doubled`
+   | `qty`
+note: required by a bound in `Condition::<M>::by`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn by<T, C, V>(mut self, column: Column<M, T, C>, value: V) -> Self
+   |            -- required by a bound in this associated function
+...
+   |         C: cap::By,
+   |            ^^^^^^^ required by this bound in `Condition::<M>::by`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)

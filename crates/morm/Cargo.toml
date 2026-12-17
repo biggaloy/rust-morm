@@ -11,6 +11,11 @@ readme = "README.md"
 [dependencies]
 # BytesMut is in the signature of every encoder (Fits, FitsList).
 bytes = { version = "1.12.1", default-features = false }
+# DateTime<Utc>, NaiveDateTime, NaiveDate and NaiveTime are types #[model]
+# infers a column for (R-0186), so morm implements SqlType for them (R-1298)
+# and decodes them through tokio-postgres's with-chrono-0_4 feature (step 05).
+# serde: every model implements Serialize (R-0218), so each field type must.
+chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
 # morm::Pool (R-0624, R-0013, proof 12): deadpool's managed core with morm's
 # own manager, not deadpool-postgres, whose statement cache has no size
 # limit. It waits with timeouts, closes and resizes; rt_tokio_1 runs the wait
@@ -23,9 +28,14 @@ morm-macros.workspace = true
 # Serialize: every model implements it (R-0218, step 04), and tx.emit's event
 # takes it.
 serde = { version = "1.0.229", default-features = false, features = ["std"] }
+# serde_json::Value is the type #[model] infers jsonb for (R-0186), so morm
+# implements SqlType for it (R-1298); already in Cargo.lock.
+serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 # runtime: Config::connect, which opens a socket or TCP connection itself, and
 # checks target_session_attrs on each host as the driver does (R-1277).
-tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime"] }
+# Step 05 turns on the decoders of the types #[model] infers a column for:
+# chrono's, uuid's and serde_json's.
+tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
 # Runs each connection's driver task, and bounds connect_timeout over the
 # whole open, TLS and login included. Already in Cargo.lock through
 # tokio-postgres.
@@ -37,12 +47,11 @@ tokio = { version = "1.54.1", default-features = false, features = ["rt", "net",
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
 # morm::Uuid is a re-export, so models and bases can name it before step 13
-# adds its encoding.
-uuid = { version = "1.29.2", default-features = false }
+# adds its encoding. serde: every model implements Serialize (R-0218), so a
+# Uuid field must (step 05).
+uuid = { version = "1.29.2", default-features = false, features = ["serde"] }
 
 [dev-dependencies]
-# Step 04's model tests check Serialize's output.
-serde_json = "1"
 # #[tokio::test], and an in-memory server for a Db that runs nothing.
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }
 
