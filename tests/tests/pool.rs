@@ -755,12 +755,15 @@ async fn requests_dropped_mid_statement_are_cancelled_and_never_put_the_pool_ove
 }
 
 /// A statement that ignores cancel requests until it can take the advisory
-/// lock `key`, as a backend that can't take the cancel yet does.
+/// lock `key`, as a backend that can't take the cancel yet does. PL/pgSQL
+/// checks for a cancel before each statement too, so the loop is nested in a
+/// second one that catches a cancel taken between the inner blocks.
 fn deaf_to_cancels(key: u32) -> String {
     format!(
-        "DO $$ BEGIN LOOP BEGIN \
-           EXIT WHEN pg_catalog.pg_try_advisory_lock({key}); \
+        "DO $$ BEGIN <<outer>> LOOP BEGIN LOOP BEGIN \
+           EXIT outer WHEN pg_catalog.pg_try_advisory_lock({key}); \
            PERFORM pg_catalog.pg_sleep(0.05); \
+         EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; \
          EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; END $$"
     )
 }
