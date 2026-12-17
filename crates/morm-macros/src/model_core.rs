@@ -851,7 +851,7 @@ pub(crate) fn doc_comment(attrs: &[syn::Attribute]) -> Option<String> {
 
 /// Collects errors, so one expansion reports every mistake at once.
 #[derive(Default)]
-pub(crate) struct Errors(Option<syn::Error>);
+pub(crate) struct Errors(pub(crate) Option<syn::Error>);
 
 impl Errors {
     pub(crate) fn push(&mut self, e: syn::Error) {
@@ -1159,7 +1159,10 @@ fn parse_col(
             syn::parse_quote!(<#path as ::morm::__private::FlatColumn<#position>>::Ty),
             Some(*index),
         ),
-        _ => (field.emit_ty.clone().unwrap_or_else(|| field.ty.clone()), None),
+        _ => (
+            field.emit_ty.clone().unwrap_or_else(|| field.ty.clone()),
+            None,
+        ),
     };
     let field_ident = match site {
         Site::Flat { field: flat, .. } => (*flat).clone(),

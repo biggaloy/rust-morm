@@ -222,7 +222,11 @@ mod tests {
     // covers: R-0329
     #[test]
     fn a_shared_name_panics_naming_both() {
-        no_shared_name("T", &[check("a", "CHECK (x)"), check("b", "CHECK (y)")], &["c"]);
+        no_shared_name(
+            "T",
+            &[check("a", "CHECK (x)"), check("b", "CHECK (y)")],
+            &["c"],
+        );
         let shared = std::panic::catch_unwind(|| {
             no_shared_name(
                 "T",
@@ -249,11 +253,15 @@ mod tests {
              index another `name`"
         );
         // A long definition is cut, on a character boundary.
-        let long = "é".repeat(200);
+        let long: &'static str = "é".repeat(200).leak();
         let cut = std::panic::catch_unwind(|| {
-            no_shared_name("T", &[check("x", &long), check("x", "y")], &[])
+            no_shared_name("T", &[check("x", long), check("x", "y")], &[])
         })
         .unwrap_err();
-        assert!(cut.downcast_ref::<String>().unwrap().contains("é...` and `y`"));
+        assert!(
+            cut.downcast_ref::<String>()
+                .unwrap()
+                .contains("é...` and `y`")
+        );
     }
 }

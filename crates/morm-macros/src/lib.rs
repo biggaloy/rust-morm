@@ -11,10 +11,12 @@
 //! Step 04 adds `#[model]` itself and its core feature, `model_core`; step
 //! 05 adds type inference and decoding, `model_types`.
 
+mod bases;
 mod expand;
 mod ir;
 mod model_core;
 mod model_types;
+mod schema;
 mod sql_type;
 
 use proc_macro::TokenStream;
@@ -64,6 +66,38 @@ use crate::ir::{Kind, StructIr};
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
     attribute(Kind::Model, args.into(), item.into()).into()
+}
+
+/// Makes a plain struct a base: fields, indexes and an `ordering` that
+/// models take as their own with `#[model(base = ..)]`.
+///
+/// ```text
+/// #[morm::base(base = "common_uuid")]        // a base can extend another base
+/// pub struct Tenanted {
+///     #[col(fk = Tenant::id, index)]
+///     pub tenant_id: Uuid,
+/// }
+///
+/// #[morm::model(table = "invoices", base = Tenanted)]
+/// pub struct Invoice { pub total: i64 }      // invoice.tenant_id is a plain field
+/// ```
+///
+/// The fields become real fields of the model, with every `#[col]` option,
+/// so there's no nested struct and no runtime cost. A field defined in both
+/// the base and the model is a compile error. A base takes `base`,
+/// `indexes` and `ordering`, and works across crates; its fields' types
+/// resolve where the base is written. The built-in bases (`"common"`,
+/// `"common_uuid"`, `"pk_only"`, `"pk_uuid_only"`) are bases like this one.
+#[proc_macro_attribute]
+pub fn base(args: TokenStream, item: TokenStream) -> TokenStream {
+    let site = proc_macro::Span::call_site();
+    let salt = salt(&format!(
+        "{}:{}:{}",
+        site.file(),
+        site.line(),
+        site.column()
+    ));
+    bases::base(args.into(), item.into(), &salt).into()
 }
 
 /// Makes a plain struct a reusable set of columns, which a model embeds with
@@ -148,12 +182,22 @@ fn attribute(
     args: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
-    let ir = match StructIr::parse(kind, args.clone(), item.clone()) {
+    let mut ir = match StructIr::parse(kind, args.clone(), item.clone()) {
         Ok(ir) => ir,
         Err(e) => return e.to_compile_error(),
     };
+    if let Some(call) = bases::callback(&ir, &args, &item) {
+        return call;
+    }
     if let Some(call) = model_core::flatten_callback(&ir, &args, &item) {
         return call;
+    }
+    if kind == Kind::Model
+        && let Err(e) = bases::splice(&mut ir)
+    {
+        let mut out = ir.struct_tokens();
+        out.extend(e.to_compile_error());
+        return out;
     }
     let mut out = ir.struct_tokens();
     match expand::expand(&ir) {

@@ -4,6 +4,7 @@
 // step 03 from contracts.md. Where a later step fills in behaviour, the entry
 // point names that step and panics until then.
 
+mod bases;
 mod column;
 mod conn;
 mod connect;
@@ -17,6 +18,7 @@ mod model;
 mod model_support;
 mod param;
 pub mod query;
+mod schema_support;
 mod sqltext;
 mod stats;
 #[cfg(feature = "tls")]
@@ -39,6 +41,10 @@ pub use morm_macros::model;
 /// Makes a plain struct a reusable set of columns, which a model embeds with
 /// `#[col(flatten)]`: see the `morm-macros` crate.
 pub use morm_macros::columns;
+
+/// Makes a plain struct a base, whose fields, indexes and `ordering` models
+/// take as their own with `#[model(base = ..)]`: see the `morm-macros` crate.
+pub use morm_macros::base;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -74,7 +80,15 @@ pub mod __private {
         FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
         takes_decimal, takes_int,
     };
+    pub use crate::schema_support::{
+        BaseField, Fitted, fit_all, fitted, no_shared_name, same_str, uuid_v7,
+    };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
+
+    /// The built-in bases, by the names `base = ".."` takes.
+    pub mod bases {
+        pub use crate::bases::{Common, CommonUuid, PkOnly, PkUuidOnly};
+    }
 
     /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
     pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {

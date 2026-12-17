@@ -28,7 +28,6 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::{ParseStream, Parser};
-use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, Lit, Meta, Token};
 
 use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
@@ -108,7 +107,11 @@ fn has_fields(args: &[Meta]) -> bool {
 /// For a model or base whose `base` hasn't handed back its fields yet, the
 /// call to the base's macro that does; `None` otherwise, or when `base` is
 /// wrong (which [`splice`] reports).
-pub(crate) fn callback(ir: &StructIr, args: &TokenStream, item: &TokenStream) -> Option<TokenStream> {
+pub(crate) fn callback(
+    ir: &StructIr,
+    args: &TokenStream,
+    item: &TokenStream,
+) -> Option<TokenStream> {
     if !matches!(ir.kind, Kind::Model | Kind::Base) || has_fields(&ir.args) {
         return None;
     }
@@ -131,13 +134,16 @@ struct Handed {
 /// Reads `__base_fields({ fields } { args })`.
 fn handed(meta: &Meta) -> syn::Result<Handed> {
     let Meta::List(list) = meta else {
-        return Err(syn::Error::new_spanned(meta, "`__base_fields` is morm's own"));
+        return Err(syn::Error::new_spanned(
+            meta,
+            "`__base_fields` is morm's own",
+        ));
     };
     (|input: ParseStream<'_>| {
         let named: syn::FieldsNamed = input.parse()?;
         let content;
         syn::braced!(content in input);
-        let args = content.parse_terminated(Meta::parse, Token![,])?;
+        let args = syn::punctuated::Punctuated::<Meta, Token![,]>::parse_terminated(&content)?;
         Ok(Handed {
             fields: fields_ir(named)?,
             args: args.into_iter().collect(),
@@ -170,7 +176,10 @@ pub(crate) fn splice(ir: &mut StructIr) -> syn::Result<()> {
     let meta = ir.args.remove(at);
     let handed = handed(&meta)?;
     let Some(BaseRef::Path(path)) = base else {
-        return Err(syn::Error::new_spanned(meta, "`__base_fields` is morm's own"));
+        return Err(syn::Error::new_spanned(
+            meta,
+            "`__base_fields` is morm's own",
+        ));
     };
     let mut errors = Errors::default();
     for own in &ir.fields {
@@ -208,7 +217,10 @@ pub(crate) fn splice(ir: &mut StructIr) -> syn::Result<()> {
         f.index = index;
     }
     ir.fields = fields;
-    let has_ordering = ir.args.iter().any(|m| key(m).is_some_and(|k| k == "ordering"));
+    let has_ordering = ir
+        .args
+        .iter()
+        .any(|m| key(m).is_some_and(|k| k == "ordering"));
     for arg in handed.args {
         let k = key(&arg).map(ToString::to_string);
         match k.as_deref() {
@@ -247,7 +259,10 @@ pub(crate) fn base(args: TokenStream, item: TokenStream, salt: &str) -> TokenStr
             }
         }
         if !ir.generics.params.is_empty() || ir.generics.where_clause.is_some() {
-            errors.push(syn::Error::new_spanned(&ir.generics, "a base can't be generic"));
+            errors.push(syn::Error::new_spanned(
+                &ir.generics,
+                "a base can't be generic",
+            ));
         }
         let model_keys: Vec<&str> = crate::expand::FEATURES
             .iter()

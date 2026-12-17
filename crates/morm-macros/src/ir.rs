@@ -58,7 +58,6 @@ pub(crate) struct StructIr {
 /// One field.
 pub(crate) struct FieldIr {
     /// Its position among the struct's fields.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no feature reads it yet"))]
     pub(crate) index: usize,
     /// The arguments of its `#[col(..)]` attributes, in order.
     pub(crate) col: Vec<Meta>,
