@@ -1,4 +1,18 @@
+//! The pooler job: run through each supported PgBouncer, 1.20.1, 1.22 and
+//! 1.26.1, in transaction mode, in front of each of Postgres 15 to 18, as
+//! `MORM_TEST_DSN` names it (R-1238). `MORM_TEST_PGBOUNCER_ADMIN_DSN` names
+//! its admin console.
+//!
+//! Statements run on connections checked out of morm's pool for one
+//! statement, as step 11's tests do, until step 14 builds `Conn::run`.
+
+use std::collections::BTreeSet;
+
+use morm::{Db, Error};
 use morm_tests::{Transport, connect, connect_to, simple_rows, target};
+use tokio::sync::Mutex;
+
+static SERIAL: Mutex<()> = Mutex::const_new(());
 
 // covers: R-0792
 #[tokio::test]
@@ -7,15 +21,22 @@ async fn queries_pass_through_pgbouncer_in_transaction_mode() {
     let client = connect().await;
     simple_rows(&client, "select 1").await;
 
-    let admin_dsn = std::env::var("MORM_TEST_PGBOUNCER_ADMIN_DSN")
-        .expect("MORM_TEST_PGBOUNCER_ADMIN_DSN must name the admin console");
-    let admin = connect_to(&admin_dsn).await;
+    let admin = connect_to(&admin_dsn()).await;
     let config = simple_rows(&admin, "SHOW CONFIG").await;
-    let pool_mode = config
-        .iter()
-        .find(|row| row.get("key") == Some("pool_mode"))
-        .and_then(|row| row.get("value"));
-    assert_eq!(pool_mode, Some("transaction"));
+    let value = |key: &str| {
+        config
+            .iter()
+            .find(|row| row.get("key") == Some(key))
+            .and_then(|row| row.get("value"))
+            .map(str::to_owned)
+    };
+    assert_eq!(value("pool_mode").as_deref(), Some("transaction"));
+    // Several server sessions per pool, reached in turn, as production does
+    // (EA).
+    assert_eq!(value("server_round_robin").as_deref(), Some("1"));
+    let size: u32 = value("default_pool_size").unwrap().parse().unwrap();
+    assert!(size >= 3, "default_pool_size {size}");
+    assert_eq!(value("min_pool_size"), value("default_pool_size"));
     let clients = simple_rows(&admin, "SHOW CLIENTS").await;
     assert!(
         clients
@@ -23,4 +44,128 @@ async fn queries_pass_through_pgbouncer_in_transaction_mode() {
             .any(|c| c.get("database") == Some("postgres")),
         "the test's connection isn't going through this PgBouncer"
     );
+}
+
+fn admin_dsn() -> String {
+    std::env::var("MORM_TEST_PGBOUNCER_ADMIN_DSN")
+        .expect("MORM_TEST_PGBOUNCER_ADMIN_DSN must name the admin console")
+}
+
+/// PgBouncer's host and port, from `MORM_TEST_DSN`.
+fn pgbouncer() -> (String, String) {
+    let dsn = &target().dsn;
+    let field = |key: &str| {
+        dsn.split_whitespace()
+            .find_map(|kv| kv.strip_prefix(key))
+            .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
+            .to_owned()
+    };
+    (field("host="), field("port="))
+}
+
+/// A `morm.toml` reaching database `name` through this PgBouncer, which
+/// logs in as its forced user, with `pooler = "transaction"`.
+fn config(name: &str, pool: &str) -> String {
+    let (host, port) = pgbouncer();
+    format!(
+        "[database]\nhost = \"{host}\"\nport = {port}\nuser = \"{name}\"\nname = \
+         \"{name}\"\nsslmode = \"disable\"\npooler = \"transaction\"\n\n[pool]\n{pool}"
+    )
+}
+
+fn write_config(text: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("morm-pooler-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("morm.toml");
+    std::fs::write(&path, text).unwrap();
+    // SAFETY: every test here that touches the environment holds SERIAL.
+    unsafe { std::env::set_var("MORM_CONFIG", &path) };
+    path
+}
+
+// covers: T-0300, R-0670, R-0669
+#[tokio::test]
+async fn every_session_shows_the_binarys_name_and_reports_utc_with_the_role_in_berlin() {
+    let _serial = SERIAL.lock().await;
+    // The role's own zone is Europe/Berlin: morm's TimeZone wins, through
+    // PgBouncer, on every server session the pool's clients reach.
+    let direct = connect_to(&direct_dsn()).await;
+    let role_zone = simple_rows(
+        &direct,
+        "SELECT array_to_string(setconfig, ',') FROM pg_db_role_setting s JOIN pg_roles r ON \
+         r.oid = s.setrole WHERE r.rolname = 'morm_berlin'",
+    )
+    .await;
+    assert_eq!(role_zone[0].get(0), Some("TimeZone=Europe/Berlin"));
+    write_config(&config("morm_berlin", "min = 3\nmax = 3\n"));
+    let db = Db::connect().await.unwrap();
+    let name = db.__opened().connection.application_name.clone();
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(
+        name,
+        exe.file_name().unwrap().to_str().unwrap(),
+        "the binary's name"
+    );
+    let mut backends = BTreeSet::new();
+    for _ in 0..10 {
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            held.push(db.__client().await.unwrap());
+        }
+        // At once, so PgBouncer gives each client its own server session.
+        let rows = futures_util::future::join_all(held.iter_mut().map(|c| async move {
+            let result = c
+                .start()
+                .simple_query(
+                    "SELECT current_setting('TimeZone'), a.application_name, a.pid::text FROM \
+                     pg_stat_activity a, pg_sleep(0.05) WHERE a.pid = pg_backend_pid()",
+                )
+                .await;
+            c.finished(result).unwrap()
+        }))
+        .await;
+        for rows in rows {
+            let tokio_postgres::SimpleQueryMessage::Row(row) = &rows[1] else {
+                panic!("one row");
+            };
+            assert_eq!(row.get(0), Some("UTC"));
+            assert_eq!(row.get(1), Some(name.as_str()));
+            backends.insert(row.get(2).unwrap().to_owned());
+        }
+    }
+    assert!(
+        backends.len() > 1,
+        "the clients reached one server session only: {backends:?}"
+    );
+}
+
+/// The job's Postgres, straight.
+fn direct_dsn() -> String {
+    std::env::var("MORM_TEST_DIRECT_DSN").expect("MORM_TEST_DIRECT_DSN must name Postgres itself")
+}
+
+// covers: R-0673
+#[tokio::test]
+async fn db_hold_returns_pooler_mode_through_pgbouncer() {
+    let _serial = SERIAL.lock().await;
+    write_config(&config("postgres", "max = 3\n"));
+    let db = Db::connect().await.unwrap();
+    let Err(Error::PoolerMode { feature }) = db.hold().await else {
+        panic!("a session can't be kept behind PgBouncer in transaction mode");
+    };
+    assert_eq!(feature, "db.hold()");
+}
+
+// covers: R-0675
+#[tokio::test]
+async fn through_pgbouncer_max_must_be_set_and_isnt_lowered_to_max_connections() {
+    let _serial = SERIAL.lock().await;
+    write_config(&config("postgres", ""));
+    let Err(Error::Config { message }) = Db::connect().await else {
+        panic!("an \"auto\" max is refused");
+    };
+    assert!(message.contains("max can't be \"auto\""), "{message}");
+    write_config(&config("postgres", "max = 5000\n"));
+    let db = Db::connect().await.unwrap();
+    assert_eq!(db.__limits().1, 5000);
 }
