@@ -773,8 +773,8 @@ pub(crate) fn counts_list(sql: Option<&str>) -> bool {
     };
     // `citext` in any schema; an unquoted `char` too, as `bpchar`.
     let name = match toks.as_slice() {
-        [Tok::Word(n), ..] => Some(n.as_str()),
         [_, Tok::Punct('.'), Tok::Word(n) | Tok::Quoted(n), ..] if n == "citext" => Some("citext"),
+        [Tok::Word(n), ..] if n == "char" => Some("char"),
         _ => catalog_name(&toks).map(|(n, _)| n),
     };
     // A list: `[]`, `[n]` or `array` after the name.

@@ -439,3 +439,84 @@ async fn each_column_family_db_check_takes_agrees_with_the_app() {
     }
     simple_rows(&client, "DROP SCHEMA morm_step09_families CASCADE").await;
 }
+
+/// Literal defaults the rules take, each as Postgres stores it (S9-10): a
+/// quoted number on a number field, `Infinity` beside a `min`, a list and
+/// `bytea` beside `len`, and a bare number and a boolean on a text field.
+#[morm::model(table = "defaulted")]
+pub struct Defaulted {
+    #[col(pk)]
+    pub id: i64,
+    #[col(default = "'5'", min = 1, max = 9, db_check)]
+    pub quoted_int: Option<i32>,
+    #[col(default = "'Infinity'", min = 0, db_check)]
+    pub top: Option<f64>,
+    #[col(default = "'{a,\"b c\"}'", len = "1..=2", db_check)]
+    pub list: Option<Vec<String>>,
+    #[col(default = "'\\x0102'", len = "..=2", db_check)]
+    pub bytes: Option<Vec<u8>>,
+    #[col(default = "5.0", len = "3..=3", db_check)]
+    pub num_text: Option<String>,
+    #[col(default = "true", choices = "true,false", db_check)]
+    pub flag_text: Option<String>,
+}
+
+// covers: R-0302, R-0292
+#[tokio::test]
+async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
+    // S9-10: a row that leaves each field to the database passes the
+    // CHECKs morm writes, and holds what the app's rules take.
+    let client = connect().await;
+    // Its CHECKs as the macro writes them, in the form `CHECKED` gives.
+    let table = "CREATE TABLE defaulted (
+    \"id\" bigint PRIMARY KEY,
+    \"quoted_int\" integer DEFAULT '5',
+    \"top\" double precision DEFAULT 'Infinity',
+    \"list\" text[] DEFAULT '{a,\"b c\"}',
+    \"bytes\" bytea DEFAULT '\\x0102',
+    \"num_text\" text DEFAULT 5.0,
+    \"flag_text\" text DEFAULT true,
+    CONSTRAINT \"__CHK_defaulted_quoted_int_rules__\"
+        CHECK (\"quoted_int\" >= '1' AND \"quoted_int\" <= '9'),
+    CONSTRAINT \"__CHK_defaulted_top_rules__\" CHECK (\"top\" >= '0' AND \"top\" <> 'NaN'),
+    CONSTRAINT \"__CHK_defaulted_list_rules__\"
+        CHECK (cardinality(\"list\") >= 1 AND cardinality(\"list\") <= 2),
+    CONSTRAINT \"__CHK_defaulted_bytes_rules__\" CHECK (octet_length(\"bytes\") <= 2),
+    CONSTRAINT \"__CHK_defaulted_num_text_rules__\" CHECK (char_length(\"num_text\") = 3),
+    CONSTRAINT \"__CHK_defaulted_flag_text_rules__\"
+        CHECK (\"flag_text\" IN ('true', 'false'))
+)";
+    for sql in [
+        "DROP SCHEMA IF EXISTS morm_step09_defaults CASCADE",
+        "CREATE SCHEMA morm_step09_defaults",
+        "SET search_path TO morm_step09_defaults, public",
+        table,
+        "INSERT INTO defaulted (id) VALUES (1)",
+    ] {
+        simple_rows(&client, sql).await;
+    }
+    let row = client
+        .query_one(
+            "SELECT quoted_int, top, list, bytes, num_text, flag_text FROM defaulted",
+            &[],
+        )
+        .await
+        .unwrap();
+    let stored = Defaulted {
+        id: 1,
+        quoted_int: row.get(0),
+        top: row.get(1),
+        list: row.get(2),
+        bytes: row.get(3),
+        num_text: row.get(4),
+        flag_text: row.get(5),
+    };
+    assert_eq!(stored.quoted_int, Some(5));
+    assert_eq!(stored.top, Some(f64::INFINITY));
+    assert_eq!(stored.list, Some(vec!["a".to_owned(), "b c".to_owned()]));
+    assert_eq!(stored.bytes, Some(vec![1, 2]));
+    assert_eq!(stored.num_text.as_deref(), Some("5.0"));
+    assert_eq!(stored.flag_text.as_deref(), Some("true"));
+    check_rules(&stored).unwrap();
+    simple_rows(&client, "DROP SCHEMA morm_step09_defaults CASCADE").await;
+}

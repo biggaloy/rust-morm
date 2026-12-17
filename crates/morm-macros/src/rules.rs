@@ -744,7 +744,7 @@ fn default_len(col: &ColDef, len: &Len, text: bool, asserts: &mut TokenStream) {
     ] {
         let Some(message) = message else { continue };
         let text = respan(quote!(<#v as #p::RuleLen>::TEXT), span);
-        let assert = respan(quote!(::core::assert!(!(#is), #message);), span);
+        let assert = respan(quote!(::core::assert!(!(#is), "{}", #message);), span);
         asserts.extend(quote!(const _: () = {
             const TEXT: bool = #text;
             const KIND: #p::Kind = #kind;
@@ -920,7 +920,7 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
         // (S9-4).
         let mut text_only = |span: Span, message: String| {
             let text = respan(quote!(<#v as #p::RuleLen>::TEXT), span);
-            let assert = respan(quote!(::core::assert!(!TEXT, #message);), span);
+            let assert = respan(quote!(::core::assert!(!TEXT, "{}", #message);), span);
             asserts.extend(quote!(const _: () = {
                 const TEXT: bool = #text;
                 #assert
@@ -1699,14 +1699,7 @@ mod tests {
     #[test]
     fn db_check_where_postgres_cant_take_the_check_is_refused() {
         // S9-3: choices only on text and varchar.
-        for sql in [
-            "jsonb",
-            "json",
-            "ltree",
-            "hstore",
-            "text collate \"C\"",
-            "my_domain",
-        ] {
+        for sql in ["json", "ltree", "hstore", "text collate \"C\"", "my_domain"] {
             assert_eq!(
                 refused(quote!(#[col(sql = #sql, choices = "a,b", db_check)] a: String)),
                 format!(
@@ -1795,12 +1788,74 @@ mod tests {
             refused(quote!(#[col(default = "'x'", choices = "ab,cd")] a: Option<String>)),
             message("'x'", "choices")
         );
+        // S9-10: a quoted number on a number field is the number, on any
+        // number column; `NaN` breaks any bound, `Infinity` a `max` and
+        // `-Infinity` a `min`, in every spelling the floats read.
+        assert_eq!(
+            refused(quote!(#[col(default = "'0'", min = 1, db_check)] a: Option<i32>)),
+            message("'0'", "min = 1")
+        );
+        assert_eq!(
+            refused(quote!(#[col(sql = "integer", default = "' -3 '", min = 1)] a: Option<i32>)),
+            message("' -3 '", "min = 1")
+        );
+        for (default, rule) in [
+            ("'NaN'", "min = 0"),
+            ("'nan'", "min = 0"),
+            ("'-Infinity'", "min = 0"),
+            ("'-inf'", "min = 0"),
+        ] {
+            assert_eq!(
+                refused(quote!(#[col(default = #default, min = 0, db_check)] a: Option<f64>)),
+                message(default, rule),
+                "{default}"
+            );
+        }
+        for default in ["'Infinity'", "'+inf'", "'INF'", "'NaN'"] {
+            assert_eq!(
+                refused(quote!(#[col(default = #default, max = 10)] a: Option<f64>)),
+                message(default, "max = 10"),
+                "{default}"
+            );
+        }
+        // A bare number or boolean on a text field is the text Postgres
+        // stores it as (Postgres 17.11 and 18.6).
+        assert_eq!(
+            refused(quote!(#[col(default = "5", choices = "5.0,6")] a: Option<String>)),
+            message("5", "choices")
+        );
+        assert_eq!(
+            refused(quote!(#[col(default = "true", choices = "yes,no")] a: Option<String>)),
+            message("true", "choices")
+        );
+        // What the macro can't read as a number beside a bound is refused.
+        for default in ["'0x10'", "'1_000'", "'five'", "true"] {
+            assert_eq!(
+                refused(quote!(#[col(default = #default, min = 1)] a: Option<i64>)),
+                format!(
+                    "`default = \"{default}\"` beside `a`'s `min` or `max`: {}, so morm can't \
+                     check it against the rule. Write the default as a plain number, or drop the \
+                     default or the rule",
+                    if default == "true" {
+                        "a boolean isn't a number"
+                    } else {
+                        "morm reads quoted text on a number field only as a plain number, `NaN` \
+                         or `Infinity`, the forms every number type reads alike"
+                    }
+                ),
+                "{default}"
+            );
+        }
         // A default the rules take, or one the macro can't read, compiles.
         for (default, rules) in [
             ("1", quote!(min = 1, max = 100)),
             ("100", quote!(min = 1, max = 100)),
             ("0.5", quote!(min = 0.25)),
             ("1 + 1", quote!(min = 5)),
+            ("'5'", quote!(min = 1, max = 100)),
+            ("'Infinity'", quote!(min = 1)),
+            ("'-Infinity'", quote!(max = 1)),
+            ("now()", quote!(min = 1)),
         ] {
             assert!(
                 errors(quote!(
@@ -1822,6 +1877,160 @@ mod tests {
             ))
             .is_empty()
         );
+        for (default, choices) in [
+            ("5", "5,6"),
+            ("5.0", "5.0"),
+            ("1e3", "1000"),
+            ("false", "false"),
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(default = #default, choices = #choices)]
+                        a: Option<String>,
+                    }
+                ))
+                .is_empty(),
+                "{default}"
+            );
+        }
+    }
+
+    // covers: R-0176, R-0292, R-0302
+    #[test]
+    fn choices_on_a_type_that_rewrites_text_are_refused() {
+        // The open question of review 2, (a): jsonb, the one-byte "char"
+        // and name store text otherwise than the app sends it, with or
+        // without db_check; a list of them is a list.
+        for (sql, why) in [
+            (
+                "jsonb",
+                "`jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys)",
+            ),
+            (
+                "pg_catalog.jsonb",
+                "`jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys)",
+            ),
+            (
+                "\"char\"",
+                "the one-byte `\"char\"` keeps only the text's first byte",
+            ),
+            (
+                "pg_catalog.char",
+                "the one-byte `\"char\"` keeps only the text's first byte",
+            ),
+            ("name", "`name` cuts the text to 63 bytes"),
+            ("\"name\" collate \"C\"", "`name` cuts the text to 63 bytes"),
+        ] {
+            for db_check in [quote!(), quote!(, db_check)] {
+                assert_eq!(
+                    refused(quote!(#[col(sql = #sql, choices = "a,b" #db_check)] a: String)),
+                    format!(
+                        "`choices` on `a`: the `sql` is `{sql}`: {why}, so the rule would check \
+                         text other than what the column holds. Use `text` or `varchar(n)`, or do \
+                         the rule in a `clean` function and a `check` of your own"
+                    ),
+                    "{sql}"
+                );
+            }
+        }
+        for sql in ["json", "my_domain", "text collate \"C\""] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = #sql, choices = "a,b")]
+                        a: String,
+                    }
+                ))
+                .is_empty(),
+                "{sql}"
+            );
+        }
+        for sql in ["jsonb[]", "name[]", "\"char\"[]", "jsonb array"] {
+            assert_eq!(rewrites_text(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn defaults_read_as_postgres_stores_them() {
+        // Each as Postgres 17.11 and 18.6 store a bare number in a text
+        // column.
+        for (written, stored) in [
+            ("5", "5"),
+            ("5.0", "5.0"),
+            ("1e3", "1000"),
+            ("1.50e1", "15.0"),
+            ("-0", "0"),
+            ("-0.0", "0.0"),
+            (".5", "0.5"),
+            ("5.", "5"),
+            ("1e-3", "0.001"),
+            ("99999999999999999999", "99999999999999999999"),
+            ("+5", "5"),
+            ("007", "7"),
+            ("1.0e-1", "0.10"),
+            ("-12.50", "-12.50"),
+        ] {
+            assert_eq!(
+                number_as_text(written).as_deref(),
+                Some(stored),
+                "{written}"
+            );
+        }
+        // Lists, as array_in counts them.
+        for (list, n) in [
+            ("{}", Ok(0)),
+            (" { } ", Ok(0)),
+            ("{a,b}", Ok(2)),
+            ("{\"a,b\",NULL, c }", Ok(3)),
+            ("{\"\"}", Ok(1)),
+            ("{a\\,b}", Ok(1)),
+            ("{\"a\\\"b\"}", Ok(1)),
+        ] {
+            assert_eq!(array_count(list), n, "{list}");
+        }
+        for list in [
+            "{a,,b}",
+            "{{a},{b}}",
+            "[1:2]={a,b}",
+            "{a",
+            "a,b",
+            "{\"a}",
+            "{a,}",
+        ] {
+            assert_eq!(array_count(list), Err(UNCOUNTED_LIST), "{list}");
+        }
+        // bytea, as byteain reads it.
+        for (bytes, n) in [
+            ("\\x010203", Ok(3)),
+            ("\\x01 02", Ok(2)),
+            ("\\x", Ok(0)),
+            ("abc\\000\\\\", Ok(5)),
+            ("é", Ok(2)),
+            ("", Ok(0)),
+        ] {
+            assert_eq!(bytea_count(bytes), n, "{bytes}");
+        }
+        for bytes in ["\\x0", "\\x0g", "a\\q", "\\400", "\\X01"] {
+            assert_eq!(bytea_count(bytes), Err(UNCOUNTED_BYTES), "{bytes}");
+        }
+        // Lists the macro knows the element separator of.
+        for sql in [
+            "text[]",
+            "int4[]",
+            "varchar(3)[]",
+            "double precision[]",
+            "public.citext[]",
+            "pg_catalog.int4[]",
+            "char(2) array",
+            "\"char\"[]",
+        ] {
+            assert!(counts_list(Some(sql)), "{sql}");
+        }
+        assert!(counts_list(None));
+        for sql in ["box[]", "ltree[]", "my_type[]", "ext.thing[]", "text"] {
+            assert!(!counts_list(Some(sql)), "{sql}");
+        }
     }
 
     #[test]

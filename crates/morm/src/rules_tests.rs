@@ -647,6 +647,54 @@ pub struct Families {
     pub state: String,
 }
 
+/// Literal defaults the rules take (S9-10), as in `tests/tests/rules.rs`.
+#[model(table = "defaulted")]
+pub struct Defaulted {
+    #[col(pk)]
+    pub id: i64,
+    #[col(default = "'5'", min = 1, max = 9, db_check)]
+    pub quoted_int: Option<i32>,
+    #[col(default = "'Infinity'", min = 0, db_check)]
+    pub top: Option<f64>,
+    #[col(default = "'{a,\"b c\"}'", len = "1..=2", db_check)]
+    pub list: Option<Vec<String>>,
+    #[col(default = "'\\x0102'", len = "..=2", db_check)]
+    pub bytes: Option<Vec<u8>>,
+    #[col(default = "5.0", len = "3..=3", db_check)]
+    pub num_text: Option<String>,
+    #[col(default = "true", choices = "true,false", db_check)]
+    pub flag_text: Option<String>,
+}
+
+// covers: R-0302
+#[test]
+fn the_defaults_test_pins_the_checks_the_macro_writes() {
+    // `tests/tests/rules.rs` writes these into its table by hand.
+    let meta = Defaulted::__MORM_META;
+    let def = |column| rules_check(&meta, column);
+    assert_eq!(
+        def("quoted_int"),
+        Some("CHECK (\"quoted_int\" >= '1' AND \"quoted_int\" <= '9')")
+    );
+    assert_eq!(
+        def("top"),
+        Some("CHECK (\"top\" >= '0' AND \"top\" <> 'NaN')")
+    );
+    assert_eq!(
+        def("list"),
+        Some("CHECK (cardinality(\"list\") >= 1 AND cardinality(\"list\") <= 2)")
+    );
+    assert_eq!(def("bytes"), Some("CHECK (octet_length(\"bytes\") <= 2)"));
+    assert_eq!(
+        def("num_text"),
+        Some("CHECK (char_length(\"num_text\") = 3)")
+    );
+    assert_eq!(
+        def("flag_text"),
+        Some("CHECK (\"flag_text\" IN ('true', 'false'))")
+    );
+}
+
 /// The rules CHECK on `column`, if there is one.
 fn rules_check(meta: &ModelMeta, column: &str) -> Option<&'static str> {
     let name = format!("__CHK_{}_{column}_rules__", meta.table);
