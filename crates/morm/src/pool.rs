@@ -463,10 +463,11 @@ impl Server {
     /// identity, in one statement at login. Over the simple protocol, which
     /// PgBouncer in transaction mode accepts, with every function qualified.
     ///
-    /// A role that can't run the identity functions, as when an administrator
-    /// revoked them or a hosted server removed them, opens no pool:
-    /// `Error::Config` says why morm reads them and names the grant that fixes
-    /// it, with the server's own message (owner decision, step 11's S11-9 (a)).
+    /// A role that can't run a function this statement runs, as when an
+    /// administrator revoked it or a hosted server removed it, opens no pool:
+    /// `Error::Config` names the function the server refused, says why morm
+    /// runs it and names the grant that fixes it, with the server's own
+    /// message (owner decisions, step 11's S11-9 (a) and S11-11).
     async fn read(client: &Client) -> Result<Server> {
         let messages = client
             .simple_query(
@@ -499,10 +500,12 @@ impl Server {
     }
 }
 
-/// The error for the startup statement: one the identity functions caused
+/// The error for the startup statement: one a function it runs caused
 /// (`42501` no privilege, `42883` no such function) is `Error::Config`,
-/// naming the function, the role, the grant and the server's own message;
-/// any other, the server's error.
+/// naming the function the server refused, why morm runs it, the role, the
+/// grant and the server's own message; when the server's message names none
+/// of the statement's functions, the server's message alone, with no grant
+/// (owner decision, step 11's S11-11). Any other error is the server's.
 async fn identity_error(client: &Client, e: tokio_postgres::Error) -> Error {
     let Some(db) = e.as_db_error() else {
         return Error::Postgres(Box::new(e));
@@ -511,34 +514,81 @@ async fn identity_error(client: &Client, e: tokio_postgres::Error) -> Error {
     if *code != SqlState::INSUFFICIENT_PRIVILEGE && *code != SqlState::UNDEFINED_FUNCTION {
         return Error::Postgres(Box::new(e));
     }
-    // pg_is_in_recovery() can be revoked too; the server's message names the
-    // one it refused.
-    let function = if db.message().contains("pg_is_in_recovery") {
-        "pg_is_in_recovery"
-    } else {
-        "pg_control_system"
+    let said = format!("(the server said: {} ({}))", db.message(), code.code());
+    // The server's message names the function it refused; an identifier
+    // isn't translated, so this holds under any lc_messages.
+    let function = ["pg_is_in_recovery", "pg_control_system", "current_setting"]
+        .into_iter()
+        .find(|f| db.message().contains(f));
+    let Some(function) = function else {
+        return Error::Config {
+            message: format!(
+                "the server refused the statement morm runs at login to read its connection \
+                 budget and tell which server a pool reaches; no pool opens without it. {said}"
+            )
+            .into(),
+        };
     };
-    // The role as the server has it, quoted as the grant needs it.
-    let role = match client
-        .simple_query("SELECT pg_catalog.quote_ident(pg_catalog.current_user())")
+    // The role as the server has it, quoted as the grant needs it, and which
+    // of the statement's two current_setting signatures it can run (null
+    // when one isn't there at all).
+    let probe = client
+        .simple_query(
+            "SELECT pg_catalog.quote_ident(pg_catalog.current_user()), \
+             pg_catalog.has_function_privilege(\
+             pg_catalog.to_regprocedure('pg_catalog.current_setting(text)'), 'EXECUTE'), \
+             pg_catalog.has_function_privilege(\
+             pg_catalog.to_regprocedure('pg_catalog.current_setting(text, boolean)'), 'EXECUTE')",
+        )
         .await
-    {
-        Ok(messages) => messages.iter().find_map(|m| match m {
-            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
+        .ok();
+    let field = |i: usize| -> Option<String> {
+        probe.as_ref()?.iter().find_map(|m| match m {
+            SimpleQueryMessage::Row(row) => row.get(i).map(str::to_owned),
             _ => None,
-        }),
-        Err(_) => None,
-    }
-    .unwrap_or_else(|| "<role>".to_owned());
+        })
+    };
+    let role = field(0).unwrap_or_else(|| "<role>".to_owned());
+    let (signatures, why) = if function == "current_setting" {
+        // Each signature the role isn't shown to be able to run; both when
+        // the probe couldn't tell.
+        let mut signatures: Vec<&str> = [(1, "text"), (2, "text, boolean")]
+            .into_iter()
+            .filter(|&(i, _)| field(i).as_deref() != Some("t"))
+            .map(|(_, signature)| signature)
+            .collect();
+        if signatures.is_empty() {
+            signatures = vec!["text", "text, boolean"];
+        }
+        (
+            signatures,
+            "to read max_connections and the reserved connection slots, so pools on one server \
+             share its connection budget",
+        )
+    } else {
+        (
+            vec![""],
+            "to tell which server a pool reaches, so pools on one server share its connection \
+             budget however they reach it",
+        )
+    };
+    let named = signatures
+        .iter()
+        .map(|signature| format!("pg_catalog.{function}({signature})"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let grants = signatures
+        .iter()
+        .map(|signature| {
+            format!("GRANT EXECUTE ON FUNCTION pg_catalog.{function}({signature}) TO {role};")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let it = if signatures.len() == 1 { "it" } else { "them" };
     Error::Config {
         message: format!(
-            "this role can't run pg_catalog.{function}(), which morm runs at login to tell which \
-             server a pool reaches, so pools on one server share its connection budget however \
-             they reach it; no pool opens without it. Grant it to the role morm logs in as: \
-             GRANT EXECUTE ON FUNCTION pg_catalog.{function}() TO {role}; (the server said: {} \
-             ({}))",
-            db.message(),
-            code.code()
+            "this role can't run {named}, which morm runs at login {why}; no pool opens without \
+             {it}. Grant {it} to the role morm logs in as: {grants} {said}"
         )
         .into(),
     }
