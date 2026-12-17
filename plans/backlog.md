@@ -78,3 +78,17 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 10's focused check 3 (`reviews/step-10-check-3.md`, 2026-12-16), nit
 
 - **S10-33** (`budget.py`): only a line starting `#` counts as a heading, so an indented `#` heading or a setext (underlined) heading added to `contracts.md` after a skipped section is skipped silently. Fix: have `budget.py` refuse those two heading forms in `contracts.md`.
+
+### From step 05's review 1 (`reviews/step-05-review-1.md`, 2026-12-16), nits
+
+- **S5-10** (PR #14's body): no "use this when" lines for `{Model}Ref::from_row_named` and `from_row_as`; its `decisions_by_step.py` count is stale.
+- **S5-11** (`crates/morm`): `__private::pg_error` is dead code; a `usize` behind a type alias is refused with five generic errors that don't say why.
+
+### From step 11's review 1 (`reviews/step-11-review-1.md`, 2026-12-17), nits
+
+- **S11-6** (R-0652's text): its example line has no `warning:` prefix, while step 03's warning sink prints `morm: warning: …`; step 50's README should quote the line as printed.
+- **S11-7** (PR #15's body): the `decisions_by_step` line is stale, and "Leftovers" doesn't mention S11-3.
+
+### From step 05's review 2 (`reviews/step-05-review-2.md`, 2026-12-17), nit
+
+- **S5-15** (PR #14's body): the S5-4 line says `String` on `citext`/`bpchar` and `char` on `varchar`/`char(1)` fail until step 13, but they read today; the top section still says "No IDs added or changed".
