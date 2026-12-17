@@ -22,6 +22,12 @@ use morm as _;
 > - **What you give up:** a value you set on the field before `insert` is discarded, with no error, and replaced by Postgres's.
 > - **How to proceed:** for a value you sometimes set and otherwise leave to the default, declare the field `Option<T>` with `not_null`, or `morm::OrDefault<T>`, instead of `db_set`.
 
+> **A pool opened when the connection budget is used up keeps 1 connection over it, and a second is refused.** Pools open in one process share each server's connection budget, `(max_connections - reserved - 5) / processes`, however they reach the server (socket, TCP or another name). When the process's other pools on that server already hold all of it, the next pool keeps 1 connection over the budget and warns; one more on that server is refused with `Error::Config`.
+>
+> - **When it's right:** a small extra pool, such as `db.pool("jobs")`, beside a default pool whose generous automatic `max` takes the whole budget.
+> - **What you give up:** that 1 connection eats into the margin of 5 kept for other clients of the server, which may then get "too many clients".
+> - **How to proceed:** lower `[pool] max` on the pools opened first, so each pool fits, or raise `max_connections` in Postgres.
+
 ## Requirements
 
 - Rust 1.99.1 or later

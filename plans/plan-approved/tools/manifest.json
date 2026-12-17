@@ -5030,8 +5030,8 @@
 "kind": "code",
 "step": "pool",
 "line": 1345,
-"text": "Each query takes a connection, runs, and releases it. Connections are not shared between tasks, so one slow query only holds its own connection, a dropped connection fails only its own request, and timeouts work normally.",
-"block": "**R-0629** Each query takes a connection, runs, and releases it. Connections are not shared between tasks, so one slow query only holds its own connection, a dropped connection fails only its own request, and timeouts work normally."
+"text": "Each query takes a connection, runs, and releases it. Connections are not shared between tasks, so one slow query only holds its own connection, a dropped connection fails only its own request, and timeouts work normally. A request dropped mid-statement sends a cancel request for its statement, and its connection keeps counting against the pool's `max` and the connection budget until it has closed.",
+"block": "**R-0629** Each query takes a connection, runs, and releases it. Connections are not shared between tasks, so one slow query only holds its own connection, a dropped connection fails only its own request, and timeouts work normally. A request dropped mid-statement sends a cancel request for its statement, and its connection keeps counting against the pool's `max` and the connection budget until it has closed."
 },
 {
 "id": "R-0630",
@@ -5198,8 +5198,8 @@
 "kind": "code",
 "step": "pool",
 "line": 1382,
-"text": "Pools open in one process share the budget, so `db.pool(\"jobs\")` beside the default pool can't double it. If `min` or `max` exceed the budget, including explicit values, morm lowers them and emits a warning, through `tracing` when enabled and stderr otherwise.",
-"block": "**R-0650** Pools open in one process share the budget, so `db.pool(\"jobs\")` beside the default pool can't double it. If `min` or `max` exceed the budget, including explicit values, morm lowers them and emits a warning, through `tracing` when enabled and stderr otherwise."
+"text": "Pools open in one process share the budget, so `db.pool(\"jobs\")` beside the default pool can't double it. If `min` or `max` exceed the budget, including explicit values, morm lowers them and emits a warning, through `tracing` when enabled and stderr otherwise. Pools share a budget when they reach one server, however they reach it: the server is known by `pg_control_system().system_identifier` and `pg_is_in_recovery()`, read at login. A pool opened when the process's other pools on that server have used the whole budget keeps 1 connection over it, with a loud warning; at most one pool per server may go over, and a further one is refused with `Error::Config` saying why.",
+"block": "**R-0650** Pools open in one process share the budget, so `db.pool(\"jobs\")` beside the default pool can't double it. If `min` or `max` exceed the budget, including explicit values, morm lowers them and emits a warning, through `tracing` when enabled and stderr otherwise. Pools share a budget when they reach one server, however they reach it: the server is known by `pg_control_system().system_identifier` and `pg_is_in_recovery()`, read at login. A pool opened when the process's other pools on that server have used the whole budget keeps 1 connection over it, with a loud warning; at most one pool per server may go over, and a further one is refused with `Error::Config` saying why."
 },
 {
 "id": "R-0651",
