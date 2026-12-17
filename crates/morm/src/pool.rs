@@ -1469,4 +1469,65 @@ mod tests {
         );
         assert!(!none.contains("GRANT"));
     }
+
+    // covers: R-0670
+    #[test]
+    fn a_session_in_any_zone_but_utc_refuses_the_pool_naming_the_zone_and_both_fixes() {
+        let o = opened("[database]\nuser = \"app\"\npooler = \"transaction\"\n");
+        // DI3's names and DI4's UTC0, as Postgres spells them.
+        for zone in UTC_NAMES {
+            check_zone(zone, &o).unwrap();
+        }
+        for zone in [
+            "Europe/Berlin",
+            "Europe/London",
+            "UTC+0",
+            "<+00>-00",
+            "utc",
+            "",
+        ] {
+            let Err(Error::Config { message }) = check_zone(zone, &o) else {
+                panic!("{zone:?} is refused");
+            };
+            assert!(
+                message.contains(&format!("TimeZone '{zone}', not UTC")),
+                "{message}"
+            );
+            assert!(
+                message.contains("Let the pooler pass TimeZone"),
+                "{message}"
+            );
+            assert!(
+                message.contains("ALTER ROLE \"app\" SET timezone = 'UTC'"),
+                "{message}"
+            );
+        }
+    }
+
+    // covers: R-0675
+    #[test]
+    fn behind_a_pooler_max_must_be_set_explicitly() {
+        let file = "[database]\npooler = \"transaction\"\n";
+        let Err(Error::Config { message }) = limits(&opened(file)) else {
+            panic!("an \"auto\" max behind a pooler is refused");
+        };
+        assert!(message.contains("max can't be \"auto\""), "{message}");
+        assert!(
+            message.contains("max_client_conn and pool size"),
+            "{message}"
+        );
+        let file = "[database]\npooler = \"transaction\"\n[pool]\nmin = 2\nmax = 9\n";
+        assert_eq!(limits(&opened(file)).unwrap(), (2, 9));
+        // Straight to Postgres, "auto" stays.
+        limits(&opened("")).unwrap();
+    }
+
+    // covers: R-0450
+    #[test]
+    fn max_holds_is_a_quarter_of_max_at_least_1() {
+        for (max, holds) in [(1, 1), (3, 1), (4, 1), (8, 2), (9, 2), (40, 10)] {
+            assert_eq!(max_holds(AutoCount::Auto, max), holds, "max {max}");
+        }
+        assert_eq!(max_holds(AutoCount::Fixed(7), 40), 7);
+    }
 }
