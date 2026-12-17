@@ -122,3 +122,9 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 06's review 1 (`reviews/step-06-review-1.md`, 2026-12-17), nit
 
 - **S6-10** (PR #17's body, tests): stale `decisions_by_step.py` totals; the merge with PR #16 conflicts in four files, not only the shared helpers and `FEATURES`; `option_alias.rs` says its table comes from the metadata but it's written by hand.
+
+### From step 12's review 1 (`reviews/step-12-review-1.md`, 2026-12-18), nits
+
+- **S12-7** (`tests/tests/hold.rs`): the `db.close()` test doesn't check that idle and checked-out connections are closed.
+- **S12-8** (PR #23's body): "about a minute" for keepalives is untrue until S12-3's fix; extra tags on context/info IDs.
+- **Test leftovers** (`tests/tests/pooler.rs`, `pooler_old.rs`, `pooler_timezone.rs`, `standby.rs`): each writes a `morm.toml` into a per-process temp dir and never deletes it (`hold.rs` and `pool.rs` do).
