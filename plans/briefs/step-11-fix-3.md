@@ -1,6 +1,6 @@
 # Brief: step 11, focused fix 3 (review 3, the owner's answers)
 
-Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-11-pool` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: S11-11 fixed, main merged in, head `8da13c3`, CI green, R-0650 reworded, 2026-12-17. Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-11-pool` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

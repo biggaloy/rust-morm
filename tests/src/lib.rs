@@ -18,6 +18,9 @@
 //!   server finds, built by `.github/scripts/space_locale.sh`, for step 10's
 //!   `search_path` test. With no `MORM_TEST_DSN`, that test builds one and
 //!   starts a server that finds it.
+//! - `MORM_TEST_RESTART`: with `MORM_TEST_DSN`, a shell command that restarts
+//!   the target server, for step 11's end-to-end check. With no
+//!   `MORM_TEST_DSN`, that test restarts the local server with `pg_ctl`.
 //!
 //! A server that can't be reached fails the test. Nothing is skipped.
 
@@ -122,6 +125,36 @@ pub fn second_socket() -> &'static (PathBuf, u16) {
             start_server("second")
         }
     })
+}
+
+/// Restarts the target server, for step 11's end-to-end check, waiting until
+/// it's back: with `MORM_TEST_DSN`, by running the shell command
+/// `MORM_TEST_RESTART` holds, as ci.yml sets it to restart the service
+/// container; with no `MORM_TEST_DSN`, the local server, with a fast
+/// shutdown, which ends every session with an admin shutdown error.
+pub fn restart_server() {
+    match env::var("MORM_TEST_RESTART") {
+        Ok(command) => run(Command::new("sh").arg("-c").arg(command)),
+        Err(_) => {
+            assert!(
+                env::var("MORM_TEST_DSN").is_err(),
+                "with MORM_TEST_DSN, step 11's tests need MORM_TEST_RESTART: a shell command \
+                 that restarts the server"
+            );
+            target();
+            let (dir, _) = FIRST.get().expect("the first server is local");
+            let bin = env::var_os("MORM_TEST_PG_BIN").map(PathBuf::from);
+            let pg_ctl = bin
+                .as_deref()
+                .map_or("pg_ctl".into(), |dir| dir.join("pg_ctl"));
+            // The server's own options come back from postmaster.opts.
+            run(Command::new(pg_ctl)
+                .args(["restart", "-w", "-m", "fast", "-D"])
+                .arg(dir.join("data"))
+                .arg("-l")
+                .arg(dir.join("postgres.log")));
+        }
+    }
 }
 
 /// A server that knows a locale whose `isspace()` counts bytes `0x85` and

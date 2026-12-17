@@ -395,15 +395,23 @@ impl Db {
     // Hidden accessors for morm's own tests, not public API (owner decision S10-4 (a)). Until
     // step 11, Db is step 10's interim one: the opened pool's resolved settings and one
     // connection opened at the call. Step 11 replaces that connection with the pool and keeps
-    // __opened(), reading its pool's settings; __client() then hands the tests a connection
-    // checked out of the pool, its return type step 11's; step 14 moves the tests that read a
-    // session's settings, such as SHOW timezone, to Conn::run and removes __client()
+    // __opened(), reading its pool's settings; __client() then checks a connection out of the
+    // pool; step 14 moves the tests that read a session's settings, such as SHOW timezone, to
+    // Conn::run and removes __client(). __limits() and __raise_generation() stay, for tests
     #[doc(hidden)]
     pub fn __opened(&self) -> &morm_core::config::Opened;   // step 10, kept by step 11
     #[doc(hidden)]
-    pub fn __client(&self) -> &tokio_postgres::Client;      // step 10, changed by 11, removed by 14
+    pub async fn __client(&self) -> Result<__private::Pooled<'_>>; // step 10, pooled by 11, removed by 14
+    #[doc(hidden)]
+    pub fn __limits(&self) -> (u32, u32);                   // step 11: min and max as the pool runs them
+    #[doc(hidden)]
+    pub fn __raise_generation(&self);                       // step 11: what step 14's replace action does
 }
 pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
+impl ConnectOptions {                         // and min, max and the verbs (step 10)
+    pub fn recycle_when(self, rule: impl Fn(&ConnInfo) -> bool + Send + Sync + 'static) -> Self; // step 11
+}
+pub struct ConnInfo { pub queries: u64, pub age: Duration }   // non_exhaustive; recycle_when sees it; step 11
 pub struct HoldOptions<'d> { /* db */ }       // fields from step 12
 impl HoldOptions<'_> {
     #[track_caller]
@@ -570,7 +578,7 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 | `Db`, `Tx` and every `Conn` entry point, with the types they take and return, and opening a pool and holding a connection | `morm` and `morm::query`: transactions, settings, `set_local` and `get_for_update` step 20, `run` step 14 on `Db`, 17 on `Tx` and 12 on `Held`; the rest as marked above | All runtime steps |
 | `Changes<M>` | `morm::Changes` | Updates, hooks |
 | The `by`/`any` filter builder | `morm::Condition` | Reads, updates |
-| The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden) | Pool, statements, every query step |
+| The internal query entry point, which runs SQL through the caches. It can carry a "don't count this" flag for the loop detector, so step 45's exclusions (R-0785) need no signature change (proof 11, DD). Behind a pooler with the caches on, the text it prepares for a cached statement carries the statement generation's marker (SD) | `Conn::run`, with `morm::{Query, Cache, RowSink}` (hidden), on step 11's hidden `morm::__private::Pooled`: `start()` gives the client for one statement, `finished(result)` takes its result | Pool, statements, every query step |
 | Macro field IR: the parsed form of `#[model]`, `#[col]`, `#[view]` and `#[morm::columns]` | `morm-macros`'s `ir` module | All model steps |
 | The conversion layer between a field and its column | `morm::convert`, `Fits` and `FitsList` impls; step 13 builds the conversions | Models, types, reads, writes |
 | Registering a value type, so a write by key and `.set` take it by value or by reference (owner decision, "Step 03's question 16") | hidden `morm::query::IntoField<T>` and `morm::field_value!(T)`; step 13 registers the types it adds, step 56's derives theirs | Types, derives, updates, deletes |

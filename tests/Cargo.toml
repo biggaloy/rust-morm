@@ -11,6 +11,9 @@ publish = false
 [features]
 # Needs a PgBouncer service, so plain `cargo test` leaves it out.
 pooler = []
+# Needs a Postgres 14 server, which ci.yml's old-server job gives it, so plain
+# `cargo test` leaves it out (R-0603).
+old-server = []
 # Compiler output depends on the toolchain, so ci.yml runs it on one version.
 ui = ["dep:trybuild"]
 # morm's tls feature: ci.yml runs the integration tests with it and without
@@ -42,6 +45,10 @@ trybuild = { version = "1", optional = true }
 [[test]]
 name = "pooler"
 required-features = ["pooler"]
+
+[[test]]
+name = "old_server"
+required-features = ["old-server"]
 
 [[test]]
 name = "ui"
