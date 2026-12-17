@@ -945,6 +945,32 @@ fn run_temp(name: &str) -> PathBuf {
 
 // covers: R-1238
 #[test]
+fn the_readme_ends_with_contributing_and_its_notice_on_skipped_versions() {
+    let readme = read("README.md");
+    let (_, last) = readme
+        .rsplit_once("\n## ")
+        .expect("the README has sections");
+    assert!(
+        last.starts_with("Contributing\n"),
+        "the README's last section is Contributing: {last}"
+    );
+    assert!(
+        last.contains(
+            "> **A green `pooler` job can have skipped a PgBouncer version.** When a version \
+             can't be installed in a run, after one retry, or its download doesn't match its \
+             pinned SHA-256, its cases are skipped, not failed, and the job writes a \
+             `::warning::` naming the PgBouncer and Postgres versions, such as `PgBouncer 1.22 \
+             skipped on Postgres 17: install failed`. Open the run's summary and read its \
+             annotations before trusting a green run. If a version was skipped, rerun the job; \
+             if it's skipped again, say so in the PR, and don't merge a change to pooler \
+             behaviour until a run has covered every version."
+        ),
+        "{last}"
+    );
+}
+
+// covers: R-1238
+#[test]
 fn each_version_s_test_step_runs_unless_the_start_step_skipped_that_version() {
     let ci = read(".github/workflows/ci.yml");
     let start = step(&ci, "run: bash .github/scripts/start_pgbouncer.sh");
