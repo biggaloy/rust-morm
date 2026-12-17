@@ -1631,7 +1631,6 @@ async fn a_mixed_host_list_gives_each_host_its_own_mode() {
     drop(db);
     let db = Db::connect().await;
     reset(Server::Second, "default_transaction_read_only").await;
-    drop(db);
     let db = db.unwrap();
     assert!(
         !on_socket(&db).await,
