@@ -33,7 +33,8 @@ use syn::{Expr, ExprLit, ExprUnary, Lit, Meta, UnOp};
 use crate::expand::Feature;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    ColDef, ModelDef, Number, flag, number, parse, quote_ident, respan, take, text,
+    ColDef, FloatColumn, ModelDef, Number, flag, float_column, number, parse, quote_ident, respan,
+    take, text,
 };
 use crate::model_types::probe;
 use crate::sql_type::is_bytea;
@@ -402,6 +403,37 @@ fn bound_tokens(col: &ColDef, k: &str, b: &Bound) -> (TokenStream, TokenStream) 
     )
 }
 
+/// With `db_check` on a field whose `sql` names a float column, that the
+/// field's type reads the bound as the column does: an `f32` field on
+/// `double precision` holds `0.7` as `0.699999988..`, below the column's
+/// `0.7`, so the app would take a value the CHECK refuses. Any other column
+/// reads the literal as the field's own type does.
+fn rounds_alike(col: &ColDef, k: &str, b: &Bound) -> Option<TokenStream> {
+    let column = col.sql.as_deref().and_then(float_column)?;
+    let (ok32, ok64, f32v, f64v) = floats(&b.n);
+    let widened = f64::from(f32v);
+    let same = ok32 && ok64 && widened == f64v;
+    let (rounds, name) = match column {
+        FloatColumn::Real => (quote!(ToF32), "real"),
+        FloatColumn::Double => (quote!(ToF64), "double precision"),
+    };
+    let v = value(col);
+    let p = quote!(::morm::__private);
+    let field = &col.path;
+    let written = &b.written;
+    let message = format!(
+        "`{k} = {written}` with `db_check` on `{field}`: the `{name}` column reads the bound \
+         as `{f64v}` and `f32` as `{widened}`, so the field's type and the CHECK would disagree \
+         at the bound. Write the bound as both read it, or make the field's type match the \
+         column"
+    );
+    let assert = respan(quote!(::core::assert!(ALIKE, #message);), b.span);
+    Some(quote!(const _: () = {
+        const ALIKE: bool = #p::rounds_as_column::<#v>(#p::Rounds::#rounds, #same);
+        #assert
+    };))
+}
+
 /// One field's checks, for `check_rules`, and their const assertions.
 fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream {
     let p = quote!(::morm::__private);
@@ -426,6 +458,9 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
         span.get_or_insert(b.span);
         let (bound, check) = bound_tokens(col, k, b);
         asserts.extend(check);
+        if r.db_check {
+            asserts.extend(rounds_alike(col, k, b));
+        }
         let no = refuse(k, format!("must be {says} {}", b.written));
         body.extend(quote!(if !(value #op &#bound) { #no }));
     }
@@ -571,6 +606,10 @@ enum Piece {
     Text(String),
     /// The function `len` measures the column with.
     LenFn,
+    /// For a float, this text, refusing `NaN`, which Postgres orders above
+    /// every number, so a `min` alone would let it through where the app
+    /// refuses it; empty for any other type.
+    NotNan(String),
 }
 
 /// Each `db_check` field's CHECK, `__CHK_{table}_{column}_rules__`, as an
@@ -592,6 +631,10 @@ fn db_check(table: &str, col: &ColDef, r: &ColRules) -> TokenStream {
     }
     if let Some(b) = &r.max {
         rules.push(vec![Piece::Text(format!("{q} <= '{}'", b.n.text()))]);
+    }
+    if r.min.is_some() && r.max.is_none() {
+        let last = rules.last_mut().expect("the min's");
+        last.push(Piece::NotNan(format!(" AND {q} <> 'NaN'")));
     }
     if let Some(len) = &r.len {
         let measured =
@@ -642,23 +685,32 @@ fn db_check(table: &str, col: &ColDef, r: &ColRules) -> TokenStream {
     if let [Piece::Text(all)] = pieces.as_slice() {
         return meta(quote!(#all));
     }
+    let v = value(col);
     let parts = pieces.iter().map(|piece| match piece {
         Piece::Text(t) => quote!(#t),
         Piece::LenFn => quote!(MEASURE),
+        Piece::NotNan(t) => quote!(if <#v as #p::RuleBound>::NAN { #t } else { "" }),
     });
-    let v = value(col);
-    // `Vec<u8>` on `bytea` is measured in bytes, as any other list is in
-    // elements (the shape CHECK's test, `model_types`).
-    let bytea = col.sql.as_deref().is_none_or(is_bytea);
-    let kind = probe(col, "KIND");
+    let measure = pieces
+        .iter()
+        .any(|piece| matches!(piece, Piece::LenFn))
+        .then(|| {
+            // `Vec<u8>` on `bytea` is measured in bytes, as any other list is in
+            // elements (the shape CHECK's test, `model_types`).
+            let bytea = col.sql.as_deref().is_none_or(is_bytea);
+            let kind = probe(col, "KIND");
+            quote!(
+                const KIND: #p::Kind = #kind;
+                const MEASURE: &str = if #bytea && ::core::matches!(KIND, #p::Kind::Bytes) {
+                    "octet_length"
+                } else {
+                    <#v as #p::RuleLen>::SQL
+                };
+            )
+        });
     let definition = meta(quote!(#p::utf8(BYTES)));
     quote!({
-        const KIND: #p::Kind = #kind;
-        const MEASURE: &str = if #bytea && ::core::matches!(KIND, #p::Kind::Bytes) {
-            "octet_length"
-        } else {
-            <#v as #p::RuleLen>::SQL
-        };
+        #measure
         const PARTS: &[&str] = &[#(#parts),*];
         const LEN: usize = #p::join_len(PARTS);
         const BYTES: &[u8] = &#p::join::<LEN>(PARTS);

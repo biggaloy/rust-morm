@@ -173,6 +173,9 @@ impl<T: Ruled> Ruled for OrDefault<T> {
             `morm::OrDefault`; for another type, check it in a `clean` function"
 )]
 pub trait RuleBound: DefaultLiteral + PartialOrd {
+    /// Whether it holds `NaN`, which no bound takes, and which Postgres
+    /// orders above every number, so a `db_check` `min` refuses it by name.
+    const NAN: bool = false;
     /// The integer `-magnitude` or `magnitude`, already checked to fit.
     fn int(negative: bool, magnitude: u128) -> Self;
     /// A number with digits after the point, already checked to fit: `text`
@@ -202,6 +205,8 @@ macro_rules! int_bound {
 int_bound!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
 
 impl RuleBound for f32 {
+    const NAN: bool = true;
+
     #[inline]
     #[allow(clippy::cast_precision_loss)]
     fn int(negative: bool, magnitude: u128) -> Self {
@@ -217,6 +222,8 @@ impl RuleBound for f32 {
 }
 
 impl RuleBound for f64 {
+    const NAN: bool = true;
+
     #[inline]
     #[allow(clippy::cast_precision_loss)]
     fn int(negative: bool, magnitude: u128) -> Self {

@@ -30,6 +30,8 @@ pub struct Checked {
     pub ratio: f32,
     #[col(min = -5, db_check)]
     pub delta: Option<i64>,
+    #[col(min = 0.5, db_check)]
+    pub floor: f64,
     #[col(min = 1)]
     pub unchecked: i32,
 }
@@ -46,6 +48,7 @@ const CHECKED: &str = "CREATE TABLE checked (
     \"code\" text,
     \"ratio\" real NOT NULL,
     \"delta\" bigint,
+    \"floor\" double precision NOT NULL,
     \"unchecked\" integer NOT NULL,
     CONSTRAINT \"__CHK_checked_qty_rules__\" CHECK (\"qty\" >= '1' AND \"qty\" <= '100'),
     CONSTRAINT \"__CHK_checked_username_rules__\"
@@ -57,7 +60,8 @@ const CHECKED: &str = "CREATE TABLE checked (
     CONSTRAINT \"__CHK_checked_code_rules__\"
         CHECK (char_length(\"code\") = 4 AND \"code\" IN ('abcd', 'wxyz')),
     CONSTRAINT \"__CHK_checked_ratio_rules__\" CHECK (\"ratio\" >= '0.1' AND \"ratio\" <= '2.5'),
-    CONSTRAINT \"__CHK_checked_delta_rules__\" CHECK (\"delta\" >= '-5')
+    CONSTRAINT \"__CHK_checked_delta_rules__\" CHECK (\"delta\" >= '-5'),
+    CONSTRAINT \"__CHK_checked_floor_rules__\" CHECK (\"floor\" >= '0.5' AND \"floor\" <> 'NaN')
 )";
 
 fn base(id: i64) -> Checked {
@@ -71,6 +75,7 @@ fn base(id: i64) -> Checked {
         code: None,
         ratio: 1.0,
         delta: None,
+        floor: 0.5,
         unchecked: 1,
     }
 }
@@ -94,7 +99,7 @@ fn app_refuses(row: &Checked) -> Option<&'static str> {
 /// The field whose CHECK Postgres refuses `row` by, if any.
 async fn database_refuses(client: &Client, row: &Checked) -> Option<String> {
     let sql = format!(
-        "INSERT INTO checked ({}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        "INSERT INTO checked ({}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         Checked::SELECT
     );
     let result = client
@@ -110,6 +115,7 @@ async fn database_refuses(client: &Client, row: &Checked) -> Option<String> {
                 &row.code,
                 &row.ratio,
                 &row.delta,
+                &row.floor,
                 &row.unchecked,
             ],
         )
@@ -239,6 +245,18 @@ async fn each_db_check_refuses_what_its_rule_refuses_at_each_boundary() {
         ("ratio NaN", Box::new(|r| r.ratio = f32::NAN), Some("ratio")),
         ("delta -5", Box::new(|r| r.delta = Some(-5)), None),
         ("delta -6", Box::new(|r| r.delta = Some(-6)), Some("delta")),
+        // A float's min alone refuses NaN in its CHECK too.
+        ("floor NaN", Box::new(|r| r.floor = f64::NAN), Some("floor")),
+        (
+            "floor below 0.5",
+            Box::new(|r| r.floor = f64::from_bits(0.5f64.to_bits() - 1)),
+            Some("floor"),
+        ),
+        (
+            "floor infinity",
+            Box::new(|r| r.floor = f64::INFINITY),
+            None,
+        ),
         // A rule without db_check is the app's only.
         ("unchecked 0", Box::new(|r| r.unchecked = 0), None),
     ];
@@ -265,5 +283,5 @@ async fn each_db_check_refuses_what_its_rule_refuses_at_each_boundary() {
     }
     let rows = simple_rows(&client, "SELECT count(*) FROM checked").await;
     let taken = rows[0].get(0).unwrap();
-    assert_eq!(taken, "15");
+    assert_eq!(taken, "16");
 }

@@ -521,6 +521,10 @@ pub struct Checked {
     pub ratio: f32,
     #[col(min = -5, db_check)]
     pub delta: Option<i64>,
+    #[col(min = 0.5, db_check)]
+    pub floor: f64,
+    #[col(sql = "double precision", min = 0.5, max = 1e10, db_check)]
+    pub wide: f32,
     #[col(min = 1)]
     pub unchecked: i32,
 }
@@ -565,6 +569,17 @@ fn db_check_writes_each_rule_as_a_check() {
         Some("CHECK (\"ratio\" >= '0.1' AND \"ratio\" <= '2.5')")
     );
     assert_eq!(def("delta"), Some("CHECK (\"delta\" >= '-5')"));
+    // A float's min alone also refuses NaN, which Postgres orders above every
+    // number, as the app refuses it.
+    assert_eq!(
+        def("floor"),
+        Some("CHECK (\"floor\" >= '0.5' AND \"floor\" <> 'NaN')")
+    );
+    // An f32 on double precision, with bounds both read alike.
+    assert_eq!(
+        def("wide"),
+        Some("CHECK (\"wide\" >= '0.5' AND \"wide\" <= '10000000000')")
+    );
     // Without db_check, a rule is the app's only.
     assert_eq!(def("unchecked"), None);
     let rules = meta
@@ -572,7 +587,7 @@ fn db_check_writes_each_rule_as_a_check() {
         .iter()
         .filter(|c| c.name.ends_with("_rules__"))
         .count();
-    assert_eq!(rules, 8);
+    assert_eq!(rules, 10);
     // R-0292's example has no db_check, so no rules CHECK.
     assert!(
         Account::__MORM_META
