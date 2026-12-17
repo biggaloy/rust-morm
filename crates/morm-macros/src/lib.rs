@@ -208,4 +208,6 @@ fn attribute(
 }
 
 #[cfg(test)]
+mod schema_tests;
+#[cfg(test)]
 mod tests;
