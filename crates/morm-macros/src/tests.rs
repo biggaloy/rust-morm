@@ -2155,6 +2155,27 @@ fn bytea_is_read_in_every_spelling() {
     }
 }
 
+// covers: R-0190
+#[test]
+fn an_array_is_read_after_any_type() {
+    // S5-14: a list field's `sql` gets the shape CHECK only on an array.
+    use crate::sql_type::is_array;
+    for sql in [
+        "text[]",
+        "varchar(5)[]",
+        "int4 ARRAY",
+        "int4 array[3]",
+        "numeric(10, 0)[][]",
+        "public.\"my type\"[2]",
+        "jsonb /* c */ [ ]",
+    ] {
+        assert!(is_array(sql), "{sql}");
+    }
+    for sql in ["text", "bytea", "\"text[]\"", "[]", "int4[", "varchar(5)", "/* [] */ text"] {
+        assert!(!is_array(sql), "{sql}");
+    }
+}
+
 // covers: R-0200, R-0763, T-0024
 #[test]
 fn usize_and_isize_are_refused_naming_the_field() {
@@ -2276,6 +2297,7 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
     has("pub fn from_row_named (row : & 'r :: morm :: __private :: tokio_postgres :: Row)");
     has("decoders : & :: morm :: Decoders < T >");
     has("impl :: morm :: __private :: serde :: Serialize for TRef < '_ >");
-    // The range CHECK, by name.
+    // The range CHECK, by name, and a shape CHECK beside each.
     has("\"__CHK_t_n_range__\"");
+    has("\"__CHK_t_n_shape__\"");
 }

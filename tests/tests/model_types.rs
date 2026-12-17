@@ -110,7 +110,13 @@ const EVERY: &str = "CREATE TABLE every (
     CONSTRAINT \"__CHK_every_n_u64_range__\"
         CHECK (\"n_u64\" >= 0 AND \"n_u64\" <= 18446744073709551615),
     CONSTRAINT \"__CHK_every_wide_range__\"
-        CHECK (\"wide\" >= -2147483648 AND \"wide\" <= 2147483647)
+        CHECK (\"wide\" >= -2147483648 AND \"wide\" <= 2147483647),
+    CONSTRAINT \"__CHK_every_a_u16s_range__\" CHECK (0 <= ALL (\"a_u16s\") AND 65535 >= ALL (\"a_u16s\")),
+    CONSTRAINT \"__CHK_every_a_ints_shape__\"
+        CHECK (array_ndims(\"a_ints\") = 1 AND array_position(\"a_ints\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_every_a_texts_shape__\"
+        CHECK (array_ndims(\"a_texts\") = 1 AND array_position(\"a_texts\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_every_a_u16s_shape__\" CHECK (array_ndims(\"a_u16s\") = 1)
 )";
 
 /// Each row's values, as SQL literals in `Every`'s column order.
@@ -491,7 +497,16 @@ const LISTS: &str = "CREATE TABLE lists (
         CHECK (0 <= ALL (\"nums\") AND 4294967295 >= ALL (\"nums\")
             AND \"nums\" = \"nums\"::numeric(1000,0)[]),
     CONSTRAINT \"__CHK_lists_nz_range__\" CHECK (0 <> ALL (\"nz\")),
-    CONSTRAINT \"__CHK_lists_small_range__\" CHECK (0 <= ALL (\"small\") AND 255 >= ALL (\"small\"))
+    CONSTRAINT \"__CHK_lists_small_range__\" CHECK (0 <= ALL (\"small\") AND 255 >= ALL (\"small\")),
+    CONSTRAINT \"__CHK_lists_u16s_shape__\"
+        CHECK (array_ndims(\"u16s\") = 1 AND array_position(\"u16s\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_lists_nums_shape__\"
+        CHECK (array_ndims(\"nums\") = 1 AND array_position(\"nums\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_lists_nz_shape__\" CHECK (array_ndims(\"nz\") = 1),
+    CONSTRAINT \"__CHK_lists_small_shape__\"
+        CHECK (array_ndims(\"small\") = 1 AND array_position(\"small\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_lists_ones_shape__\"
+        CHECK (array_ndims(\"ones\") = 1 AND array_position(\"ones\", NULL) IS NULL)
 )";
 
 // covers: R-0190, R-0193, R-0198, R-0199, R-0201, R-0202, R-0215
@@ -578,4 +593,200 @@ async fn list_and_numeric_checks_and_one_character_bpchar_hold() {
         .await
         .unwrap_err();
     assert_eq!(err.as_db_error().unwrap().code().code(), "22001");
+}
+
+/// Lists of every kind (S5-13, S5-14): `char` on `text`, on `varchar` with
+/// `Option` elements and on `char(1)`, integers with and without `Option`
+/// elements, text, and `Vec<u8>` on `int2[]`.
+#[morm::model(table = "shapes", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct Shapes {
+    #[col(pk)]
+    pub id: i64,
+    pub letters: Vec<char>,
+    #[col(sql = "varchar(5)[]")]
+    pub maybe_letters: Vec<Option<char>>,
+    #[col(sql = "char(1)[]")]
+    pub ones: Vec<char>,
+    pub u16s: Vec<u16>,
+    pub maybe_u16s: Option<Vec<Option<u16>>>,
+    pub tags: Vec<String>,
+    #[col(sql = "text ARRAY")]
+    pub more_tags: Option<Vec<String>>,
+    #[col(sql = "int2[]")]
+    pub small: Vec<u8>,
+}
+
+/// The table as morm's DDL will write it from `Shapes`'s metadata, the
+/// CHECK texts as `model_types_tests.rs` pins them for the same model.
+const SHAPES: &str = "CREATE TABLE shapes (
+    id int8 PRIMARY KEY,
+    letters text[] NOT NULL,
+    maybe_letters varchar(5)[] NOT NULL,
+    ones char(1)[] NOT NULL,
+    u16s int4[] NOT NULL,
+    maybe_u16s int4[],
+    tags text[] NOT NULL,
+    more_tags text ARRAY,
+    small int2[] NOT NULL,
+    CONSTRAINT \"__CHK_shapes_letters_range__\"
+        CHECK (\"letters\"::text[] = \"letters\"::varchar(1)[]::text[] AND '' <> ALL (\"letters\")),
+    CONSTRAINT \"__CHK_shapes_letters_shape__\"
+        CHECK (array_ndims(\"letters\") = 1 AND array_position(\"letters\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_maybe_letters_range__\"
+        CHECK (\"maybe_letters\"::text[] = \"maybe_letters\"::varchar(1)[]::text[]
+            AND '' <> ALL (\"maybe_letters\")),
+    CONSTRAINT \"__CHK_shapes_maybe_letters_shape__\" CHECK (array_ndims(\"maybe_letters\") = 1),
+    CONSTRAINT \"__CHK_shapes_ones_shape__\"
+        CHECK (array_ndims(\"ones\") = 1 AND array_position(\"ones\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_u16s_range__\" CHECK (0 <= ALL (\"u16s\") AND 65535 >= ALL (\"u16s\")),
+    CONSTRAINT \"__CHK_shapes_u16s_shape__\"
+        CHECK (array_ndims(\"u16s\") = 1 AND array_position(\"u16s\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_maybe_u16s_range__\"
+        CHECK (0 <= ALL (\"maybe_u16s\") AND 65535 >= ALL (\"maybe_u16s\")),
+    CONSTRAINT \"__CHK_shapes_maybe_u16s_shape__\" CHECK (array_ndims(\"maybe_u16s\") = 1),
+    CONSTRAINT \"__CHK_shapes_tags_shape__\"
+        CHECK (array_ndims(\"tags\") = 1 AND array_position(\"tags\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_more_tags_shape__\"
+        CHECK (array_ndims(\"more_tags\") = 1 AND array_position(\"more_tags\", NULL) IS NULL),
+    CONSTRAINT \"__CHK_shapes_small_range__\" CHECK (0 <= ALL (\"small\") AND 255 >= ALL (\"small\")),
+    CONSTRAINT \"__CHK_shapes_small_shape__\"
+        CHECK (array_ndims(\"small\") = 1 AND array_position(\"small\", NULL) IS NULL)
+)";
+
+/// What a value does: goes in, or is refused by the column's CHECK of that
+/// kind (`range` or `shape`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Takes {
+    Yes,
+    No(&'static str),
+}
+
+// covers: R-0190, R-0199
+#[tokio::test]
+async fn each_list_check_refuses_exactly_what_morm_refuses_to_read() {
+    use Takes::{No, Yes};
+    let client = connect().await;
+    schema(&client, "morm_step05_shapes").await;
+    simple_rows(&client, SHAPES).await;
+    // The same columns with no CHECK, as another client might leave them.
+    simple_rows(&client, "CREATE TABLE loose_shapes (LIKE shapes)").await;
+
+    let fine = [
+        "1",
+        "'{x,é,\" \",😀}'",
+        "'{x,NULL}'",
+        "'{x,\" \"}'",
+        "'{0,65535}'",
+        "'{1,NULL}'",
+        "'{a,\"\"}'",
+        "NULL",
+        "'{0,255}'",
+    ];
+    let cases: &[(usize, &str, Takes)] = &[
+        (0, "1", Yes),
+        // A list of char on text: each element exactly one character.
+        (1, "'{ab}'", No("range")),
+        (1, "'{x,\"\"}'", No("range")),
+        (1, "'{\"x \"}'", No("range")),
+        (1, "'{\"e\u{301}\"}'", No("range")),
+        (1, "'{x,NULL}'", No("shape")),
+        (1, "'{{a,b},{c,d}}'", No("shape")),
+        (1, "'{}'", Yes),
+        (1, "'[0:1]={a,b}'", Yes),
+        // On varchar, with Option elements: NULL is a value of the field.
+        (2, "'{xy,NULL}'", No("range")),
+        (2, "'{\"\"}'", No("range")),
+        (2, "'{NULL,NULL}'", Yes),
+        (2, "'{{a},{NULL}}'", No("shape")),
+        // On char(1): Postgres holds one character, so only the shape.
+        (3, "'{x,NULL}'", No("shape")),
+        (3, "'{{a},{b}}'", No("shape")),
+        // Integers.
+        (4, "'{1,NULL}'", No("shape")),
+        (4, "'{{1,2},{3,4}}'", No("shape")),
+        (4, "'{{1,NULL},{3,4}}'", No("shape")),
+        (4, "'{70000}'", No("range")),
+        (4, "'{}'", Yes),
+        (4, "'[0:1]={5,6}'", Yes),
+        (5, "NULL", Yes),
+        (5, "'{NULL}'", Yes),
+        (5, "'{{1,2},{3,4}}'", No("shape")),
+        // Text.
+        (6, "'{a,NULL}'", No("shape")),
+        (6, "'{{a,b},{c,d}}'", No("shape")),
+        (6, "'{}'", Yes),
+        (7, "'{a}'", Yes),
+        (7, "'{{a}}'", No("shape")),
+        // Vec<u8> on int2[].
+        (8, "'{1,NULL}'", No("shape")),
+        (8, "'{{1,2},{3,4}}'", No("shape")),
+        (8, "'{256}'", No("range")),
+    ];
+    let column = |i: usize| {
+        [
+            "id",
+            "letters",
+            "maybe_letters",
+            "ones",
+            "u16s",
+            "maybe_u16s",
+            "tags",
+            "more_tags",
+            "small",
+        ][i]
+    };
+    for (n, &(i, value, takes)) in cases.iter().enumerate() {
+        let mut row = fine;
+        let id = (n + 1).to_string();
+        row[0] = &id;
+        if i > 0 {
+            row[i] = value;
+        }
+        let values = row.join(", ");
+        let at = format!("{} = {value}", column(i));
+        // The CHECKs.
+        let got = client
+            .batch_execute(&format!("INSERT INTO shapes VALUES ({values})"))
+            .await;
+        match (takes, got) {
+            (Yes, Ok(())) => {}
+            (No(what), Err(e)) => {
+                let db = e.as_db_error().unwrap_or_else(|| panic!("{at}: {e}"));
+                assert_eq!(db.code().code(), "23514", "{at}: {db}");
+                assert_eq!(
+                    db.constraint(),
+                    Some(format!("__CHK_shapes_{}_{what}__", column(i)).as_str()),
+                    "{at}"
+                );
+            }
+            (takes, got) => panic!("{at}: expected {takes:?}, got {got:?}"),
+        }
+        // morm, reading the same value where nothing refused it.
+        simple_rows(
+            &client,
+            &format!("INSERT INTO loose_shapes VALUES ({values})"),
+        )
+        .await;
+        let sql = format!(
+            "SELECT {} FROM loose_shapes WHERE id = {id}",
+            Shapes::SELECT
+        );
+        let read = client.query_one(&sql, &[]).await.unwrap();
+        let owned = Shapes::from_row(&read);
+        assert_eq!(owned.is_ok(), takes == Yes, "{at}: {:?}", owned.as_ref().err());
+        assert_eq!(ShapesRef::from_row(&read).is_ok(), takes == Yes, "{at}");
+        if takes == Yes {
+            // What went in is what comes out.
+            let sql = format!("SELECT {} FROM shapes WHERE id = {id}", Shapes::SELECT);
+            let back = client.query_one(&sql, &[]).await.unwrap();
+            assert!(Shapes::from_row(&back).unwrap() == owned.unwrap(), "{at}");
+        }
+    }
+    let sql = format!("SELECT {} FROM shapes WHERE id = 1", Shapes::SELECT);
+    let first = Shapes::from_row(&client.query_one(&sql, &[]).await.unwrap()).unwrap();
+    assert_eq!(first.letters, ['x', 'é', ' ', '😀']);
+    assert_eq!(first.maybe_letters, [Some('x'), None]);
+    assert_eq!(first.maybe_u16s, Some(vec![Some(1), None]));
+    assert_eq!(first.more_tags, None);
 }

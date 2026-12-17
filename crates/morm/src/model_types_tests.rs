@@ -329,6 +329,14 @@ fn each_list_gets_its_element_and_shape_checks() {
         );
     }
     assert_eq!(def("ones", "range"), None);
+    assert_eq!(
+        def("maybe_u16s", "range"),
+        Some("CHECK (0 <= ALL (\"maybe_u16s\") AND 65535 >= ALL (\"maybe_u16s\"))")
+    );
+    assert_eq!(
+        def("small", "range"),
+        Some("CHECK (0 <= ALL (\"small\") AND 255 >= ALL (\"small\"))")
+    );
     // S5-14: every list column, one dimension and no NULL element unless the
     // element is an Option.
     for name in ["letters", "ones", "u16s", "tags", "more_tags", "small"] {
