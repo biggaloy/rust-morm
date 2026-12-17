@@ -97,3 +97,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S5-18** (shape CHECK): on element types with no equality operator (`json[]`, `xml[]`, `point[]`), `array_position` refuses a NULL element with 42883 instead of 23514 naming the CHECK. Fix: `array_position("c"::text[], NULL)`.
 - **S5-19** (step 06): a list column `v` and a column `v_shape` with `#[col(check)]` both get `__CHK_t_v_shape__` (the same holds for `_range__`); Postgres refuses the table (42710), and R-0329's remedy, an explicit `name`, doesn't fit. Fix in step 06's naming.
+
+### From step 11's review 2 (`reviews/step-11-review-2.md`, 2026-12-17), nit
+
+- **S11-10** (PR #15's body): says `pool.rs` has 16 integration tests (now 19), and that a closing connection keeps its budget slot, which doesn't hold once the pool closes (S11-8).
