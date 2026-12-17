@@ -55,7 +55,7 @@ impl HoldOptions<'_> {
     /// `setup` gets the new connection and returns a boxed future, which runs
     /// only when a connection opens, never on a query:
     ///
-    /// ```ignore
+    /// ```text
     /// let held = db
     ///     .hold_options()
     ///     .on_connect(|held| Box::pin(async move { held.sql(sql!("SET work_mem = '64MB'")).run().await }))
