@@ -17,6 +17,7 @@ mod model;
 mod model_support;
 mod param;
 pub mod query;
+mod rules;
 mod sqltext;
 mod stats;
 #[cfg(feature = "tls")]
@@ -31,6 +32,8 @@ extern crate self as morm;
 mod model_tests;
 #[cfg(test)]
 mod model_types_tests;
+#[cfg(test)]
+mod rules_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.
@@ -73,6 +76,10 @@ pub mod __private {
         DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
         FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
         takes_decimal, takes_int,
+    };
+    pub use crate::rules::{
+        Cleaned, RuleBound, RuleLen, RuleText, Ruled, Rules, bound_takes_decimal, bound_takes_int,
+        check as check_rules,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
 

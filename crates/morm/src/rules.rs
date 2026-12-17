@@ -1,0 +1,335 @@
+//! Step 09, declarative rules and `clean` (R-0291, R-0292, R-0295, R-0302):
+//! what `#[model]` writes calls to. Hidden, not public API.
+//!
+//! `#[col(min = 1, max = 100)]`, `len = "3..=65"`, `choices = "a,b"` and
+//! `clean = "path"` (with `blocking` beside it for a slow one) are read by
+//! the macro, which writes each model's [`Rules`] impl: one comparison or
+//! `match` per rule, written inline in the model's own code, and a direct
+//! call of each `clean` function by its path. Nothing is looked up or called
+//! through a pointer at run time, and a field with no rules adds no code; a
+//! model with none gets an empty impl, whose defaults do nothing.
+//!
+//! When the rules and `clean` run in a write is step 24's. Here they're
+//! functions it calls: [`check`] for the rules, [`Rules::clean`] and
+//! [`Rules::clean_blocking`] for `clean`.
+
+use std::borrow::Cow;
+
+use crate::Result;
+use crate::error::ValidationErrors;
+use crate::model_support::{DefaultLiteral, FloatFit, takes_decimal, takes_int};
+use crate::values::OrDefault;
+
+/// A model's declarative rules and `clean` functions, which `#[model]`
+/// implements for every model. Each method's default does nothing, and a
+/// model without rules gets the defaults only.
+pub trait Rules {
+    /// Whether any field has a `min`, `max`, `len` or `choices` rule.
+    const RULES: bool = false;
+    /// Whether any field has a `clean` without `blocking`.
+    const CLEAN: bool = false;
+    /// Whether any field has a `clean` marked `blocking`.
+    const CLEAN_BLOCKING: bool = false;
+
+    /// Adds a [`FieldError`](crate::FieldError) to `errors` for each rule
+    /// the row breaks, in field order and, within a field, in the order
+    /// `min`, `max`, `len`, `choices`.
+    #[inline]
+    fn check_rules(&self, errors: &mut ValidationErrors) {
+        let _ = errors;
+    }
+
+    /// Runs each `clean` not marked `blocking`, in field order, replacing
+    /// each field with what its function returns. The first error is
+    /// returned; that field then holds its type's `Default`, because the
+    /// function took the value, and the fields after it aren't cleaned.
+    #[inline]
+    fn clean(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// [`clean`](Self::clean) for the fields whose `clean` is marked
+    /// `blocking`, which step 24 runs off the async threads.
+    #[inline]
+    fn clean_blocking(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Checks `row`'s rules: `Ok` when it keeps them all, or else
+/// `Error::Validation` with one error per broken rule. Allocates nothing
+/// unless a rule is broken.
+#[inline]
+pub fn check<M: Rules>(row: &M) -> Result<()> {
+    if !M::RULES {
+        return Ok(());
+    }
+    let mut errors = ValidationErrors::new();
+    row.check_rules(&mut errors);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.into())
+    }
+}
+
+/// A field type rules can read: the value the rules check, or `None` where
+/// there's nothing to check, as for `None` and `OrDefault::Default`, which
+/// leave the column `NULL` or to the database.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` takes no `min`, `max`, `len` or `choices`",
+    label = "a rule on this field's type",
+    note = "`min` and `max` take Rust's integers and floats, `len` and `choices` text \
+            (`String`, `Box<str>`, `Cow<str>`), and `len` a `Vec<T>` too, each also inside \
+            `Option` or `morm::OrDefault`; for another type, check it in a `clean` function"
+)]
+pub trait Ruled {
+    /// The value checked.
+    type Value: ?Sized;
+    /// The value, if there is one to check.
+    fn ruled(&self) -> Option<&Self::Value>;
+}
+
+macro_rules! ruled_self {
+    ($($ty:ty),*) => {$(
+        impl Ruled for $ty {
+            type Value = $ty;
+            #[inline]
+            fn ruled(&self) -> Option<&$ty> {
+                Some(self)
+            }
+        }
+    )*};
+}
+
+ruled_self!(
+    i8, i16, i32, i64, i128, u8, u16, u32, u64, u128, f32, f64, str
+);
+
+macro_rules! ruled_text {
+    ($($ty:ty),*) => {$(
+        impl Ruled for $ty {
+            type Value = str;
+            #[inline]
+            fn ruled(&self) -> Option<&str> {
+                Some(self)
+            }
+        }
+    )*};
+}
+
+ruled_text!(String, Box<str>, Cow<'_, str>);
+
+impl<T> Ruled for [T] {
+    type Value = [T];
+    #[inline]
+    fn ruled(&self) -> Option<&[T]> {
+        Some(self)
+    }
+}
+
+impl<T> Ruled for Vec<T> {
+    type Value = [T];
+    #[inline]
+    fn ruled(&self) -> Option<&[T]> {
+        Some(self)
+    }
+}
+
+impl<T: Ruled + ?Sized> Ruled for &T {
+    type Value = T::Value;
+    #[inline]
+    fn ruled(&self) -> Option<&T::Value> {
+        (**self).ruled()
+    }
+}
+
+impl<T: Ruled> Ruled for Option<T> {
+    type Value = T::Value;
+    #[inline]
+    fn ruled(&self) -> Option<&T::Value> {
+        self.as_ref().and_then(Ruled::ruled)
+    }
+}
+
+impl<T: Ruled> Ruled for OrDefault<T> {
+    type Value = T::Value;
+    #[inline]
+    fn ruled(&self) -> Option<&T::Value> {
+        match self {
+            OrDefault::Default => None,
+            OrDefault::Set(v) => v.ruled(),
+        }
+    }
+}
+
+/// A value `min` and `max` compare: the bound is the literal as this type
+/// holds it, checked at compile time to fit it exactly (or for a float, to
+/// be a finite value), through [`DefaultLiteral`]'s consts.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` takes no `min` or `max`",
+    label = "a bound on this field's type",
+    note = "`min` and `max` take Rust's integers and floats, also inside `Option` or \
+            `morm::OrDefault`; for another type, check it in a `clean` function"
+)]
+pub trait RuleBound: DefaultLiteral + PartialOrd {
+    /// The integer `-magnitude` or `magnitude`, already checked to fit.
+    fn int(negative: bool, magnitude: u128) -> Self;
+    /// A number with digits after the point, already checked to fit: `text`
+    /// written out in full, such as `-12.5`, and its nearest `f32` and `f64`
+    /// as rustc reads the literal, so a float needs no parsing at run time.
+    fn decimal(text: &'static str, as_f32: f32, as_f64: f64) -> Self;
+}
+
+macro_rules! int_bound {
+    ($($ty:ty),*) => {$(
+        impl RuleBound for $ty {
+            #[inline]
+            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+            fn int(negative: bool, magnitude: u128) -> Self {
+                // Checked to fit, so `-(MIN as u128)` comes back as MIN.
+                let v = magnitude as $ty;
+                if negative { v.wrapping_neg() } else { v }
+            }
+
+            fn decimal(_: &'static str, _: f32, _: f64) -> Self {
+                unreachable!("an integer type holds no digits after the point")
+            }
+        }
+    )*};
+}
+
+int_bound!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
+
+impl RuleBound for f32 {
+    #[inline]
+    #[allow(clippy::cast_precision_loss)]
+    fn int(negative: bool, magnitude: u128) -> Self {
+        // `as` rounds to the nearest, as rustc and `float4in` read the literal.
+        let v = magnitude as f32;
+        if negative { -v } else { v }
+    }
+
+    #[inline]
+    fn decimal(_: &'static str, as_f32: f32, _: f64) -> Self {
+        as_f32
+    }
+}
+
+impl RuleBound for f64 {
+    #[inline]
+    #[allow(clippy::cast_precision_loss)]
+    fn int(negative: bool, magnitude: u128) -> Self {
+        let v = magnitude as f64;
+        if negative { -v } else { v }
+    }
+
+    #[inline]
+    fn decimal(_: &'static str, _: f32, as_f64: f64) -> Self {
+        as_f64
+    }
+}
+
+/// Whether `T`, the value a `min` or `max` compares, holds the integer
+/// bound: [`takes_int`] with [`RuleBound`]'s message where `T` takes none.
+pub const fn bound_takes_int<T: RuleBound>(
+    negative: bool,
+    magnitude: u128,
+    fit: FloatFit,
+) -> bool {
+    takes_int::<T>(negative, magnitude, fit)
+}
+
+/// [`bound_takes_int`] for a bound with digits after the point.
+pub const fn bound_takes_decimal<T: RuleBound>(
+    whole: u32,
+    scale: u32,
+    total: u32,
+    fit: FloatFit,
+) -> bool {
+    takes_decimal::<T>(whole, scale, total, fit)
+}
+
+/// A value `len` measures: text by its characters, as Postgres's
+/// `char_length` counts them, and a list by its elements, as `cardinality`
+/// does.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` takes no `len`",
+    label = "a length on this field's type",
+    note = "`len` takes text (`String`, `Box<str>`, `Cow<str>`) and lists (`Vec<T>`), also \
+            inside `Option` or `morm::OrDefault`"
+)]
+pub trait RuleLen {
+    /// The Postgres function a `db_check` measures the column with.
+    const SQL: &'static str;
+    /// Whether the length is `lo` to `hi`, both included.
+    fn len_in(&self, lo: usize, hi: usize) -> bool;
+}
+
+impl RuleLen for str {
+    const SQL: &'static str = "char_length";
+
+    #[inline]
+    fn len_in(&self, lo: usize, hi: usize) -> bool {
+        // A character is 1 to 4 bytes, so the byte length bounds the count
+        // from both sides: only a string near a bound is counted.
+        let bytes = self.len();
+        let fewest = bytes.div_ceil(4);
+        if bytes < lo || fewest > hi {
+            return false;
+        }
+        if fewest >= lo && bytes <= hi {
+            return true;
+        }
+        let n = self.chars().count();
+        lo <= n && n <= hi
+    }
+}
+
+impl<T> RuleLen for [T] {
+    const SQL: &'static str = "cardinality";
+
+    #[inline]
+    fn len_in(&self, lo: usize, hi: usize) -> bool {
+        lo <= self.len() && self.len() <= hi
+    }
+}
+
+/// A value `choices` matches: text.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` takes no `choices`",
+    label = "choices on this field's type",
+    note = "`choices` takes text (`String`, `Box<str>`, `Cow<str>`), also inside `Option` or \
+            `morm::OrDefault`"
+)]
+pub trait RuleText {
+    /// The text matched.
+    fn rule_text(&self) -> &str;
+}
+
+impl RuleText for str {
+    #[inline]
+    fn rule_text(&self) -> &str {
+        self
+    }
+}
+
+/// A field `clean` takes the value of: its type's `Default` is left in its
+/// place while the function runs.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` needs `Default` for `clean`",
+    label = "`clean` on this field's type",
+    note = "`clean` moves the value into its function and puts back what it returns, so the \
+            field holds its type's `Default` meanwhile, and after an error"
+)]
+pub trait Cleaned: Sized {
+    /// The value, leaving the type's `Default` in its place.
+    fn take_for_clean(&mut self) -> Self;
+}
+
+impl<T: Default> Cleaned for T {
+    #[inline]
+    fn take_for_clean(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}

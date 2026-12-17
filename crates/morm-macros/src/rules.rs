@@ -1,0 +1,663 @@
+//! Step 09, declarative rules and `clean` (R-0176, R-0291, R-0292, R-0295,
+//! R-0302): `#[col(min = 1, max = 100)]`, `len = "3..=65"`,
+//! `choices = "admin,user,system"`, `clean = "hash_password"` with
+//! `blocking` beside a slow one, and `db_check`.
+//!
+//! The model's `morm::__private::Rules` impl holds them all, written inline:
+//! a comparison per `min` and `max`, a length check per `len`, a `match` per
+//! `choices`, and a direct call of each `clean` function by its path, so
+//! nothing goes through a function pointer. A field with no rules adds
+//! nothing to it, and a model with none gets an empty impl.
+//!
+//! - `min` and `max` take a number, which a const assertion checks the
+//!   field's type holds exactly (a float: as a finite value), as a literal
+//!   `default` is checked (`DefaultLiteral`); `min` above `max` is refused.
+//! - `len` takes a range, `"3..=65"`, `"3..65"`, `"3.."`, `"..=65"` or
+//!   `"..65"`: a text's characters or a list's elements.
+//! - `choices` takes text, its choices split at commas, each trimmed.
+//! - `clean` takes a function's path, `fn(T) -> morm::Result<T>` with `T`
+//!   the field's type; `blocking` beside it puts it in `clean_blocking`, for
+//!   step 24 to run off the async threads.
+//! - `db_check` also writes the field's `min`, `max`, `len` and `choices` as
+//!   one CHECK, `__CHK_{table}_{column}_rules__`, into the metadata, with
+//!   each bound as a quoted literal Postgres reads as the column's own type,
+//!   so it rounds a float bound as the field's type does.
+//!
+//! Rules check what the app writes, so a field that's never written (`expr`,
+//! `generated`) takes none.
+
+use proc_macro2::{Span, TokenStream};
+use quote::quote;
+use syn::{Expr, ExprLit, ExprUnary, Lit, Meta, UnOp};
+
+use crate::expand::Feature;
+use crate::ir::{Kind, StructIr};
+use crate::model_core::{
+    ColDef, ModelDef, Number, flag, number, parse, quote_ident, respan, take, text,
+};
+use crate::model_types::probe;
+use crate::sql_type::is_bytea;
+
+/// The feature's entry in [`crate::expand::FEATURES`].
+pub(crate) const FEATURE: Feature = Feature {
+    name: "rules",
+    kinds: &[Kind::Model],
+    args: &[],
+    col: KEYS,
+    expand,
+    constraints,
+    reader: None,
+};
+
+/// The `#[col]` keys this feature reads.
+const KEYS: &[&str] = &[
+    "min", "max", "len", "choices", "clean", "blocking", "db_check",
+];
+
+/// A `min` or `max`.
+struct Bound {
+    n: Number,
+    /// The number as written, for messages.
+    written: String,
+    span: Span,
+}
+
+/// A `len`: `lo` to `hi`, both included, `hi` `None` for no limit.
+struct Len {
+    lo: u32,
+    hi: Option<u32>,
+    span: Span,
+}
+
+/// One field's rules.
+struct ColRules {
+    min: Option<Bound>,
+    max: Option<Bound>,
+    len: Option<Len>,
+    choices: Option<(Vec<String>, Span)>,
+    clean: Option<(syn::Path, Span)>,
+    blocking: bool,
+    db_check: bool,
+}
+
+impl ColRules {
+    fn declarative(&self) -> bool {
+        self.min.is_some() || self.max.is_some() || self.len.is_some() || self.choices.is_some()
+    }
+}
+
+/// A rule's number: an integer or float literal, maybe negated.
+fn bound(metas: &[Meta], k: &str) -> syn::Result<Option<Bound>> {
+    let Some(meta) = take(metas, k)? else {
+        return Ok(None);
+    };
+    let wrong = |span: &dyn quote::ToTokens| {
+        syn::Error::new_spanned(
+            span,
+            format!("`{k}` takes a number, as in `{k} = 1`, `{k} = -5` or `{k} = 0.5`"),
+        )
+    };
+    let Meta::NameValue(nv) = meta else {
+        return Err(wrong(meta));
+    };
+    let (negative, lit) = match &nv.value {
+        Expr::Lit(ExprLit { lit, .. }) => (false, lit),
+        Expr::Unary(ExprUnary {
+            op: UnOp::Neg(_),
+            expr,
+            ..
+        }) => match &**expr {
+            Expr::Lit(ExprLit { lit, .. }) => (true, lit),
+            other => return Err(wrong(other)),
+        },
+        other => return Err(wrong(other)),
+    };
+    let (digits, suffix) = match lit {
+        Lit::Int(i) => (i.base10_digits().to_owned(), i.suffix()),
+        Lit::Float(f) => (f.base10_digits().to_owned(), f.suffix()),
+        other => return Err(wrong(other)),
+    };
+    if !suffix.is_empty() {
+        return Err(syn::Error::new_spanned(
+            lit,
+            format!("write `{k}` without a type suffix: the field's type is the bound's"),
+        ));
+    }
+    let written = format!("{}{digits}", if negative { "-" } else { "" });
+    let n = number(&written).ok_or_else(|| {
+        syn::Error::new_spanned(
+            lit,
+            format!("`{k} = {written}` is too large or too small to be a bound"),
+        )
+    })?;
+    Ok(Some(Bound {
+        n,
+        written,
+        span: syn::spanned::Spanned::span(&nv.value),
+    }))
+}
+
+/// `a` against `b`, as numbers.
+fn compare(a: &Number, b: &Number) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    // No leading zeros before the point or trailing ones after it, so the
+    // longer whole part is larger, and then the digits compare as text.
+    let magnitude = a
+        .whole
+        .len()
+        .cmp(&b.whole.len())
+        .then_with(|| a.whole.cmp(&b.whole))
+        .then_with(|| a.fraction.cmp(&b.fraction));
+    match (a.negative, b.negative) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        (false, false) => magnitude,
+        (true, true) => magnitude.reverse(),
+    }
+}
+
+/// A `len` range's text, read: `None` when it isn't a range.
+fn parse_len(s: &str) -> Option<(u32, Option<u32>, bool)> {
+    let s = s.trim();
+    let (a, b, inclusive) = if let Some((a, b)) = s.split_once("..=") {
+        (a, b, true)
+    } else {
+        let (a, b) = s.split_once("..")?;
+        (a, b, false)
+    };
+    let (a, b) = (a.trim(), b.trim());
+    let lo = if a.is_empty() { 0 } else { a.parse().ok()? };
+    if b.is_empty() {
+        return (!inclusive).then_some((lo, None, true));
+    }
+    let n: u32 = b.parse().ok()?;
+    if inclusive {
+        Some((lo, Some(n), true))
+    } else {
+        // `..0` holds nothing, reported as an empty range.
+        match n.checked_sub(1) {
+            Some(hi) => Some((lo, Some(hi), true)),
+            None => Some((lo, None, false)),
+        }
+    }
+}
+
+fn len(metas: &[Meta]) -> syn::Result<Option<Len>> {
+    let Some((s, span)) = text(metas, "len")? else {
+        return Ok(None);
+    };
+    let form = "`len` takes a range of lengths, as in `len = \"3..=65\"`, `\"3..65\"`, \
+                `\"3..\"`, `\"..=65\"` or `\"..65\"`";
+    let Some((lo, hi, holds)) = parse_len(&s) else {
+        return Err(syn::Error::new(span, form));
+    };
+    if !holds || hi.is_some_and(|hi| hi < lo) {
+        return Err(syn::Error::new(
+            span,
+            format!("`len = \"{s}\"` holds no length, so no value passes"),
+        ));
+    }
+    if lo == 0 && hi.is_none() {
+        return Err(syn::Error::new(
+            span,
+            format!("`len = \"{s}\"` holds every length, so it checks nothing"),
+        ));
+    }
+    Ok(Some(Len { lo, hi, span }))
+}
+
+fn choices(metas: &[Meta]) -> syn::Result<Option<(Vec<String>, Span)>> {
+    let Some((s, span)) = text(metas, "choices")? else {
+        return Ok(None);
+    };
+    let mut all: Vec<String> = Vec::new();
+    for choice in s.split(',').map(str::trim) {
+        if choice.is_empty() {
+            return Err(syn::Error::new(
+                span,
+                "`choices` has an empty choice: write them as `choices = \"a,b,c\"`",
+            ));
+        }
+        if all.iter().any(|c| c == choice) {
+            return Err(syn::Error::new(
+                span,
+                format!("`choices` names `{choice}` twice"),
+            ));
+        }
+        all.push(choice.to_owned());
+    }
+    Ok(Some((all, span)))
+}
+
+fn clean(metas: &[Meta]) -> syn::Result<Option<(syn::Path, Span)>> {
+    let Some((s, span)) = text(metas, "clean")? else {
+        return Ok(None);
+    };
+    match syn::parse_str::<syn::Path>(s.trim()) {
+        Ok(path) => Ok(Some((path, span))),
+        Err(_) => Err(syn::Error::new(
+            span,
+            "`clean` takes a function's path, as in `clean = \"hash_password\"`, a \
+             `fn(T) -> morm::Result<T>` with `T` the field's type",
+        )),
+    }
+}
+
+/// Reads `col`'s rules: `None` when it has none.
+fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
+    let metas = &col.metas;
+    let first = metas
+        .iter()
+        .find(|m| crate::ir::key(m).is_some_and(|k| KEYS.iter().any(|r| k == r)));
+    let Some(first) = first else {
+        return Ok(None);
+    };
+    let mut errors: Option<syn::Error> = None;
+    let r = ColRules {
+        min: ok(&mut errors, bound(metas, "min")).flatten(),
+        max: ok(&mut errors, bound(metas, "max")).flatten(),
+        len: ok(&mut errors, len(metas)).flatten(),
+        choices: ok(&mut errors, choices(metas)).flatten(),
+        clean: ok(&mut errors, clean(metas)).flatten(),
+        blocking: ok(&mut errors, flag(metas, "blocking")).unwrap_or(false),
+        db_check: ok(&mut errors, flag(metas, "db_check")).unwrap_or(false),
+    };
+    let mut push = |e: syn::Error| add(&mut errors, e);
+    let field = &col.path;
+    if let Some(why) = if col.expr.is_some() {
+        Some("computed (`expr`)")
+    } else if col.generated.is_some() {
+        Some("generated (`generated`)")
+    } else {
+        None
+    } {
+        push(syn::Error::new_spanned(
+            first,
+            format!(
+                "rules and `clean` check what the app writes, and `{field}` is {why}, so the \
+                 app never writes it"
+            ),
+        ));
+    }
+    if let (Some(min), Some(max)) = (&r.min, &r.max)
+        && compare(&min.n, &max.n).is_gt()
+    {
+        push(syn::Error::new(
+            max.span,
+            format!(
+                "`min = {}` is above `max = {}`, so no value passes",
+                min.written, max.written
+            ),
+        ));
+    }
+    if r.blocking && r.clean.is_none() {
+        push(syn::Error::new_spanned(
+            metas
+                .iter()
+                .find(|m| crate::ir::key(m).is_some_and(|k| k == "blocking"))
+                .unwrap_or(first),
+            "`blocking` marks a slow `clean`, so it needs `clean` beside it",
+        ));
+    }
+    if r.db_check && !r.declarative() {
+        push(syn::Error::new_spanned(
+            metas
+                .iter()
+                .find(|m| crate::ir::key(m).is_some_and(|k| k == "db_check"))
+                .unwrap_or(first),
+            "`db_check` writes the field's `min`, `max`, `len` and `choices` as a CHECK, so \
+             it needs one of them beside it",
+        ));
+    }
+    match errors {
+        Some(e) => Err(e),
+        None => Ok(Some(r)),
+    }
+}
+
+/// Adds `e` to `errors`.
+fn add(errors: &mut Option<syn::Error>, e: syn::Error) {
+    match errors {
+        Some(all) => all.combine(e),
+        None => *errors = Some(e),
+    }
+}
+
+/// `r`'s value, or `None` with its error added to `errors`.
+fn ok<T>(errors: &mut Option<syn::Error>, r: syn::Result<T>) -> Option<T> {
+    r.map_err(|e| add(errors, e)).ok()
+}
+
+/// `<T as Ruled>::Value` for `col`'s field type `T`.
+fn value(col: &ColDef) -> TokenStream {
+    let ty = &col.emit_ty;
+    quote!(<#ty as ::morm::__private::Ruled>::Value)
+}
+
+/// Whether the number, rounded to the nearest `f32` and `f64`, is finite and
+/// not zero unless it is (as `DefaultLiteral`'s checks read it), and those
+/// values.
+fn floats(n: &Number) -> (bool, bool, f32, f64) {
+    let text = n.text();
+    let zero = n.whole.is_empty() && n.fraction.is_empty();
+    let f32v = text.parse::<f32>().unwrap_or(f32::INFINITY);
+    let f64v = text.parse::<f64>().unwrap_or(f64::INFINITY);
+    let ok32 = f32v.is_finite() && (zero || f32v != 0.0);
+    let ok64 = f64v.is_finite() && (zero || f64v != 0.0);
+    (ok32, ok64, f32v, f64v)
+}
+
+/// The bound as an expression of the value's type, and the const
+/// assertion that the type holds it.
+fn bound_tokens(col: &ColDef, k: &str, b: &Bound) -> (TokenStream, TokenStream) {
+    let v = value(col);
+    let p = quote!(::morm::__private);
+    let (ok32, ok64, f32v, f64v) = floats(&b.n);
+    let fit = quote!(#p::FloatFit { f32: #ok32, f64: #ok64 });
+    let field = &col.path;
+    let written = &b.written;
+    let (expr, check) = match b.n.magnitude() {
+        Some(m) => {
+            let negative = b.n.negative;
+            let message = format!(
+                "`{k} = {written}` doesn't fit `{field}`'s type: it holds no such integer, or \
+                 for a float, the number is past its range"
+            );
+            (
+                quote!(<#v as #p::RuleBound>::int(#negative, #m)),
+                quote!(const _: () = ::core::assert!(
+                    #p::bound_takes_int::<#v>(#negative, #m, #fit),
+                    #message
+                );),
+            )
+        }
+        None => {
+            let text = b.n.text();
+            let (whole, scale, total) = b.n.digits();
+            let f32l = proc_macro2::Literal::f32_suffixed(if ok32 { f32v } else { 0.0 });
+            let f64l = proc_macro2::Literal::f64_suffixed(if ok64 { f64v } else { 0.0 });
+            let message = format!(
+                "`{k} = {written}` isn't held exactly by `{field}`'s type: it holds too few \
+                 digits, before or after the point, or for a float, the number is past its \
+                 range or so small it would be zero"
+            );
+            (
+                quote!(<#v as #p::RuleBound>::decimal(#text, #f32l, #f64l)),
+                quote!(const _: () = ::core::assert!(
+                    #p::bound_takes_decimal::<#v>(#whole, #scale, #total, #fit),
+                    #message
+                );),
+            )
+        }
+    };
+    (respan(expr, b.span), respan(check, b.span))
+}
+
+/// One field's checks, for `check_rules`, and their const assertions.
+fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream {
+    let p = quote!(::morm::__private);
+    let v = value(col);
+    let ty = &col.emit_ty;
+    let member = &col.member;
+    let field = &col.path;
+    let refuse = |code: &str, message: String| {
+        quote!(errors.push(::morm::FieldError::new(
+            ::core::option::Option::Some(#field),
+            #code,
+            #message,
+        ));)
+    };
+    let mut body = TokenStream::new();
+    let mut span = None;
+    for (k, b, op, says) in [
+        ("min", &r.min, quote!(>=), "at least"),
+        ("max", &r.max, quote!(<=), "at most"),
+    ] {
+        let Some(b) = b else { continue };
+        span.get_or_insert(b.span);
+        let (bound, check) = bound_tokens(col, k, b);
+        asserts.extend(check);
+        let no = refuse(k, format!("must be {says} {}", b.written));
+        body.extend(respan(
+            quote!(if !(value #op &#bound) { #no }),
+            b.span,
+        ));
+    }
+    if let Some(len) = &r.len {
+        span.get_or_insert(len.span);
+        let lo = len.lo as usize;
+        let hi = match len.hi {
+            Some(hi) => quote!(#hi as usize),
+            None => quote!(usize::MAX),
+        };
+        let message = match len.hi {
+            Some(hi) if hi == len.lo => format!("length must be {hi}"),
+            Some(hi) if len.lo == 0 => format!("length must be at most {hi}"),
+            Some(hi) => format!("length must be {} to {hi}", len.lo),
+            None => format!("length must be at least {}", len.lo),
+        };
+        let no = refuse("len", message);
+        body.extend(respan(
+            quote!(if !<#v as #p::RuleLen>::len_in(value, #lo, #hi) { #no }),
+            len.span,
+        ));
+    }
+    if let Some((choices, cspan)) = &r.choices {
+        span.get_or_insert(*cspan);
+        let no = refuse("choices", format!("must be one of: {}", choices.join(", ")));
+        body.extend(respan(
+            quote!(match <#v as #p::RuleText>::rule_text(value) {
+                #(#choices)|* => {}
+                _ => { #no }
+            }),
+            *cspan,
+        ));
+    }
+    if body.is_empty() {
+        return body;
+    }
+    let read = respan(
+        quote!(<#ty as #p::Ruled>::ruled(&self.#member)),
+        span.unwrap_or_else(Span::call_site),
+    );
+    quote!(
+        if let ::core::option::Option::Some(value) = #read {
+            #body
+        }
+    )
+}
+
+/// One field's `clean`, for `clean` or `clean_blocking`.
+fn clean_call(col: &ColDef, path: &syn::Path, span: Span) -> TokenStream {
+    let member = &col.member;
+    let call = respan(
+        quote!(#path(::morm::__private::Cleaned::take_for_clean(&mut self.#member))),
+        span,
+    );
+    quote!(
+        self.#member = match #call {
+            ::core::result::Result::Ok(value) => value,
+            ::core::result::Result::Err(e) => return ::core::result::Result::Err(e),
+        };
+    )
+}
+
+/// The model's own columns with their rules, in field order. A flattened
+/// set's columns take none: the set refuses the keys.
+fn ruled(def: &ModelDef) -> impl Iterator<Item = (&ColDef, syn::Result<Option<ColRules>>)> {
+    def.cols
+        .iter()
+        .filter(|c| c.flat.is_none())
+        .map(|c| (c, read(c)))
+}
+
+fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
+    let Ok(def) = parse(ir) else {
+        return Ok(());
+    };
+    let mut errors: Option<syn::Error> = None;
+    let mut asserts = TokenStream::new();
+    let mut check = TokenStream::new();
+    let mut clean = TokenStream::new();
+    let mut blocking = TokenStream::new();
+    for (col, r) in ruled(&def) {
+        let r = match r {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(e) => {
+                add(&mut errors, e);
+                continue;
+            }
+        };
+        check.extend(checks(col, &r, &mut asserts));
+        if let Some((path, span)) = &r.clean {
+            let call = clean_call(col, path, *span);
+            if r.blocking {
+                blocking.extend(call);
+            } else {
+                clean.extend(call);
+            }
+        }
+    }
+    if let Some(e) = errors {
+        return Err(e);
+    }
+    let ident = &ir.ident;
+    let check = (!check.is_empty()).then(|| {
+        quote!(
+            const RULES: bool = true;
+            #[inline]
+            fn check_rules(&self, errors: &mut ::morm::ValidationErrors) {
+                #check
+            }
+        )
+    });
+    let clean = (!clean.is_empty()).then(|| {
+        quote!(
+            const CLEAN: bool = true;
+            #[inline]
+            fn clean(&mut self) -> ::morm::Result<()> {
+                #clean
+                ::core::result::Result::Ok(())
+            }
+        )
+    });
+    let blocking = (!blocking.is_empty()).then(|| {
+        quote!(
+            const CLEAN_BLOCKING: bool = true;
+            #[inline]
+            fn clean_blocking(&mut self) -> ::morm::Result<()> {
+                #blocking
+                ::core::result::Result::Ok(())
+            }
+        )
+    });
+    out.extend(quote!(
+        impl ::morm::__private::Rules for #ident {
+            #check
+            #clean
+            #blocking
+        }
+        #asserts
+    ));
+    Ok(())
+}
+
+/// A piece of a `db_check` CHECK's text.
+enum Piece {
+    Text(String),
+    /// The function `len` measures the column with.
+    LenFn,
+}
+
+/// Each `db_check` field's CHECK, `__CHK_{table}_{column}_rules__`, as an
+/// `Option<ConstraintMeta>` expression (R-0302).
+fn constraints(def: &ModelDef) -> Vec<TokenStream> {
+    ruled(def)
+        .filter_map(|(col, r)| match r {
+            Ok(Some(r)) if r.db_check && col.stored() => Some(db_check(&def.table, col, &r)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn db_check(table: &str, col: &ColDef, r: &ColRules) -> TokenStream {
+    let q = quote_ident(&col.name);
+    let mut rules: Vec<Vec<Piece>> = Vec::new();
+    if let Some(b) = &r.min {
+        rules.push(vec![Piece::Text(format!("{q} >= '{}'", b.n.text()))]);
+    }
+    if let Some(b) = &r.max {
+        rules.push(vec![Piece::Text(format!("{q} <= '{}'", b.n.text()))]);
+    }
+    if let Some(len) = &r.len {
+        let measured = |op: &str, n: u32| vec![Piece::LenFn, Piece::Text(format!("({q}) {op} {n}"))];
+        match len.hi {
+            Some(hi) if hi == len.lo => rules.push(measured("=", hi)),
+            hi => {
+                if len.lo > 0 {
+                    rules.push(measured(">=", len.lo));
+                }
+                if let Some(hi) = hi {
+                    rules.push(measured("<=", hi));
+                }
+            }
+        }
+    }
+    if let Some((choices, _)) = &r.choices {
+        let list: Vec<String> = choices
+            .iter()
+            .map(|c| format!("'{}'", c.replace('\'', "''")))
+            .collect();
+        rules.push(vec![Piece::Text(format!("{q} IN ({})", list.join(", ")))]);
+    }
+    // Joined, with neighbouring text merged.
+    let mut pieces: Vec<Piece> = vec![Piece::Text("CHECK (".to_owned())];
+    let mut add = |piece: Piece| match (pieces.last_mut(), piece) {
+        (Some(Piece::Text(last)), Piece::Text(t)) => last.push_str(&t),
+        (_, piece) => pieces.push(piece),
+    };
+    for (i, rule) in rules.into_iter().enumerate() {
+        if i > 0 {
+            add(Piece::Text(" AND ".to_owned()));
+        }
+        for piece in rule {
+            add(piece);
+        }
+    }
+    add(Piece::Text(")".to_owned()));
+    let name = format!("__CHK_{table}_{}_rules__", col.name);
+    let p = quote!(::morm::__private);
+    let meta = |definition: TokenStream| {
+        quote!(::core::option::Option::Some(#p::meta::ConstraintMeta {
+            name: #name,
+            kind: #p::meta::ConstraintKind::Check,
+            definition: #definition,
+        }))
+    };
+    if let [Piece::Text(all)] = pieces.as_slice() {
+        return meta(quote!(#all));
+    }
+    let parts = pieces.iter().map(|piece| match piece {
+        Piece::Text(t) => quote!(#t),
+        Piece::LenFn => quote!(MEASURE),
+    });
+    let v = value(col);
+    // `Vec<u8>` on `bytea` is measured in bytes, as any other list is in
+    // elements (the shape CHECK's test, `model_types`).
+    let bytea = col.sql.as_deref().is_none_or(is_bytea);
+    let kind = probe(col, "KIND");
+    let definition = meta(quote!(#p::utf8(BYTES)));
+    quote!({
+        const KIND: #p::Kind = #kind;
+        const MEASURE: &str = if #bytea && ::core::matches!(KIND, #p::Kind::Bytes) {
+            "octet_length"
+        } else {
+            <#v as #p::RuleLen>::SQL
+        };
+        const PARTS: &[&str] = &[#(#parts),*];
+        const LEN: usize = #p::join_len(PARTS);
+        const BYTES: &[u8] = &#p::join::<LEN>(PARTS);
+        #definition
+    })
+}

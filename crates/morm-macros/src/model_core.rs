@@ -185,6 +185,9 @@ pub(crate) struct ColDef {
     pub(crate) db_set: bool,
     /// The column's previous names.
     pub(crate) was: Vec<String>,
+    /// The field's `#[col]` arguments as written, for a feature that reads
+    /// keys of its own, such as step 09's rules.
+    pub(crate) metas: Vec<Meta>,
 }
 
 /// A SQL default the macro reads into `Default` and `new` (R-0367).
@@ -393,7 +396,7 @@ fn check_prefix(prefix: &str, span: Span) -> syn::Result<()> {
 }
 
 /// The `Meta` for `key` among `metas`, refusing it twice.
-fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
+pub(crate) fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
     let mut found = None;
     for meta in metas {
         if key(meta).is_some_and(|i| i == k) {
@@ -410,7 +413,7 @@ fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
 }
 
 /// A flag such as `pk`: present or not, with no value.
-fn flag(metas: &[Meta], k: &str) -> syn::Result<bool> {
+pub(crate) fn flag(metas: &[Meta], k: &str) -> syn::Result<bool> {
     match take(metas, k)? {
         None => Ok(false),
         Some(Meta::Path(_)) => Ok(true),
@@ -422,7 +425,7 @@ fn flag(metas: &[Meta], k: &str) -> syn::Result<bool> {
 }
 
 /// A string option such as `table = "products"`.
-fn string(metas: &[Meta], k: &str) -> syn::Result<Option<LitStr>> {
+pub(crate) fn string(metas: &[Meta], k: &str) -> syn::Result<Option<LitStr>> {
     match take(metas, k)? {
         None => Ok(None),
         Some(Meta::NameValue(nv)) => match &nv.value {
@@ -442,7 +445,7 @@ fn string(metas: &[Meta], k: &str) -> syn::Result<Option<LitStr>> {
 }
 
 /// A string option that must not be empty.
-fn text(metas: &[Meta], k: &str) -> syn::Result<Option<(String, Span)>> {
+pub(crate) fn text(metas: &[Meta], k: &str) -> syn::Result<Option<(String, Span)>> {
     match string(metas, k)? {
         None => Ok(None),
         Some(s) if s.value().trim().is_empty() => {
@@ -685,7 +688,7 @@ pub(crate) fn literal(sql: &str) -> Option<Literal> {
 }
 
 /// A numeric literal, `-1.5e2` or `.5`, written out in full.
-fn number(s: &str) -> Option<Number> {
+pub(crate) fn number(s: &str) -> Option<Number> {
     let (negative, digits) = match s.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
@@ -1117,6 +1120,7 @@ fn parse_col(
         auto_now,
         db_set,
         was: was.into_iter().map(|(w, _)| w).collect(),
+        metas: field.col.clone(),
     })
 }
 
@@ -1802,7 +1806,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
 }
 
 /// `tokens` with every span set to `span`.
-fn respan(tokens: TokenStream, span: Span) -> TokenStream {
+pub(crate) fn respan(tokens: TokenStream, span: Span) -> TokenStream {
     tokens
         .into_iter()
         .map(|mut tree| {
