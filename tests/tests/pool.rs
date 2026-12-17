@@ -1170,6 +1170,93 @@ async fn a_role_that_cant_read_the_servers_identity_is_refused_naming_the_grant(
     select_1(&db).await.unwrap();
 }
 
+// covers: R-0650
+#[tokio::test]
+async fn a_role_that_cant_read_the_budget_is_refused_naming_current_setting_not_an_identity_function()
+ {
+    let mut s = scene().await;
+    let admin = connect().await;
+    simple_rows(
+        &admin,
+        "do $$ begin
+           if not exists (select from pg_roles where rolname = 'morm_pool_plain') then
+             create role morm_pool_plain login;
+           end if;
+         end $$",
+    )
+    .await;
+    s.file(&database("\n[pools.plain]\nuser = \"morm_pool_plain\"\n"));
+    // Each set of revoked signatures, with the ones the refusal must name.
+    for (revoked, named) in [
+        (&["text"][..], &["text"][..]),
+        (&["text, boolean"][..], &["text, boolean"][..]),
+        (
+            &["text", "text, boolean"][..],
+            &["text", "text, boolean"][..],
+        ),
+    ] {
+        for signature in revoked {
+            simple_rows(
+                &admin,
+                &format!(
+                    "revoke execute on function pg_catalog.current_setting({signature}) from \
+                     public"
+                ),
+            )
+            .await;
+        }
+        let refused = Db::connect_as("plain").await;
+        // Granted back before anything is checked, so a failure here leaves
+        // the server as it was.
+        for signature in revoked {
+            simple_rows(
+                &admin,
+                &format!(
+                    "grant execute on function pg_catalog.current_setting({signature}) to public"
+                ),
+            )
+            .await;
+        }
+        let Err(Error::Config { message }) = refused else {
+            panic!("{revoked:?}: refused with a config error: {refused:?}");
+        };
+        let functions = named
+            .iter()
+            .map(|signature| format!("pg_catalog.current_setting({signature})"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        assert!(
+            message.starts_with(&format!(
+                "this role can't run {functions}, which morm runs at login to read \
+                 max_connections and the reserved connection slots"
+            )),
+            "{message}"
+        );
+        let grants = named
+            .iter()
+            .map(|signature| {
+                format!(
+                    "GRANT EXECUTE ON FUNCTION pg_catalog.current_setting({signature}) TO \
+                     morm_pool_plain;"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(message.contains(&grants), "{message}");
+        assert!(!message.contains("pg_control_system"), "{message}");
+        assert!(!message.contains("pg_is_in_recovery"), "{message}");
+        assert!(
+            message.ends_with(
+                "(the server said: permission denied for function current_setting (42501))"
+            ),
+            "{message}"
+        );
+    }
+    // Granted back, the role opens a pool.
+    let db = Db::connect_as("plain").await.unwrap();
+    select_1(&db).await.unwrap();
+}
+
 // covers: R-0653
 #[tokio::test]
 async fn too_many_clients_is_retried_with_a_backoff_before_the_error() {
