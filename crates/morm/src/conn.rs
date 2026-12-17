@@ -721,6 +721,19 @@ impl ConnectOptions {
 
     /// Applies the options, checks the settings and opens the pool.
     async fn open(self, mut opened: Opened, config: Config) -> Result<Db> {
+        // As morm.toml and MORM_POOL_MIN and MORM_POOL_MAX refuse 0, never
+        // turned into 1 without a word.
+        for (call, n) in [("min", self.min), ("max", self.max)] {
+            if n == Some(0) {
+                return Err(crate::Error::Config {
+                    message: format!(
+                        "Db::options().{call}(0): the pool's {call} must be a whole number, 1 \
+                         or more"
+                    )
+                    .into(),
+                });
+            }
+        }
         if let Some(min) = self.min {
             opened.pool.min = AutoCount::Fixed(min);
         }

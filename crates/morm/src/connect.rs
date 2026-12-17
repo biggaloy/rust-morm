@@ -8,7 +8,8 @@ use std::task::{Context, Poll};
 
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio_postgres::{Client, NoTls};
+use tokio::task::JoinHandle;
+use tokio_postgres::{CancelToken, Client, NoTls};
 
 use crate::{Error, Result};
 
@@ -72,7 +73,7 @@ impl Connector {
     /// Opens one connection, trying each host in order, and returns the first
     /// that answers and meets `target_session_attrs`, or the last host's
     /// error.
-    pub(crate) async fn open(&self) -> Result<Client> {
+    pub(crate) async fn open(&self) -> Result<Link> {
         let mut last = None;
         for host in &self.connection.hosts {
             match self.open_host(host).await {
@@ -83,7 +84,7 @@ impl Connector {
         Err(last.expect("a connection has at least one host"))
     }
 
-    async fn open_host(&self, host: &Host) -> Result<Client> {
+    async fn open_host(&self, host: &Host) -> Result<Link> {
         let c = &self.connection;
         let mode = c.sslmode_for(host);
         let mut config = tokio_postgres::Config::new();
@@ -120,20 +121,24 @@ impl Connector {
         let open = async {
             // The server's version comes with the login, in its
             // server_version parameter, so checking it costs no round trip.
-            let (client, version) = async {
+            let (client, version, task, tls) = async {
                 #[cfg(feature = "tls")]
                 if mode != SslMode::Disable
                     && let Some(tls) = &self.tls
                 {
                     let (client, connection) = config.connect(tls.maker()).await?;
                     let version = connection.parameter("server_version").and_then(version_num);
-                    tokio::spawn(connection);
-                    return Ok::<_, tokio_postgres::Error>((client, version));
+                    let task = tokio::spawn(async move {
+                        let _ = connection.await;
+                    });
+                    return Ok::<_, tokio_postgres::Error>((client, version, task, true));
                 }
                 let (client, connection) = config.connect(NoTls).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
-                tokio::spawn(connection);
-                Ok((client, version))
+                let task = tokio::spawn(async move {
+                    let _ = connection.await;
+                });
+                Ok((client, version, task, false))
             }
             .await?;
             // R-0603: refused before anything runs on it. Dropping the client
@@ -156,7 +161,7 @@ impl Connector {
                     )
                     .await?;
             }
-            Ok::<_, tokio_postgres::Error>(Ok(client))
+            Ok::<_, tokio_postgres::Error>(Ok(Link { client, task, tls }))
         };
         match tokio::time::timeout(c.connect_timeout, open).await {
             Ok(Ok(opened)) => opened,
@@ -180,6 +185,38 @@ impl Connector {
                 .await,
             ))),
         }
+    }
+}
+
+/// An open connection: its client, and the task that drives its socket.
+pub(crate) struct Link {
+    pub(crate) client: Client,
+    /// Ends once the server has answered everything sent on the connection
+    /// and the socket has closed, which happens only after the client drops.
+    pub(crate) task: JoinHandle<()>,
+    /// Whether it was opened with the TLS connector, which a cancel request
+    /// for it then uses too.
+    pub(crate) tls: bool,
+}
+
+impl Connector {
+    /// Sends a cancel request for the statement running on the connection
+    /// `token` came from, over a connection of its own with the same TLS
+    /// setting, bounded by `connect_timeout`. Whether it was sent; a statement
+    /// already finished ignores it.
+    pub(crate) async fn cancel(&self, token: &CancelToken, tls: bool) -> bool {
+        let send = async {
+            #[cfg(feature = "tls")]
+            if tls && let Some(maker) = &self.tls {
+                return token.cancel_query(maker.maker()).await;
+            }
+            let _ = tls;
+            token.cancel_query(NoTls).await
+        };
+        matches!(
+            tokio::time::timeout(self.connection.connect_timeout, send).await,
+            Ok(Ok(()))
+        )
     }
 }
 
@@ -485,8 +522,8 @@ mod tests {
         }
         let port = server_reporting("15.0").await;
         let connector = Connector::new(connection(&file(port))).unwrap();
-        let client = connector.open().await.unwrap();
-        assert!(!client.is_closed());
+        let link = connector.open().await.unwrap();
+        assert!(!link.client.is_closed());
     }
 
     #[tokio::test]

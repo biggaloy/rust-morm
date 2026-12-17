@@ -21,7 +21,7 @@ use deadpool::managed::{
     self, Metrics, Object, PoolError, QueueMode, RecycleError, RecycleResult, TimeoutType,
 };
 use morm_core::budget::{self, BudgetInput};
-use morm_core::config::{AutoCount, Config, Host, Opened, Pooler};
+use morm_core::config::{AutoCount, Config, Opened, Pooler};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
@@ -46,7 +46,14 @@ pub(crate) type Rule = Arc<dyn Fn(&ConnInfo) -> bool + Send + Sync>;
 
 /// One pooled connection and what morm keeps beside it.
 pub(crate) struct Slot {
-    client: Client,
+    /// Taken only when it retires with a statement in flight, so its
+    /// connection can end while the slot still counts against `max`.
+    client: Option<Client>,
+    /// The task driving its socket, which ends after the client drops and
+    /// the server has answered everything sent.
+    task: tokio::task::JoinHandle<()>,
+    /// Whether it uses TLS, as its cancel request must.
+    tls: bool,
     /// The pool's statement generation when it opened (R-0975).
     generation: u64,
     /// The queries it has run, through [`Pooled::finished`].
@@ -89,9 +96,11 @@ impl managed::Manager for Manager {
         let mut pause = FIRST_PAUSE;
         loop {
             match self.connector.open().await {
-                Ok(client) => {
+                Ok(link) => {
                     return Ok(Slot {
-                        client,
+                        client: Some(link.client),
+                        task: link.task,
+                        tls: link.tls,
                         generation: self.generation.load(Ordering::Acquire),
                         queries: 0,
                         returned: Instant::now(),
@@ -112,7 +121,7 @@ impl managed::Manager for Manager {
     /// pool's statement generation is replaced too, by one atomic read
     /// (R-0975).
     async fn recycle(&self, slot: &mut Slot, _: &Metrics) -> RecycleResult<Error> {
-        if slot.client.is_closed() {
+        if slot.client().is_closed() {
             return Err(RecycleError::message("closed"));
         }
         if slot.generation < self.generation.load(Ordering::Acquire) {
@@ -121,6 +130,12 @@ impl managed::Manager for Manager {
             return Err(RecycleError::message("behind the statement generation"));
         }
         Ok(())
+    }
+}
+
+impl Slot {
+    fn client(&self) -> &Client {
+        self.client.as_ref().expect("open until it retires")
     }
 }
 
@@ -209,9 +224,9 @@ impl Pool {
 
     async fn start(mut self) -> Result<Pool> {
         let first = self.deadpool.get().await.map_err(pool_error)?;
-        let server = Server::read(&first.client, &self.opened.connection.hosts).await?;
+        let server = Server::read(first.client()).await?;
         let (min, max) = self.limits;
-        let (min, max, share) = fit(self.opened.name.as_deref(), &server, &self.opened, min, max);
+        let (min, max, share) = fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
         self.limits = (min, max);
         self.share = Some(share);
         self.deadpool.resize(max as usize);
@@ -392,6 +407,15 @@ fn limits(opened: &Opened) -> Result<(u32, u32)> {
         AutoCount::Fixed(n) => n,
         AutoCount::Auto => min.saturating_mul(10),
     };
+    // morm.toml and the environment refuse 0, and Db::options() too, so
+    // only a hand-built Opened gets here with one.
+    for (name, n) in [("min", min), ("max", max)] {
+        if n == 0 {
+            return Err(Error::Config {
+                message: format!("the pool's {name} is 0: set it to 1 or more").into(),
+            });
+        }
+    }
     if min > max {
         if let (AutoCount::Fixed(_), AutoCount::Fixed(_)) = (pool.min, pool.max) {
             return Err(Error::Config {
@@ -404,48 +428,58 @@ fn limits(opened: &Opened) -> Result<(u32, u32)> {
         // "auto" min above a max set lower: the max is the warm start.
         min = max;
     }
-    Ok((min.max(1), max.max(1)))
+    Ok((min, max))
 }
 
 /// What the budget needs from the server, read once at startup (R-0648).
 struct Server {
     max_connections: u32,
     reserved: u32,
-    /// Which server it is: the hosts the pool reaches it by, so pools on one
-    /// server share its budget and a pool on another, such as a replica,
-    /// doesn't. Taken from the config, not asked of the server, so it stays
-    /// the same across a restart.
-    id: Vec<Host>,
+    /// Which server it is, so pools on one server share its budget however
+    /// they reach it: by its socket, over TCP or by another name (R-0650).
+    id: ServerId,
+}
+
+/// A server as the budget tells it apart: its `system_identifier`, which
+/// survives a restart and which a physical replica shares with its primary,
+/// and whether it's in recovery, so a primary and its replicas keep budgets
+/// of their own and replicas of one primary share one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ServerId {
+    system_identifier: u64,
+    in_recovery: bool,
 }
 
 impl Server {
-    /// Reads `max_connections` and the reserved slots: the superuser ones,
-    /// and from Postgres 16 `reserved_connections` too. Over the simple
-    /// protocol, which PgBouncer in transaction mode accepts, with every
-    /// function qualified.
-    async fn read(client: &Client, hosts: &[Host]) -> Result<Server> {
+    /// Reads `max_connections`, the reserved slots (the superuser ones, and
+    /// from Postgres 16 `reserved_connections` too) and the server's
+    /// identity, in one statement at login. Over the simple protocol, which
+    /// PgBouncer in transaction mode accepts, with every function qualified.
+    async fn read(client: &Client) -> Result<Server> {
         let messages = client
             .simple_query(
                 "SELECT pg_catalog.current_setting('max_connections'), \
                  pg_catalog.current_setting('superuser_reserved_connections'), \
-                 COALESCE(pg_catalog.current_setting('reserved_connections', true), '0')",
+                 COALESCE(pg_catalog.current_setting('reserved_connections', true), '0'), \
+                 (pg_catalog.pg_control_system()).system_identifier, \
+                 pg_catalog.pg_is_in_recovery()",
             )
             .await
             .map_err(|e| Error::Postgres(Box::new(e)))?;
-        let number = |i: usize| -> u32 {
-            messages
-                .iter()
-                .find_map(|m| match m {
-                    SimpleQueryMessage::Row(row) => row.get(i),
-                    _ => None,
-                })
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0)
+        let field = |i: usize| -> Option<&str> {
+            messages.iter().find_map(|m| match m {
+                SimpleQueryMessage::Row(row) => row.get(i),
+                _ => None,
+            })
         };
+        let number = |i: usize| -> u32 { field(i).and_then(|v| v.parse().ok()).unwrap_or(0) };
         Ok(Server {
             max_connections: number(0),
             reserved: number(1).saturating_add(number(2)),
-            id: hosts.to_vec(),
+            id: ServerId {
+                system_identifier: field(3).and_then(|v| v.parse().ok()).unwrap_or(0),
+                in_recovery: field(4) == Some("t"),
+            },
         })
     }
 }
@@ -456,9 +490,12 @@ static SHARES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static NEXT_SHARE: AtomicU64 = AtomicU64::new(0);
 
 struct Entry {
-    server: Vec<Host>,
+    server: ServerId,
     id: u64,
     max: u32,
+    /// Set on the one pool per server that may keep 1 connection over a
+    /// used-up budget: what to call it in a refusal.
+    over: Option<String>,
 }
 
 /// A pool's part of the budget, given back when it drops.
@@ -476,13 +513,17 @@ impl Drop for Share {
 /// Lowers `min` and `max` to what the budget leaves after this process's
 /// other pools on the same server, with a warning for each lowered (R-0650,
 /// R-0652), and records the pool's `max` against the budget.
+///
+/// With nothing left, a pool keeps 1 connection over the budget, with a
+/// warning that says so; at most one pool per server may, and a further one
+/// is refused with `Error::Config` (owner decision, step 11's question 1).
 fn fit(
     name: Option<&str>,
     server: &Server,
     opened: &Opened,
     min: u32,
     max: u32,
-) -> (u32, u32, Share) {
+) -> Result<(u32, u32, Share)> {
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
         server.reserved,
@@ -501,6 +542,7 @@ fn fit(
         Some(name) => format!("pool `{name}`"),
         None => "pool".to_owned(),
     };
+    let over = left == 0;
     let mut why = format!(
         "max_connections={}, reserved={}, margin={}",
         budget.max_connections, budget.reserved, budget.margin
@@ -511,28 +553,51 @@ fn fit(
     if used > 0 {
         why.push_str(&format!(", {used} used by other pools in this process"));
     }
-    let over = if left == 0 {
-        ": the budget is used up, so this pool keeps 1 connection over it"
-    } else {
-        ""
-    };
+    if over
+        && let Some(other) = shares
+            .iter()
+            .filter(|e| e.server == server.id)
+            .find_map(|e| e.over.as_deref())
+    {
+        return Err(Error::Config {
+            message: format!(
+                "{pool} can't open: this process's other pools on this server use its whole \
+                 connection budget ({why}), and {other} already keeps 1 connection over it. At \
+                 most one pool per server may go over: lower `max` on the pools opened before \
+                 this one, or raise max_connections on the server"
+            )
+            .into(),
+        });
+    }
     if new_max < max {
         morm_core::warn::warn(format_args!(
-            "{pool} max {max} lowered to {new_max} ({why}){over}"
+            "{pool} max {max} lowered to {new_max} ({why})"
         ));
     }
     if new_min < min {
         morm_core::warn::warn(format_args!(
-            "{pool} min {min} lowered to {new_min} ({why}){over}"
+            "{pool} min {min} lowered to {new_min} ({why})"
+        ));
+    }
+    if over {
+        morm_core::warn::warn(format_args!(
+            "{pool} keeps 1 connection over the connection budget ({why}): this process's other \
+             pools on this server use it all, so the server's other clients may be refused with \
+             \"too many clients\", and a further pool opened here on this server is refused. \
+             Lower `max` on the other pools, or raise max_connections on the server"
         ));
     }
     let id = NEXT_SHARE.fetch_add(1, Ordering::Relaxed);
     shares.push(Entry {
-        server: server.id.clone(),
+        server: server.id,
         id,
         max: new_max,
+        over: over.then(|| match name {
+            Some(name) => format!("pool `{name}`"),
+            None => "a pool with no name".to_owned(),
+        }),
     });
-    (new_min, new_max, Share { id })
+    Ok((new_min, new_max, Share { id }))
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -543,8 +608,10 @@ fn fit(
 /// hands its result to [`Pooled::finished`], which counts it and spots the
 /// errors that mean the connection must go. A statement started and never
 /// finished, as when a timeout drops its request, leaves the connection busy
-/// on the server, so it's closed when it returns, never handed to the next
-/// request (R-0629). The limits, `max_queries`, `max_lifetime` and
+/// on the server, so it's never handed to the next request: a cancel request
+/// goes for its statement, and the connection keeps its place in the pool's
+/// `max`, and so in the connection budget, until it has closed (R-0629,
+/// R-0650); meanwhile `pool_stats()` counts it as busy. The limits, `max_queries`, `max_lifetime` and
 /// `recycle_when`, are checked only when it returns, so they never interrupt
 /// work (R-0639).
 ///
@@ -562,7 +629,7 @@ impl Pooled<'_> {
     /// [`Pooled::finished`].
     pub fn start(&mut self) -> &Client {
         self.in_flight = true;
-        &self.object.as_ref().expect("held until drop").client
+        self.object.as_ref().expect("held until drop").client()
     }
 
     /// Takes one statement's result: counts the statement and, on an error
@@ -593,14 +660,15 @@ impl Deref for Pooled<'_> {
     type Target = Client;
 
     fn deref(&self) -> &Client {
-        &self.object.as_ref().expect("held until drop").client
+        self.object.as_ref().expect("held until drop").client()
     }
 }
 
 impl Drop for Pooled<'_> {
     /// Returns the connection, or closes it when it must go: a statement
     /// still running, a failover error, a closed connection, or a limit
-    /// reached (R-0636, R-0637, R-0639, R-0640).
+    /// reached (R-0636, R-0637, R-0639, R-0640). One with a statement still
+    /// running is cancelled and closed by a task of its own (R-0629).
     fn drop(&mut self) {
         let Some(mut object) = self.object.take() else {
             return;
@@ -613,7 +681,7 @@ impl Drop for Pooled<'_> {
         let settings = &pool.opened.pool;
         let retire = self.in_flight
             || slot.discard
-            || slot.client.is_closed()
+            || slot.client().is_closed()
             || (settings.max_queries != 0 && slot.queries >= settings.max_queries)
             || settings.max_lifetime.is_some_and(|limit| age >= limit)
             || pool.rule.as_ref().is_some_and(|rule| {
@@ -622,11 +690,50 @@ impl Drop for Pooled<'_> {
                     age,
                 })
             });
-        if retire {
-            // Out of the pool for good; dropping the client closes it.
-            drop(Object::take(object));
+        if !retire {
+            return;
         }
+        if self.in_flight
+            && !slot.client().is_closed()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(cancel_and_close(pool.deadpool.clone(), object));
+            return;
+        }
+        // Out of the pool for good; dropping the client closes it.
+        drop(Object::take(object));
     }
+}
+
+/// The first wait for a cancelled statement's connection to close before
+/// the cancel request is sent again, doubled each time up to
+/// [`MAX_CANCEL_PAUSE`].
+const FIRST_CANCEL_PAUSE: Duration = Duration::from_millis(100);
+const MAX_CANCEL_PAUSE: Duration = Duration::from_secs(5);
+
+/// Closes a connection whose request was dropped mid-statement (R-0629): a
+/// cancel request goes for the statement, the client drops so the connection
+/// closes once the server answers, and only then does the connection leave
+/// the pool, so until it has closed it still counts against the pool's `max`
+/// and the connection budget (owner decision S11-1 (a)). The cancel request
+/// is sent again while the connection stays open, since one that reached the
+/// server before the statement started does nothing; one that finds no
+/// statement running is ignored.
+async fn cancel_and_close(pool: managed::Pool<Manager>, mut object: Object<Manager>) {
+    let slot = &mut *object;
+    let client = slot.client.take().expect("open until it retires");
+    let token = client.cancel_token();
+    drop(client);
+    let connector = &pool.manager().connector;
+    let mut pause = FIRST_CANCEL_PAUSE;
+    loop {
+        connector.cancel(&token, slot.tls).await;
+        if tokio::time::timeout(pause, &mut slot.task).await.is_ok() {
+            break;
+        }
+        pause = (pause * 2).min(MAX_CANCEL_PAUSE);
+    }
+    drop(Object::take(object));
 }
 
 impl std::fmt::Debug for Pooled<'_> {
@@ -683,13 +790,36 @@ mod tests {
         assert!(message.contains("min, 9, is above its max, 3"), "{message}");
     }
 
-    fn server(host: &str, max_connections: u32, reserved: u32) -> Server {
+    // covers: R-0632, R-0633
+    #[test]
+    fn a_min_or_max_of_0_is_refused_never_turned_into_1() {
+        for (min, max, name) in [(0, 5, "min"), (0, 0, "min"), (1, 0, "max")] {
+            let mut o = opened("");
+            o.pool.min = AutoCount::Fixed(min);
+            o.pool.max = AutoCount::Fixed(max);
+            let Err(Error::Config { message }) = limits(&o) else {
+                panic!("{min}, {max}: refused");
+            };
+            assert!(message.contains(&format!("{name} is 0")), "{message}");
+        }
+        let mut o = opened("[server]\ncores = 2\n");
+        o.pool.max = AutoCount::Fixed(0);
+        let Err(Error::Config { message }) = limits(&o) else {
+            panic!("an auto min beside a max of 0: refused");
+        };
+        assert!(message.contains("max is 0"), "{message}");
+    }
+
+    /// A server with a made-up identifier no other test uses, so the shares
+    /// are the test's alone.
+    fn server(system_identifier: u64, in_recovery: bool, max_connections: u32) -> Server {
         Server {
             max_connections,
-            reserved,
-            id: opened(&format!("[database]\nhost = \"{host}\"\n"))
-                .connection
-                .hosts,
+            reserved: 3,
+            id: ServerId {
+                system_identifier,
+                in_recovery,
+            },
         }
     }
 
@@ -697,50 +827,111 @@ mod tests {
     #[test]
     fn pools_on_one_server_share_its_budget_and_each_lowering_warns() {
         let opened = opened("");
-        // A host no other test uses, so the shares are this test's alone.
-        let one = server("test-fit", 100, 3);
+        let one = server(0x7e57_0001, false, 100);
         let capture = morm_core::warn::Capture::start();
-        let (min, max, first) = fit(None, &one, &opened, 10, 160);
+        let (min, max, first) = fit(None, &one, &opened, 10, 160).unwrap();
         assert_eq!((min, max), (10, 92));
-        let (min, max, second) = fit(Some("jobs"), &one, &opened, 4, 50);
+        let (min, max, second) = fit(Some("jobs"), &one, &opened, 4, 50).unwrap();
         assert_eq!((min, max), (1, 1), "nothing left: 1, over the budget");
-        // Another server has its own budget.
+        // Another server has its own budget, and so does a replica of this
+        // one, which shares its identifier but is in recovery.
         let (_, max, third) = fit(
-            Some("replica"),
-            &server("test-fit-2", 100, 3),
+            Some("other"),
+            &server(0x7e57_0002, false, 100),
             &opened,
             2,
             20,
-        );
+        )
+        .unwrap();
+        assert_eq!(max, 20);
+        let (_, max, replica) = fit(
+            Some("replica"),
+            &server(0x7e57_0001, true, 100),
+            &opened,
+            2,
+            20,
+        )
+        .unwrap();
         assert_eq!(max, 20);
         drop(second);
         drop(first);
         // Given back when a pool closes.
-        let (min, max, fourth) = fit(Some("jobs"), &one, &opened, 30, 50);
+        let (min, max, fourth) = fit(Some("jobs"), &one, &opened, 30, 50).unwrap();
         assert_eq!((min, max), (30, 50));
-        let (min, max, fifth) = fit(None, &one, &opened, 60, 160);
+        let (min, max, fifth) = fit(None, &one, &opened, 60, 160).unwrap();
         assert_eq!((min, max), (42, 42));
+        let why = "max_connections=100, reserved=3, margin=5";
+        let over = "keeps 1 connection over the connection budget";
         assert_eq!(
             capture.finish(),
             [
-                "pool max 160 lowered to 92 (max_connections=100, reserved=3, margin=5)",
-                "pool `jobs` max 50 lowered to 1 (max_connections=100, reserved=3, margin=5, \
-                 92 used by other pools in this process): the budget is used up, so this pool \
-                 keeps 1 connection over it",
-                "pool `jobs` min 4 lowered to 1 (max_connections=100, reserved=3, margin=5, \
-                 92 used by other pools in this process): the budget is used up, so this pool \
-                 keeps 1 connection over it",
-                "pool max 160 lowered to 42 (max_connections=100, reserved=3, margin=5, 50 used \
-                 by other pools in this process)",
-                "pool min 60 lowered to 42 (max_connections=100, reserved=3, margin=5, 50 used \
-                 by other pools in this process)",
+                format!("pool max 160 lowered to 92 ({why})"),
+                format!(
+                    "pool `jobs` max 50 lowered to 1 ({why}, 92 used by other pools in this \
+                     process)"
+                ),
+                format!(
+                    "pool `jobs` min 4 lowered to 1 ({why}, 92 used by other pools in this \
+                     process)"
+                ),
+                format!(
+                    "pool `jobs` {over} ({why}, 92 used by other pools in this process): this \
+                     process's other pools on this server use it all, so the server's other \
+                     clients may be refused with \"too many clients\", and a further pool \
+                     opened here on this server is refused. Lower `max` on the other pools, or \
+                     raise max_connections on the server"
+                ),
+                format!(
+                    "pool max 160 lowered to 42 ({why}, 50 used by other pools in this process)"
+                ),
+                format!(
+                    "pool min 60 lowered to 42 ({why}, 50 used by other pools in this process)"
+                ),
             ]
         );
-        drop((third, fourth, fifth));
+        // The budget is used up: one pool may go over, with that warning even
+        // when its max is already 1, and a further one is refused.
+        let capture = morm_core::warn::Capture::start();
+        let (min, max, sixth) = fit(Some("cron"), &one, &opened, 1, 1).unwrap();
+        assert_eq!((min, max), (1, 1));
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(&format!("pool `cron` {over}")),
+            "{warnings:?}"
+        );
+        let Err(Error::Config { message }) = fit(Some("audit"), &one, &opened, 1, 4) else {
+            panic!("a second pool over the budget is refused");
+        };
+        assert!(
+            message.starts_with(&format!(
+                "pool `audit` can't open: this process's other pools on this server use its \
+                 whole connection budget ({why}, 93 used by other pools in this process), and \
+                 pool `cron` already keeps 1 connection over it. At most one pool per server \
+                 may go over"
+            )),
+            "{message}"
+        );
+        // Refused, it holds no share: once the one over closes, the next may.
+        drop(sixth);
+        let (_, max, seventh) = fit(None, &one, &opened, 2, 4).unwrap();
+        assert_eq!(max, 1);
+        let Err(Error::Config { message }) = fit(Some("cron"), &one, &opened, 1, 1) else {
+            panic!("refused while a pool with no name is over");
+        };
+        assert!(
+            message.contains("a pool with no name already keeps 1"),
+            "{message}"
+        );
+        // The pool over this server's budget doesn't stop one on another
+        // server, whose budget here is 0, from going over its own.
+        let (_, max, other) = fit(None, &server(0x7e57_0003, false, 8), &opened, 1, 10).unwrap();
+        assert_eq!(max, 1);
+        drop((third, replica, fourth, fifth, seventh, other));
         // processes divides the budget.
         let opened = super::tests::opened("[pool]\nprocesses = 2\n");
         let capture = morm_core::warn::Capture::start();
-        let (_, max, _share) = fit(None, &one, &opened, 2, 160);
+        let (_, max, _share) = fit(None, &one, &opened, 2, 160).unwrap();
         assert_eq!(max, 46);
         assert_eq!(
             capture.finish(),
