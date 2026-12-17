@@ -21,6 +21,7 @@
 //!
 //! A server that can't be reached fails the test. Nothing is skipped.
 
+pub mod bases;
 pub mod contracts;
 pub mod models;
 
