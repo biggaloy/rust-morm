@@ -80,13 +80,14 @@ pub mod __private {
         max_text, min_text, own_column, shape_text,
     };
     pub use crate::model_support::{
-        DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
-        FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
+        DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
+        FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
         takes_decimal, takes_int,
     };
     pub use crate::pool::Pooled;
     pub use crate::schema_support::{
-        BaseField, Fitted, fit_all, fitted, no_shared_name, same_str, uuid_v7,
+        BaseField, BaseFk, ColumnSql, Fitted, column_sql, fit_all, fitted, no_shared_name,
+        same_column_type, same_str, uuid_v7,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
 

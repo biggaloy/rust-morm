@@ -26,6 +26,67 @@ pub fn uuid_v7() -> crate::Uuid {
     crate::Uuid::now_v7()
 }
 
+/// The SQL type of one column of a model, on the column's marker type
+/// (`Column`'s `Cap`), for the foreign key check (R-0167, R-0224): its `sql`
+/// as Postgres's catalog names it, which `#[model]` works out from any
+/// spelling, or with no `sql` the type its field maps to.
+pub trait ColumnSql {
+    /// The column's type, as `int8`, `varchar`, `numeric(20,0)` or `uuid[]`.
+    const SQL: &'static str;
+}
+
+/// The column's SQL type ([`ColumnSql`]), as a const expression on `F`'s
+/// column.
+pub const fn column_sql<M, T, C: ColumnSql>(_: &crate::Column<M, T, C>) -> &'static str {
+    C::SQL
+}
+
+/// What a foreign key on a base's field needs from its target, resolved
+/// where the base is written (R-0139, R-0141): the target's table and
+/// column, and the column's SQL type. `I` is the field's position in the
+/// base, as for [`BaseField`].
+pub trait BaseFk<const I: usize> {
+    /// The target model's `TABLE`, as generated SQL names it.
+    const TABLE: &'static str;
+    /// The target column's name.
+    const COLUMN: &'static str;
+    /// The target column's SQL type ([`ColumnSql`]).
+    const SQL: &'static str;
+}
+
+/// Whether two columns' types, as [`ColumnSql`] gives them, are one type,
+/// with type modifiers left out (`numeric(20,0)` is `numeric`): a foreign
+/// key's column has its target's type (R-0167, R-0224).
+pub const fn same_column_type(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    loop {
+        i = skip_modifier(a, i);
+        j = skip_modifier(b, j);
+        match (i < a.len(), j < b.len()) {
+            (false, false) => return true,
+            (true, true) if a[i] == b[j] => {
+                i += 1;
+                j += 1;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Past a `(..)` type modifier at `s[i]`, if one starts there.
+const fn skip_modifier(s: &[u8], mut i: usize) -> usize {
+    if i < s.len() && s[i] == b'(' {
+        while i < s.len() && s[i] != b')' {
+            i += 1;
+        }
+        if i < s.len() {
+            i += 1;
+        }
+    }
+    i
+}
+
 /// Whether `a` and `b` are the same text.
 pub const fn same_str(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());

@@ -38,8 +38,8 @@ use syn::{Expr, ExprLit, Ident, Lit, Meta};
 use crate::expand::{Feature, no_constraints};
 use crate::ir::{Kind, StructIr, key};
 use crate::model_core::{
-    ColDef, Errors, ModelDef, check_name, flag, is_flatten, nullable_tokens, parse as parse_model,
-    quote_ident, take, text,
+    ColDef, Errors, ModelDef, check_name, column_sql_tokens, flag, is_flatten, nullable_tokens,
+    parse as parse_model, quote_ident, take, text,
 };
 use morm_core::names::{MAX_NAME_BYTES, NameKind, expr_name, object_name};
 
@@ -265,10 +265,13 @@ fn same_index(a: &Identity, b: &Identity) -> bool {
 pub(crate) struct FkDef {
     /// The column, as an index into [`ModelDef::cols`].
     pub(crate) col: usize,
-    /// The target model.
+    /// The target model and its field, as written: `Tenant::id`.
     pub(crate) target: syn::Path,
-    /// The target model's field.
     pub(crate) field: Ident,
+    /// For a base's field, the base and the field's position in it: the
+    /// target then resolves where the base is written, through
+    /// `<Base as morm::__private::BaseFk<I>>` (R-0139, R-0141).
+    pub(crate) via: Option<(syn::Path, usize)>,
     pub(crate) on_delete: Option<String>,
     pub(crate) on_update: Option<String>,
     pub(crate) defer: Option<Defer>,
@@ -789,62 +792,44 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
                     }
                 }
             }
-            Some(meta) => {
-                let target = match meta {
-                    Meta::NameValue(nv) => match &nv.value {
-                        Expr::Path(p) if p.qself.is_none() && p.path.segments.len() >= 2 => {
-                            let segs: Vec<syn::PathSegment> =
-                                p.path.segments.iter().cloned().collect();
-                            let (last, head) = segs.split_last().expect("two segments");
-                            let ty = syn::Path {
-                                leading_colon: p.path.leading_colon,
-                                segments: head.iter().cloned().collect(),
-                            };
-                            matches!(last.arguments, syn::PathArguments::None)
-                                .then(|| (ty, last.ident.clone()))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                match target {
-                    Some((ty, f)) => {
-                        if col.deprecated {
-                            errors.push(syn::Error::new_spanned(
-                                meta,
-                                format!("`{path}` is `deprecated`, so it can't be a foreign key"),
-                            ));
-                        }
-                        let what = format!("the foreign key on `{path}`");
-                        let (name, explicit) = match &fk_name {
-                            Some((n, span)) => {
-                                explicit_name(&mut errors, n, *span, "foreign key");
-                                (n.clone(), true)
-                            }
-                            None => (
-                                object_name(&table, NameKind::ForeignKey, &[&col.name]),
-                                false,
-                            ),
-                        };
-                        fks.push(FkDef {
-                            col: ci,
-                            target: ty,
-                            field: f,
-                            on_delete,
-                            on_update,
-                            defer: deferrable,
-                            name,
-                            explicit,
-                            span: meta.span(),
-                            what,
-                        });
+            Some(meta) => match fk_target(meta) {
+                Some((ty, f)) => {
+                    if col.deprecated {
+                        errors.push(syn::Error::new_spanned(
+                            meta,
+                            format!("`{path}` is `deprecated`, so it can't be a foreign key"),
+                        ));
                     }
-                    None => errors.push(syn::Error::new_spanned(
-                        meta,
-                        "`fk` names a model's field, as in `fk = Tenant::id`",
-                    )),
+                    let what = format!("the foreign key on `{path}`");
+                    let (name, explicit) = match &fk_name {
+                        Some((n, span)) => {
+                            explicit_name(&mut errors, n, *span, "foreign key");
+                            (n.clone(), true)
+                        }
+                        None => (
+                            object_name(&table, NameKind::ForeignKey, &[&col.name]),
+                            false,
+                        ),
+                    };
+                    fks.push(FkDef {
+                        col: ci,
+                        target: ty,
+                        field: f,
+                        via: field.base.clone(),
+                        on_delete,
+                        on_update,
+                        defer: deferrable,
+                        name,
+                        explicit,
+                        span: meta.span(),
+                        what,
+                    });
                 }
-            }
+                None => errors.push(syn::Error::new_spanned(
+                    meta,
+                    "`fk` names a model's field, as in `fk = Tenant::id`",
+                )),
+            },
         }
         // A column's check (R-1297), named `check_name` or by R-0326.
         let check_name = errors.check(text(metas, "check_name")).flatten();
@@ -1048,7 +1033,7 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
 
     let dup = duplicates(def, &indexes, &mut errors);
     names(def, &indexes, &dup, &fks, &checks, &mut errors);
-    keys(&indexes, &mut errors);
+    keys(def, &indexes, &mut errors);
     errors.finish()?;
     Ok(SchemaDef {
         indexes,
@@ -1057,6 +1042,95 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
         extensions,
         storage,
     })
+}
+
+/// `fk = Model::field`'s model and field.
+pub(crate) fn fk_target(meta: &Meta) -> Option<(syn::Path, Ident)> {
+    let Meta::NameValue(nv) = meta else {
+        return None;
+    };
+    match &nv.value {
+        Expr::Path(p) if p.qself.is_none() && p.path.segments.len() >= 2 => {
+            let segs: Vec<syn::PathSegment> = p.path.segments.iter().cloned().collect();
+            let (last, head) = segs.split_last().expect("two segments");
+            let ty = syn::Path {
+                leading_colon: p.path.leading_colon,
+                segments: head.iter().cloned().collect(),
+            };
+            matches!(last.arguments, syn::PathArguments::None).then(|| (ty, last.ident.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// What a foreign key reads from its target, as const expressions: the
+/// table, the column's name and its SQL type. A base's field reads them
+/// through the base, where they resolved (R-0141).
+fn fk_parts(fk: &FkDef) -> (TokenStream, TokenStream, TokenStream) {
+    match &fk.via {
+        Some((base, i)) => {
+            let at = quote!(<#base as ::morm::__private::BaseFk<#i>>);
+            (quote!(#at::TABLE), quote!(#at::COLUMN), quote!(#at::SQL))
+        }
+        None => {
+            let (target, field) = (&fk.target, &fk.field);
+            (
+                quote!(<#target as ::morm::Model>::TABLE),
+                quote!(<#target>::F.#field.name()),
+                quote!(::morm::__private::column_sql(&<#target>::F.#field)),
+            )
+        }
+    }
+}
+
+/// For `#[morm::base]`: each of the base's own foreign keys resolved where
+/// the base is written, as `BaseFk<I>` (`I` the field's position, inherited
+/// fields first), and checked to be a unique key of its target; an
+/// inherited one through `parent`'s.
+pub(crate) fn base_fks(
+    base: &Ident,
+    parent: Option<&syn::Path>,
+    fields: &[crate::ir::FieldIr],
+    inherited: usize,
+) -> TokenStream {
+    let mut out = TokenStream::new();
+    for (i, f) in fields.iter().enumerate() {
+        let Some(meta) = f.col.iter().find(|m| key(m).is_some_and(|k| k == "fk")) else {
+            continue;
+        };
+        match (parent, i < inherited) {
+            (Some(parent), true) => {
+                let at = quote!(<#parent as ::morm::__private::BaseFk<#i>>);
+                out.extend(quote!(
+                    impl ::morm::__private::BaseFk<#i> for #base {
+                        const TABLE: &'static str = #at::TABLE;
+                        const COLUMN: &'static str = #at::COLUMN;
+                        const SQL: &'static str = #at::SQL;
+                    }
+                ));
+            }
+            _ => {
+                // A wrong `fk` is the model's to report.
+                let Some((target, field)) = fk_target(meta) else {
+                    continue;
+                };
+                let impls = quote!(
+                    impl ::morm::__private::BaseFk<#i> for #base {
+                        const TABLE: &'static str = <#target as ::morm::Model>::TABLE;
+                        const COLUMN: &'static str = <#target>::F.#field.name();
+                        const SQL: &'static str =
+                            ::morm::__private::column_sql(&<#target>::F.#field);
+                    }
+                    const _: fn() = || {
+                        fn unique_key<M, K: ::morm::UniqueKey<M>>(_: &K) {}
+                        unique_key::<#target, _>(&<#target>::F.#field);
+                    };
+                );
+                out.extend(crate::model_core::respan(impls, meta.span()));
+            }
+        }
+    }
+    out
 }
 
 /// `on_delete` or `on_update` among `metas`, lowercased, if it's one of the
@@ -1319,8 +1393,17 @@ fn upsert_keys(indexes: &[IndexDef]) -> impl Iterator<Item = &IndexDef> {
     indexes.iter().filter(|ix| ix.unique && ix.defer.is_none())
 }
 
-fn keys(indexes: &[IndexDef], errors: &mut Errors) {
+/// `UK`'s name for the primary key, one column or several (step 06's
+/// question, option (b)).
+const PKEY: &str = "pkey";
+
+/// Each upsert key's `UK` name is a Rust name, used once; with a primary
+/// key, `UK.pkey` is taken.
+fn keys(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) {
     let mut seen: Vec<(String, &str)> = Vec::new();
+    if def.cols.iter().any(|c| c.pk) {
+        seen.push((PKEY.to_owned(), "the primary key"));
+    }
     for ix in upsert_keys(indexes) {
         match uk_ident(&ix.part) {
             None => errors.push(syn::Error::new(
@@ -1394,14 +1477,15 @@ fn constraint_tokens(ir: &StructIr, def: &ModelDef, sd: &SchemaDef) -> Vec<Token
         if let Some(d) = fk.defer {
             tail.push_str(d.sql());
         }
-        let (target, field, name) = (&fk.target, &fk.field, &fk.name);
+        let name = &fk.name;
         let _ = ident;
+        let (table, column, _) = fk_parts(fk);
         out.push(quote!({
             const PARTS: &[&str] = &[
                 #head,
-                <#target as ::morm::Model>::TABLE,
+                #table,
                 " (\"",
-                <#target>::F.#field.name(),
+                #column,
                 "\")",
                 #tail,
             ];
@@ -1477,30 +1561,48 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let ident = &ir.ident;
     let vis = &ir.vis;
 
+    // Each read column's SQL type, on its marker, for foreign keys that
+    // point to it (R-0167, R-0224).
+    let markers_mod = format_ident!("__morm_{}", ident);
+    for c in def.cols.iter().filter(|c| c.read() && c.flat.is_none()) {
+        let (m, sql) = (&c.member, column_sql_tokens(c));
+        out.extend(quote!(
+            impl ::morm::__private::ColumnSql for #markers_mod::#m {
+                const SQL: &'static str = #sql;
+            }
+        ));
+    }
+
     // Foreign keys: the target is a unique key of its model, with the
-    // column's type (R-0167, R-0224), and `set null` needs a nullable column.
+    // column's SQL type as Postgres's catalog names it (R-0167, R-0224), and
+    // `set null` needs a nullable column. A base's foreign key was checked
+    // to be a unique key where the base is written.
     for fk in &sd.fks {
         let col = &def.cols[fk.col];
-        let (target, field, own) = (&fk.target, &fk.field, &col.field);
+        let (target, field) = (&fk.target, &fk.field);
         let tname = quote!(#target).to_string().replace(' ', "");
         let message = format!(
-            "foreign key `{}` -> `{tname}::{field}`: the two columns' types differ; a foreign \
-             key's column has its target's type",
+            "foreign key `{}` -> `{tname}::{field}`: the two columns' SQL types differ, and a \
+             foreign key's column has its target's type. Give it the same `sql` as the target \
+             column, or a field type that maps to the same column type",
             col.path
         );
-        let check = quote!(
+        let own = column_sql_tokens(col);
+        let (_, _, theirs) = fk_parts(fk);
+        let mut check = quote!(
             const _: () = ::core::assert!(
-                ::morm::__private::same_str(
-                    <#ident>::F.#own.cast(),
-                    <#target>::F.#field.cast(),
-                ),
+                ::morm::__private::same_column_type(#own, #theirs),
                 #message
             );
-            const _: fn() = || {
-                fn unique_key<M, K: ::morm::UniqueKey<M>>(_: &K) {}
-                unique_key::<#target, _>(&<#target>::F.#field);
-            };
         );
+        if fk.via.is_none() {
+            check.extend(quote!(
+                const _: fn() = || {
+                    fn unique_key<M, K: ::morm::UniqueKey<M>>(_: &K) {}
+                    unique_key::<#target, _>(&<#target>::F.#field);
+                };
+            ));
+        }
         out.extend(crate::model_core::respan(check, fk.span));
         let nullable = nullable_tokens(col);
         let has_default = col.default.is_some();
@@ -1535,7 +1637,6 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     // Product::UK and the unique columns' UniqueKey impls (R-0221, proof 8).
     let uk_mod = format_ident!("__morm_uk_{}", ident);
     let keys_ty = format_ident!("__{}Keys", ident);
-    let markers_mod = format_ident!("__morm_{}", ident);
     let mut names = Vec::new();
     let mut impls = Vec::new();
     let mut columns_done: Vec<String> = Vec::new();
@@ -1571,6 +1672,24 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         let conflict = format!("({})", quote_ident(&c.name));
         impls.push(column_key(ident, &markers_mod, c, &conflict));
     }
+    // Every primary key, one column or several, is `UK.pkey` (step 06's
+    // question, option (b)).
+    if !pk.is_empty() {
+        let name = format_ident!("{}", PKEY);
+        let conflict = format!(
+            "({})",
+            pk.iter()
+                .map(|c| quote_ident(&c.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        impls.push(quote!(
+            impl ::morm::UniqueKey<#ident> for ::morm::Key<#ident, #uk_mod::#name> {
+                const CONFLICT: &'static str = #conflict;
+            }
+        ));
+        names.insert(0, name);
+    }
     out.extend(quote!(
         #[doc(hidden)]
         #[allow(non_snake_case, non_camel_case_types)]
@@ -1591,8 +1710,9 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         }
 
         impl #ident {
-            /// The model's unique keys, one per unique constraint and unique
-            /// index that isn't deferrable, for `upsert` targets.
+            /// The model's unique keys, for `upsert` targets: `pkey`, the
+            /// primary key, and one per unique constraint and unique index
+            /// that isn't deferrable.
             pub const UK: #keys_ty = #keys_ty { #(#names: ::morm::Key::new(),)* };
         }
 

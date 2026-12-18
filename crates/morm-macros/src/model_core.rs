@@ -67,7 +67,7 @@ pub(crate) const FEATURE: Feature = Feature {
 };
 
 /// The hidden argument a column set's macro calls `#[model]` back with.
-const FLATTENED: &str = "__flatten";
+pub(crate) const FLATTENED: &str = "__flatten";
 
 /// The hidden `#[col]` key of `base = "common_uuid"`'s and
 /// `"pk_uuid_only"`'s `id`: `Default` and `new` fill it with a new UUIDv7,
@@ -136,7 +136,10 @@ pub(crate) struct FlatDef {
     /// The field's name.
     pub(crate) field: Ident,
     /// The set's type, a path.
-    pub(crate) path: syn::Path,
+    /// The set's type, as generated code names it: its path, or for a base's
+    /// field, `<Base as morm::__private::BaseField<I>>::Ty`, which resolves
+    /// where the base is written.
+    pub(crate) path: Type,
     /// Its columns, as indexes into [`ModelDef::cols`].
     pub(crate) cols: std::ops::Range<usize>,
 }
@@ -888,7 +891,7 @@ enum Site<'a> {
         /// The prefix it had, from `was` beside `flatten`.
         old: Option<&'a str>,
         /// The set's type.
-        path: &'a syn::Path,
+        path: &'a Type,
         /// Which of the model's flattened fields it is.
         index: usize,
         /// The field's position in the set.
@@ -1258,18 +1261,21 @@ fn flattened_args(ir: &StructIr) -> syn::Result<HashMap<String, Vec<FieldIr>>> {
     Ok(out)
 }
 
-/// For a model with a flattened field whose set hasn't handed back its
-/// fields yet, the call to the set's macro that does; `None` once every one
-/// has, or when a flattened field's type isn't a path (which `parse`
-/// refuses).
+/// For a model or base with a flattened field whose set hasn't handed back
+/// its fields yet, the call to the set's macro that does; `None` once every
+/// one has, or when a flattened field's type isn't a path (which `parse`
+/// refuses). A base asks where it's written, so its set's path resolves
+/// there, and carries the fields to its models (S6-6).
 pub(crate) fn flatten_callback(
     ir: &StructIr,
     args: &TokenStream,
     item: &TokenStream,
 ) -> Option<TokenStream> {
-    if ir.kind != Kind::Model {
-        return None;
-    }
+    let kind = match ir.kind {
+        Kind::Model => quote::format_ident!("model"),
+        Kind::Base => quote::format_ident!("base"),
+        _ => return None,
+    };
     let done = flattened_args(ir).ok()?;
     let field = ir
         .fields
@@ -1277,7 +1283,7 @@ pub(crate) fn flatten_callback(
         .find(|f| is_flatten(f) && !done.contains_key(&f.ident.to_string()))?;
     let path = flatten_path(field).ok()?;
     let name = &field.ident;
-    Some(quote!(#path! { @morm_flatten #name [#args] #item }))
+    Some(quote!(#path! { @morm_flatten #kind #name [#args] #item }))
 }
 
 /// Reads the model's options and its fields' (step 04's keys only).
@@ -1372,9 +1378,15 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
                 errors.push(err);
             }
         }
-        let Some(path) = errors.check(flatten_path(field)) else {
+        let Some(written) = errors.check(flatten_path(field)) else {
             continue;
         };
+        // A base's set resolves where the base is written (S6-6).
+        let path: Type = match &field.emit_ty {
+            Some(ty) => ty.clone(),
+            None => syn::parse_quote!(#written),
+        };
+        let path = &path;
         if !ok {
             continue;
         }
@@ -1385,7 +1397,7 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
                     "`{}`'s set didn't hand back its columns: is `{}` a `#[morm::columns]` \
                      struct?",
                     field.ident,
-                    path.to_token_stream()
+                    written.to_token_stream()
                 ),
             ));
             continue;
@@ -1680,9 +1692,24 @@ fn held_ty(col: &ColDef) -> TokenStream {
     }
 }
 
-/// Whether the literal is written into the field by `Default` and `new`.
+/// Whether the literal is written into the field by `Default` and `new`, as
+/// far as the type as written shows. An `Option` behind a type alias isn't
+/// seen here: [`fills_tokens`] says it for the type itself.
 fn fills(col: &ColDef) -> bool {
     !(col.option || col.db_set || col.wrapper == Wrapper::OrDefault)
+}
+
+/// Whether the literal is written into the field by `Default` and `new`, as
+/// a `bool` const expression: not when the field's type is an `Option`,
+/// however it's spelled, which leaves the literal to the database as an
+/// `Option` written out does (S6-9).
+fn fills_tokens(col: &ColDef) -> TokenStream {
+    if fills(col) {
+        let probe = probe_nullable(col);
+        quote!((!#probe))
+    } else {
+        quote!(false)
+    }
 }
 
 /// A literal default as a Rust expression of the field's value type,
@@ -1706,7 +1733,10 @@ fn literal_tokens(col: &ColDef) -> Option<TokenStream> {
                 }
             }
         }
-        Literal::Bool(b) => quote!(#b),
+        Literal::Bool(b) => {
+            let ty = value_ty(col);
+            quote!(<#ty as ::morm::__private::DefaultBool>::boolean(#b))
+        }
         Literal::Str(s) => {
             let ty = value_ty(col);
             quote!(<#ty as ::morm::__private::DefaultText>::text(#s))
@@ -1728,6 +1758,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
         (Literal::Number(n), span) => (n, span),
         (Literal::Str(_), span) if col.sql.is_none() && fills(col) => {
             let cast = sql_type(col);
+            let fills = fills_tokens(col);
             let message = format!(
                 "`default = \"{written}\"` on `{field}` is a quoted string with no `sql`, so the \
                  column is the type `{field}`'s Rust type maps to, and that isn't one Postgres \
@@ -1741,7 +1772,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             return Some(respan(
                 quote!(
                     const _: () = ::core::assert!(
-                        ::morm::__private::keeps_text(#cast::CAST),
+                        !#fills || ::morm::__private::keeps_text(#cast::CAST),
                         "{}",
                         #message
                     );
@@ -1752,6 +1783,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
         _ => return None,
     };
     let ty = held_ty(col);
+    let fills_now = fills_tokens(col);
     // S4-11: a float's check is by value. The literal rounded to each
     // float, as Postgres's `float4in` and `float8in` round it, must be
     // finite, and not zero unless the literal is.
@@ -1772,7 +1804,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                  integer, or for a float, the number is past its range"
             );
             quote!(::core::assert!(
-                ::morm::__private::takes_int::<#ty>(#negative, #m, #fit),
+                !#fills_now || ::morm::__private::takes_int::<#ty>(#negative, #m, #fit),
                 #message
             ))
         }
@@ -1784,7 +1816,8 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                  its range or so small it would be zero"
             );
             quote!(::core::assert!(
-                ::morm::__private::takes_decimal::<#ty>(#whole, #scale, #total, #fit),
+                !#fills_now
+                    || ::morm::__private::takes_decimal::<#ty>(#whole, #scale, #total, #fit),
                 #message
             ))
         }
@@ -1833,13 +1866,20 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                 const _: () = ::core::panic!(#past_real);
             );
         }
+        // An `Option` behind an alias, as an `Option` written out (S6-9).
+        let past_real_alias =
+            (narrow.is_none() && column == FloatColumn::Real && fills(col)).then(|| {
+                quote!(
+                    const _: () = ::core::assert!(#fills_now, #past_real);
+                )
+            });
         let (rounds, same, message) = match (column, narrow) {
             // Past `f32`'s range: the range check refuses it on an `f32`
             // field that holds the literal, and an `f64` one holds it as
             // `double precision` does.
             (FloatColumn::Double, None) => (
                 quote!(ToF64),
-                fills(col),
+                fills_now.clone(),
                 format!(
                     "`default = \"{written}\"` on `{field}` is past the range of `f32`, or so \
                      small it would be zero as one, so a field that rounds to `f32` can't hold \
@@ -1849,17 +1889,17 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
             ),
             (FloatColumn::Double, Some(narrow)) => (
                 quote!(ToF64),
-                Some(narrow) == wide,
+                same_tokens(Some(narrow) == wide),
                 format!(
                     "`default = \"{written}\"` on `{field}`: {}. Write the default as an `f32` \
                      holds it, `default = \"{narrow}\"`, or make the field `f64`",
                     differs(narrow)
                 ),
             ),
-            (FloatColumn::Real, None) => (quote!(ToF32), false, past_real),
+            (FloatColumn::Real, None) => (quote!(ToF32), quote!(false), past_real),
             (FloatColumn::Real, Some(narrow)) => (
                 quote!(ToF32),
-                Some(narrow) == wide,
+                same_tokens(Some(narrow) == wide),
                 format!(
                     "`default = \"{written}\"` on `{field}`: {}. Write the default as `real` \
                      holds it, `default = \"{narrow}\"`, or make the field `f32`",
@@ -1870,20 +1910,38 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
         // S4-25: a field that doesn't hold the literal needn't take one, so
         // its type's rounding is read from its `SqlType::CAST`, not from
         // `DefaultLiteral`.
+        // An `Option` behind an alias reads it from its `SqlType::CAST`
+        // too, as an `Option` written out (S6-9).
+        let by_cast = quote!(::morm::__private::cast_rounds_as_column(
+            <#ty as ::morm::SqlType>::CAST,
+            ::morm::__private::Rounds::#rounds,
+            #same
+        ));
         let agrees = if fills(col) {
-            quote!(::morm::__private::rounds_as_column::<#ty>)
+            quote!(
+                if #fills_now {
+                    ::morm::__private::rounds_as_column::<#ty>(
+                        ::morm::__private::Rounds::#rounds,
+                        #same,
+                    )
+                } else {
+                    #by_cast
+                }
+            )
         } else {
-            quote!(::morm::__private::cast_rounds_as_column)
+            by_cast
         };
-        let cast = (!fills(col)).then(|| quote!(<#ty as ::morm::SqlType>::CAST,));
         quote!(
-            const _: () = ::core::assert!(
-                #agrees(#cast ::morm::__private::Rounds::#rounds, #same),
-                #message
-            );
+            #past_real_alias
+            const _: () = ::core::assert!(#agrees, #message);
         )
     });
     Some(respan(quote!(#check #column), *span))
+}
+
+/// A `bool` the macro knows, as tokens.
+fn same_tokens(b: bool) -> TokenStream {
+    quote!(#b)
 }
 
 /// `tokens` with every span set to `span`.
@@ -1945,6 +2003,32 @@ fn names_slice(s: Option<&String>) -> TokenStream {
     }
 }
 
+/// The column type a field with no `sql` maps to, as a const expression:
+/// its `SqlType::CAST`, or for an integer type the smallest column that
+/// holds it, such as `numeric(20,0)` for `u64` (R-0190), as
+/// `morm::__private::Probe` gives it.
+fn inferred_column(c: &ColDef) -> TokenStream {
+    let ty = value_ty(c);
+    quote!({
+        #[allow(unused_imports)]
+        use ::morm::__private::NotRanged as _;
+        ::morm::__private::Probe::<#ty>::COLUMN
+    })
+}
+
+/// The column's type for comparing it with another (R-0167, R-0224), as a
+/// const expression: its `sql` as Postgres's catalog names it, or the type
+/// its field maps to.
+pub(crate) fn column_sql_tokens(c: &ColDef) -> TokenStream {
+    match &c.sql {
+        Some(s) => {
+            let canonical = crate::sql_type::canonical_type(s);
+            quote!(#canonical)
+        }
+        None => inferred_column(c),
+    }
+}
+
 /// The schema metadata (R-0223), kept only in `morm-mgr`'s build.
 fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
     let ident = &ir.ident;
@@ -1960,20 +2044,7 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
         // `morm::__private::Probe` gives it.
         let sql_type = match &c.sql {
             Some(s) => quote!(#s),
-            None => {
-                let ty = match c.wrapper {
-                    Wrapper::None => c.emit_ty.to_token_stream(),
-                    Wrapper::OrDefault => {
-                        let t = &c.emit_ty;
-                        quote!(<#t as ::morm::__private::Wrapper>::Inner)
-                    }
-                };
-                quote!({
-                    #[allow(unused_imports)]
-                    use ::morm::__private::NotRanged as _;
-                    ::morm::__private::Probe::<#ty>::COLUMN
-                })
-            }
+            None => inferred_column(c),
         };
         let nullable = nullable_tokens(c);
         let default = opt_str(c.default.as_ref());
@@ -2063,7 +2134,7 @@ fn fields_of(def: &ModelDef, value: &dyn Fn(usize, &ColDef) -> TokenStream) -> V
                 let flat = &def.flats[j];
                 let (f, path) = (&flat.field, &flat.path);
                 let values = flat.cols.clone().map(|i| value(i, &def.cols[i]));
-                quote!(#f: #path::__morm_new(#(#values),*))
+                quote!(#f: <#path>::__morm_new(#(#values),*))
             }
         })
         .collect()
@@ -2255,7 +2326,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
                     new_values.push(quote!(#f));
                 } else {
                     let values = cols.iter().map(default_value);
-                    new_values.push(quote!(#f: #path::__morm_new(#(#values),*)));
+                    new_values.push(quote!(#f: <#path>::__morm_new(#(#values),*)));
                 }
             }
         }
@@ -2546,8 +2617,8 @@ pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
         #[doc(hidden)]
         #[macro_export]
         macro_rules! #macro_name {
-            (@morm_flatten $field:ident [$($args:tt)*] $($item:tt)*) => {
-                #[::morm::model(__flatten($field, { #(#handed)* }), $($args)*)]
+            (@morm_flatten $kind:ident $field:ident [$($args:tt)*] $($item:tt)*) => {
+                #[::morm::$kind(__flatten($field, { #(#handed)* }), $($args)*)]
                 $($item)*
             };
         }

@@ -73,6 +73,11 @@ pub(crate) struct FieldIr {
     /// `ty`: a base's field, as `<Base as morm::__private::BaseField<I>>::Ty`,
     /// so it resolves where the base is written (step 06).
     pub(crate) emit_ty: Option<Type>,
+    /// For a base's field, the base's path and the field's position in it,
+    /// through which what its options name resolves where the base is
+    /// written (step 06): `<Base as morm::__private::BaseFk<I>>` for its
+    /// `fk`.
+    pub(crate) base: Option<(syn::Path, usize)>,
 }
 
 impl StructIr {
@@ -124,6 +129,7 @@ pub(crate) fn fields_ir(named: syn::FieldsNamed) -> syn::Result<Vec<FieldIr>> {
             ident,
             ty: field.ty,
             emit_ty: None,
+            base: None,
         });
     }
     Ok(fields)

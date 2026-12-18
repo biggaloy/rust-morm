@@ -31,17 +31,25 @@ use syn::parse::{ParseStream, Parser};
 use syn::{Expr, ExprLit, Lit, Meta, Token};
 
 use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
-use crate::model_core::{Errors, is_flatten};
+use crate::model_core::Errors;
 
 /// The hidden argument a base's macro calls `#[model]` or `#[morm::base]`
 /// back with.
 pub(crate) const BASE_FIELDS: &str = "__base_fields";
 
 /// The arguments a base takes: its own base, and what it carries to models.
-const BASE_ARGS: &[&str] = &["base", "indexes", "ordering", BASE_FIELDS];
+const BASE_ARGS: &[&str] = &[
+    "base",
+    "indexes",
+    "ordering",
+    BASE_FIELDS,
+    crate::model_core::FLATTENED,
+];
 
-/// The arguments a base carries to the models that use it (R-0141).
-const CARRIED: &[&str] = &["indexes", "ordering"];
+/// The arguments a base carries to the models that use it (R-0141): with
+/// its flattened sets' fields, as each set handed them where the base is
+/// written (S6-6).
+const CARRIED: &[&str] = &["indexes", "ordering", crate::model_core::FLATTENED];
 
 /// What `base = ..` names.
 enum BaseRef {
@@ -226,6 +234,7 @@ pub(crate) fn splice(ir: &mut StructIr) -> syn::Result<()> {
             f.emit_ty = Some(syn::parse_quote!(
                 <#path as ::morm::__private::BaseField<#i>>::Ty
             ));
+            f.base = Some((path.clone(), i));
             f
         })
         .collect();
@@ -262,6 +271,9 @@ pub(crate) fn base(args: TokenStream, item: TokenStream, salt: &str) -> TokenStr
     if let Some(call) = callback(&ir, &args, &item) {
         return call;
     }
+    if let Some(call) = crate::model_core::flatten_callback(&ir, &args, &item) {
+        return call;
+    }
     let own_count = ir.fields.len();
     let parent = base_path(&ir.args);
     let mut out = TokenStream::new();
@@ -288,12 +300,6 @@ pub(crate) fn base(args: TokenStream, item: TokenStream, salt: &str) -> TokenStr
             .flat_map(|f| f.col.iter().copied())
             .collect();
         for field in &ir.fields {
-            if is_flatten(field) {
-                errors.push(syn::Error::new_spanned(
-                    &field.ty,
-                    "a base's field can't be `flatten`: flatten the set on the model",
-                ));
-            }
             for meta in &field.col {
                 if !key(meta).is_some_and(|k| model_keys.iter().any(|m| k == m)) {
                     errors.push(syn::Error::new_spanned(
@@ -323,6 +329,13 @@ pub(crate) fn base(args: TokenStream, item: TokenStream, salt: &str) -> TokenStr
     let ident = &ir.ident;
     let vis = &ir.vis;
     out.extend(ir_struct(&ir, own_count));
+    // Its foreign keys' targets, where the base is written (S6-1).
+    out.extend(crate::schema::base_fks(
+        ident,
+        parent.as_ref(),
+        &ir.fields,
+        inherited,
+    ));
     // Each field's type, where the base is written.
     for (i, f) in ir.fields.iter().enumerate() {
         let ty = match (&parent, i < inherited) {
