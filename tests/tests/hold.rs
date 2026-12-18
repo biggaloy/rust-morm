@@ -578,6 +578,12 @@ async fn a_hold_over_tcp_has_the_server_keep_tcp_keepalives_of_about_a_minute() 
         text(&held, "current_setting('tcp_keepalives_count')").await,
         "4"
     );
+    // Keepalives stop while a send waits for an acknowledgement, as a
+    // notification to a dead client does; the user timeout bounds that.
+    assert_eq!(
+        text(&held, "current_setting('tcp_user_timeout')").await,
+        "60000"
+    );
     held.release().await;
 }
 
@@ -761,4 +767,374 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
         Err(Error::PoolClosed)
     ));
     db.close().await;
+}
+
+// ---------------------------------------------------------------------------
+// A hold's setup against a dropped future or a failed statement (review 1's
+// S12-1 and S12-2).
+
+/// A hold whose `on_connect` sets `work_mem` to 9MB.
+async fn hold_with_work_mem(db: &Db) -> Held {
+    db.hold_options()
+        .on_connect(|held| {
+            Box::pin(async move { exec(held, "SET work_mem = '9MB'").await.map(drop) })
+        })
+        .hold()
+        .await
+        .unwrap()
+}
+
+/// Ends `held`'s session from the server and waits until its next use
+/// returns `ConnectionLost`.
+async fn lose(admin: &Client, held: &Held) {
+    let pid = pid(held).await;
+    one(admin, &format!("SELECT pg_terminate_backend({pid})")).await;
+    while alive(admin, pid).await {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(matches!(
+        exec(held, "SELECT 1").await,
+        Err(Error::ConnectionLost { .. })
+    ));
+}
+
+/// Checks out `n` connections from the pool at once, so every one it has is
+/// among them, and asserts none carries a hold's session state: on_connect's
+/// `work_mem`, a `LISTEN`, the server keepalive or user timeout a hold over
+/// TCP sets, or a failed transaction.
+async fn pool_is_clean(db: &Db, n: usize, context: &str) {
+    let mut all = Vec::new();
+    for _ in 0..n {
+        all.push(db.__client().await.unwrap());
+    }
+    for c in &mut all {
+        let result = c
+            .start()
+            .query_one(
+                "SELECT current_setting('work_mem'), \
+                 (SELECT count(*) FROM pg_listening_channels())::int, \
+                 current_setting('tcp_keepalives_idle'), \
+                 current_setting('tcp_user_timeout')",
+                &[],
+            )
+            .await;
+        let row = c
+            .finished(result)
+            .unwrap_or_else(|e| panic!("{context}: {e}"));
+        assert_ne!(
+            row.get::<_, String>(0),
+            "9MB",
+            "{context}: on_connect's SET"
+        );
+        assert_eq!(row.get::<_, i32>(1), 0, "{context}: a hold's LISTEN");
+        assert_ne!(
+            row.get::<_, String>(2),
+            "20",
+            "{context}: a hold's keepalive"
+        );
+        assert_ne!(
+            row.get::<_, String>(3),
+            "60000",
+            "{context}: a hold's user timeout"
+        );
+    }
+}
+
+const CHANNELS: usize = 20;
+
+/// How many channels the hold's session listens on, and its `work_mem`.
+async fn session_state(held: &Held) -> (String, String) {
+    (
+        text(held, "(SELECT count(*) FROM pg_listening_channels())").await,
+        text(held, "current_setting('work_mem')").await,
+    )
+}
+
+// covers: R-0699, R-0698
+#[tokio::test]
+async fn a_reconnect_cut_off_part_way_never_leaves_a_half_set_up_session() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = hold_with_work_mem(&db).await;
+    for i in 0..CHANNELS {
+        held.listen(&format!("ch{i}")).await.unwrap();
+    }
+    // How long a whole reconnect takes here: on_connect and 20 LISTENs.
+    lose(&admin, &held).await;
+    let start = Instant::now();
+    pid(&held).await;
+    let whole = start.elapsed();
+    let full = (CHANNELS.to_string(), "9MB".to_owned());
+    // Cut a reconnecting use off at delays from 0 to past the whole
+    // reconnect, so some land in each of its awaits: the pool's checkout,
+    // on_connect's SET and each LISTEN.
+    for step in 0..=48_u32 {
+        let delay = whole * step / 40;
+        lose(&admin, &held).await;
+        let cut = tokio::time::timeout(delay, exec(&held, "SELECT 1")).await;
+        if let Ok(result) = cut {
+            result.unwrap();
+        }
+        // Whatever the cut left, the next use runs on a session set up
+        // whole, opening one first if it must; never on a part.
+        assert_eq!(session_state(&held).await, full, "cut after {delay:?}");
+        assert_eq!(db.pool_stats().holds.len(), 1);
+        pool_is_clean(&db, 3, &format!("cut after {delay:?}")).await;
+    }
+    // Two uses reconnecting at once, one cut off: the other waits for the
+    // reconnect and runs on a whole session.
+    for step in 0..=12_u32 {
+        let delay = whole * step / 10;
+        lose(&admin, &held).await;
+        let (_, other) = tokio::join!(
+            tokio::time::timeout(delay, exec(&held, "SELECT 1")),
+            session_state(&held)
+        );
+        assert_eq!(other, full, "beside a use cut after {delay:?}");
+    }
+    held.release().await;
+    pool_is_clean(&db, 4, "after release").await;
+}
+
+// covers: R-0699, R-0698
+#[tokio::test]
+async fn a_listen_that_fails_during_a_reconnect_leaves_the_hold_lost_and_the_next_use_retries() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    // on_connect, when told to, leaves the session in a failed transaction,
+    // so the LISTENs after it fail with 25P02 and the session stays open.
+    let poison = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let poisoned = std::sync::Arc::clone(&poison);
+    let held = db
+        .hold_options()
+        .on_connect(move |held| {
+            let poisoned = poisoned.load(std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                exec(held, "SET work_mem = '9MB'").await?;
+                if poisoned {
+                    exec(held, "BEGIN").await?;
+                    let _ = exec(held, "SELECT 1/0").await;
+                }
+                Ok(())
+            })
+        })
+        .hold()
+        .await
+        .unwrap();
+    held.listen("orders").await.unwrap();
+    held.listen("refunds").await.unwrap();
+    lose(&admin, &held).await;
+    poison.store(true, std::sync::atomic::Ordering::SeqCst);
+    let size = db.pool_stats().size;
+    let Err(Error::Postgres(e)) = exec(&held, "SELECT 1").await else {
+        panic!("the reconnect's failed LISTEN comes back");
+    };
+    assert_eq!(e.code().unwrap().code(), "25P02");
+    // The hold is left with no connection, still counted, and the one that
+    // failed is closed, not pooled.
+    assert_eq!(db.pool_stats().holds.len(), 1);
+    assert!(db.pool_stats().size <= size);
+    pool_is_clean(&db, 3, "after the failed LISTEN").await;
+    // The next use tries again, and runs on a session set up whole.
+    let Err(Error::Postgres(_)) = exec(&held, "SELECT 1").await else {
+        panic!("still failing while on_connect leaves it failed");
+    };
+    poison.store(false, std::sync::atomic::Ordering::SeqCst);
+    let channels = "(SELECT string_agg(c, ',' ORDER BY c) FROM pg_listening_channels() c)";
+    assert_eq!(text(&held, channels).await, "orders,refunds");
+    assert_eq!(text(&held, "current_setting('work_mem')").await, "9MB");
+    assert_eq!(
+        text(&held, "pg_current_xact_id_if_assigned() IS NULL").await,
+        "true"
+    );
+    held.release().await;
+}
+
+// covers: R-0698, R-0690
+#[tokio::test]
+async fn a_connection_taken_for_a_hold_never_goes_back_to_the_pool() {
+    let mut s = scene().await;
+    // Over TCP, so the hold's setup starts with the server keepalive and
+    // user timeout SET, the state a cut-off db.hold() once leaked.
+    s.file(&database(&tcp(), "max = 2\nmax_holds = 2\n"));
+    let db = Db::connect().await.unwrap();
+    let start = Instant::now();
+    db.hold().await.unwrap().release().await;
+    let whole = start.elapsed();
+    for step in 0..=48_u32 {
+        let delay = whole * step / 40;
+        if let Ok(held) = tokio::time::timeout(delay, db.hold()).await {
+            held.unwrap().release().await;
+        }
+        assert!(db.pool_stats().holds.is_empty());
+        pool_is_clean(&db, 2, &format!("db.hold() cut after {delay:?}")).await;
+    }
+    // With on_connect, cut off while it runs or after.
+    let start = Instant::now();
+    hold_with_work_mem(&db).await.release().await;
+    let whole = start.elapsed();
+    for step in 0..=48_u32 {
+        let delay = whole * step / 40;
+        let cut = tokio::time::timeout(delay, hold_with_work_mem(&db)).await;
+        if let Ok(held) = cut {
+            held.release().await;
+        }
+        assert!(db.pool_stats().holds.is_empty());
+        pool_is_clean(
+            &db,
+            2,
+            &format!(".hold() with on_connect cut after {delay:?}"),
+        )
+        .await;
+    }
+    drop(db);
+
+    // A reconnect cut off, over a socket too.
+    let db = s.db("max = 2\nmax_holds = 1\n").await;
+    let admin = connect().await;
+    let held = hold_with_work_mem(&db).await;
+    lose(&admin, &held).await;
+    let start = Instant::now();
+    pid(&held).await;
+    let whole = start.elapsed();
+    for step in 0..=48_u32 {
+        let delay = whole * step / 40;
+        lose(&admin, &held).await;
+        let _ = tokio::time::timeout(delay, exec(&held, "SELECT 1")).await;
+        pool_is_clean(&db, 1, &format!("reconnect cut after {delay:?}")).await;
+        assert_eq!(text(&held, "current_setting('work_mem')").await, "9MB");
+    }
+    held.release().await;
+}
+
+// ---------------------------------------------------------------------------
+// Reading notifications (owner decision, review 1's question 1 (a)).
+
+/// The next notification, within 5 s.
+async fn next(held: &Held) -> morm::Result<morm::Notification> {
+    tokio::time::timeout(Duration::from_secs(5), held.notification())
+        .await
+        .expect("a notification or an error within 5 s")
+}
+
+// covers: R-1303, R-0699, R-0689
+#[tokio::test]
+async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_some() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\nshutdown_timeout = \"300ms\"\n").await;
+    let admin = connect().await;
+    let sender: i32 = one(&admin, "SELECT pg_backend_pid()")
+        .await
+        .parse()
+        .unwrap();
+    let held = db.hold().await.unwrap();
+    held.listen("orders").await.unwrap();
+    held.listen("Order \"Events\"").await.unwrap();
+    // In the order sent, each with its channel, payload and sender.
+    simple_rows(
+        &admin,
+        "NOTIFY orders, 'first'; NOTIFY \"Order \"\"Events\"\"\"; NOTIFY other, 'x'; \
+         NOTIFY orders, 'second'",
+    )
+    .await;
+    let n = next(&held).await.unwrap();
+    assert_eq!(
+        n,
+        morm::Notification {
+            channel: "orders".into(),
+            payload: "first".into(),
+            process_id: sender,
+        }
+    );
+    let n = next(&held).await.unwrap();
+    assert_eq!(
+        (n.channel.as_str(), n.payload.as_str()),
+        ("Order \"Events\"", "")
+    );
+    // Not "other", which it doesn't listen on.
+    assert_eq!(next(&held).await.unwrap().payload, "second");
+    // Queries run on the hold while a notification is awaited.
+    let (waiting, ran) = tokio::join!(next(&held), async {
+        let ran = pid(&held).await;
+        simple_rows(&admin, "NOTIFY orders, 'third'").await;
+        ran
+    });
+    assert_eq!(waiting.unwrap().payload, "third");
+    assert!(ran > 0);
+
+    // Lost while it waits: ConnectionLost once; the call after opens a new
+    // session, listening on both channels, and reads from it.
+    let first = pid(&held).await;
+    let (lost, ()) = tokio::join!(next(&held), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
+    });
+    assert!(matches!(
+        lost,
+        Err(Error::ConnectionLost {
+            recovery_conflict: false
+        })
+    ));
+    let (got, ()) = tokio::join!(next(&held), async {
+        // Until the new session listens, a notification is lost; keep
+        // sending until one arrives.
+        for _ in 0..100 {
+            simple_rows(&admin, "NOTIFY \"Order \"\"Events\"\"\", 'again'").await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert_eq!(got.unwrap().payload, "again");
+    assert_ne!(pid(&held).await, first);
+    // Drain the rest of the burst.
+    while tokio::time::timeout(Duration::from_millis(100), held.notification())
+        .await
+        .is_ok()
+    {}
+
+    // Lost and reconnected by another use first: the listener still gets
+    // ConnectionLost once, then what the new session receives.
+    lose(&admin, &held).await;
+    pid(&held).await;
+    simple_rows(&admin, "NOTIFY orders, 'after'").await;
+    assert!(matches!(
+        next(&held).await,
+        Err(Error::ConnectionLost { .. })
+    ));
+    assert_eq!(next(&held).await.unwrap().payload, "after");
+
+    // R-0688: one listener for the whole app, fanned out to its sockets.
+    let held = std::sync::Arc::new(held);
+    let (fan, _) = tokio::sync::broadcast::channel::<String>(16);
+    let sockets: Vec<_> = (0..3).map(|_| fan.subscribe()).collect();
+    let listener = tokio::spawn({
+        let (held, fan) = (std::sync::Arc::clone(&held), fan.clone());
+        async move {
+            loop {
+                match held.notification().await {
+                    Ok(n) => drop(fan.send(n.payload)),
+                    // Missed some: a real app resynchronises its sockets.
+                    Err(Error::ConnectionLost { .. }) => {}
+                    Err(_) => return,
+                }
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    simple_rows(&admin, "NOTIFY orders, 'a'; NOTIFY orders, 'b'").await;
+    for mut socket in sockets {
+        assert_eq!(socket.recv().await.unwrap(), "a");
+        assert_eq!(socket.recv().await.unwrap(), "b");
+    }
+
+    // db.close() ends a hold still open: a waiting listener gets
+    // ConnectionLost, and its next call PoolClosed, which ends its loop.
+    db.close().await;
+    tokio::time::timeout(Duration::from_secs(5), listener)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(next(&held).await, Err(Error::PoolClosed)));
 }
