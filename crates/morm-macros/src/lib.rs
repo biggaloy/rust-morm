@@ -40,27 +40,33 @@ use crate::ir::{Kind, StructIr};
 ///
 /// Model options: `table`, `schema`, `base`, `keep_case`, `ordering`,
 /// `was`, `no_default`, `indexes(index(..), ..)`, `checks(name = "..", sql
-/// = "..")`, `storage`, `extensions`. Field options, in `#[col(..)]`: `sql`,
+/// = "..")` (or `constraint = ".."`, the whole name, in place of `name`),
+/// `storage`, `extensions`. Field options, in `#[col(..)]`: `sql`,
 /// `default`, `pk`, `not_null`, `expr`, `generated`, `identity`,
 /// `deprecated`, `help`, `auto_now`, `db_set`, `name`, `keep_case`, `was`,
 /// `unique`, `index`, `index = "hash,btree"`, `index(..)`, `deferrable`,
-/// `fk = Model::field` with `on_delete` and `on_update`, `check`, and
-/// `flatten` for a [`macro@columns`] set. A `///` doc comment on the model
+/// `fk = Model::field` with `on_delete`, `on_update` and `fk_name`, `check`
+/// with `check_name`, and `flatten` for a [`macro@columns`] set. A `///` doc comment on the model
 /// or a field is its table's or column's comment.
 ///
 /// `index(..)` takes `cols` (each column with `ASC`/`DESC` and `NULLS
 /// FIRST`/`LAST`) or `expr`, and `unique`, `deferrable`,
 /// `nulls_not_distinct`, `using`, `ops`, `filter`, `include` and `name`. A
 /// unique key over plain columns is one `UNIQUE` constraint; a duplicate
-/// index, a name used twice, or an explicit name over 63 bytes is a compile
-/// error; generated names follow `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_`,
-/// shortened with a hash at 63 bytes.
+/// index (one with the same columns in the same sort order, or read
+/// backwards), a name used twice, an explicit name over 63 bytes, or one
+/// Postgres already gives the table's own objects (the table, `{table}_pkey`,
+/// a sequence's `{table}_{column}_seq`) is a compile error; generated names
+/// follow `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_`, shortened with a hash at
+/// 63 bytes. A foreign key's column must have its target's SQL type, as
+/// Postgres names it.
 ///
 /// It generates `Product::F`, the SQL constants (`SELECT`, `GET`, `INSERT`,
 /// `DELETE`, `RETURNING`, `ORDER_BY`), `Default` (unless `no_default`),
 /// `Product::new(..)`, `Debug`, `Serialize`, `morm::Model`, `morm::HasPk`
-/// for a model with a primary key, `Product::UK`, one key per unique
-/// constraint and unique index that isn't deferrable, for upserts, and the
+/// for a model with a primary key, `Product::UK`, `pkey` for the primary key
+/// and one key per unique constraint and unique index that isn't
+/// deferrable, for upserts, and the
 /// schema metadata `morm-mgr`
 /// reads.
 ///
@@ -99,8 +105,9 @@ pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
 /// The fields become real fields of the model, with every `#[col]` option,
 /// so there's no nested struct and no runtime cost. A field defined in both
 /// the base and the model is a compile error. A base takes `base`,
-/// `indexes` and `ordering`, and works across crates; its fields' types
-/// resolve where the base is written. The built-in bases (`"common"`,
+/// `indexes` and `ordering`, and works across crates; what its fields name,
+/// their types, a foreign key's target and a flattened set, resolves where
+/// the base is written. The built-in bases (`"common"`,
 /// `"common_uuid"`, `"pk_only"`, `"pk_uuid_only"`) are bases like this one.
 #[proc_macro_attribute]
 pub fn base(args: TokenStream, item: TokenStream) -> TokenStream {
