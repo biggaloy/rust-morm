@@ -113,7 +113,11 @@ impl Hook {
 /// which has no default, so an impl without the attribute doesn't compile.
 /// Write each hook as an `fn` (or `async fn`) in that impl, not through a
 /// macro. Update and delete hooks get only what the statement contains.
-pub trait Hooks: Model {
+///
+/// The model's rules and `clean` (`morm::__private::Rules`, which `#[model]`
+/// implements for every model) are a supertrait, so generic code reaches
+/// them through `M: Hooks`.
+pub trait Hooks: Model + crate::rules::Rules {
     /// Which hooks this impl overrides.
     const OVERRIDES: Overrides<Self>;
 

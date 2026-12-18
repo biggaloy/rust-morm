@@ -1,0 +1,71 @@
+error[E0080]: evaluation panicked: `default = "'{}'"` breaks `empty_list`'s own `len`: a row that leaves `empty_list` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_len_default_and_column.rs:16:21
+   |
+16 |     #[col(default = "'{}'", len = "1..=3", db_check)]
+   |                     ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'\x010203'"` breaks `long_bytes`'s own `len`: a row that leaves `long_bytes` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_len_default_and_column.rs:18:21
+   |
+18 |     #[col(default = "'\\x010203'", len = "..=2", db_check)]
+   |                     ^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'abc\000'"` breaks `escaped_bytes`'s own `len`: a row that leaves `escaped_bytes` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_len_default_and_column.rs:20:21
+   |
+20 |     #[col(default = "'abc\\000'", len = "..=3")]
+   |                     ^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "5"` breaks `num_text`'s own `len`: a row that leaves `num_text` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_len_default_and_column.rs:22:21
+   |
+22 |     #[col(default = "5", len = "2..", db_check)]
+   |                     ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'{{a},{b}}'"` beside `nested`'s `len`: morm counts the elements only of a plain one-dimensional list, as `'{}'` or `'{a,"b c",NULL}'`, so morm can't check the default against the rule. Write the default as a plain list, as `'{a,b}'`, or drop the default or the `len`
+  --> ui/fail/model_rule_len_default_and_column.rs:24:21
+   |
+24 |     #[col(default = "'{{a},{b}}'", len = "..=4")]
+   |                     ^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'{a}'"` beside `unknown_separator`'s `len`: the `sql` names a type whose element separator morm doesn't know (`box` uses `;`, and a type of an extension may pick its own), so morm can't check the default against the rule. Write the default as a plain list, as `'{a,b}'`, or drop the default or the `len`
+  --> ui/fail/model_rule_len_default_and_column.rs:26:38
+   |
+26 |     #[col(sql = "ltree[]", default = "'{a}'", len = "..=4")]
+   |                                      ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'\x0'"` beside `odd_hex`'s `len`: morm counts the bytes only of a `bytea` default Postgres takes, in hex (`'\x0102'`) or escape form (`'ab\000'`), so morm can't check the default against the rule. Write the default as hex, as `'\x0102'`, or drop the default or the `len`
+  --> ui/fail/model_rule_len_default_and_column.rs:28:21
+   |
+28 |     #[col(default = "'\\x0'", len = "..=4")]
+   |                     ^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `doc`: the `sql` is `jsonb`: `jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys), so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_len_default_and_column.rs:30:32
+   |
+30 |     #[col(sql = "jsonb", len = "..=8")]
+   |                                ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `one_byte`: the `sql` is `"char"`: the one-byte `"char"` keeps only the text's first byte, so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_len_default_and_column.rs:32:35
+   |
+32 |     #[col(sql = "\"char\"", len = "1..=1")]
+   |                                   ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `label`: the `sql` is `name`: `name` cuts the text to 63 bytes, so the rule would check text other than what the column holds. Use `text` or `varchar(n)`, or do the rule in a `clean` function and a `check` of your own
+  --> ui/fail/model_rule_len_default_and_column.rs:34:31
+   |
+34 |     #[col(sql = "name", len = "..=70")]
+   |                               ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `short_len` asks for at least 4 characters, and no value the `varchar(3)` column holds is that long: Postgres refuses a longer value, or cuts its trailing spaces to fit, so a value the app took would be stored breaking the rule. Lower the `len`, or widen the column
+  --> ui/fail/model_rule_len_default_and_column.rs:36:37
+   |
+36 |     #[col(sql = "varchar(3)", len = "4..=5")]
+   |                                     ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `len` on `short_collated` asks for at least 4 characters, and no value the `varchar(3) collate "C"` column holds is that long: Postgres refuses a longer value, or cuts its trailing spaces to fit, so a value the app took would be stored breaking the rule. Lower the `len`, or widen the column
+  --> ui/fail/model_rule_len_default_and_column.rs:38:51
+   |
+38 |     #[col(sql = "varchar(3) collate \"C\"", len = "4..=5")]
+   |                                                   ^^^^^^^ evaluation of `_` failed here

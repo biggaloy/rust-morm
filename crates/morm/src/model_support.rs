@@ -190,7 +190,7 @@ pub const fn cast_rounds(cast: &str) -> Rounds {
 }
 
 /// Whether `a` and `b` are the same text, in a const fn.
-const fn same_text(a: &str, b: &str) -> bool {
+pub const fn same_text(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;

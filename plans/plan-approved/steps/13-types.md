@@ -28,7 +28,7 @@ Exact encoding and decoding for every supported type, with no silent rounding.
 
 ## Deliverables
 
-- `Decimal` decoding with no heap use, `morm::Numeric`, `DefaultLiteral` for both, every integer path, `SqlType`, `morm::Param`, `Fits` and `FitsList` for these types, `Range<T>`, `IpAddr`, timestamps, and the decoders each type uses on another column type of its family
+- `Decimal` decoding with no heap use, `morm::Numeric`, `DefaultLiteral` and the rules' `RuleBound` for both, every integer path, `SqlType`, `morm::Param`, `Fits` and `FitsList` for these types, `Range<T>`, `IpAddr`, timestamps, and the decoders each type uses on another column type of its family
 - The cast-name function in `morm-core`, the carriers, the conversion layer's encodings, and `#[model]`'s `SqlType` check on every field
 
 ## End-to-end check
@@ -89,7 +89,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 - **R-0425** **Types are checked at compile time.** `Decimal` on `numeric(p,s)` with `p` or `s` above 28 is a compile error. `f32` or `f64` on `numeric` is a compile error, because floats can't hold decimal fractions exactly.
 - **R-0426** **Unbounded `numeric`** with `Decimal` compiles, because existing tables have it, a value that doesn't fit fails at read time.
 - **R-0430** **Speed:** `numeric` decoding is slower than integer decoding. When a column holds a fixed number of decimal places and speed matters most, `bigint` minor units (cents) are the fastest choice. The README says so.
-- **R-1299** **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = "numeric(12,2)", default = "0")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types. A literal with more digits after the point than the column's scale, such as `default = "1.005"` on `numeric(12,2)`, is refused by `#[model]` for every type, `Decimal` and `Numeric` included, because Postgres would store it rounded.
+- **R-1299** **A literal default on `Decimal` and `Numeric`.** Both implement morm's hidden `DefaultLiteral`, which `contracts.md` describes, so `#[col(sql = "numeric(12,2)", default = "0")] pub price: Decimal` fills `Default` and `new` with the literal, exactly, and a literal `Decimal` can't hold exactly, past its 28 significant digits, is a compile error at the `default`, as it is for Rust's own number types. A literal with more digits after the point than the column's scale, such as `default = "1.005"` on `numeric(12,2)`, is refused by `#[model]` for every type, `Decimal` and `Numeric` included, because Postgres would store it rounded. Both also implement the hidden `Ruled` and `RuleBound` that `#[col(min, max)]` reads, which `contracts.md` names, so `#[col(sql = "numeric(12,2)", min = 0)] pub price: Decimal` takes a bound, checked at compile time as a literal `default` is: a bound the type can't hold exactly, or with more digits after the point than the column's scale, is a compile error at the bound. A test checks each bound at its boundary in the app and, with `db_check`, on Postgres.
 
 ### Hard to misuse
 

@@ -113,9 +113,14 @@ enum Tok {
 
 /// What `sql` does to a literal default.
 pub(crate) fn stores(sql: &str) -> Stores {
-    let Some(toks) = tokens(sql) else {
-        return Stores::Other;
-    };
+    match tokens(sql) {
+        Some(toks) => stores_of(&toks),
+        None => Stores::Other,
+    }
+}
+
+/// [`stores`] of a type's tokens.
+fn stores_of(toks: &[Tok]) -> Stores {
     let mut p = 0;
     let at = |i: usize| toks.get(i);
     let name = |i: usize| match at(i) {
@@ -581,6 +586,82 @@ pub(crate) fn text_column(sql: &str) -> (TextCol, bool) {
     (col, list)
 }
 
+/// How a column `sql` names measures and compares text, for step 09's `len`
+/// and `choices` on a text field (S9-2, S9-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextRules {
+    /// `text`, or `varchar` with any length or none, in any spelling
+    /// [`text_column`] reads: `char_length` and `=` read the text as the app
+    /// does.
+    Exact,
+    /// `bpchar` in any spelling, any length or none: Postgres ignores
+    /// trailing spaces in its length and comparisons, and pads the value.
+    Pads,
+    /// `citext`, in any schema: Postgres ignores case in its comparisons.
+    Citext,
+    /// Anything else: `json`, `jsonb`, a domain, a type morm doesn't know,
+    /// a collation, or a spelling morm can't read.
+    Other,
+}
+
+/// What `sql` is for a text rule: any spelling of `bpchar` or `citext` is
+/// one whatever follows its name, an array of it included.
+pub(crate) fn text_rules(sql: &str) -> TextRules {
+    if text_column(sql) == (TextCol::Text, false) {
+        return TextRules::Exact;
+    }
+    let Some(toks) = tokens(sql) else {
+        return TextRules::Other;
+    };
+    let at = |i: usize| toks.get(i);
+    let word = |i: usize| match at(i) {
+        Some(Tok::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let keyword_char = |i: usize| {
+        if word(i) == Some("varying") {
+            TextRules::Other
+        } else {
+            TextRules::Pads
+        }
+    };
+    match (at(0), at(1), at(2)) {
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) => match n.as_str() {
+            "citext" => TextRules::Citext,
+            "bpchar" if s == "pg_catalog" => TextRules::Pads,
+            _ => TextRules::Other,
+        },
+        (Some(Tok::Quoted(n)), _, _) => match n.as_str() {
+            "citext" => TextRules::Citext,
+            "bpchar" => TextRules::Pads,
+            _ => TextRules::Other,
+        },
+        (Some(Tok::Word(w)), _, _) => match w.as_str() {
+            "citext" => TextRules::Citext,
+            "bpchar" => TextRules::Pads,
+            "char" | "character" | "nchar" => keyword_char(1),
+            "national" if matches!(word(1), Some("char" | "character")) => keyword_char(2),
+            _ => TextRules::Other,
+        },
+        _ => TextRules::Other,
+    }
+}
+
+/// Whether `sql` is a number column a `db_check` `min` or `max` compares a
+/// quoted bound with: an integer type, `numeric` or a float, in any spelling
+/// [`int_column`] and [`stores`] read, and not a list (S9-3).
+pub(crate) fn compares_numbers(sql: &str) -> bool {
+    match int_column(sql) {
+        (IntCol::Other | IntCol::Uuid, _) => {}
+        (_, list) => return !list,
+    }
+    matches!(stores(sql), Stores::Float4 | Stores::Float8)
+}
+
 /// Whether `sql` is `bytea`, with or without `pg_catalog.`, quoted or not:
 /// the column `ProductRef<'r>` borrows a `Vec<u8>` from as `&'r [u8]`, the
 /// one column a `Vec<u8>` field gets no shape CHECK on (S5-16), and, with
@@ -595,6 +676,269 @@ pub(crate) fn is_bytea(sql: &str) -> bool {
         [Tok::Word(s) | Tok::Quoted(s), Tok::Punct('.'), name] => s == "pg_catalog" && bytea(name),
         _ => false,
     }
+}
+
+/// The name `sql` starts with, unquoted, and the token after it: a name
+/// in `pg_catalog` qualified or not, quoted or not; `None` for one in
+/// another schema or a spelling of more than one word.
+fn catalog_name(toks: &[Tok]) -> Option<(&str, usize)> {
+    match toks {
+        [
+            Tok::Word(s) | Tok::Quoted(s),
+            Tok::Punct('.'),
+            Tok::Word(n) | Tok::Quoted(n),
+            ..,
+        ] if s == "pg_catalog" => Some((n, 3)),
+        [Tok::Quoted(n), ..] => Some((n, 1)),
+        // An unquoted `char` is `bpchar`'s keyword, not the one-byte type.
+        [Tok::Word(n), ..] if n != "char" => Some((n, 1)),
+        _ => None,
+    }
+}
+
+/// Why `sql` stores text otherwise than the app sends it, for a text's
+/// `len` and `choices` (the open question of step 09's review 2): `jsonb`
+/// normalizes it, the one-byte `"char"` keeps its first byte, `name` cuts
+/// it to 63 bytes. `None` for any other type, and for a list of these.
+pub(crate) fn rewrites_text(sql: &str) -> Option<&'static str> {
+    let toks = tokens(sql)?;
+    let (name, mut p) = catalog_name(&toks)?;
+    let why = match name {
+        "jsonb" => {
+            "`jsonb` stores the text as JSON it rewrites (spacing, key order, repeated keys)"
+        }
+        "char" => "the one-byte `\"char\"` keeps only the text's first byte",
+        "name" => "`name` cuts the text to 63 bytes",
+        _ => return None,
+    };
+    (!array_suffix(&toks, &mut p)).then_some(why)
+}
+
+/// Whether a list default on `sql` is one the macro counts the elements of
+/// for certain: an array of a built-in type that separates its elements
+/// with commas (every one but `box`, which uses `;`), or no `sql`, where
+/// the field's type picks one. A type morm doesn't know may pick its own
+/// separator.
+pub(crate) fn counts_list(sql: Option<&str>) -> bool {
+    let Some(sql) = sql else {
+        return true;
+    };
+    let Some(toks) = tokens(sql) else {
+        return false;
+    };
+    let known = |n: &str| {
+        matches!(
+            n,
+            "text"
+                | "varchar"
+                | "bpchar"
+                | "char"
+                | "character"
+                | "nchar"
+                | "national"
+                | "citext"
+                | "name"
+                | "int2"
+                | "int4"
+                | "int8"
+                | "smallint"
+                | "integer"
+                | "int"
+                | "bigint"
+                | "numeric"
+                | "decimal"
+                | "dec"
+                | "real"
+                | "float4"
+                | "float8"
+                | "float"
+                | "double"
+                | "bool"
+                | "boolean"
+                | "uuid"
+                | "date"
+                | "time"
+                | "timetz"
+                | "timestamp"
+                | "timestamptz"
+                | "interval"
+                | "json"
+                | "jsonb"
+                | "bytea"
+                | "inet"
+                | "cidr"
+                | "macaddr"
+                | "macaddr8"
+                | "money"
+                | "oid"
+                | "bit"
+                | "varbit"
+                | "xml"
+        )
+    };
+    // `citext` in any schema; an unquoted `char` too, as `bpchar`.
+    let name = match toks.as_slice() {
+        [_, Tok::Punct('.'), Tok::Word(n) | Tok::Quoted(n), ..] if n == "citext" => Some("citext"),
+        [Tok::Word(n), ..] if n == "char" => Some("char"),
+        _ => catalog_name(&toks).map(|(n, _)| n),
+    };
+    // A list: `[]`, `[n]` or `array` after the name.
+    let list = toks
+        .iter()
+        .any(|t| matches!(t, Tok::Word(w) if w == "array") || *t == Tok::Punct('['));
+    list && name.is_some_and(known)
+}
+
+/// `toks` without a `COLLATE` clause at the end, `collate` and a name,
+/// with its schema or not; `toks` as they are when there is none, or when
+/// what follows `collate` isn't a name.
+fn without_collate(toks: &[Tok]) -> &[Tok] {
+    let Some(at) = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Word(w) if w == "collate"))
+    else {
+        return toks;
+    };
+    let name = |t: &Tok| matches!(t, Tok::Word(_) | Tok::Quoted(_));
+    match &toks[at + 1..] {
+        [n] if name(n) => &toks[..at],
+        [s, Tok::Punct('.'), n] if name(s) && name(n) => &toks[..at],
+        _ => toks,
+    }
+}
+
+/// The `n` of a `varchar(n)` column, in any spelling [`stores`] reads, with
+/// a `COLLATE` clause after it or not (S9-11, S9-13).
+pub(crate) fn varchar_length(sql: &str) -> Option<i64> {
+    match stores_of(without_collate(&tokens(sql)?)) {
+        Stores::Varchar(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// A type as Postgres resolves it, whatever spelling names it: its name in
+/// `pg_catalog` for a keyword spelling (`integer` is `int4`, `character
+/// varying` is `varchar`, `double precision` and `float(53)` are `float8`,
+/// a bare `char` is `bpchar(1)`), its type modifiers as Postgres reads them
+/// (`numeric(5)` is `numeric(5,0)`), and whether it's a list (`[]`, `[n]`
+/// or `array`, any number of times). A `COLLATE` clause after it is left
+/// out: it changes how text compares, not what the column stores. Two
+/// spellings are the same type when their `Canon`s are equal (S9-12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Canon {
+    /// The name, `schema.name` outside `pg_catalog` (`citext` in any
+    /// schema).
+    name: String,
+    mods: Vec<i64>,
+    list: bool,
+}
+
+impl Canon {
+    /// As a field type's own column names it when there's no `sql`
+    /// (`morm::__private::Probe`'s `COLUMN`): `int4`, `numeric(20,0)`,
+    /// `text[]`.
+    pub(crate) fn render(&self) -> String {
+        let mut out = self.name.clone();
+        if !self.mods.is_empty() {
+            let mods: Vec<String> = self.mods.iter().map(i64::to_string).collect();
+            out.push_str(&format!("({})", mods.join(",")));
+        }
+        if self.list {
+            out.push_str("[]");
+        }
+        out
+    }
+}
+
+/// The type `sql` names, as [`Canon`]; `None` for anything that isn't a
+/// type name morm reads, with its modifiers and list suffix.
+pub(crate) fn canonical(sql: &str) -> Option<Canon> {
+    let all = tokens(sql)?;
+    let toks = without_collate(&all);
+    let at = |i: usize| toks.get(i);
+    let word = |i: usize| match at(i) {
+        Some(Tok::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    // The name, where its modifiers start, and the modifiers a bare
+    // keyword spelling stands for.
+    let (mut name, mut p, bare): (String, usize, Vec<i64>) = match (at(0), at(1), at(2)) {
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) => {
+            let name = if n == "citext" || s == "pg_catalog" {
+                n.clone()
+            } else {
+                format!("{s}.{n}")
+            };
+            (name, 3, Vec::new())
+        }
+        (Some(Tok::Quoted(n)), _, _) => (n.clone(), 1, Vec::new()),
+        (Some(Tok::Word(w)), _, _) => {
+            // `char` and its other spellings: `varchar` with `varying`
+            // after them, else `bpchar`, which is `bpchar(1)` bare.
+            let chars = |i: usize| {
+                if word(i) == Some("varying") {
+                    ("varchar".to_owned(), i + 1, Vec::new())
+                } else {
+                    ("bpchar".to_owned(), i, vec![1])
+                }
+            };
+            let named = |n: &str| (n.to_owned(), 1, Vec::new());
+            match w.as_str() {
+                "smallint" => named("int2"),
+                "integer" | "int" => named("int4"),
+                "bigint" => named("int8"),
+                "decimal" | "dec" => named("numeric"),
+                "real" => named("float4"),
+                "boolean" => named("bool"),
+                "double" if word(1) == Some("precision") => ("float8".to_owned(), 2, Vec::new()),
+                "char" | "character" | "nchar" => chars(1),
+                "national" if matches!(word(1), Some("char" | "character")) => chars(2),
+                "bit" if word(1) == Some("varying") => ("varbit".to_owned(), 2, Vec::new()),
+                "bit" => ("bit".to_owned(), 1, vec![1]),
+                n => named(n),
+            }
+        }
+        _ => return None,
+    };
+    let mut mods = modifiers(toks, &mut p)?;
+    if mods.is_empty() {
+        mods = bare;
+    }
+    // `float(p)`: 1 to 24 bits is `float4`, 25 to 53 `float8`.
+    if name == "float" && matches!(at(0), Some(Tok::Word(_))) {
+        name = match mods.as_slice() {
+            [] => "float8",
+            [1..=24] => "float4",
+            [25..=53] => "float8",
+            _ => return None,
+        }
+        .to_owned();
+        mods.clear();
+    }
+    if name == "numeric"
+        && let [precision] = mods.as_slice()
+    {
+        mods = vec![*precision, 0];
+    }
+    // `time` and `timestamp` `with` or `without time zone`.
+    if matches!(name.as_str(), "time" | "timestamp")
+        && matches!(at(0), Some(Tok::Word(_)))
+        && word(p + 1) == Some("time")
+        && word(p + 2) == Some("zone")
+    {
+        match word(p) {
+            Some("with") => name.push_str("tz"),
+            Some("without") => {}
+            _ => return None,
+        }
+        p += 3;
+    }
+    let list = array_suffix(toks, &mut p);
+    (p == toks.len()).then_some(Canon { name, mods, list })
 }
 
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an

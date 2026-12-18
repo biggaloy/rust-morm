@@ -1,0 +1,11 @@
+error: `max = 0.25` is finer than `tenths`'s `numeric(5,1)` column keeps (1 digit after the point): Postgres rounds a value at the bound past it, so the app would take a value that's stored breaking the rule. Round the bound to the column's scale, or widen the scale
+  --> ui/fail/model_rule_bound_finer_than_scale.rs:12:39
+   |
+12 |     #[col(sql = "numeric(5,1)", max = 0.25, db_check)]
+   |                                       ^^^^
+
+error: `max = 5.0` is finer than `tens`'s `numeric(5,-1)` column keeps (only multiples of 10): Postgres rounds a value at the bound past it, so the app would take a value that's stored breaking the rule. Round the bound to the column's scale, or widen the scale
+  --> ui/fail/model_rule_bound_finer_than_scale.rs:14:40
+   |
+14 |     #[col(sql = "numeric(5,-1)", max = 5.0, db_check)]
+   |                                        ^^^

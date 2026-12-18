@@ -1,0 +1,44 @@
+error[E0308]: mismatched types
+  --> ui/fail/model_clean_takes_the_fields_type.rs:27:19
+   |
+23 | #[model]
+   | -------- expected `Result<String, morm::Error>` because of return type
+...
+27 |     #[col(clean = "to_len")]
+   |                   ^^^^^^^^ expected `Result<String, Error>`, found `Result<usize, Error>`
+   |
+   = note: expected enum `Result<String, Error>`
+              found enum `Result<usize, Error>`
+
+error[E0308]: mismatched types
+  --> ui/fail/model_clean_takes_the_fields_type.rs:29:19
+   |
+29 |     #[col(clean = "from_int")]
+   |                   ^^^^^^^^^^
+   |                   |
+   |                   expected `i32`, found `String`
+   |                   arguments to this function are incorrect
+   |
+note: function defined here
+  --> ui/fail/model_clean_takes_the_fields_type.rs:11:4
+   |
+11 | fn from_int(n: i32) -> morm::Result<String> {
+   |    ^^^^^^^^ ------
+
+error[E0308]: mismatched types
+  --> ui/fail/model_clean_takes_the_fields_type.rs:31:19
+   |
+23 | #[model]
+   | -------- expected `Result<String, morm::Error>` because of return type
+...
+31 |     #[col(clean = "own_error")]
+   |                   ^^^^^^^^^^^ expected `Result<String, Error>`, found `Result<String, String>`
+   |
+   = note: expected enum `Result<String, morm::Error>`
+              found enum `Result<String, String>`
+
+error[E0425]: cannot find function `no_such_fn` in this scope
+  --> ui/fail/model_clean_takes_the_fields_type.rs:33:19
+   |
+33 |     #[col(clean = "no_such_fn", blocking)]
+   |                   ^^^^^^^^^^^^ not found in this scope

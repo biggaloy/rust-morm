@@ -169,6 +169,8 @@ pub(crate) struct ColDef {
     pub(crate) sql: Option<String>,
     /// The SQL default, as written.
     pub(crate) default: Option<String>,
+    /// Where the default is written.
+    pub(crate) default_span: Option<Span>,
     /// The SQL default read as a Rust literal, when it is one.
     pub(crate) literal: Option<(Literal, Span)>,
     pub(crate) pk: bool,
@@ -185,6 +187,9 @@ pub(crate) struct ColDef {
     pub(crate) db_set: bool,
     /// The column's previous names.
     pub(crate) was: Vec<String>,
+    /// The field's `#[col]` arguments as written, for a feature that reads
+    /// keys of its own, such as step 09's rules.
+    pub(crate) metas: Vec<Meta>,
 }
 
 /// A SQL default the macro reads into `Default` and `new` (R-0367).
@@ -393,7 +398,7 @@ fn check_prefix(prefix: &str, span: Span) -> syn::Result<()> {
 }
 
 /// The `Meta` for `key` among `metas`, refusing it twice.
-fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
+pub(crate) fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
     let mut found = None;
     for meta in metas {
         if key(meta).is_some_and(|i| i == k) {
@@ -410,7 +415,7 @@ fn take<'a>(metas: &'a [Meta], k: &str) -> syn::Result<Option<&'a Meta>> {
 }
 
 /// A flag such as `pk`: present or not, with no value.
-fn flag(metas: &[Meta], k: &str) -> syn::Result<bool> {
+pub(crate) fn flag(metas: &[Meta], k: &str) -> syn::Result<bool> {
     match take(metas, k)? {
         None => Ok(false),
         Some(Meta::Path(_)) => Ok(true),
@@ -422,7 +427,7 @@ fn flag(metas: &[Meta], k: &str) -> syn::Result<bool> {
 }
 
 /// A string option such as `table = "products"`.
-fn string(metas: &[Meta], k: &str) -> syn::Result<Option<LitStr>> {
+pub(crate) fn string(metas: &[Meta], k: &str) -> syn::Result<Option<LitStr>> {
     match take(metas, k)? {
         None => Ok(None),
         Some(Meta::NameValue(nv)) => match &nv.value {
@@ -442,7 +447,7 @@ fn string(metas: &[Meta], k: &str) -> syn::Result<Option<LitStr>> {
 }
 
 /// A string option that must not be empty.
-fn text(metas: &[Meta], k: &str) -> syn::Result<Option<(String, Span)>> {
+pub(crate) fn text(metas: &[Meta], k: &str) -> syn::Result<Option<(String, Span)>> {
     match string(metas, k)? {
         None => Ok(None),
         Some(s) if s.value().trim().is_empty() => {
@@ -685,7 +690,7 @@ pub(crate) fn literal(sql: &str) -> Option<Literal> {
 }
 
 /// A numeric literal, `-1.5e2` or `.5`, written out in full.
-fn number(s: &str) -> Option<Number> {
+pub(crate) fn number(s: &str) -> Option<Number> {
     let (negative, digits) = match s.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
@@ -1105,6 +1110,7 @@ fn parse_col(
         flat,
         name,
         sql,
+        default_span: default.as_ref().map(|(_, s)| *s),
         default: default.map(|(d, _)| d),
         literal,
         pk,
@@ -1117,6 +1123,7 @@ fn parse_col(
         auto_now,
         db_set,
         was: was.into_iter().map(|(w, _)| w).collect(),
+        metas: field.col.clone(),
     })
 }
 
@@ -1802,7 +1809,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
 }
 
 /// `tokens` with every span set to `span`.
-fn respan(tokens: TokenStream, span: Span) -> TokenStream {
+pub(crate) fn respan(tokens: TokenStream, span: Span) -> TokenStream {
     tokens
         .into_iter()
         .map(|mut tree| {
@@ -1963,6 +1970,21 @@ fn bare(ident: &Ident) -> String {
     s.strip_prefix("r#").unwrap_or(&s).to_owned()
 }
 
+/// The path of `c`'s marker type in `F`, for model `ident`: one per column
+/// `F` holds, so each column is its own type (proof 8). A flattened set's
+/// markers sit in a module named for its field.
+pub(crate) fn marker(ident: &Ident, def: &ModelDef, c: &ColDef) -> TokenStream {
+    let markers_mod = format_ident!("__morm_{}", ident);
+    let m = &c.member;
+    match c.flat {
+        None => quote!(#markers_mod::#m),
+        Some(j) => {
+            let set = &def.flats[j].field;
+            quote!(#markers_mod::#set::#m)
+        }
+    }
+}
+
 /// Appends the core items for `ir`.
 fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let def = parse(ir)?;
@@ -1974,16 +1996,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     // F: one zero-sized marker per column, so each column is its own type
     // (proof 8), with the capability traits on it. A flattened set's markers
     // sit in a module named for its field.
-    let marker = |c: &ColDef| -> TokenStream {
-        let m = &c.member;
-        match c.flat {
-            None => quote!(#markers_mod::#m),
-            Some(j) => {
-                let set = &def.flats[j].field;
-                quote!(#markers_mod::#set::#m)
-            }
-        }
-    };
+    let marker = |c: &ColDef| marker(ident, &def, c);
     let own_markers = def
         .cols
         .iter()
