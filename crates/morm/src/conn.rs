@@ -618,9 +618,10 @@ impl Db {
     /// connection.
     ///
     /// Call it after the app stops accepting requests, so a deploy doesn't
-    /// cut work off. After it, a checkout or `db.hold()` returns `PoolBusy`,
-    /// and a held connection still open when the wait ends is closed: its
-    /// next use returns `ConnectionLost`. Calling it again does nothing more.
+    /// cut work off. After it, a checkout or `db.hold()` returns
+    /// `PoolClosed`, for good (R-1304), and a held connection still open when
+    /// the wait ends is closed: its next use returns `ConnectionLost`, and
+    /// the one after `PoolClosed`. Calling it again does nothing more.
     pub async fn close(&self) {
         self.pool.close().await;
     }

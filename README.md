@@ -54,6 +54,11 @@ use morm as _;
 > - **What you give up:** session features through PgBouncer, and morm's automatic `max`.
 > - **How to proceed:** set `[pool] max` (or `MORM_POOL_MAX`, or `Db::options().max(n)`) to this process's share of PgBouncer's pool size. Only `application_name` and `TimeZone` go at startup there, so set `lock_timeout`, `idle_in_transaction_session_timeout`, `client_connection_check_interval` and `search_path` on the role, with `ALTER ROLE app_role SET ...`. For session features, open a pool straight to Postgres beside it. Migrations hold a session advisory lock, so `MORM_MIGRATION_URL` must point at Postgres directly, never at PgBouncer.
 
+## Shutdown and held connections
+
+- After `db.close()`, every checkout and `db.hold()` returns `Error::PoolClosed`, which never clears: end the loop that got it instead of retrying it, as you would `Error::PoolBusy`.
+- `held.notification()` keeps every notification the hold receives in memory until it's read, so read them as they come, from one listener task fanned out to the sockets; one that stops reading while notifications keep arriving grows the process without limit. It returns `Error::ConnectionLost` once when the connection was lost, since notifications sent meanwhile are lost: reload what the listener serves, then call it again.
+
 ## Requirements
 
 - Rust 1.99.1 or later
