@@ -1265,11 +1265,11 @@ pub(crate) fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> S
 /// constraint's either.
 fn taken(def: &ModelDef) -> Vec<(String, String, bool)> {
     let table = &def.table;
-    let mut out = vec![(table.clone(), "the table itself".to_owned(), true)];
+    let mut out = vec![(table.clone(), format!("the table `{table}` itself"), true)];
     if def.cols.iter().any(|c| c.pk) {
         out.push((
             pg_object_name(table, None, "pkey"),
-            "the primary key".to_owned(),
+            format!("table `{table}`'s primary key"),
             false,
         ));
     }
@@ -1283,7 +1283,7 @@ fn taken(def: &ModelDef) -> Vec<(String, String, bool)> {
         if c.identity || serial {
             out.push((
                 pg_object_name(table, Some(&c.name), "seq"),
-                format!("`{}`'s sequence", c.path),
+                format!("`{}`'s sequence in table `{table}`", c.path),
                 true,
             ));
         }
@@ -1350,8 +1350,9 @@ fn names(
             errors.push(syn::Error::new(
                 n.span,
                 format!(
-                    "{} is named `{name}`, which Postgres already gives {held} of table `{}`, so                      it would refuse the table: give it another name",
-                    n.what, def.table
+                    "{} is named `{name}`, which Postgres already gives {held}, so it would \
+                     refuse the table: give it another name",
+                    n.what
                 ),
             ));
             continue;

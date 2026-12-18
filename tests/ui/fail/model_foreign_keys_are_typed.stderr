@@ -10,7 +10,7 @@ error: `on_delete` on `loose` goes with `fk`
 56 |     pub loose: i64,
    |         ^^^^^
 
-error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' types differ; a foreign key's column has its target's type
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
   --> ui/fail/model_foreign_keys_are_typed.rs:21:11
    |
 21 |     #[col(fk = Parent::id)]

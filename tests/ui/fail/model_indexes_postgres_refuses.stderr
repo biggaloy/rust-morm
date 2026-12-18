@@ -88,7 +88,7 @@ error: `a sideways` in `cols`: after a column come only `ASC` or `DESC`, then `N
 25 |         index(cols = "a sideways"),
    |                      ^^^^^^^^^^^^
 
-error: `index(cols = "b", nulls_not_distinct)` duplicates `index(cols = "b", deferrable)`: both are a btree index on (b), and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or `include` are allowed
+error: `index(cols = "b", nulls_not_distinct)` duplicates `index(cols = "b", deferrable)`: both are a btree index on (b), in the same order or read backwards, and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are allowed
   --> ui/fail/model_indexes_postgres_refuses.rs:23:9
    |
 23 |         index(cols = "b", nulls_not_distinct),

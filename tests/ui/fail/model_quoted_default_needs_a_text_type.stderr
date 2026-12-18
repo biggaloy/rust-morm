@@ -30,6 +30,7 @@ help: the trait `morm::__private::DefaultText` is not implemented for `Blob`
              Box<str>
              Cow<'static, str>
              morm_tests::models::Text
+             std::option::Option<T>
              std::string::String
    = note: this error originates in the macro `stand_in` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -53,6 +54,7 @@ help: the trait `morm::__private::DefaultText` is not implemented for `Json`
              Box<str>
              Cow<'static, str>
              morm_tests::models::Text
+             std::option::Option<T>
              std::string::String
    = note: this error originates in the macro `stand_in` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -76,6 +78,7 @@ help: the trait `morm::__private::DefaultText` is not implemented for `Json`
              Box<str>
              Cow<'static, str>
              morm_tests::models::Text
+             std::option::Option<T>
              std::string::String
    = note: this error originates in the macro `stand_in` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -92,6 +95,7 @@ error[E0277]: `Vec<u8>` can't take a quoted `default`
               Box<str>
               Cow<'static, str>
               morm_tests::models::Text
+              std::option::Option<T>
               std::string::String
 note: required by a bound in `takes_a_quoted_default`
    --> ui/fail/model_quoted_default_needs_a_text_type.rs:97:30
@@ -112,6 +116,7 @@ error[E0277]: `serde_json::Value` can't take a quoted `default`
               Box<str>
               Cow<'static, str>
               morm_tests::models::Text
+              std::option::Option<T>
               std::string::String
 note: required by a bound in `takes_a_quoted_default`
    --> ui/fail/model_quoted_default_needs_a_text_type.rs:97:30

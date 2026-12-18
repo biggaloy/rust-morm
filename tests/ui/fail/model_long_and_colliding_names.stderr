@@ -10,7 +10,7 @@ error: `index(cols = "a", filter = "a < 0")` and `index(cols = "a", filter = "a 
 22 |     index(cols = "a", filter = "a < 0"),
    |     ^^^^^
 
-error: the name `same` is used twice in this model, by `index(name = "same", cols = "a")` and by `index(name = "same", cols = "b")`: give one another `name`
+error: the name `same` is used twice in this model, by `index(name = "same", cols = "a")` and by `index(name = "same", cols = "b")`: give one another name
   --> ui/fail/model_long_and_colliding_names.rs:30:51
    |
 30 | #[model(indexes(index(name = "same", cols = "a"), index(name = "same", cols = "b")))]

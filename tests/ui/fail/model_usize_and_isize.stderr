@@ -106,6 +106,23 @@ note: required by a bound in `morm::__private::ReadFromSql::read`
    |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
+error[E0599]: the associated function or constant `COLUMN` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
+  --> ui/fail/model_usize_and_isize.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<usize>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: NotRanged`
+   |
+   = note: the following trait bounds were not satisfied:
+           `usize: morm::__private::Ranged`
+           `usize: SqlType`
+           which is required by `morm::__private::Probe<usize>: morm::__private::NotRanged`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0599]: the associated function or constant `IS_LIST` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
   --> ui/fail/model_usize_and_isize.rs:18:1
    |
