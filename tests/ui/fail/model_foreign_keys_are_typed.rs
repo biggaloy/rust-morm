@@ -1,4 +1,4 @@
-// covers: R-0167, R-0224, R-0165
+// covers: R-0167, R-0224, R-0165, R-0139, R-0141
 // A foreign key is checked at compile time: its column's type must be its
 // target's, its target must be a unique key of the target model (a
 // deferrable one isn't, as Postgres refuses it), `set null` needs a nullable
@@ -20,6 +20,42 @@ pub struct WrongType {
     pub id: i64,
     #[col(fk = Parent::id)]
     pub parent: i32,
+}
+
+// S6-2: the columns' SQL types are compared, not the fields' Rust types:
+// `numeric` to `bigint` compiles in Rust's eyes (both `i64`), and Postgres
+// refuses it ("incompatible types: numeric and bigint").
+#[model]
+pub struct WrongSqlType {
+    #[col(pk)]
+    pub id: i64,
+    #[col(fk = Parent::id, sql = "numeric")]
+    pub parent: i64,
+}
+
+// A base's foreign key is checked the same, its target where the base is
+// written (S6-1): a column of another type, and a target that isn't a
+// unique key.
+mod based {
+    use super::Parent;
+
+    #[morm::base]
+    pub struct Parented {
+        #[col(fk = Parent::id)]
+        pub parent: i32,
+    }
+
+    #[morm::base]
+    pub struct Loose {
+        #[col(fk = Parent::plain)]
+        pub parent: i64,
+    }
+}
+
+#[model(base = based::Parented)]
+pub struct BaseWrongType {
+    #[col(pk)]
+    pub id: i64,
 }
 
 #[model]
