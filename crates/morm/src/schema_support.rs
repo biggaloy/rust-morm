@@ -279,6 +279,30 @@ mod tests {
         assert_eq!(OUT[1].definition, "CHECK (b > 0)");
     }
 
+    // covers: R-0167, R-0224
+    #[test]
+    fn column_types_compare_without_modifiers() {
+        const SAME: bool = same_column_type("numeric(20,0)", "numeric");
+        assert!(SAME);
+        for (a, b) in [
+            ("int8", "int8"),
+            ("numeric(39,0)", "numeric(10,2)"),
+            ("varchar", "varchar(20)"),
+            ("int4[]", "int4[]"),
+        ] {
+            assert!(same_column_type(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("int8", "int4"),
+            ("numeric", "int8"),
+            ("int4[]", "int4"),
+            ("text", "varchar"),
+            ("int8", "int8x"),
+        ] {
+            assert!(!same_column_type(a, b), "{a} {b}");
+        }
+    }
+
     // covers: R-0329
     #[test]
     fn a_shared_name_panics_naming_both() {
