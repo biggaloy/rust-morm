@@ -1922,7 +1922,7 @@ fn literal_check(col: &ColDef) -> Option<TokenStream> {
                 if #fills_now {
                     ::morm::__private::rounds_as_column::<#ty>(
                         ::morm::__private::Rounds::#rounds,
-                        #same,
+                        #same
                     )
                 } else {
                     #by_cast

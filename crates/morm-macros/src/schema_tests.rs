@@ -120,7 +120,7 @@ fn explicit_names_are_used_as_written() {
     )
     .to_string();
     assert!(
-        out.contains("pub const UK : __PKeys = __PKeys { }"),
+        out.contains("pub const UK : __PKeys = __PKeys { pkey : :: morm :: Key :: new () , }"),
         "{out}"
     );
 }
@@ -220,8 +220,7 @@ fn bases_are_called_back_and_checked() {
         quote!(table = "x"),
         quote!(
             struct B<T> {
-                #[col(flatten)]
-                a: T,
+                a: Vec<T>,
                 #[col(colour)]
                 b: i32,
             }
@@ -232,8 +231,28 @@ fn bases_are_called_back_and_checked() {
     for m in [
         "#[morm::base] takes `base`, `indexes` and `ordering`",
         "a base can't be generic",
-        "a base's field can't be `flatten`",
         "#[col] doesn't take this argument",
+    ] {
+        assert!(out.contains(m), "missing {m} in {out}");
+    }
+    // S6-6: a base flattens a set where it's written, asking the set for its
+    // fields, then carries them to its models with its own.
+    let item = quote!(
+        struct B {
+            #[col(flatten)]
+            ship: shop::Address,
+        }
+    );
+    let out = crate::bases::base(quote!(), item.clone(), "0").to_string();
+    assert!(
+        out.starts_with("shop :: Address ! { @ morm_flatten base ship [] struct B"),
+        "{out}"
+    );
+    let out =
+        crate::bases::base(quote!(__flatten(ship, { pub city: String, })), item, "0").to_string();
+    for m in [
+        "impl :: morm :: __private :: BaseField < 0usize > for B { type Ty = shop :: Address ; }",
+        "{ # [col (flatten)] ship : shop :: Address , } { __flatten (ship , { pub city : String , }) }",
     ] {
         assert!(out.contains(m), "missing {m} in {out}");
     }
