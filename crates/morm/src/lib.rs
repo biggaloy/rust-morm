@@ -4,6 +4,7 @@
 // step 03 from contracts.md. Where a later step fills in behaviour, the entry
 // point names that step and panics until then.
 
+mod bases;
 mod column;
 mod conn;
 mod connect;
@@ -18,6 +19,7 @@ mod model_support;
 mod param;
 mod pool;
 pub mod query;
+mod schema_support;
 mod sqltext;
 mod stats;
 #[cfg(feature = "tls")]
@@ -32,6 +34,8 @@ extern crate self as morm;
 mod model_tests;
 #[cfg(test)]
 mod model_types_tests;
+#[cfg(test)]
+mod schema_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.
@@ -40,6 +44,10 @@ pub use morm_macros::model;
 /// Makes a plain struct a reusable set of columns, which a model embeds with
 /// `#[col(flatten)]`: see the `morm-macros` crate.
 pub use morm_macros::columns;
+
+/// Makes a plain struct a base, whose fields, indexes and `ordering` models
+/// take as their own with `#[model(base = ..)]`: see the `morm-macros` crate.
+pub use morm_macros::base;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -67,17 +75,26 @@ pub mod __private {
     pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
     pub use crate::hooks::overrides;
     pub use crate::infer::{
-        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotRanged, Ranged, SqlColumn,
-        TextColumn, check, check_text, checks, count_checks, fit, identity_column, max_text,
-        min_text, own_column, shape_text,
+        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotNullable, NotRanged, Ranged,
+        SqlColumn, TextColumn, check, check_text, checks, count_checks, fit, identity_column,
+        max_text, min_text, own_column, shape_text,
     };
     pub use crate::model_support::{
-        DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
-        FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
+        DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
+        FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
         takes_decimal, takes_int,
     };
     pub use crate::pool::Pooled;
+    pub use crate::schema_support::{
+        BaseField, BaseFk, ColumnSql, Fitted, column_sql, fit_all, fitted, no_shared_name,
+        same_column_type, same_str, uuid_v7,
+    };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
+
+    /// The built-in bases, by the names `base = ".."` takes.
+    pub mod bases {
+        pub use crate::bases::{Common, CommonUuid, PkOnly, PkUuidOnly};
+    }
 
     /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
     pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {

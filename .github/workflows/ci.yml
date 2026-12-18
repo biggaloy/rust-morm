@@ -156,6 +156,17 @@ jobs:
       - run: cargo test --locked -p morm-tests
         env:
           MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
+      # Step 06: tables built from models' schema metadata, which only a
+      # build with morm-mgr's flag has, on each version. The test file is
+      # empty without the flag, so the step fails unless the test ran.
+      - name: Tables from the schema metadata under --cfg morm_mgr
+        shell: bash
+        env:
+          RUSTFLAGS: --cfg morm_mgr
+          CARGO_TARGET_DIR: target/morm-mgr
+        run: |
+          cargo test --locked -p morm-tests --features mgr --test schema 2>&1 | tee schema.out
+          grep -q "test result: ok. 2 passed" schema.out
       # Step 10's checks that differ with morm's tls feature on: the tests
       # above ran without it.
       # covers: T-0323, R-0048

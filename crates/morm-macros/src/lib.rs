@@ -11,10 +11,12 @@
 //! Step 04 adds `#[model]` itself and its core feature, `model_core`; step
 //! 05 adds type inference and decoding, `model_types`.
 
+mod bases;
 mod expand;
 mod ir;
 mod model_core;
 mod model_types;
+mod schema;
 mod sql_type;
 
 use proc_macro::TokenStream;
@@ -36,16 +38,36 @@ use crate::ir::{Kind, StructIr};
 /// }
 /// ```
 ///
-/// Model options: `table`, `keep_case`, `ordering`, `was`, `no_default`.
-/// Field options, in `#[col(..)]`: `sql`, `default`, `pk`, `not_null`,
-/// `expr`, `generated`, `identity`, `deprecated`, `help`, `auto_now`,
-/// `db_set`, `name`, `keep_case`, `was`, and `flatten` for a
-/// [`macro@columns`] set.
+/// Model options: `table`, `schema`, `base`, `keep_case`, `ordering`,
+/// `was`, `no_default`, `indexes(index(..), ..)`, `checks(name = "..", sql
+/// = "..")` (or `constraint = ".."`, the whole name, in place of `name`),
+/// `storage`, `extensions`. Field options, in `#[col(..)]`: `sql`,
+/// `default`, `pk`, `not_null`, `expr`, `generated`, `identity`,
+/// `deprecated`, `help`, `auto_now`, `db_set`, `name`, `keep_case`, `was`,
+/// `unique`, `index`, `index = "hash,btree"`, `index(..)`, `deferrable`,
+/// `fk = Model::field` with `on_delete`, `on_update` and `fk_name`, `check`
+/// with `check_name`, and `flatten` for a [`macro@columns`] set. A `///` doc comment on the model
+/// or a field is its table's or column's comment.
+///
+/// `index(..)` takes `cols` (each column with `ASC`/`DESC` and `NULLS
+/// FIRST`/`LAST`) or `expr`, and `unique`, `deferrable`,
+/// `nulls_not_distinct`, `using`, `ops`, `filter`, `include` and `name`. A
+/// unique key over plain columns is one `UNIQUE` constraint; a duplicate
+/// index (one with the same columns in the same sort order, or read
+/// backwards), a name used twice, an explicit name over 63 bytes, or one
+/// Postgres already gives the table's own objects (the table, `{table}_pkey`,
+/// a sequence's `{table}_{column}_seq`) is a compile error; generated names
+/// follow `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_`, shortened with a hash at
+/// 63 bytes. A foreign key's column must have its target's SQL type, as
+/// Postgres names it.
 ///
 /// It generates `Product::F`, the SQL constants (`SELECT`, `GET`, `INSERT`,
 /// `DELETE`, `RETURNING`, `ORDER_BY`), `Default` (unless `no_default`),
 /// `Product::new(..)`, `Debug`, `Serialize`, `morm::Model`, `morm::HasPk`
-/// for a model with a primary key, and the schema metadata `morm-mgr`
+/// for a model with a primary key, `Product::UK`, `pkey` for the primary key
+/// and one key per unique constraint and unique index that isn't
+/// deferrable, for upserts, and the
+/// schema metadata `morm-mgr`
 /// reads.
 ///
 /// A numeric literal `default` reaches any type that holds it exactly, and
@@ -64,6 +86,39 @@ use crate::ir::{Kind, StructIr};
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
     attribute(Kind::Model, args.into(), item.into()).into()
+}
+
+/// Makes a plain struct a base: fields, indexes and an `ordering` that
+/// models take as their own with `#[model(base = ..)]`.
+///
+/// ```text
+/// #[morm::base(base = "common_uuid")]        // a base can extend another base
+/// pub struct Tenanted {
+///     #[col(fk = Tenant::id, index)]
+///     pub tenant_id: Uuid,
+/// }
+///
+/// #[morm::model(table = "invoices", base = Tenanted)]
+/// pub struct Invoice { pub total: i64 }      // invoice.tenant_id is a plain field
+/// ```
+///
+/// The fields become real fields of the model, with every `#[col]` option,
+/// so there's no nested struct and no runtime cost. A field defined in both
+/// the base and the model is a compile error. A base takes `base`,
+/// `indexes` and `ordering`, and works across crates; what its fields name,
+/// their types, a foreign key's target and a flattened set, resolves where
+/// the base is written. The built-in bases (`"common"`,
+/// `"common_uuid"`, `"pk_only"`, `"pk_uuid_only"`) are bases like this one.
+#[proc_macro_attribute]
+pub fn base(args: TokenStream, item: TokenStream) -> TokenStream {
+    let site = proc_macro::Span::call_site();
+    let salt = salt(&format!(
+        "{}:{}:{}",
+        site.file(),
+        site.line(),
+        site.column()
+    ));
+    bases::base(args.into(), item.into(), &salt).into()
 }
 
 /// Makes a plain struct a reusable set of columns, which a model embeds with
@@ -148,12 +203,22 @@ fn attribute(
     args: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
-    let ir = match StructIr::parse(kind, args.clone(), item.clone()) {
+    let mut ir = match StructIr::parse(kind, args.clone(), item.clone()) {
         Ok(ir) => ir,
         Err(e) => return e.to_compile_error(),
     };
+    if let Some(call) = bases::callback(&ir, &args, &item) {
+        return call;
+    }
     if let Some(call) = model_core::flatten_callback(&ir, &args, &item) {
         return call;
+    }
+    if kind == Kind::Model
+        && let Err(e) = bases::splice(&mut ir)
+    {
+        let mut out = ir.struct_tokens();
+        out.extend(e.to_compile_error());
+        return out;
     }
     let mut out = ir.struct_tokens();
     match expand::expand(&ir) {
@@ -163,5 +228,7 @@ fn attribute(
     out
 }
 
+#[cfg(test)]
+mod schema_tests;
 #[cfg(test)]
 mod tests;

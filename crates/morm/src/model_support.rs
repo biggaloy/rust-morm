@@ -380,6 +380,56 @@ impl<T: Default> DefaultForModel for T {
     }
 }
 
+/// An `Option` field leaves a literal default to the database: `Default` and
+/// `new` give it `None` (R-0366), whatever the literal, as for `Option<T>`
+/// written out. `#[model]` names the type as written, so this reaches an
+/// `Option` behind a type alias too, which it can't tell from the spelling
+/// (S6-9, S5-23).
+impl<T> DefaultLiteral for Option<T> {
+    const BELOW_ZERO: u128 = u128::MAX;
+    const ABOVE_ZERO: u128 = u128::MAX;
+    const DECIMAL: Digits = Digits::ANY;
+
+    fn int(_: bool, _: u128) -> Self {
+        None
+    }
+
+    fn decimal(_: &'static str) -> Self {
+        None
+    }
+}
+
+/// As for [`DefaultLiteral`]: `None`.
+impl<T> DefaultText for Option<T> {
+    fn text(_: &'static str) -> Self {
+        None
+    }
+}
+
+/// A type a `true` or `false` default can be read into: `bool`, or an
+/// `Option`, which leaves it to the database (`None`), however the `Option`
+/// is spelled (S6-9).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't take a `true` or `false` `default`",
+    label = "this field's type isn't `bool`"
+)]
+pub trait DefaultBool {
+    /// The value `Default` and `new` give the field.
+    fn boolean(b: bool) -> Self;
+}
+
+impl DefaultBool for bool {
+    fn boolean(b: bool) -> Self {
+        b
+    }
+}
+
+impl<T> DefaultBool for Option<T> {
+    fn boolean(_: bool) -> Self {
+        None
+    }
+}
+
 /// The type inside morm's field wrapper, or inside an `Option`.
 pub trait Wrapper {
     /// `T` of `OrDefault<T>` or `Option<T>`.

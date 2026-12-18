@@ -21,6 +21,8 @@ pub(crate) enum Kind {
     View,
     /// `#[morm::columns]`: a reusable set of columns a model flattens.
     Columns,
+    /// `#[morm::base]`: a base whose fields a model takes as its own.
+    Base,
 }
 
 impl Kind {
@@ -30,6 +32,7 @@ impl Kind {
             Kind::Model => "#[model]",
             Kind::View => "#[view]",
             Kind::Columns => "#[morm::columns]",
+            Kind::Base => "#[morm::base]",
         }
     }
 }
@@ -55,7 +58,6 @@ pub(crate) struct StructIr {
 /// One field.
 pub(crate) struct FieldIr {
     /// Its position among the struct's fields.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no feature reads it yet"))]
     pub(crate) index: usize,
     /// The arguments of its `#[col(..)]` attributes, in order.
     pub(crate) col: Vec<Meta>,
@@ -67,6 +69,15 @@ pub(crate) struct FieldIr {
     pub(crate) ident: Ident,
     /// Its type, as written.
     pub(crate) ty: Type,
+    /// The type the struct declares and generated code names, when it isn't
+    /// `ty`: a base's field, as `<Base as morm::__private::BaseField<I>>::Ty`,
+    /// so it resolves where the base is written (step 06).
+    pub(crate) emit_ty: Option<Type>,
+    /// For a base's field, the base's path and the field's position in it,
+    /// through which what its options name resolves where the base is
+    /// written (step 06): `<Base as morm::__private::BaseFk<I>>` for its
+    /// `fk`.
+    pub(crate) base: Option<(syn::Path, usize)>,
 }
 
 impl StructIr {
@@ -117,6 +128,8 @@ pub(crate) fn fields_ir(named: syn::FieldsNamed) -> syn::Result<Vec<FieldIr>> {
             vis: field.vis,
             ident,
             ty: field.ty,
+            emit_ty: None,
+            base: None,
         });
     }
     Ok(fields)
@@ -128,7 +141,8 @@ impl StructIr {
         let (attrs, vis, ident, generics) = (&self.attrs, &self.vis, &self.ident, &self.generics);
         let where_clause = &generics.where_clause;
         let fields = self.fields.iter().map(|f| {
-            let (attrs, vis, ident, ty) = (&f.attrs, &f.vis, &f.ident, &f.ty);
+            let (attrs, vis, ident) = (&f.attrs, &f.vis, &f.ident);
+            let ty = f.emit_ty.as_ref().unwrap_or(&f.ty);
             quote::quote!(#(#attrs)* #vis #ident: #ty)
         });
         quote::quote!(

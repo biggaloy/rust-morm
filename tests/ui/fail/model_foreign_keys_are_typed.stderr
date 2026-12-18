@@ -1,0 +1,97 @@
+error: `on_delete` takes one of `cascade`, `restrict`, `set null`, `set default`, `no action`
+  --> ui/fail/model_foreign_keys_are_typed.rs:89:40
+   |
+89 |     #[col(fk = Parent::id, on_delete = "explode", on_update = "cascade")]
+   |                                        ^^^^^^^^^
+
+error: `on_delete` on `loose` goes with `fk`
+  --> ui/fail/model_foreign_keys_are_typed.rs:92:9
+   |
+92 |     pub loose: i64,
+   |         ^^^^^
+
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
+  --> ui/fail/model_foreign_keys_are_typed.rs:21:11
+   |
+21 |     #[col(fk = Parent::id)]
+   |           ^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
+  --> ui/fail/model_foreign_keys_are_typed.rs:32:11
+   |
+32 |     #[col(fk = Parent::id, sql = "numeric")]
+   |           ^^ evaluation of `_` failed here
+
+error[E0277]: `Column<Parent, i64, plain>` is not a unique key of `Parent`
+  --> ui/fail/model_foreign_keys_are_typed.rs:50:15
+   |
+50 |         #[col(fk = Parent::plain)]
+   |               ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, plain>`
+   |
+   = note: declare the column unique on the model, or name a key from `Parent::UK`
+help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __morm_Parent::id>`
+  --> ui/fail/model_foreign_keys_are_typed.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `based::_::{closure#0}::unique_key`
+  --> ui/fail/model_foreign_keys_are_typed.rs:50:15
+   |
+50 |         #[col(fk = Parent::plain)]
+   |               ^^ required by this bound in `unique_key`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
+  --> ui/fail/model_foreign_keys_are_typed.rs:44:15
+   |
+44 |         #[col(fk = Parent::id)]
+   |               ^^ evaluation of `_` failed here
+...
+55 | #[model(base = based::Parented)]
+   | -------------------------------- in this attribute macro expansion
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Column<Parent, i64, plain>` is not a unique key of `Parent`
+  --> ui/fail/model_foreign_keys_are_typed.rs:65:11
+   |
+65 |     #[col(fk = Parent::plain)]
+   |           ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, plain>`
+   |
+   = note: declare the column unique on the model, or name a key from `Parent::UK`
+help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __morm_Parent::id>`
+  --> ui/fail/model_foreign_keys_are_typed.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `_::{closure#0}::unique_key`
+  --> ui/fail/model_foreign_keys_are_typed.rs:65:11
+   |
+65 |     #[col(fk = Parent::plain)]
+   |           ^^ required by this bound in `unique_key`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Column<Parent, i64, later>` is not a unique key of `Parent`
+  --> ui/fail/model_foreign_keys_are_typed.rs:73:11
+   |
+73 |     #[col(fk = Parent::later)]
+   |           ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, later>`
+   |
+   = note: declare the column unique on the model, or name a key from `Parent::UK`
+help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __morm_Parent::id>`
+  --> ui/fail/model_foreign_keys_are_typed.rs:8:1
+   |
+ 8 | #[model]
+   | ^^^^^^^^
+note: required by a bound in `_::{closure#0}::unique_key`
+  --> ui/fail/model_foreign_keys_are_typed.rs:73:11
+   |
+73 |     #[col(fk = Parent::later)]
+   |           ^^ required by this bound in `unique_key`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `on_delete = "set null"` on `parent` needs a nullable column: make the field an `Option`
+  --> ui/fail/model_foreign_keys_are_typed.rs:81:11
+   |
+81 |     #[col(fk = Parent::id, on_delete = "set null")]
+   |           ^^ evaluation of `_` failed here

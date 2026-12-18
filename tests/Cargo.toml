@@ -58,6 +58,11 @@ required-features = ["ui"]
 name = "model_meta"
 required-features = ["mgr"]
 
+# Step 06: tables built from models' metadata, on Postgres.
+[[test]]
+name = "schema"
+required-features = ["mgr"]
+
 # Step 05 (R-0925): #[model]'s decoding against hand-written tokio-postgres
 # decoding, on rows from the test server: `cargo bench -p morm-tests --bench
 # decode`.
