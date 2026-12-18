@@ -381,6 +381,7 @@ impl Db {
     #[track_caller]
     pub fn hold(&self) -> impl Future<Output = Result<Held>> + Send; // step 12
     pub fn hold_options(&self) -> HoldOptions<'_>;
+    pub async fn release(&self, held: Held);                          // step 12: held.release()
     pub async fn transaction<F, T>(&self, f: F) -> Result<T> where F: AsyncFnOnce(&Tx) -> Result<T>;
     pub fn isolation(&self, i: Isolation) -> TxOptions<'_, Once>;
     pub fn retry(&self, n: u32) -> TxOptions<'_, Retry>;
@@ -416,8 +417,16 @@ pub struct HoldOptions<'d> { /* db */ }       // fields from step 12
 impl HoldOptions<'_> {
     #[track_caller]
     pub fn hold(self) -> impl Future<Output = Result<Held>> + Send; // db.hold() until step 12 applies the options
+    pub fn on_connect<F>(self, setup: F) -> Self  // step 12: run on each connection the hold opens
+    where F: for<'h> Fn(&'h Held) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'h>> + Send + Sync + 'static;
 }
-pub struct Held { /* private */ }             // Conn; release and listen are step 12's
+pub struct Held { /* private */ }             // Conn
+impl Held {                                   // step 12
+    pub async fn listen(&self, channel: &str) -> Result<()>;
+    pub async fn notification(&self) -> Result<Notification>;
+    pub async fn release(self);
+}
+pub struct Notification { pub channel: String, pub payload: String, pub process_id: i32 }
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures
 pub struct Retry(/* n */);       // with retry: the closure must be Clone
@@ -514,6 +523,7 @@ pub enum Error {
     Forbidden { field: Option<&'static str> }, // None: the whole model
     Validation(Box<ValidationErrors>),         // FieldError { field, code, message }
     PoolBusy,
+    PoolClosed,                                // after db.close() (step 12)
     ConnectionLost { recovery_conflict: bool },
                                                // ConnectionLost on a held connection names a recovery conflict when one ended it (SG, step 12)
     ReadOnly,
