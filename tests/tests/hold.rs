@@ -718,6 +718,7 @@ async fn several_processes_share_one_budget_through_processes() {
 }
 
 // The pool side of db.close().
+// covers: R-1304
 #[tokio::test]
 async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
     let mut s = scene().await;
@@ -737,8 +738,8 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
         }
     );
     assert!(close >= released);
-    assert!(matches!(db.hold().await, Err(Error::PoolBusy)));
-    assert!(matches!(db.__client().await, Err(Error::PoolBusy)));
+    assert!(matches!(db.hold().await, Err(Error::PoolClosed)));
+    assert!(matches!(db.__client().await, Err(Error::PoolClosed)));
     drop(db);
 
     // A hold still open when shutdown_timeout runs out is closed.
@@ -753,10 +754,11 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
         exec(&held, "SELECT 1").await,
         Err(Error::ConnectionLost { .. })
     ));
-    // Its next use can't take another: the pool is closed.
+    // Its next use can't take another: the pool is closed, which isn't
+    // PoolBusy, so nothing retries it.
     assert!(matches!(
         exec(&held, "SELECT 1").await,
-        Err(Error::PoolBusy)
+        Err(Error::PoolClosed)
     ));
     db.close().await;
 }

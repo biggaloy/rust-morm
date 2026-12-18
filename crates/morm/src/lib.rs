@@ -49,7 +49,7 @@ pub use conn::{
 };
 pub use error::{Error, FieldError, Result, SchemaFinding, ValidationErrors};
 pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo};
-pub use hold::{Held, HoldOptions};
+pub use hold::{Held, HoldOptions, Notification};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};

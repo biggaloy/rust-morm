@@ -12,11 +12,14 @@ use deadpool::managed::{self, Object};
 use futures_core::Stream;
 use morm_core::config::Pooler;
 use tokio::sync::Mutex;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_postgres::Client;
 use tokio_postgres::error::{DbError, Severity, SqlState};
 
 use crate::conn::{Conn, Db, Query, RowSink, Tx};
-use crate::connect::{KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_RETRIES};
+use crate::connect::{
+    Event, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_RETRIES, TCP_USER_TIMEOUT, Watch,
+};
 use crate::param::Params;
 use crate::pool::{Manager, Share, Shared, Slot, cancel_and_close, take};
 use crate::{Error, Result};
@@ -114,15 +117,19 @@ pub struct Held {
     /// The pool's budget share, kept until this connection has closed.
     share: Option<Arc<Share>>,
     /// This hold in the pool's list; `None` for the connection an
-    /// `on_connect` function sets up, which isn't a hold of its own yet.
+    /// `on_connect` function sets up, which isn't a hold of its own yet and
+    /// never opens another.
     id: Option<u64>,
     on_connect: Option<OnConnect>,
     /// The `hold_warn_after` warning, stopped when the hold ends.
     warning: Option<tokio::task::AbortHandle>,
+    /// The notifications its connections receive (R-1303).
+    notes: Arc<Notes>,
 }
 
 struct Inner {
-    /// The connection, or `None` before it opens and after it's lost.
+    /// The connection, or `None` before it opens and after it's lost. Only a
+    /// connection fully set up is stored here (R-0699).
     object: Option<Object<Manager>>,
     /// A statement was started and not finished, as when its future was
     /// dropped: the connection is busy on the server.
@@ -130,6 +137,28 @@ struct Inner {
     /// The channels `listen` subscribed to, subscribed again on a new
     /// connection (R-0699).
     channels: Vec<String>,
+}
+
+/// Where a hold's connections send what they receive (R-1303).
+struct Notes {
+    /// Each connection the hold takes gets a copy.
+    tx: UnboundedSender<Event>,
+    rx: Mutex<UnboundedReceiver<Event>>,
+    /// Connections whose loss `notification()` has returned already, so the
+    /// [`Event::Closed`] each sends later isn't returned again.
+    reported: std::sync::Mutex<Vec<u64>>,
+}
+
+/// A notification a held connection received on a channel it listens on,
+/// from [`Held::notification`] (R-1303).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    /// The channel it was sent on.
+    pub channel: String,
+    /// Its payload; empty when none was sent.
+    pub payload: String,
+    /// The backend pid of the session that sent it.
+    pub process_id: i32,
 }
 
 impl Held {
@@ -157,6 +186,7 @@ impl Held {
             opened.pool.hold_warn_after,
             created_at,
         );
+        let (tx, rx) = unbounded_channel();
         // Built before its connection, so a failure from here on drops it,
         // which stops counting the hold.
         let held = Held {
@@ -171,64 +201,105 @@ impl Held {
             id: Some(id),
             on_connect,
             warning,
+            notes: Arc::new(Notes {
+                tx,
+                rx: Mutex::new(rx),
+                reported: std::sync::Mutex::new(Vec::new()),
+            }),
         };
-        let object = held.open().await?;
-        held.inner.lock().await.object = Some(object);
+        {
+            let mut inner = held.inner.lock().await;
+            held.open(&mut inner).await?;
+        }
         Ok(held)
     }
 
-    /// Takes a connection from the pool and sets it up: the server's TCP
-    /// keepalives, the `on_connect` function, then the channels this hold
-    /// listens on.
-    async fn open(&self) -> Result<Object<Manager>> {
+    /// Takes a connection from the pool, sets it up, and only then stores it
+    /// in `inner`: the server's TCP keepalives and user timeout, the
+    /// `on_connect` function, then the channels this hold listens on. Until
+    /// it's stored, a [`Taken`] owns it, so if this future is dropped or a
+    /// step fails, the connection is closed, never put back in the pool
+    /// (R-0698), and the hold is left with none, so its next use tries again
+    /// (R-0699).
+    async fn open(&self, inner: &mut Inner) -> Result<()> {
         let object = take(&self.core, &self.shared).await?;
-        let client = object.client();
+        let watch = Arc::clone(&object.watch);
+        // Before anything is sent, so no notification is missed; a pooled
+        // connection has never had one.
+        let _ = watch.notify.set(self.notes.tx.clone());
+        let mut taken = Taken {
+            object: Some(object),
+            in_flight: false,
+            core: self.core.clone(),
+            share: self.share.clone(),
+        };
         // R-0696: the server ends a dead client's session within about a
         // minute, releasing its locks, as the client side notices a dead
-        // server. Postgres ignores them over a Unix socket.
-        if object.tcp {
-            client
-                .simple_query(&format!(
+        // server: keepalives while nothing is outstanding, the user timeout
+        // while something is, such as a notification. Postgres ignores them
+        // over a Unix socket.
+        if taken.slot().tcp {
+            taken
+                .simple(&format!(
                     "SET tcp_keepalives_idle = {}; SET tcp_keepalives_interval = {}; \
-                     SET tcp_keepalives_count = {KEEPALIVE_RETRIES}",
+                     SET tcp_keepalives_count = {KEEPALIVE_RETRIES}; SET tcp_user_timeout = {}",
                     KEEPALIVE_IDLE.as_secs(),
                     KEEPALIVE_INTERVAL.as_secs(),
+                    TCP_USER_TIMEOUT.as_millis(),
                 ))
                 .await
-                .map_err(|e| Error::Postgres(Box::new(e)))?;
+                .map_err(|e| setup_error(e, &watch))?;
         }
-        let Some(on_connect) = &self.on_connect else {
-            return Ok(object);
-        };
-        // The function runs on a connection of its own, not yet this hold's,
-        // so its queries don't wait for the lock a reconnect holds.
-        let setup = Held {
-            inner: Mutex::new(Inner {
-                object: Some(object),
-                in_flight: false,
-                channels: Vec::new(),
-            }),
-            core: self.core.clone(),
-            shared: Arc::clone(&self.shared),
-            share: self.share.clone(),
-            id: None,
-            on_connect: None,
-            warning: None,
-        };
-        on_connect(&setup).await?;
-        let mut inner = setup.inner.lock().await;
-        let object = inner.object.take().ok_or(Error::ConnectionLost {
-            recovery_conflict: false,
-        })?;
-        let channels = std::mem::take(&mut inner.channels);
-        drop(inner);
-        let mut own = self.inner.lock().await;
-        for channel in channels {
-            if !own.channels.contains(&channel) {
-                own.channels.push(channel);
+        let mut channels = inner.channels.clone();
+        if let Some(on_connect) = &self.on_connect {
+            // The function runs on a hold of its own, whose drop closes the
+            // connection, and which never opens another: a connection lost
+            // during it is ConnectionLost, never one set up without it.
+            let mut setup = Held {
+                inner: Mutex::new(Inner {
+                    object: taken.object.take(),
+                    in_flight: false,
+                    channels: Vec::new(),
+                }),
+                core: self.core.clone(),
+                shared: Arc::clone(&self.shared),
+                share: self.share.clone(),
+                id: None,
+                on_connect: None,
+                warning: None,
+                notes: Arc::clone(&self.notes),
+            };
+            on_connect(&setup).await?;
+            let done = setup.inner.get_mut();
+            taken.object = done.object.take();
+            taken.in_flight = done.in_flight;
+            if taken.object.is_none() {
+                return Err(Error::ConnectionLost {
+                    recovery_conflict: ended_by_conflict(None, &watch),
+                });
+            }
+            for channel in done.channels.drain(..) {
+                if !channels.contains(&channel) {
+                    channels.push(channel);
+                }
             }
         }
-        Ok(object)
+        for channel in &channels {
+            taken
+                .simple(&format!("LISTEN {}", quote_ident(channel)))
+                .await
+                .map_err(|e| setup_error(e, &watch))?;
+        }
+        // Closed already: lost before it was used.
+        if !watch.adopt() {
+            return Err(Error::ConnectionLost {
+                recovery_conflict: ended_by_conflict(None, &watch),
+            });
+        }
+        inner.channels = channels;
+        inner.in_flight = false;
+        inner.object = taken.object.take();
+        Ok(())
     }
 
     /// Subscribes this connection to `channel`, with `LISTEN`, and keeps the
@@ -252,6 +323,52 @@ impl Held {
         }
     }
 
+    /// Waits for the next notification on a channel this hold listens on
+    /// (R-1303). Each one is kept until it's read, so read them as they
+    /// come.
+    ///
+    /// When the connection is lost, it returns `ConnectionLost` once, as
+    /// any use does, since notifications sent meanwhile are lost; the call
+    /// after opens a new connection, set up as the first was, and waits on
+    /// it. If another use has already opened a new one, it still returns
+    /// `ConnectionLost` once, so a listener always learns it may have
+    /// missed some (R-0699).
+    pub async fn notification(&self) -> Result<Notification> {
+        loop {
+            {
+                let mut inner = self.inner.lock().await;
+                self.reopen(&mut inner).await?;
+                let object = inner.object.as_ref().expect("open");
+                if object.client().is_closed() {
+                    let id = object.watch.id;
+                    self.notes.reported().push(id);
+                    return Err(self.lost(&mut inner, None).await);
+                }
+            }
+            let event = self.notes.rx.lock().await.recv().await;
+            match event.expect("the hold keeps a sender") {
+                Event::Notification(n) => return Ok(n),
+                Event::Closed {
+                    id,
+                    recovery_conflict,
+                } => {
+                    {
+                        let mut reported = self.notes.reported();
+                        if let Some(i) = reported.iter().position(|r| *r == id) {
+                            reported.swap_remove(i);
+                            continue;
+                        }
+                    }
+                    let mut inner = self.inner.lock().await;
+                    if inner.object.as_ref().is_some_and(|o| o.watch.id == id) {
+                        return Err(self.lost(&mut inner, None).await);
+                    }
+                    return Err(Error::ConnectionLost { recovery_conflict });
+                }
+            }
+        }
+    }
+
     /// Releases it: closes the connection, never reusing it, and frees its
     /// slot at once (R-0692, R-0698). The same as `db.release(held).await`.
     /// It takes `self`, so using `held` after is a compile error (R-0690).
@@ -261,7 +378,7 @@ impl Held {
         let Some(object) = inner.object.take() else {
             return;
         };
-        if let Some(slot) = self.close(object, in_flight) {
+        if let Some(slot) = close(&self.core, &self.share, object, in_flight) {
             let mut slot = slot;
             // Dropping the client sends Terminate; the socket task ends once
             // it's out, so the session is gone when this returns, or about to
@@ -271,33 +388,28 @@ impl Held {
         }
     }
 
-    /// The connection, opened first when this hold has none: after a lost
-    /// one, a new connection from the pool, set up as the first was (R-0699).
-    /// A connection found closed is lost: `ConnectionLost`, and its slot is
-    /// freed (R-0697).
+    /// Opens a connection when this hold has none: after a lost one, a new
+    /// connection from the pool, set up as the first was (R-0699). The
+    /// connection an `on_connect` function runs on never opens another.
+    async fn reopen(&self, inner: &mut Inner) -> Result<()> {
+        if inner.object.is_none() {
+            if self.id.is_none() {
+                return Err(Error::ConnectionLost {
+                    recovery_conflict: false,
+                });
+            }
+            self.open(inner).await?;
+        }
+        Ok(())
+    }
+
+    /// The connection, opened first when this hold has none. Reconnecting
+    /// holds the lock, so other uses wait for it to finish. A connection
+    /// found closed is lost: `ConnectionLost`, and its slot is freed
+    /// (R-0697).
     async fn ready(&self) -> Result<tokio::sync::MutexGuard<'_, Inner>> {
         let mut inner = self.inner.lock().await;
-        if inner.object.is_none() {
-            // Not under the lock: on_connect's queries take it.
-            drop(inner);
-            let object = self.open().await?;
-            inner = self.inner.lock().await;
-            if let Some(old) = inner.object.replace(object) {
-                // Another use reconnected meanwhile: keep the first.
-                let new = inner.object.replace(old).expect("just put");
-                drop(Object::take(new));
-            } else {
-                // The channels this hold listens on, on the new session.
-                let channels = inner.channels.clone();
-                for channel in channels {
-                    let client = inner.object.as_ref().expect("just put").client();
-                    let statement = format!("LISTEN {}", quote_ident(&channel));
-                    if let Err(e) = client.simple_query(&statement).await {
-                        return Err(self.failed(&mut inner, e).await);
-                    }
-                }
-            }
-        }
+        self.reopen(&mut inner).await?;
         if inner.object.as_ref().expect("open").client().is_closed() {
             return Err(self.lost(&mut inner, None).await);
         }
@@ -307,7 +419,7 @@ impl Held {
     /// The error for a failed statement: `ConnectionLost` when the session is
     /// gone, freeing its slot; otherwise the server's error.
     async fn failed(&self, inner: &mut Inner, e: tokio_postgres::Error) -> Error {
-        if e.is_closed() || e.as_db_error().is_some_and(is_fatal) {
+        if ends_session(&e) {
             self.lost(inner, Some(&e)).await
         } else {
             Error::Postgres(Box::new(e))
@@ -324,35 +436,100 @@ impl Held {
         let mut slot = Object::take(object);
         drop(slot.client.take());
         let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
-        let recovery_conflict = e
-            .and_then(tokio_postgres::Error::as_db_error)
-            .is_some_and(is_recovery_conflict)
-            || slot
-                .closed_by
-                .get()
-                .and_then(tokio_postgres::Error::as_db_error)
-                .is_some_and(is_recovery_conflict);
-        Error::ConnectionLost { recovery_conflict }
+        Error::ConnectionLost {
+            recovery_conflict: ended_by_conflict(e, &slot.watch),
+        }
+    }
+}
+
+impl Notes {
+    fn reported(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
+        self.reported.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// A connection taken for a hold and not yet stored in it. Dropped first,
+/// as when the future setting it up is dropped or a step fails, it closes
+/// the connection, never putting it back in the pool, since the hold's
+/// setup may have changed its session (R-0698).
+struct Taken {
+    object: Option<Object<Manager>>,
+    /// A statement was sent and not answered.
+    in_flight: bool,
+    core: managed::Pool<Manager>,
+    share: Option<Arc<Share>>,
+}
+
+impl Taken {
+    fn slot(&self) -> &Slot {
+        self.object.as_ref().expect("taken")
     }
 
-    /// Takes a connection out of the pool for good: at once, freeing its
-    /// slot, or, with a statement still running on it, once a cancel request
-    /// has stopped it and it has closed (R-0629). `Some` when it's out at
-    /// once, for the caller to finish closing.
-    fn close(&self, object: Object<Manager>, in_flight: bool) -> Option<Slot> {
-        if in_flight
-            && !object.client().is_closed()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            runtime.spawn(cancel_and_close(
-                self.core.clone(),
-                self.share.clone(),
-                object,
-            ));
-            return None;
-        }
-        Some(Object::take(object))
+    /// Runs `sql` with the simple protocol.
+    async fn simple(&mut self, sql: &str) -> std::result::Result<(), tokio_postgres::Error> {
+        self.in_flight = true;
+        let result = self.slot().client().simple_query(sql).await;
+        self.in_flight = false;
+        result.map(drop)
     }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        if let Some(object) = self.object.take() {
+            drop(close(&self.core, &self.share, object, self.in_flight));
+        }
+    }
+}
+
+/// Takes a connection out of the pool for good: at once, freeing its slot,
+/// or, with a statement still running on it, once a cancel request has
+/// stopped it and it has closed (R-0629). `Some` when it's out at once, for
+/// the caller to finish closing; dropping it closes the connection.
+fn close(
+    core: &managed::Pool<Manager>,
+    share: &Option<Arc<Share>>,
+    object: Object<Manager>,
+    in_flight: bool,
+) -> Option<Slot> {
+    if in_flight
+        && !object.client().is_closed()
+        && let Ok(runtime) = tokio::runtime::Handle::try_current()
+    {
+        runtime.spawn(cancel_and_close(core.clone(), share.clone(), object));
+        return None;
+    }
+    Some(Object::take(object))
+}
+
+/// Whether a statement's error means the session is gone: the connection
+/// closed, or the server sent `FATAL` or `PANIC`.
+fn ends_session(e: &tokio_postgres::Error) -> bool {
+    e.is_closed() || e.as_db_error().is_some_and(is_fatal)
+}
+
+/// The error for a statement that failed while a hold set a connection up:
+/// `ConnectionLost` when the session is gone, otherwise the server's error.
+fn setup_error(e: tokio_postgres::Error, watch: &Watch) -> Error {
+    if ends_session(&e) {
+        Error::ConnectionLost {
+            recovery_conflict: ended_by_conflict(Some(&e), watch),
+        }
+    } else {
+        Error::Postgres(Box::new(e))
+    }
+}
+
+/// Whether a recovery conflict ended the connection, by the statement's
+/// error or the one its socket task kept.
+fn ended_by_conflict(e: Option<&tokio_postgres::Error>, watch: &Watch) -> bool {
+    e.and_then(tokio_postgres::Error::as_db_error)
+        .is_some_and(is_recovery_conflict)
+        || watch
+            .closed_by
+            .get()
+            .and_then(tokio_postgres::Error::as_db_error)
+            .is_some_and(is_recovery_conflict)
 }
 
 impl Drop for Held {
@@ -370,7 +547,7 @@ impl Drop for Held {
         let in_flight = inner.in_flight;
         if let Some(object) = inner.object.take() {
             // Dropping the slot drops the client, which closes the connection.
-            drop(self.close(object, in_flight));
+            drop(close(&self.core, &self.share, object, in_flight));
         }
     }
 }
@@ -438,7 +615,7 @@ fn is_fatal(db: &DbError) -> bool {
 
 /// Whether a hot standby's replay ended the session over a recovery
 /// conflict: `FATAL` with SQLSTATE `40001` (proof 17, SG).
-fn is_recovery_conflict(db: &DbError) -> bool {
+pub(crate) fn is_recovery_conflict(db: &DbError) -> bool {
     is_fatal(db) && *db.code() == SqlState::T_R_SERIALIZATION_FAILURE
 }
 

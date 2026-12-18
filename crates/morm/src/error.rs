@@ -74,8 +74,13 @@ pub enum Error {
     },
     /// A model's rules or `clean` refused the value.
     Validation(Box<ValidationErrors>),
-    /// No connection became free within the pool's wait.
+    /// No connection was free: the pool stayed at `max` for its whole
+    /// `wait_timeout`, or `db.hold()` was past `max_holds`, which is
+    /// refused at once.
     PoolBusy,
+    /// `db.close()` has closed the pool: no checkout or hold will succeed
+    /// again, so don't retry it.
+    PoolClosed,
     /// The connection to the server was lost.
     ConnectionLost {
         /// Whether a recovery conflict on a hot standby ended it.
@@ -182,7 +187,13 @@ impl fmt::Display for Error {
                 None => f.write_str("the groups in force don't allow this model"),
             },
             Error::Validation(errors) => fmt::Display::fmt(errors, f),
-            Error::PoolBusy => f.write_str("no connection became free within the pool's wait"),
+            Error::PoolBusy => f.write_str(
+                "no connection was free: the pool stayed at max for its whole wait_timeout, or \
+                 db.hold() is past max_holds",
+            ),
+            Error::PoolClosed => {
+                f.write_str("the pool is closed: db.close() was called, so nothing more runs on it")
+            }
             Error::ConnectionLost { recovery_conflict } => {
                 if *recovery_conflict {
                     f.write_str("a recovery conflict on the standby ended the connection")
@@ -416,6 +427,16 @@ mod tests {
                     recovery_conflict: true,
                 },
                 "a recovery conflict on the standby ended the connection",
+            ),
+            // covers: R-0450, R-1304
+            (
+                Error::PoolBusy,
+                "no connection was free: the pool stayed at max for its whole wait_timeout, or \
+                 db.hold() is past max_holds",
+            ),
+            (
+                Error::PoolClosed,
+                "the pool is closed: db.close() was called, so nothing more runs on it",
             ),
             (
                 Error::OutOfRange { field: Some("qty") },

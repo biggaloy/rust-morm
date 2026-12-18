@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use deadpool::Runtime;
@@ -27,7 +27,7 @@ use morm_core::config::{AutoCount, Config, Opened, Pooler};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
-use crate::connect::Connector;
+use crate::connect::{Connector, Watch};
 use crate::stats::{HoldStat, PoolStats};
 use crate::{Error, Result};
 
@@ -58,8 +58,9 @@ pub(crate) struct Slot {
     tls: bool,
     /// Whether it reaches the server over TCP.
     pub(crate) tcp: bool,
-    /// The error that closed it, kept by its task (R-0697).
-    pub(crate) closed_by: Arc<OnceLock<tokio_postgres::Error>>,
+    /// The error that closed it, kept by its task (R-0697), and where a
+    /// hold's notifications go (R-1303).
+    pub(crate) watch: Arc<Watch>,
     /// Its entry in [`Tasks`], removed when it drops.
     _entry: TaskEntry,
     /// The pool's statement generation when it opened (R-0975).
@@ -158,7 +159,7 @@ impl managed::Manager for Manager {
                         task: link.task,
                         tls: link.tls,
                         tcp: link.tcp,
-                        closed_by: link.closed_by,
+                        watch: link.watch,
                         generation: self.generation.load(Ordering::Acquire),
                         queries: 0,
                         returned: Instant::now(),
@@ -267,11 +268,11 @@ impl Shared {
     }
 
     /// Counts a new hold, or refuses it with `PoolBusy` past `max_holds`
-    /// (R-0450), or once the pool is closing. Its id, for
-    /// [`Shared::end_hold`].
+    /// (R-0450), or with `PoolClosed` once the pool is closing (R-1304). Its
+    /// id, for [`Shared::end_hold`].
     pub(crate) fn start_hold(&self, created_at: &'static Location<'static>) -> Result<u64> {
         if self.closing.load(Ordering::Acquire) {
-            return Err(Error::PoolBusy);
+            return Err(Error::PoolClosed);
         }
         let mut holds = self.holds();
         if holds.len() >= self.max_holds.load(Ordering::Relaxed) {
@@ -568,13 +569,13 @@ const CLOSE_POLL: Duration = Duration::from_millis(5);
 
 /// Takes one connection out of the pool, waiting up to `wait_timeout` for
 /// it, then `PoolBusy` (R-0629, R-0643, R-0627), and counts the wait. After
-/// `db.close()` has started, nothing is taken: `PoolBusy`.
+/// `db.close()` has started, nothing is taken: `PoolClosed` (R-1304).
 pub(crate) async fn take(
     deadpool: &managed::Pool<Manager>,
     shared: &Shared,
 ) -> Result<Object<Manager>> {
     if shared.closing() {
-        return Err(Error::PoolBusy);
+        return Err(Error::PoolClosed);
     }
     let start = Instant::now();
     let got = deadpool.get().await;
@@ -588,11 +589,12 @@ pub(crate) async fn take(
 
 /// A `deadpool` error as morm's: a wait past `wait_timeout` is `PoolBusy`
 /// (R-0627); a connection that couldn't open, its own error; a pool
-/// `db.close()` closed has no connection to give, `PoolBusy` too.
+/// `db.close()` closed has no connection to give: `PoolClosed` (R-1304).
 fn pool_error(e: PoolError<Error>) -> Error {
     match e {
         PoolError::Backend(e) => e,
-        PoolError::Timeout(TimeoutType::Wait) | PoolError::Closed => Error::PoolBusy,
+        PoolError::Timeout(TimeoutType::Wait) => Error::PoolBusy,
+        PoolError::Closed => Error::PoolClosed,
         // morm sets no create or recycle timeout (connect_timeout bounds an
         // open), sets a runtime and adds no hook.
         PoolError::Timeout(_) | PoolError::NoRuntimeSpecified | PoolError::PostCreateHook(_) => {
