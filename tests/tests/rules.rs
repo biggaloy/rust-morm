@@ -442,7 +442,9 @@ async fn each_column_family_db_check_takes_agrees_with_the_app() {
 
 /// Literal defaults the rules take, each as Postgres stores it (S9-10): a
 /// quoted number on a number field, `Infinity` beside a `min`, a list and
-/// `bytea` beside `len`, and a bare number and a boolean on a text field.
+/// `bytea` beside `len`, and a bare number and a boolean on a text field;
+/// and a literal cast to the column's own type, read as the literal inside
+/// (S9-12), with a cast to `varchar(n)` cut as Postgres cuts it.
 #[morm::model(table = "defaulted")]
 pub struct Defaulted {
     #[col(pk)]
@@ -459,6 +461,17 @@ pub struct Defaulted {
     pub num_text: Option<String>,
     #[col(default = "true", choices = "true,false", db_check)]
     pub flag_text: Option<String>,
+    #[col(default = "'{}'::text[]", len = "..=3", db_check)]
+    pub cast_list: Option<Vec<String>>,
+    #[col(default = "'0'::integer", min = 0, max = 9, db_check)]
+    pub cast_int: Option<i32>,
+    #[col(
+        sql = "varchar(3)",
+        default = "'abcd'::varchar(3)",
+        choices = "abc,xyz",
+        db_check
+    )]
+    pub cut: Option<String>,
 }
 
 // covers: R-0302, R-0292
@@ -476,6 +489,9 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
     \"bytes\" bytea DEFAULT '\\x0102',
     \"num_text\" text DEFAULT 5.0,
     \"flag_text\" text DEFAULT true,
+    \"cast_list\" text[] DEFAULT '{}'::text[],
+    \"cast_int\" integer DEFAULT '0'::integer,
+    \"cut\" varchar(3) DEFAULT 'abcd'::varchar(3),
     CONSTRAINT \"__CHK_defaulted_quoted_int_rules__\"
         CHECK (\"quoted_int\" >= '1' AND \"quoted_int\" <= '9'),
     CONSTRAINT \"__CHK_defaulted_top_rules__\" CHECK (\"top\" >= '0' AND \"top\" <> 'NaN'),
@@ -484,7 +500,11 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
     CONSTRAINT \"__CHK_defaulted_bytes_rules__\" CHECK (octet_length(\"bytes\") <= 2),
     CONSTRAINT \"__CHK_defaulted_num_text_rules__\" CHECK (char_length(\"num_text\") = 3),
     CONSTRAINT \"__CHK_defaulted_flag_text_rules__\"
-        CHECK (\"flag_text\" IN ('true', 'false'))
+        CHECK (\"flag_text\" IN ('true', 'false')),
+    CONSTRAINT \"__CHK_defaulted_cast_list_rules__\" CHECK (cardinality(\"cast_list\") <= 3),
+    CONSTRAINT \"__CHK_defaulted_cast_int_rules__\"
+        CHECK (\"cast_int\" >= '0' AND \"cast_int\" <= '9'),
+    CONSTRAINT \"__CHK_defaulted_cut_rules__\" CHECK (\"cut\" IN ('abc', 'xyz'))
 )";
     for sql in [
         "DROP SCHEMA IF EXISTS morm_step09_defaults CASCADE",
@@ -497,7 +517,8 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
     }
     let row = client
         .query_one(
-            "SELECT quoted_int, top, list, bytes, num_text, flag_text FROM defaulted",
+            "SELECT quoted_int, top, list, bytes, num_text, flag_text, cast_list, cast_int, cut \
+             FROM defaulted",
             &[],
         )
         .await
@@ -510,6 +531,9 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
         bytes: row.get(3),
         num_text: row.get(4),
         flag_text: row.get(5),
+        cast_list: row.get(6),
+        cast_int: row.get(7),
+        cut: row.get(8),
     };
     assert_eq!(stored.quoted_int, Some(5));
     assert_eq!(stored.top, Some(f64::INFINITY));
@@ -517,6 +541,9 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
     assert_eq!(stored.bytes, Some(vec![1, 2]));
     assert_eq!(stored.num_text.as_deref(), Some("5.0"));
     assert_eq!(stored.flag_text.as_deref(), Some("true"));
+    assert_eq!(stored.cast_list, Some(Vec::new()));
+    assert_eq!(stored.cast_int, Some(0));
+    assert_eq!(stored.cut.as_deref(), Some("abc"));
     check_rules(&stored).unwrap();
     simple_rows(&client, "DROP SCHEMA morm_step09_defaults CASCADE").await;
 }

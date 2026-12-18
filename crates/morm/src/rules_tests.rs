@@ -664,6 +664,17 @@ pub struct Defaulted {
     pub num_text: Option<String>,
     #[col(default = "true", choices = "true,false", db_check)]
     pub flag_text: Option<String>,
+    #[col(default = "'{}'::text[]", len = "..=3", db_check)]
+    pub cast_list: Option<Vec<String>>,
+    #[col(default = "'0'::integer", min = 0, max = 9, db_check)]
+    pub cast_int: Option<i32>,
+    #[col(
+        sql = "varchar(3)",
+        default = "'abcd'::varchar(3)",
+        choices = "abc,xyz",
+        db_check
+    )]
+    pub cut: Option<String>,
 }
 
 // covers: R-0302
@@ -693,6 +704,15 @@ fn the_defaults_test_pins_the_checks_the_macro_writes() {
         def("flag_text"),
         Some("CHECK (\"flag_text\" IN ('true', 'false'))")
     );
+    assert_eq!(
+        def("cast_list"),
+        Some("CHECK (cardinality(\"cast_list\") <= 3)")
+    );
+    assert_eq!(
+        def("cast_int"),
+        Some("CHECK (\"cast_int\" >= '0' AND \"cast_int\" <= '9')")
+    );
+    assert_eq!(def("cut"), Some("CHECK (\"cut\" IN ('abc', 'xyz'))"));
 }
 
 /// The rules CHECK on `column`, if there is one.

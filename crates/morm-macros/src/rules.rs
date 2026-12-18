@@ -1330,7 +1330,7 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
              default as a plain literal, or cast it to the column's own type"
         );
         let same = respan(quote!(#p::same_text), span);
-        let assert = respan(quote!(::core::assert!(SAME, #message);), span);
+        let assert = respan(quote!(::core::assert!(SAME, "{}", #message);), span);
         asserts.extend(quote!(const _: () = {
             const SAME: bool = #same(#column, #rendered);
             #assert
