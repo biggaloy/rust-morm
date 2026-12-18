@@ -1,6 +1,6 @@
 # Brief: step 06, bases, indexes and constraint names
 
-Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its branch `step-06-bases-indexes` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #17, head `ff380ff`, CI green, no new IDs, S5-23 fixed first, one open question, 2026-12-17. Started 2026-12-17 (`isolation: worktree`, background, Opus, high effort). If its branch `step-06-bases-indexes` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
