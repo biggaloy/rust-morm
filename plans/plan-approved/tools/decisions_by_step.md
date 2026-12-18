@@ -162,7 +162,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-12 Decisions; 0 read, 12 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -176,6 +176,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's review 3 (2026-12-18) (names the step)
 - in text: Step 09's review 3 choices (2026-12-18) (names the step)
 - in text: Step 09's fix 3 (2026-12-18) (names the step)
+- in text: Step 09's focused check 4 (2026-12-18) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
