@@ -450,7 +450,9 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
     // past it.
     if let Stores::Numeric(scale) = col.sql.as_deref().map_or(Stores::Other, stores) {
         let sql = col.sql.as_deref().unwrap_or_default();
-        let keeps = if scale >= 0 {
+        let keeps = if scale == 1 {
+            "1 digit after the point".to_owned()
+        } else if scale >= 0 {
             format!("{scale} digits after the point")
         } else {
             format!(
@@ -1967,14 +1969,14 @@ mod tests {
                 quote!(max = 0.25),
                 "max",
                 "0.25",
-                "1 digits after the point",
+                "1 digit after the point",
             ),
             (
                 "numeric(5,1)",
                 quote!(min = 0.25, max = 9.9, db_check),
                 "min",
                 "0.25",
-                "1 digits after the point",
+                "1 digit after the point",
             ),
             (
                 "decimal(5, 0)",

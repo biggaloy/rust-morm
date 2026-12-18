@@ -5,7 +5,8 @@
 // as the text Postgres writes; a list or `bytea` default the macro can't
 // count for certain is refused, saying why. A text's `len` is refused over
 // a type that rewrites text (`jsonb`, the one-byte `"char"`, `name`), and
-// a `len` whose minimum is past a `varchar(n)`'s `n` (S9-11).
+// a `len` whose minimum is past a `varchar(n)`'s `n` (S9-11), with a
+// collation after it too (S9-13).
 use morm::model;
 
 #[model]
@@ -34,6 +35,8 @@ pub struct Lengths {
     pub label: String,
     #[col(sql = "varchar(3)", len = "4..=5")]
     pub short_len: String,
+    #[col(sql = "varchar(3) collate \"C\"", len = "4..=5")]
+    pub short_collated: String,
 }
 
 fn main() {}
