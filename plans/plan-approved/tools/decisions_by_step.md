@@ -129,7 +129,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-15 Decisions; 0 read, 15 in text.
+17 Decisions; 0 read, 17 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -137,6 +137,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's review 1 (2026-12-10) (IDs here: R-0326; spans: 7 here; `no_default` in 04; 1 explained below)
 - in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-0127, R-0326; spans: 8 here)
 - in text: Step 04's fix round 1 landed (2026-12-10) (IDs here: R-0127, R-0326, R-1297; spans: 3 here)
+- in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 05's questions (2026-12-16) (names the step; spans: 3 here; `<> 0` in 05, 13; `bench.yml` in 48; `bytea` in 05, 13; `int2[]` in 05, 13)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 3 here; `Error::OutOfRange` in 05, 13, 50; `varchar` in 04, 05, 13, 50)
 - in text: Step 05's fix round 2 (2026-12-17) (IDs here: R-0328)
@@ -144,6 +145,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06 built (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 06's question (2026-12-17) (names the step)
 - in text: Step 06's review 1 (2026-12-17) (IDs here: R-0137, R-0140, R-0328, R-0329, R-1297; spans: 1 here)
+- in text: Step 06's review 1 choices (2026-12-18) (IDs here: R-0137, R-0140)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 
@@ -160,8 +162,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-9 Decisions; 0 read, 9 in text.
+11 Decisions; 0 read, 11 in text.
 
+- in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
 - in text: Step 09's question (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
@@ -171,6 +174,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's review 2 choices (2026-12-17) (names the step)
 - in text: Step 09's fix 2 (2026-12-18) (names the step)
 - in text: Step 09's review 3 (2026-12-18) (names the step)
+- in text: Step 09's review 3 choices (2026-12-18) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -224,7 +228,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-19 Decisions; 0 read, 19 in text.
+20 Decisions; 0 read, 20 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -234,6 +238,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 3 landed (2026-12-09) (IDs here: R-0640; spans: 12 here)
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0647; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
+- in text: Step 12's review 1 (2026-12-18) (names the step)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 1 choices (2026-12-17) (names the step)
@@ -248,7 +253,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-23 Decisions; 0 read, 23 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -273,6 +278,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0700; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 - in text: Step 03's question 14 (2026-12-09) (IDs here: R-0700; spans: 5 here)
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (IDs here: R-0670; spans: 9 here)
+- in text: Dependabot PRs, second batch (2026-12-18) (names the step)
+- in text: Step 12 built (2026-12-18) (names the step)
+- in text: Step 12's review 1 (2026-12-18) (names the step)
+- in text: Step 12's review 1 choices (2026-12-18) (names the step)
 
 ## Step 13: Numbers and special types
 
@@ -586,12 +595,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
 - in text: CF to CI, a partition's key and identity (IDs here: R-1175; spans: 5 here; `import` in 33, 34, 39, 41, 44, 50)
 - in text: CL and CM, `BY DEFAULT` identity and `serial` to identity (IDs here: R-1132, T-0274; spans: 10 here)
+- in text: Step 06's review 1 choices (2026-12-18) (names the step)
 
 ## Step 31: `lint`
 

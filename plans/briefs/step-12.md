@@ -1,6 +1,6 @@
 # Brief: step 12, `db.hold()`, jobs and PgBouncer
 
-Started 2026-12-18 (`isolation: worktree`, background, Opus, high effort). If its branch `step-12-hold-pooler` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #23, head `52c0827`, CI green, no new IDs, two open questions, 2026-12-18. Started 2026-12-18 (`isolation: worktree`, background, Opus, high effort). If its branch `step-12-hold-pooler` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
