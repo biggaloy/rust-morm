@@ -113,9 +113,14 @@ enum Tok {
 
 /// What `sql` does to a literal default.
 pub(crate) fn stores(sql: &str) -> Stores {
-    let Some(toks) = tokens(sql) else {
-        return Stores::Other;
-    };
+    match tokens(sql) {
+        Some(toks) => stores_of(&toks),
+        None => Stores::Other,
+    }
+}
+
+/// [`stores`] of a type's tokens.
+fn stores_of(toks: &[Tok]) -> Stores {
     let mut p = 0;
     let at = |i: usize| toks.get(i);
     let name = |i: usize| match at(i) {
@@ -782,6 +787,158 @@ pub(crate) fn counts_list(sql: Option<&str>) -> bool {
         .iter()
         .any(|t| matches!(t, Tok::Word(w) if w == "array") || *t == Tok::Punct('['));
     list && name.is_some_and(known)
+}
+
+/// `toks` without a `COLLATE` clause at the end, `collate` and a name,
+/// with its schema or not; `toks` as they are when there is none, or when
+/// what follows `collate` isn't a name.
+fn without_collate(toks: &[Tok]) -> &[Tok] {
+    let Some(at) = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Word(w) if w == "collate"))
+    else {
+        return toks;
+    };
+    let name = |t: &Tok| matches!(t, Tok::Word(_) | Tok::Quoted(_));
+    match &toks[at + 1..] {
+        [n] if name(n) => &toks[..at],
+        [s, Tok::Punct('.'), n] if name(s) && name(n) => &toks[..at],
+        _ => toks,
+    }
+}
+
+/// The `n` of a `varchar(n)` column, in any spelling [`stores`] reads, with
+/// a `COLLATE` clause after it or not (S9-11, S9-13).
+pub(crate) fn varchar_length(sql: &str) -> Option<i64> {
+    match stores_of(without_collate(&tokens(sql)?)) {
+        Stores::Varchar(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// A type as Postgres resolves it, whatever spelling names it: its name in
+/// `pg_catalog` for a keyword spelling (`integer` is `int4`, `character
+/// varying` is `varchar`, `double precision` and `float(53)` are `float8`,
+/// a bare `char` is `bpchar(1)`), its type modifiers as Postgres reads them
+/// (`numeric(5)` is `numeric(5,0)`), and whether it's a list (`[]`, `[n]`
+/// or `array`, any number of times). A `COLLATE` clause after it is left
+/// out: it changes how text compares, not what the column stores. Two
+/// spellings are the same type when their `Canon`s are equal (S9-12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Canon {
+    /// The name, `schema.name` outside `pg_catalog` (`citext` in any
+    /// schema).
+    name: String,
+    mods: Vec<i64>,
+    list: bool,
+}
+
+impl Canon {
+    /// As a field type's own column names it when there's no `sql`
+    /// (`morm::__private::Probe`'s `COLUMN`): `int4`, `numeric(20,0)`,
+    /// `text[]`.
+    pub(crate) fn render(&self) -> String {
+        let mut out = self.name.clone();
+        if !self.mods.is_empty() {
+            let mods: Vec<String> = self.mods.iter().map(i64::to_string).collect();
+            out.push_str(&format!("({})", mods.join(",")));
+        }
+        if self.list {
+            out.push_str("[]");
+        }
+        out
+    }
+}
+
+/// The type `sql` names, as [`Canon`]; `None` for anything that isn't a
+/// type name morm reads, with its modifiers and list suffix.
+pub(crate) fn canonical(sql: &str) -> Option<Canon> {
+    let all = tokens(sql)?;
+    let toks = without_collate(&all);
+    let at = |i: usize| toks.get(i);
+    let word = |i: usize| match at(i) {
+        Some(Tok::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    // The name, where its modifiers start, and the modifiers a bare
+    // keyword spelling stands for.
+    let (mut name, mut p, bare): (String, usize, Vec<i64>) = match (at(0), at(1), at(2)) {
+        (
+            Some(Tok::Word(s) | Tok::Quoted(s)),
+            Some(Tok::Punct('.')),
+            Some(Tok::Word(n) | Tok::Quoted(n)),
+        ) => {
+            let name = if n == "citext" || s == "pg_catalog" {
+                n.clone()
+            } else {
+                format!("{s}.{n}")
+            };
+            (name, 3, Vec::new())
+        }
+        (Some(Tok::Quoted(n)), _, _) => (n.clone(), 1, Vec::new()),
+        (Some(Tok::Word(w)), _, _) => {
+            // `char` and its other spellings: `varchar` with `varying`
+            // after them, else `bpchar`, which is `bpchar(1)` bare.
+            let chars = |i: usize| {
+                if word(i) == Some("varying") {
+                    ("varchar".to_owned(), i + 1, Vec::new())
+                } else {
+                    ("bpchar".to_owned(), i, vec![1])
+                }
+            };
+            let named = |n: &str| (n.to_owned(), 1, Vec::new());
+            match w.as_str() {
+                "smallint" => named("int2"),
+                "integer" | "int" => named("int4"),
+                "bigint" => named("int8"),
+                "decimal" | "dec" => named("numeric"),
+                "real" => named("float4"),
+                "boolean" => named("bool"),
+                "double" if word(1) == Some("precision") => ("float8".to_owned(), 2, Vec::new()),
+                "char" | "character" | "nchar" => chars(1),
+                "national" if matches!(word(1), Some("char" | "character")) => chars(2),
+                "bit" if word(1) == Some("varying") => ("varbit".to_owned(), 2, Vec::new()),
+                "bit" => ("bit".to_owned(), 1, vec![1]),
+                n => named(n),
+            }
+        }
+        _ => return None,
+    };
+    let mut mods = modifiers(toks, &mut p)?;
+    if mods.is_empty() {
+        mods = bare;
+    }
+    // `float(p)`: 1 to 24 bits is `float4`, 25 to 53 `float8`.
+    if name == "float" && matches!(at(0), Some(Tok::Word(_))) {
+        name = match mods.as_slice() {
+            [] => "float8",
+            [1..=24] => "float4",
+            [25..=53] => "float8",
+            _ => return None,
+        }
+        .to_owned();
+        mods.clear();
+    }
+    if name == "numeric"
+        && let [precision] = mods.as_slice()
+    {
+        mods = vec![*precision, 0];
+    }
+    // `time` and `timestamp` `with` or `without time zone`.
+    if matches!(name.as_str(), "time" | "timestamp")
+        && matches!(at(0), Some(Tok::Word(_)))
+        && word(p + 1) == Some("time")
+        && word(p + 2) == Some("zone")
+    {
+        match word(p) {
+            Some("with") => name.push_str("tz"),
+            Some("without") => {}
+            _ => return None,
+        }
+        p += 3;
+    }
+    let list = array_suffix(toks, &mut p);
+    (p == toks.len()).then_some(Canon { name, mods, list })
 }
 
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an

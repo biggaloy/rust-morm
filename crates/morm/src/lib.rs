@@ -76,7 +76,7 @@ pub mod __private {
     };
     pub use crate::model_support::{
         DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits, FlatColumn,
-        FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column,
+        FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column, same_text,
         takes_decimal, takes_int,
     };
     pub use crate::pool::Pooled;

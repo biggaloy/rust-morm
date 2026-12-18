@@ -58,12 +58,13 @@ use syn::{Expr, ExprLit, ExprUnary, Lit, Meta, UnOp};
 use crate::expand::Feature;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    ColDef, FloatColumn, Literal, ModelDef, Number, flag, float_column, literal, marker, number,
-    parse, quote_ident, respan, take, text,
+    ColDef, FloatColumn, Literal, ModelDef, Number, fits_scale, flag, float_column, literal,
+    marker, number, parse, quote_ident, respan, take, text,
 };
 use crate::model_types::probe;
 use crate::sql_type::{
-    Stores, TextRules, compares_numbers, counts_list, is_bytea, rewrites_text, stores, text_rules,
+    Canon, Stores, TextRules, canonical, compares_numbers, counts_list, is_bytea, rewrites_text,
+    stores, text_rules, varchar_length,
 };
 
 /// The feature's entry in [`crate::expand::FEATURES`].
@@ -355,14 +356,47 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
         }
     }
     // A literal default the rules refuse, as Postgres stores it in the
-    // column (S9-4, S9-10). A `len` is checked in `checks`, where the
-    // field's type says whether it measures text, a list or bytes.
-    if let Some((literal, span)) = sent(col) {
+    // column (S9-4, S9-10), a literal cast to the column's own type as the
+    // literal inside, and any other cast refused (S9-12). A `len` is
+    // checked in `checks`, where the field's type says whether it measures
+    // text, a list or bytes.
+    let sent = if r.declarative() {
+        sent(col).unwrap_or_else(|why| {
+            push(syn::Error::new(
+                col.default_span.unwrap_or_else(Span::call_site),
+                why,
+            ));
+            None
+        })
+    } else {
+        None
+    };
+    if let Some(s) = sent {
+        let span = s.span;
         let default = col.default.as_deref().unwrap_or_default();
         if r.min.is_some() || r.max.is_some() {
             let breaks =
                 |k: &str, b: &Bound| breaks_default(col, span, &format!("{k} = {}", b.written));
-            match number_default(&literal) {
+            match number_default(&s.lit) {
+                // A cast to `numeric(p, s)` rounds the number to the
+                // scale; one the scale keeps is stored as written.
+                Ok(NumberDefault::Number(n))
+                    if s.cast.as_ref().is_some_and(|(ty, _)| {
+                        matches!(stores(ty), Stores::Numeric(scale) if !fits_scale(&n, scale))
+                    }) =>
+                {
+                    let ty = s.cast.as_ref().map(|(ty, _)| ty.as_str()).unwrap_or_default();
+                    push(syn::Error::new(
+                        span,
+                        format!(
+                            "`default = \"{default}\"` beside `{field}`'s `min` or `max` casts \
+                             `{}` to `{ty}`, which keeps fewer digits, so Postgres rounds it and \
+                             morm can't check it as written. Write the number as the column \
+                             keeps it",
+                            s.written
+                        ),
+                    ));
+                }
                 Ok(NumberDefault::Number(n)) => {
                     for (k, b, refused) in [
                         ("min", &r.min, std::cmp::Ordering::Less),
@@ -406,9 +440,39 @@ fn read(col: &ColDef) -> syn::Result<Option<ColRules>> {
         }
         if let Some((choices, _)) = &r.choices
             && !text_refused
-            && !text_default(&literal, default).is_some_and(|t| choices.contains(&t))
+            && !s.text().is_some_and(|t| choices.contains(&t))
         {
             push(breaks_default(col, span, "choices"));
+        }
+    }
+    // S9-14: Postgres rounds a value to a `numeric(p, s)` column's scale,
+    // so a value the app took at a bound finer than the scale is stored
+    // past it.
+    if let Stores::Numeric(scale) = col.sql.as_deref().map_or(Stores::Other, stores) {
+        let sql = col.sql.as_deref().unwrap_or_default();
+        let keeps = if scale >= 0 {
+            format!("{scale} digits after the point")
+        } else {
+            format!(
+                "only multiples of 1{}",
+                "0".repeat(scale.unsigned_abs() as usize)
+            )
+        };
+        for (k, b) in [("min", &r.min), ("max", &r.max)] {
+            if let Some(b) = b
+                && !fits_scale(&b.n, scale)
+            {
+                push(syn::Error::new(
+                    b.span,
+                    format!(
+                        "`{k} = {}` is finer than `{field}`'s `{sql}` column keeps ({keeps}): \
+                         Postgres rounds a value at the bound past it, so the app would take a \
+                         value that's stored breaking the rule. Round the bound to the column's \
+                         scale, or widen the scale",
+                        b.written
+                    ),
+                ));
+            }
         }
     }
     if let (Some(min), Some(max)) = (&r.min, &r.max)
@@ -489,13 +553,270 @@ fn breaks_default(col: &ColDef, span: Span, rule: &str) -> syn::Error {
     )
 }
 
-/// The field's `default` read as a literal, and where it's written: every
-/// one [`literal`] reads, also where the model reads it as no literal
-/// because Postgres reads the text as a value of the column's own type (a
-/// number, a list, `bytea`), which the rules then check it as (S9-10).
-fn sent(col: &ColDef) -> Option<(Literal, Span)> {
-    let lit = literal(col.default.as_deref()?)?;
-    Some((lit, col.default_span.unwrap_or_else(Span::call_site)))
+/// A field's `default` as the rules check it (S9-10, S9-12).
+struct Sent {
+    lit: Literal,
+    /// The literal as written, inside a cast if there is one.
+    written: String,
+    span: Span,
+    /// The type a cast names, as written and as Postgres resolves it.
+    cast: Option<(String, Canon)>,
+}
+
+impl Sent {
+    /// The text a text column stores: as [`text_default`], cut to `n`
+    /// characters by a cast to `varchar(n)`, as Postgres cuts an explicit
+    /// cast (17.11 and 18.6).
+    fn text(&self) -> Option<String> {
+        let text = text_default(&self.lit, &self.written)?;
+        let cut = self
+            .cast
+            .as_ref()
+            .and_then(|(ty, _)| varchar_length(ty))
+            .and_then(|n| usize::try_from(n).ok());
+        Some(match cut {
+            Some(n) => text.chars().take(n).collect(),
+            None => text,
+        })
+    }
+}
+
+/// A `default` as [`split_cast`] reads it.
+#[derive(Debug, PartialEq)]
+enum Cast {
+    /// No cast.
+    None,
+    /// A cast morm doesn't read: of something other than one literal, a
+    /// chain of casts, or to a type it can't read.
+    Unread,
+    /// One literal cast once: `'x'::T`, `CAST('x' AS T)` or `T 'x'`.
+    Of { inner: String, ty: String },
+}
+
+/// `sql`'s characters, with what's inside a string constant, a quoted
+/// name or a comment replaced by `\0`, so punctuation and words found in
+/// the result are SQL's own; and the span of each string constant, from
+/// its opening quote to past its closing one.
+fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
+    let mut out = sql.to_vec();
+    let mut strings = Vec::new();
+    let mut i = 0;
+    let blank = |out: &mut Vec<char>, from: usize, to: usize| {
+        for c in &mut out[from..to.min(sql.len())] {
+            *c = '\0';
+        }
+    };
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    while i < sql.len() {
+        let c = sql[i];
+        let next = sql.get(i + 1).copied();
+        let start = i;
+        if c == '-' && next == Some('-') {
+            while i < sql.len() && sql[i] != '\n' {
+                i += 1;
+            }
+            blank(&mut out, start, i);
+        } else if c == '/' && next == Some('*') {
+            let mut depth = 0usize;
+            while i < sql.len() {
+                if sql[i] == '/' && sql.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if sql[i] == '*' && sql.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            blank(&mut out, start, i);
+        } else if c == '\'' || c == '"' {
+            // An escape string, `E'...'`, takes backslash escapes.
+            let escapes = c == '\''
+                && i > 0
+                && matches!(sql[i - 1], 'e' | 'E')
+                && (i < 2 || !ident(sql[i - 2]));
+            i += 1;
+            while i < sql.len() {
+                if escapes && sql[i] == '\\' {
+                    i += 2;
+                } else if sql[i] == c {
+                    i += 1;
+                    if sql.get(i) != Some(&c) {
+                        break;
+                    }
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+            blank(&mut out, start + 1, i.saturating_sub(1));
+            if c == '\'' {
+                strings.push((start, i.min(sql.len())));
+            }
+        } else if c == '$' && (i == 0 || !ident(sql[i - 1])) {
+            // A dollar-quoted string, `$$...$$` or `$tag$...$tag$`.
+            let mut j = i + 1;
+            while j < sql.len() && sql[j] != '$' && ident(sql[j]) {
+                j += 1;
+            }
+            if sql.get(j) == Some(&'$') {
+                let tag: Vec<char> = sql[i..=j].to_vec();
+                i = j + 1;
+                while i < sql.len() && !sql[i..].starts_with(&tag) {
+                    i += 1;
+                }
+                i = (i + tag.len()).min(sql.len());
+                blank(&mut out, start + 1, i.saturating_sub(1));
+                strings.push((start, i));
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    (out, strings)
+}
+
+/// Whether `masked[at..]` starts with the word `w`, in any case, with no
+/// name character on either side.
+fn word_at(masked: &[char], at: usize, w: &str) -> bool {
+    let ident = |c: &char| c.is_alphanumeric() || *c == '_' || *c == '$';
+    let n = w.chars().count();
+    masked.len() >= at + n
+        && masked[at..at + n]
+            .iter()
+            .zip(w.chars())
+            .all(|(a, b)| a.eq_ignore_ascii_case(&b))
+        && (at == 0 || !ident(&masked[at - 1]))
+        && !masked.get(at + n).is_some_and(ident)
+}
+
+/// A `default` as a cast of a literal: `'x'::T`, `CAST('x' AS T)` or
+/// `T 'x'`, the three ways Postgres writes a constant of a type (S9-12).
+fn split_cast(sql: &str) -> Cast {
+    let s: Vec<char> = sql.trim().chars().collect();
+    let (masked, strings) = mask(&s);
+    let text = |from: usize, to: usize| s[from..to].iter().collect::<String>();
+    let n = s.len();
+    // `::`, outside strings, names and comments.
+    let colons: Vec<usize> = (0..n.saturating_sub(1))
+        .filter(|&i| masked[i] == ':' && masked[i + 1] == ':')
+        .collect();
+    if let Some(&at) = colons.first() {
+        return if colons.len() == 1 {
+            Cast::Of {
+                inner: text(0, at).trim().to_owned(),
+                ty: text(at + 2, n).trim().to_owned(),
+            }
+        } else {
+            Cast::Unread
+        };
+    }
+    // `CAST ( ... AS ... )`.
+    if word_at(&masked, 0, "cast") {
+        let open = (4..n).find(|&i| !masked[i].is_whitespace());
+        let Some(open) = open.filter(|&i| masked[i] == '(' && masked[n - 1] == ')') else {
+            return Cast::Unread;
+        };
+        let mut depth = 0i32;
+        let mut as_at = Vec::new();
+        for i in open + 1..n - 1 {
+            match masked[i] {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ if depth == 0 && word_at(&masked, i, "as") => as_at.push(i),
+                _ => {}
+            }
+            if depth < 0 {
+                return Cast::Unread;
+            }
+        }
+        return match as_at.as_slice() {
+            [at] => Cast::Of {
+                inner: text(open + 1, *at).trim().to_owned(),
+                ty: text(at + 2, n - 1).trim().to_owned(),
+            },
+            _ => Cast::Unread,
+        };
+    }
+    // `T 'x'`: a string constant at the end, a type name before it. Right
+    // before the quote, `E`, `B`, `X`, `N` or `U&` make a string of
+    // another form, not a cast.
+    if let Some(&(start, end)) = strings.last()
+        && end == n
+        && start > 0
+        && s[start] == '\''
+    {
+        let ty = text(0, start);
+        let special =
+            matches!(ty.to_ascii_lowercase().as_str(), "e" | "b" | "x" | "n") || ty.ends_with('&');
+        if !special && canonical(&ty).is_some() {
+            return Cast::Of {
+                inner: text(start, n),
+                ty: ty.trim().to_owned(),
+            };
+        }
+    }
+    Cast::None
+}
+
+/// The field's `default` as the rules check it, and where it's written
+/// (S9-10, S9-12): every literal [`literal`] reads, also where the model
+/// reads it as no literal because Postgres reads the text as a value of the
+/// column's own type (a number, a list, `bytea`), and one literal cast to
+/// the column's own type, read as the literal inside. `Ok(None)` for a
+/// default that's neither, such as `now()`; an error for a cast morm can't
+/// check, which the rules refuse beside them.
+fn sent(col: &ColDef) -> Result<Option<Sent>, String> {
+    let Some(default) = col.default.as_deref() else {
+        return Ok(None);
+    };
+    let span = col.default_span.unwrap_or_else(Span::call_site);
+    let field = &col.path;
+    let unread = || {
+        format!(
+            "`default = \"{default}\"` beside `{field}`'s rules is a cast morm can't check: it \
+             checks a cast default only as one literal cast once to the column's own type, as \
+             `'{{}}'::text[]`, `CAST('0' AS integer)` or `integer '0'`. Write the default as a \
+             plain literal or such a cast, or drop the default or the rules"
+        )
+    };
+    let (inner, ty) = match split_cast(default) {
+        Cast::None => {
+            return Ok(literal(default).map(|lit| Sent {
+                lit,
+                written: default.to_owned(),
+                span,
+                cast: None,
+            }));
+        }
+        Cast::Unread => return Err(unread()),
+        Cast::Of { inner, ty } => (inner, ty),
+    };
+    let (Some(lit), Some(canon)) = (literal(&inner), canonical(&ty)) else {
+        return Err(unread());
+    };
+    if let Some(sql) = col.sql.as_deref()
+        && canonical(sql).as_ref() != Some(&canon)
+    {
+        return Err(format!(
+            "`default = \"{default}\"` beside `{field}`'s rules casts the literal to `{ty}`, \
+             which isn't the column's own type, `{sql}`: Postgres reads it as `{ty}` before \
+             storing it, so morm can't check it against the rules. Write the default as a \
+             plain literal, or cast it to the column's own type"
+        ));
+    }
+    Ok(Some(Sent {
+        lit,
+        written: inner,
+        span,
+        cast: Some((ty, canon)),
+    }))
 }
 
 /// A literal default on a field `min` and `max` compare.
@@ -697,9 +1018,11 @@ fn bytea_count(s: &str) -> Result<usize, &'static str> {
 /// the type. A default the macro can't count is refused beside `len`,
 /// saying why. `text` is false where the text's `len` is refused already.
 fn default_len(col: &ColDef, len: &Len, text: bool, asserts: &mut TokenStream) {
-    let Some((lit, span)) = sent(col) else {
+    // A cast `sent` refuses is refused in `read`.
+    let Ok(Some(sent)) = sent(col) else {
         return;
     };
+    let (lit, span) = (&sent.lit, sent.span);
     let p = quote!(::morm::__private);
     let v = value(col);
     let field = &col.path;
@@ -717,16 +1040,14 @@ fn default_len(col: &ColDef, len: &Len, text: bool, asserts: &mut TokenStream) {
              `len`"
         )),
     };
-    let quoted = match &lit {
+    let quoted = match lit {
         Literal::Str(s) => Ok(s.as_str()),
         _ => Err("a list's or `bytea`'s default is quoted text"),
     };
     let text_v = text
         .then(|| {
             verdict(
-                text_default(&lit, default)
-                    .map(|t| t.chars().count())
-                    .ok_or(""),
+                sent.text().map(|t| t.chars().count()).ok_or(""),
                 "quoted text",
             )
         })
@@ -957,8 +1278,8 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
         }
         // S9-11: Postgres refuses a `varchar(n)` value past `n` characters,
         // or cuts trailing spaces to fit, so no value it holds keeps a
-        // longer minimum.
-        if let Stores::Varchar(n) = stores(sql)
+        // longer minimum; with a collation too (S9-13).
+        if let Some(n) = varchar_length(sql)
             && i64::from(len.lo) > n
         {
             text_only(
@@ -987,6 +1308,33 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
             #(#choices)|* => {}
             _ => { #no }
         }));
+    }
+    // S9-12: with no `sql`, the column is the field type's own, so a cast
+    // default is checked as its literal only where the cast names that
+    // type.
+    if col.sql.is_none()
+        && r.declarative()
+        && let Ok(Some(Sent {
+            cast: Some((ty, canon)),
+            span,
+            ..
+        })) = sent(col)
+    {
+        let default = col.default.as_deref().unwrap_or_default();
+        let rendered = canon.render();
+        let column = probe(col, "COLUMN");
+        let message = format!(
+            "`default = \"{default}\"` beside `{field}`'s rules casts the literal to `{ty}`, \
+             which isn't the column's own type, the one `{field}`'s type maps to: Postgres reads \
+             it as `{ty}` before storing it, so morm can't check it against the rules. Write the \
+             default as a plain literal, or cast it to the column's own type"
+        );
+        let same = respan(quote!(#p::same_text), span);
+        let assert = respan(quote!(::core::assert!(SAME, #message);), span);
+        asserts.extend(quote!(const _: () = {
+            const SAME: bool = #same(#column, #rendered);
+            #assert
+        };));
     }
     if body.is_empty() {
         return body;
