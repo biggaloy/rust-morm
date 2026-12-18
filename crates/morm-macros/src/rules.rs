@@ -1960,6 +1960,72 @@ mod tests {
             "rules and `clean` check what the app writes, and `a` is generated \
              (`generated`), so the app never writes it"
         );
+        // S9-14: a bound finer than a `numeric(p, s)` column's scale.
+        for (sql, rules, k, written, keeps) in [
+            (
+                "numeric(5,1)",
+                quote!(max = 0.25),
+                "max",
+                "0.25",
+                "1 digits after the point",
+            ),
+            (
+                "numeric(5,1)",
+                quote!(min = 0.25, max = 9.9, db_check),
+                "min",
+                "0.25",
+                "1 digits after the point",
+            ),
+            (
+                "decimal(5, 0)",
+                quote!(min = 0.5),
+                "min",
+                "0.5",
+                "0 digits after the point",
+            ),
+            (
+                "numeric(5,-1)",
+                quote!(max = 5.0),
+                "max",
+                "5.0",
+                "only multiples of 10",
+            ),
+            (
+                "numeric(5,-2)",
+                quote!(max = 150),
+                "max",
+                "150",
+                "only multiples of 100",
+            ),
+        ] {
+            assert_eq!(
+                refused(quote!(#[col(sql = #sql, #rules)] a: f64)),
+                format!(
+                    "`{k} = {written}` is finer than `a`'s `{sql}` column keeps ({keeps}): \
+                     Postgres rounds a value at the bound past it, so the app would take a value \
+                     that's stored breaking the rule. Round the bound to the column's scale, or \
+                     widen the scale"
+                ),
+                "{sql} {rules}"
+            );
+        }
+        for (sql, rules) in [
+            ("numeric(5,1)", quote!(max = 0.2)),
+            ("numeric(5,1)", quote!(min = 0.25e1, max = 9.90)),
+            ("numeric(5,-1)", quote!(max = 50.0)),
+            ("numeric", quote!(max = 0.125)),
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = #sql, #rules)]
+                        a: f64,
+                    }
+                ))
+                .is_empty(),
+                "{sql} {rules}"
+            );
+        }
     }
 
     // covers: R-0176, R-0292
@@ -2253,6 +2319,255 @@ mod tests {
                 .is_empty(),
                 "{default}"
             );
+        }
+    }
+
+    // covers: R-0292, R-0302
+    #[test]
+    fn a_cast_default_is_read_as_its_literal() {
+        // S9-12 (a): a literal cast to the column's own type, in any of the
+        // three forms and any spelling of the type, is checked as the
+        // literal inside.
+        let breaks = |default: &str, rule: &str| {
+            format!(
+                "`default = \"{default}\"` breaks `a`'s own `{rule}`: a row that leaves `a` to \
+                 the database would hold a value its rules refuse. Change the default or the rule"
+            )
+        };
+        for default in [
+            "'0'::integer",
+            "'0' :: int4",
+            "0::pg_catalog.int4",
+            "CAST('0' AS int)",
+            "cast ( '0' as \"int4\" )",
+            "integer '0'",
+            "int4 '0'",
+        ] {
+            assert_eq!(
+                refused(
+                    quote!(#[col(sql = "integer", default = #default, min = 1)] a: Option<i32>)
+                ),
+                breaks(default, "min = 1"),
+                "{default}"
+            );
+        }
+        // A `len` is a const assertion, picked by the field's type.
+        let out = own(quote!(
+            struct S {
+                #[col(sql = "text[]", default = "'{}'::text[]", len = "1..")]
+                a: Option<Vec<String>>,
+            }
+        ));
+        assert!(
+            out.contains(&breaks("'{}'::text[]", "len").replace('"', "\\\"")),
+            "{out}"
+        );
+        assert_eq!(
+            refused(
+                quote!(#[col(sql = "varchar(5)", default = "'x'::character varying(5)",
+                choices = "a,b")] a: Option<String>)
+            ),
+            breaks("'x'::character varying(5)", "choices"),
+        );
+        // A cast to another type, a chain of casts, or a cast of something
+        // other than one literal is refused beside a rule.
+        assert_eq!(
+            refused(
+                quote!(#[col(sql = "text", default = "'5'::numeric", choices = "5")]
+                a: Option<String>)
+            ),
+            "`default = \"'5'::numeric\"` beside `a`'s rules casts the literal to `numeric`, \
+             which isn't the column's own type, `text`: Postgres reads it as `numeric` before \
+             storing it, so morm can't check it against the rules. Write the default as a plain \
+             literal, or cast it to the column's own type"
+        );
+        for default in [
+            "'0'::text::integer",
+            "(1)::integer",
+            "now()::integer",
+            "CAST(1 + 1 AS integer)",
+            "'1'::no such type",
+        ] {
+            assert_eq!(
+                refused(
+                    quote!(#[col(sql = "integer", default = #default, min = 1)] a: Option<i32>)
+                ),
+                format!(
+                    "`default = \"{default}\"` beside `a`'s rules is a cast morm can't check: it \
+                     checks a cast default only as one literal cast once to the column's own \
+                     type, as `'{{}}'::text[]`, `CAST('0' AS integer)` or `integer '0'`. Write \
+                     the default as a plain literal or such a cast, or drop the default or the \
+                     rules"
+                ),
+                "{default}"
+            );
+        }
+        // A cast to `numeric(p, s)` rounds a finer number: refused beside a
+        // bound, as it can't be checked as written.
+        assert_eq!(
+            refused(
+                quote!(#[col(sql = "numeric(5,1)", default = "'0.25'::numeric(5,1)", max = 1)]
+                a: Option<f64>)
+            ),
+            "`default = \"'0.25'::numeric(5,1)\"` beside `a`'s `min` or `max` casts `'0.25'` to \
+             `numeric(5,1)`, which keeps fewer digits, so Postgres rounds it and morm can't \
+             check it as written. Write the number as the column keeps it"
+        );
+        // What the rules take compiles: a cast `varchar(n)` cuts the text
+        // as Postgres does; a cast with no rule beside it, and a string of
+        // another form, aren't read.
+        for (sql, default, rules) in [
+            ("text[]", "'{a}'::text[]", quote!(len = "1..")),
+            ("_text", "'{a}'::_text", quote!(len = "1..")),
+            (
+                "varchar(3)",
+                "'abcd'::varchar(3)",
+                quote!(len = "..=3", choices = "abc"),
+            ),
+            ("text collate \"C\"", "'a'::text", quote!(choices = "a")),
+            ("text", "E'a'", quote!(choices = "b")),
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = #sql, default = #default, #rules)]
+                        a: Option<String>,
+                    }
+                ))
+                .is_empty(),
+                "{default}"
+            );
+        }
+        for (default, rules) in [
+            ("'5'::integer", quote!(min = 1)),
+            ("CAST('5' AS integer)", quote!(min = 1)),
+            ("'0'::text::integer", quote!()),
+        ] {
+            assert!(
+                errors(quote!(
+                    struct S {
+                        #[col(sql = "integer", default = #default, #rules)]
+                        a: Option<i32>,
+                    }
+                ))
+                .is_empty(),
+                "{default}"
+            );
+        }
+        // With no `sql`, whether the cast names the field type's own column
+        // is a const assertion, against the type's column as `Probe` names
+        // it.
+        let out = own(quote!(
+            struct S {
+                #[col(default = "'{}'::pg_catalog.text array", len = "..=3")]
+                a: Option<Vec<String>>,
+            }
+        ));
+        assert!(
+            out.contains("same_text (") && out.contains("\"text[]\""),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn casts_and_types_read_as_postgres_reads_them() {
+        let cast = |inner: &str, ty: &str| Cast::Of {
+            inner: inner.to_owned(),
+            ty: ty.to_owned(),
+        };
+        for (sql, want) in [
+            ("'{}'::text[]", cast("'{}'", "text[]")),
+            ("'a::b'::text", cast("'a::b'", "text")),
+            ("$$x$$::text", cast("$$x$$", "text")),
+            (
+                "CAST('a as b' AS varchar(3))",
+                cast("'a as b'", "varchar(3)"),
+            ),
+            ("double precision '1.5'", cast("'1.5'", "double precision")),
+            ("varchar(3) 'abc'", cast("'abc'", "varchar(3)")),
+            ("'a'::text /* :: */", cast("'a'", "text /* :: */")),
+            ("'a'::text::int", Cast::Unread),
+            ("CAST('a' AS text", Cast::Unread),
+            ("'a'", Cast::None),
+            ("E'a'", Cast::None),
+            ("x'1F'", Cast::None),
+            ("now()", Cast::None),
+            ("'a' || 'b'", Cast::None),
+            ("E'a\\'::b'", Cast::None),
+        ] {
+            assert_eq!(split_cast(sql), want, "{sql}");
+        }
+        // One type, every spelling.
+        for group in [
+            &[
+                "integer",
+                "int",
+                "int4",
+                "pg_catalog.int4",
+                "\"int4\"",
+                "INTEGER",
+            ][..],
+            &[
+                "varchar(3)",
+                "character varying(3)",
+                "char varying (3)",
+                "pg_catalog.varchar('3')",
+            ],
+            &["numeric(5)", "numeric(5,0)", "decimal(5, 0)", "dec(5)"],
+            &["double precision", "float8", "float", "float(53)"],
+            &["real", "float4", "float(24)"],
+            &["char", "character(1)", "bpchar(1)", "nchar"],
+            &[
+                "text[]",
+                "text array",
+                "text[3]",
+                "text[][]",
+                "text[] collate \"C\" ",
+            ],
+            &[
+                "timestamp with time zone",
+                "timestamptz",
+                "pg_catalog.timestamptz",
+            ],
+            &["boolean", "bool"],
+            &["citext", "public.citext", "ext.citext"],
+        ] {
+            for sql in group {
+                assert_eq!(canonical(sql), canonical(group[0]), "{sql}");
+                assert!(canonical(sql).is_some(), "{sql}");
+            }
+        }
+        for (a, b) in [
+            ("varchar(3)", "varchar(4)"),
+            ("varchar(3)", "varchar"),
+            ("text", "text[]"),
+            ("char", "\"char\""),
+            ("bpchar", "char"),
+            ("integer", "\"integer\""),
+            ("timestamp", "timestamptz"),
+            ("my.domain", "domain"),
+        ] {
+            assert_ne!(canonical(a), canonical(b), "{a} vs {b}");
+        }
+        for (sql, rendered) in [
+            ("integer", "int4"),
+            ("text array", "text[]"),
+            ("numeric(20)", "numeric(20,0)"),
+            ("double precision", "float8"),
+            ("timestamp with time zone", "timestamptz"),
+        ] {
+            assert_eq!(canonical(sql).unwrap().render(), rendered, "{sql}");
+        }
+        // S9-13: `varchar(n)`'s length with a collation after it.
+        for sql in [
+            "varchar(3)",
+            "varchar(3) COLLATE \"C\"",
+            "character varying(3) collate pg_catalog.\"default\"",
+        ] {
+            assert_eq!(varchar_length(sql), Some(3), "{sql}");
+        }
+        for sql in ["varchar", "text", "varchar(3)[]", "varchar(3) collate"] {
+            assert_eq!(varchar_length(sql), None, "{sql}");
         }
     }
 
