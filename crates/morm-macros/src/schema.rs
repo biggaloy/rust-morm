@@ -8,9 +8,11 @@
 //!   Postgres backs with a unique index of the same name; any other unique
 //!   key is a unique index only.
 //! - **Duplicates are compile errors** (R-0317): a second index with the same
-//!   method and columns, in the same order, as another or as the primary key,
-//!   unless it differs in `ops`, `filter`, `expr` or `include`. Base fields
-//!   are the model's fields by now, so they're included.
+//!   method and columns, in the same order and sort order (or that order
+//!   reversed on every column, which Postgres reads backwards), as another or
+//!   as the primary key, unless it differs in `ops`, `filter`, `expr` or
+//!   `include`. Base fields are the model's fields by now, so they're
+//!   included.
 //! - **Names** (R-0320 to R-0330) come from `morm_core::names`: a generated
 //!   one is cut with a hash at 63 bytes; an explicit one is used as written,
 //!   and over 63 bytes is an error; a name used twice is an error asking for
@@ -54,6 +56,8 @@ pub(crate) const FEATURE: Feature = Feature {
         "on_delete",
         "on_update",
         "check",
+        "fk_name",
+        "check_name",
     ],
     expand,
     constraints: no_constraints,
@@ -216,12 +220,15 @@ impl IndexDef {
         }
     }
 
-    /// What R-0317 compares: method, columns in order, `ops`, `filter`,
-    /// `expr` and `include`.
+    /// What R-0317 compares: method, columns in order with their sort
+    /// order, `ops`, `filter`, `expr` and `include`.
     fn identity(&self) -> Identity {
         (
             self.using.clone(),
-            self.cols.iter().map(|c| c.name.clone()).collect(),
+            self.cols
+                .iter()
+                .map(|c| (c.name.clone(), c.desc, c.nulls_first.unwrap_or(c.desc)))
+                .collect(),
             self.ops.clone(),
             self.filter.clone(),
             self.expr.clone(),
@@ -230,15 +237,29 @@ impl IndexDef {
     }
 }
 
-/// An index's method, columns, `ops`, `filter`, `expr` and `include`.
+/// An index's method, columns (each with `DESC` and whether its NULLs come
+/// first, `DESC`'s default), `ops`, `filter`, `expr` and `include`.
 type Identity = (
     String,
-    Vec<String>,
+    Vec<(String, bool, bool)>,
     Option<String>,
     Option<String>,
     Option<String>,
     Vec<String>,
 );
+
+/// Whether two indexes are one for R-0317: the same identity, or the same
+/// with every column's direction and NULLs order reversed, since Postgres
+/// reads a btree index backwards (`a DESC, b DESC` serves what `a, b`
+/// serves, but `a, b DESC` doesn't).
+fn same_index(a: &Identity, b: &Identity) -> bool {
+    if a == b {
+        return true;
+    }
+    let reversed: Vec<(String, bool, bool)> =
+        b.1.iter().map(|(n, d, f)| (n.clone(), !d, !f)).collect();
+    a.0 == b.0 && a.1 == reversed && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+}
 
 /// One foreign key (R-0167).
 pub(crate) struct FkDef {
@@ -252,15 +273,41 @@ pub(crate) struct FkDef {
     pub(crate) on_update: Option<String>,
     pub(crate) defer: Option<Defer>,
     pub(crate) name: String,
+    /// `fk_name` gave the name, used as written (R-0137, R-0330).
+    explicit: bool,
     span: Span,
+    what: String,
 }
 
 /// One CHECK (R-0158, R-1297).
 pub(crate) struct CheckDef {
     pub(crate) name: String,
+    /// `check_name` or `checks(constraint = ..)` gave the name, used as
+    /// written (R-0137, R-0330).
+    explicit: bool,
     pub(crate) sql: String,
     span: Span,
     what: String,
+}
+
+/// An explicit constraint or index name, used as written (R-0330): over 63
+/// bytes, or holding a NUL byte, it's refused.
+fn explicit_name(errors: &mut Errors, name: &str, span: Span, what: &str) {
+    if name.len() > MAX_NAME_BYTES {
+        errors.push(syn::Error::new(
+            span,
+            format!(
+                "{what} name `{name}` is {} bytes, over Postgres's 63-byte limit: Postgres \
+                 would silently cut it, so morm refuses an explicit name that long",
+                name.len()
+            ),
+        ));
+    } else if name.is_empty() || name.contains('\0') {
+        errors.push(syn::Error::new(
+            span,
+            format!("{what} name can't be empty or hold a NUL byte"),
+        ));
+    }
 }
 
 /// What this feature reads from a model.
@@ -579,20 +626,7 @@ impl IndexCx<'_> {
         let table = &self.def.table;
         match name {
             Some((n, span)) => {
-                if n.len() > MAX_NAME_BYTES {
-                    self.errors.push(syn::Error::new(
-                        span,
-                        format!(
-                            "index name `{n}` is {} bytes, over Postgres's 63-byte limit: \
-                             Postgres would silently cut it, so morm refuses an explicit name \
-                             that long",
-                            n.len()
-                        ),
-                    ));
-                } else if n.contains('\0') {
-                    self.errors
-                        .push(syn::Error::new(span, "an index name can't hold a NUL byte"));
-                }
+                explicit_name(self.errors, &n, span, "index");
                 draft.part = n.clone();
                 draft.name = n;
                 draft.explicit = true;
@@ -738,9 +772,15 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
         // Foreign keys.
         let on_delete = action(&mut errors, metas, "on_delete");
         let on_update = action(&mut errors, metas, "on_update");
+        let fk_name = errors.check(text(metas, "fk_name")).flatten();
         match fk {
             None => {
-                for (k, v) in [("on_delete", &on_delete), ("on_update", &on_update)] {
+                let named = fk_name.as_ref().map(|_| "fk_name");
+                for (k, v) in [
+                    ("on_delete", on_delete.as_deref()),
+                    ("on_update", on_update.as_deref()),
+                    ("fk_name", named),
+                ] {
                     if v.is_some() {
                         errors.push(syn::Error::new(
                             field.ident.span(),
@@ -775,6 +815,17 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
                                 format!("`{path}` is `deprecated`, so it can't be a foreign key"),
                             ));
                         }
+                        let what = format!("the foreign key on `{path}`");
+                        let (name, explicit) = match &fk_name {
+                            Some((n, span)) => {
+                                explicit_name(&mut errors, n, *span, "foreign key");
+                                (n.clone(), true)
+                            }
+                            None => (
+                                object_name(&table, NameKind::ForeignKey, &[&col.name]),
+                                false,
+                            ),
+                        };
                         fks.push(FkDef {
                             col: ci,
                             target: ty,
@@ -782,8 +833,10 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
                             on_delete,
                             on_update,
                             defer: deferrable,
-                            name: object_name(&table, NameKind::ForeignKey, &[&col.name]),
+                            name,
+                            explicit,
                             span: meta.span(),
+                            what,
                         });
                     }
                     None => errors.push(syn::Error::new_spanned(
@@ -793,14 +846,33 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
                 }
             }
         }
-        // A column's check (R-1297).
-        if let Some((sql, span)) = errors.check(text(metas, "check")).flatten() {
-            checks.push(CheckDef {
-                name: object_name(&table, NameKind::Check, &[&col.name]),
-                sql,
-                span,
-                what: format!("`#[col(check)]` on `{path}`"),
-            });
+        // A column's check (R-1297), named `check_name` or by R-0326.
+        let check_name = errors.check(text(metas, "check_name")).flatten();
+        match errors.check(text(metas, "check")).flatten() {
+            Some((sql, span)) => {
+                let (name, explicit) = match &check_name {
+                    Some((n, nspan)) => {
+                        explicit_name(&mut errors, n, *nspan, "CHECK");
+                        (n.clone(), true)
+                    }
+                    None => (object_name(&table, NameKind::Check, &[&col.name]), false),
+                };
+                checks.push(CheckDef {
+                    name,
+                    explicit,
+                    sql,
+                    span,
+                    what: format!("`#[col(check)]` on `{path}`"),
+                });
+            }
+            None => {
+                if let Some((_, span)) = check_name {
+                    errors.push(syn::Error::new(
+                        span,
+                        format!("`check_name` on `{path}` goes with `check`"),
+                    ));
+                }
+            }
         }
     }
 
@@ -899,30 +971,49 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
         };
         for (metas, span) in groups {
             for m in &metas {
-                if !key(m).is_some_and(|k| k == "name" || k == "sql") {
+                if !key(m).is_some_and(|k| k == "name" || k == "constraint" || k == "sql") {
                     errors.push(syn::Error::new_spanned(
                         m,
-                        "a table CHECK takes `name` and `sql`, as in `checks(name = \
-                         \"ends_after_starts\", sql = \"ends_at > starts_at\")`",
+                        "a table CHECK takes `name` (or `constraint`) and `sql`, as in \
+                         `checks(name = \"ends_after_starts\", sql = \"ends_at > starts_at\")`",
                     ));
                 }
             }
             let name = errors.check(text(&metas, "name")).flatten();
+            let constraint = errors.check(text(&metas, "constraint")).flatten();
             let sql = errors.check(text(&metas, "sql")).flatten();
-            match (name, sql) {
-                (Some((n, nspan)), Some((sql, _))) => {
+            match (name, constraint, sql) {
+                (Some((n, nspan)), None, Some((sql, _))) => {
                     errors.check(check_name(&n, true, "check", nspan));
                     checks.push(CheckDef {
                         name: object_name(&table, NameKind::Check, &[&n]),
+                        explicit: false,
                         sql,
                         span: nspan,
                         what: format!("`checks(name = \"{n}\")`"),
                     });
                 }
+                // R-0137: the whole name, as an existing table has it.
+                (None, Some((n, nspan)), Some((sql, _))) => {
+                    explicit_name(&mut errors, &n, nspan, "CHECK");
+                    checks.push(CheckDef {
+                        name: n.clone(),
+                        explicit: true,
+                        sql,
+                        span: nspan,
+                        what: format!("`checks(constraint = \"{n}\")`"),
+                    });
+                }
+                (Some((_, nspan)), Some(_), _) => errors.push(syn::Error::new(
+                    nspan,
+                    "a table CHECK takes `name`, which morm makes `__CHK_{table}_{name}__`, or \
+                     `constraint`, the whole name as written, not both",
+                )),
                 _ => errors.push(syn::Error::new(
                     span,
-                    "a table CHECK needs `name` and `sql`, as in `checks(name = \
-                     \"ends_after_starts\", sql = \"ends_at > starts_at\")`",
+                    "a table CHECK needs `name` (or `constraint`, the whole name as written) and \
+                     `sql`, as in `checks(name = \"ends_after_starts\", sql = \"ends_at > \
+                     starts_at\")`",
                 )),
             }
         }
@@ -956,7 +1047,7 @@ pub(crate) fn parse(ir: &StructIr, def: &ModelDef) -> syn::Result<SchemaDef> {
         .map(|(s, _)| s);
 
     let dup = duplicates(def, &indexes, &mut errors);
-    names(&indexes, &dup, &fks, &checks, &mut errors);
+    names(def, &indexes, &dup, &fks, &checks, &mut errors);
     keys(&indexes, &mut errors);
     errors.finish()?;
     Ok(SchemaDef {
@@ -996,8 +1087,8 @@ fn action(errors: &mut Errors, metas: &[Meta], k: &str) -> Option<String> {
 }
 
 /// R-0317, R-0770: a second index with the same method and columns, in the
-/// same order, as another index or the primary key, and the same `ops`,
-/// `filter`, `expr` and `include`.
+/// same order and sort order or all reversed, as another index or the
+/// primary key, and the same `ops`, `filter`, `expr` and `include`.
 /// Returns which of `indexes` it refused, so their names aren't reported
 /// again.
 fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) -> Vec<bool> {
@@ -1016,7 +1107,15 @@ fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) -> Vec<
             .map(|c| c.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        if !pk.is_empty() && id == ("btree".to_owned(), pk.clone(), None, None, None, Vec::new()) {
+        let pk_id: Identity = (
+            "btree".to_owned(),
+            pk.iter().map(|c| (c.clone(), false, false)).collect(),
+            None,
+            None,
+            None,
+            Vec::new(),
+        );
+        if !pk.is_empty() && same_index(&id, &pk_id) {
             errors.push(syn::Error::new(
                 ix.span,
                 format!(
@@ -1028,7 +1127,7 @@ fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) -> Vec<
             dup[i] = true;
             continue;
         }
-        if let Some(other) = indexes[..i].iter().find(|o| o.identity() == id) {
+        if let Some(other) = indexes[..i].iter().find(|o| same_index(&o.identity(), &id)) {
             let on = match &ix.expr {
                 Some(e) => format!("on `{e}`"),
                 None => format!("on ({cols})"),
@@ -1036,9 +1135,10 @@ fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) -> Vec<
             errors.push(syn::Error::new(
                 ix.span,
                 format!(
-                    "{} duplicates {}: both are a {} index {on}, and one index serves both. \
-                     Keep one; indexes that differ in `using`, `ops`, `filter`, `expr` or \
-                     `include` are allowed",
+                    "{} duplicates {}: both are a {} index {on}, in the same order or read \
+                     backwards, and one index serves both. Keep one; indexes that differ in \
+                     `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are \
+                     allowed",
                     ix.what, other.what, ix.using
                 ),
             ));
@@ -1048,45 +1148,161 @@ fn duplicates(def: &ModelDef, indexes: &[IndexDef], errors: &mut Errors) -> Vec<
     dup
 }
 
-/// R-0329, R-0330: a name two of the model's objects share.
+/// Postgres's own name for an object it names after `name1` and `name2`
+/// with `label`, as its `makeObjectName` does: `{name1}_{name2}_{label}`,
+/// with the longer of the two names cut, a byte at a time and never inside a
+/// character, until the whole fits in 63 bytes.
+pub(crate) fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> String {
+    let mut overhead = label.len() + 1;
+    let (mut n1, mut n2) = (name1.len(), name2.map_or(0, str::len));
+    if name2.is_some() {
+        overhead += 1;
+    }
+    let avail = MAX_NAME_BYTES.saturating_sub(overhead);
+    while n1 + n2 > avail {
+        if n1 > n2 {
+            n1 -= 1;
+        } else {
+            n2 -= 1;
+        }
+    }
+    let clip = |s: &str, mut n: usize| {
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        s[..n].to_owned()
+    };
+    let mut out = clip(name1, n1);
+    if let Some(n) = name2 {
+        out.push('_');
+        out.push_str(&clip(n, n2));
+    }
+    out.push('_');
+    out.push_str(label);
+    out
+}
+
+/// The names Postgres already holds for the table, in its schema, before
+/// any of the model's own (R-0327, R-0330): `(name, what, relation)`. The
+/// table itself, its primary key's `{table}_pkey` (a constraint and its
+/// index), and each identity or `serial` column's sequence
+/// `{table}_{column}_seq`, as Postgres names them. A relation's name can't
+/// be an index's or a unique constraint's; the key's can't be any
+/// constraint's either.
+fn taken(def: &ModelDef) -> Vec<(String, String, bool)> {
+    let table = &def.table;
+    let mut out = vec![(table.clone(), "the table itself".to_owned(), true)];
+    if def.cols.iter().any(|c| c.pk) {
+        out.push((
+            pg_object_name(table, None, "pkey"),
+            "the primary key".to_owned(),
+            false,
+        ));
+    }
+    for c in def.cols.iter().filter(|c| c.stored()) {
+        let serial = c.sql.as_deref().is_some_and(|s| {
+            matches!(
+                s.trim().to_lowercase().as_str(),
+                "serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2"
+            )
+        });
+        if c.identity || serial {
+            out.push((
+                pg_object_name(table, Some(&c.name), "seq"),
+                format!("`{}`'s sequence", c.path),
+                true,
+            ));
+        }
+    }
+    out
+}
+
+/// One named object of the model, for [`names`].
+struct Named<'a> {
+    name: &'a str,
+    explicit: bool,
+    what: String,
+    span: Span,
+    /// An index, or a unique constraint and its index: a relation in the
+    /// table's schema.
+    relation: bool,
+}
+
+/// R-0329, R-0330: a name two of the model's objects share, or one of them
+/// shares with what Postgres already holds for the table.
 fn names(
+    def: &ModelDef,
     indexes: &[IndexDef],
     dup: &[bool],
     fks: &[FkDef],
     checks: &[CheckDef],
     errors: &mut Errors,
 ) {
-    let mut all: Vec<(&str, bool, String, Span)> = Vec::new();
+    let mut all: Vec<Named<'_>> = Vec::new();
     for (ix, _) in indexes.iter().zip(dup).filter(|(_, d)| !**d) {
-        all.push((&ix.name, ix.explicit, ix.what.clone(), ix.span));
+        all.push(Named {
+            name: &ix.name,
+            explicit: ix.explicit,
+            what: ix.what.clone(),
+            span: ix.span,
+            relation: true,
+        });
     }
     for fk in fks {
-        all.push((&fk.name, false, "a foreign key".to_owned(), fk.span));
+        all.push(Named {
+            name: &fk.name,
+            explicit: fk.explicit,
+            what: fk.what.clone(),
+            span: fk.span,
+            relation: false,
+        });
     }
     for c in checks {
-        all.push((&c.name, false, c.what.clone(), c.span));
+        all.push(Named {
+            name: &c.name,
+            explicit: c.explicit,
+            what: c.what.clone(),
+            span: c.span,
+            relation: false,
+        });
     }
-    for (i, (name, explicit, what, span)) in all.iter().enumerate() {
-        let Some((_, other_explicit, other, _)) = all[..i].iter().find(|o| o.0 == *name) else {
+    let taken = taken(def);
+    for (i, n) in all.iter().enumerate() {
+        let name = n.name;
+        if let Some((_, held, _)) = taken
+            .iter()
+            .find(|(t, _, relation)| t == name && (n.relation || !relation))
+        {
+            errors.push(syn::Error::new(
+                n.span,
+                format!(
+                    "{} is named `{name}`, which Postgres already gives {held} of table `{}`, so                      it would refuse the table: give it another name",
+                    n.what, def.table
+                ),
+            ));
+            continue;
+        }
+        let Some(other) = all[..i].iter().find(|o| o.name == name) else {
             continue;
         };
-        let message = if *explicit || *other_explicit {
+        let (what, other_what) = (&n.what, &other.what);
+        let message = if n.explicit || other.explicit {
             format!(
-                "the name `{name}` is used twice in this model, by {other} and by {what}: give \
-                 one another `name`"
+                "the name `{name}` is used twice in this model, by {other_what} and by {what}: \
+                 give one another name"
             )
-        } else if what.starts_with("`checks(") || other.starts_with("`checks(") {
+        } else if what.starts_with("`checks(") || other_what.starts_with("`checks(") {
             format!(
-                "{what} and {other} both get the name `{name}`: give the `checks(..)` entry \
-                 another name"
+                "{what} and {other_what} both get the name `{name}`: give the `checks(..)` \
+                 entry another name"
             )
         } else {
             format!(
-                "{what} and {other} both get the generated name `{name}`: give one an explicit \
-                 `name`, as in `index(.., name = \"..\")`"
+                "{what} and {other_what} both get the generated name `{name}`: give one an \
+                 explicit `name`, as in `index(.., name = \"..\")`"
             )
         };
-        errors.push(syn::Error::new(*span, message));
+        errors.push(syn::Error::new(n.span, message));
     }
 }
 

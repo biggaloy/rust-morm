@@ -1,6 +1,6 @@
 // covers: R-0317, R-0141, R-0164, R-0221, R-0144
-// Indexes that differ in `using`, `ops`, `filter`, `expr` or `include`
-// compile; a base works from a module path, two bases of one name in one
+// Indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a
+// column's sort order (one that isn't the other read backwards) compile; a base works from a module path, two bases of one name in one
 // crate both work, and a base's unique column is a unique key of the model;
 // `flatten` still embeds a column set beside a base.
 use morm::{UniqueKey, model};
@@ -13,6 +13,10 @@ use morm::{UniqueKey, model};
     index(cols = "a", filter = "a > 0", name = "a_positive"),
     index(expr = "a + 1"),
     index(cols = "a", include = "b", name = "a_with_b"),
+    index(cols = "a, b"),
+    index(cols = "a, b DESC", name = "a_b_desc"),
+    index(cols = "a DESC NULLS LAST, b DESC NULLS LAST", name = "a_b_desc_nulls_last"),
+    index(cols = "id DESC NULLS LAST", name = "id_desc_nulls_last"),
 ))]
 pub struct Allowed {
     #[col(pk)]
