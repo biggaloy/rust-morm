@@ -35,8 +35,11 @@
 //! app (`len` and `choices` on `bpchar`, `choices` on `citext`, S9-2), or
 //! stores text otherwise than the app sends it (`jsonb`, the one-byte
 //! `"char"`, `name`; review 2's question), and a `len` whose minimum is past
-//! a `varchar(n)`'s `n` (S9-11). On a type morm doesn't know, a domain or a
-//! collation, a text rule checks the text as the app sends it. With
+//! a `varchar(n)`'s `n`, with a collation after it or not (S9-11, S9-13).
+//! A `min` or `max` finer than a `numeric(p, s)` column's scale is refused,
+//! as Postgres rounds a value at the bound past it (S9-14). On a type morm
+//! doesn't know, a domain or a collation, a text rule checks the text as
+//! the app sends it. With
 //! `db_check`, a rule is refused where its CHECK wouldn't be SQL Postgres
 //! takes and reads as the app does (S9-3): `len` and `choices` on text only
 //! over `text` and `varchar` (and `len` over `citext`), `min` and `max` only
@@ -49,7 +52,13 @@
 //! list's elements as `array_in` counts them and a `bytea`'s bytes as
 //! `byteain` does. One beside a rule that the macro can't read as such, or
 //! a list or `bytea` it can't count for certain, is refused, saying why. A
-//! default that isn't a literal, such as `now()`, isn't checked.
+//! literal cast to the column's own type (`'{}'::text[]`, `CAST('0' AS
+//! integer)`, `integer '0'`, any spelling of the type) is checked as the
+//! literal inside, a cast to `varchar(n)` cut to `n` as Postgres cuts it;
+//! beside a rule, any other cast is refused, saying why, and so is a number
+//! cast to a `numeric(p, s)` that rounds it (S9-12). With no `sql`, the
+//! cast must name the column the field's type maps to, a const assertion.
+//! A default that is neither, such as `now()`, isn't checked.
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
