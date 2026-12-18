@@ -365,3 +365,179 @@ async fn tables_built_from_the_metadata_keep_every_name() {
     assert_eq!(<Doc as Model>::TABLE, "\"morm_s06\".\"docs\"");
     simple_rows(&client, &format!("DROP SCHEMA {SCHEMA} CASCADE")).await;
 }
+
+/// Step 06's fix round 1: a schema of its own, since the test above drops
+/// and makes `morm_s06` while this one runs.
+const SCHEMA_B: &str = "morm_s06b";
+
+/// A key on `bigint`, for `Invoice::owner`.
+#[morm::model(table = "owners", schema = "morm_s06b")]
+pub struct Owner {
+    #[col(pk)]
+    pub id: i64,
+}
+
+/// R-0139's model: `Tenanted` is in another crate and its `Tenant` in
+/// another module, neither imported here (S6-1, S6-6). R-0137's explicit
+/// names, and foreign keys whose columns have their targets' SQL types
+/// through `sql` (S6-2).
+#[morm::model(
+    table = "invoices",
+    schema = "morm_s06b",
+    base = morm_tests::bases::Tenanted,
+    checks(constraint = "invoices_total_small", sql = "total < 1000000")
+)]
+pub struct Invoice {
+    #[col(check = "total >= 0", check_name = "invoices_total_check")]
+    pub total: i64,
+    /// `i32` on `bigint`, to a `bigint` key.
+    #[col(fk = Owner::id, fk_name = "invoices_owner_fkey", sql = "bigint")]
+    pub owner: i32,
+    /// `u128` on `uuid`, to a `uuid` key.
+    #[col(fk = morm_tests::bases::parents::Tenant::id, sql = "uuid")]
+    pub tenant_again: u128,
+}
+
+/// A composite key, `UK.pkey`.
+#[morm::model(table = "pairs", schema = "morm_s06b")]
+pub struct Pair {
+    #[col(pk)]
+    pub a: i64,
+    #[col(pk)]
+    pub b: i64,
+    pub n: i32,
+}
+
+// covers: R-0137, R-0139, R-0140, R-0141, R-0144, R-0158, R-0167, R-0224
+// covers: R-1297, R-0221, R-0330
+#[tokio::test]
+async fn a_base_from_another_crate_with_a_foreign_key_and_a_flattened_set() {
+    use morm_tests::bases::parents::Tenant;
+    let client = connect().await;
+    for sql in [
+        format!("DROP SCHEMA IF EXISTS {SCHEMA_B} CASCADE"),
+        format!("CREATE SCHEMA {SCHEMA_B}"),
+        format!("SET search_path TO {SCHEMA_B}"),
+    ] {
+        simple_rows(&client, &sql).await;
+    }
+    for meta in [
+        Tenant::__MORM_META,
+        Owner::__MORM_META,
+        Invoice::__MORM_META,
+        Pair::__MORM_META,
+    ] {
+        build(&client, &meta).await;
+    }
+
+    // The base's foreign key reaches `s06_tenants`, and its flattened set
+    // gives the model its columns.
+    let defs = simple_rows(
+        &client,
+        "SELECT conname::text, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = \
+         'morm_s06b.invoices'::regclass AND contype IN ('f', 'c') ORDER BY 1",
+    )
+    .await;
+    let defs: Vec<(String, String)> = defs
+        .iter()
+        .map(|r| (r.get(0).unwrap().to_owned(), r.get(1).unwrap().to_owned()))
+        .collect();
+    let has = |name: &str, def: &str| {
+        assert!(
+            defs.iter().any(|(n, d)| n == name && d == def),
+            "{name}: {def} in {defs:?}"
+        );
+    };
+    has(
+        "__FK_invoices_tenant_id__",
+        "FOREIGN KEY (tenant_id) REFERENCES s06_tenants(id)",
+    );
+    // R-0137: the names an existing table has, as written.
+    has(
+        "invoices_owner_fkey",
+        "FOREIGN KEY (owner) REFERENCES owners(id)",
+    );
+    has(
+        "__FK_invoices_tenant_again__",
+        "FOREIGN KEY (tenant_again) REFERENCES s06_tenants(id)",
+    );
+    has("invoices_total_check", "CHECK ((total >= 0))");
+    has("invoices_total_small", "CHECK ((total < 1000000))");
+    let cols = simple_rows(
+        &client,
+        "SELECT string_agg(attname || ' ' || format_type(atttypid, atttypmod), ', ' ORDER BY \
+         attnum) FROM pg_attribute WHERE attrelid = 'morm_s06b.invoices'::regclass AND attnum > 0",
+    )
+    .await;
+    assert_eq!(
+        cols[0].get(0),
+        Some(
+            "id uuid, created_at timestamp with time zone, updated_at timestamp with time zone, \
+             tenant_id uuid, created_by uuid, postal_city text, postal_zip character varying(10), \
+             total bigint, owner bigint, tenant_again uuid"
+        )
+    );
+    let invoice = Invoice::default();
+    let _ = (&invoice.postal.city, invoice.tenant_id, invoice.created_by);
+
+    // The foreign keys hold.
+    let tenant = Tenant::default().id;
+    simple_rows(
+        &client,
+        &format!("INSERT INTO s06_tenants (id, name) VALUES ('{tenant}', 'a'); INSERT INTO owners VALUES (7)"),
+    )
+    .await;
+    let row = |owner: i32| {
+        format!(
+            "INSERT INTO invoices (id, tenant_id, postal_city, postal_zip, total, owner, \
+             tenant_again) VALUES ('{}', '{tenant}', 'c', 'z', 1, {owner}, '{tenant}')",
+            Invoice::default().id
+        )
+    };
+    simple_rows(&client, &row(7)).await;
+    let e = client.batch_execute(&row(8)).await.unwrap_err();
+    assert_eq!(
+        e.code(),
+        Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION)
+    );
+
+    // S6-2: the third of the review's cases, `numeric` to a `bigint` key,
+    // which `#[model]` refuses (`ui/fail/model_foreign_keys_are_typed.rs`),
+    // is one Postgres refuses too.
+    let e = client
+        .batch_execute("CREATE TABLE numeric_child (parent numeric REFERENCES owners (id))")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.code(),
+        Some(&tokio_postgres::error::SqlState::DATATYPE_MISMATCH),
+        "{e}"
+    );
+
+    // UK.pkey, one column or several, is each table's upsert arbiter.
+    for (target, sql) in [
+        (
+            conflict(Pair::UK.pkey),
+            "INSERT INTO pairs VALUES (1, 2, 0)".to_owned(),
+        ),
+        (
+            conflict(Owner::UK.pkey),
+            "INSERT INTO owners VALUES (7)".to_owned(),
+        ),
+    ] {
+        for _ in 0..2 {
+            let sql = format!("{sql} ON CONFLICT {target} DO NOTHING");
+            if let Err(e) = client.batch_execute(&sql).await {
+                panic!("Postgres refused {sql}: {e}");
+            }
+        }
+    }
+    assert_eq!(conflict(Pair::UK.pkey), "(\"a\", \"b\")");
+    let n: i64 = client
+        .query_one("SELECT count(*) FROM pairs", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 1);
+    simple_rows(&client, &format!("DROP SCHEMA {SCHEMA_B} CASCADE")).await;
+}
