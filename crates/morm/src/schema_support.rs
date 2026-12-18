@@ -282,8 +282,7 @@ mod tests {
     // covers: R-0167, R-0224
     #[test]
     fn column_types_compare_without_modifiers() {
-        const SAME: bool = same_column_type("numeric(20,0)", "numeric");
-        assert!(SAME);
+        const { assert!(same_column_type("numeric(20,0)", "numeric")) };
         for (a, b) in [
             ("int8", "int8"),
             ("numeric(39,0)", "numeric(10,2)"),
