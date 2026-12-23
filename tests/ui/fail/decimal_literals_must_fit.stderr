@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: `default = "1.23456789012345678901234567891"` isn't held exactly by `long`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/decimal_literals_must_fit.rs:12:38
+   |
+12 |     #[col(sql = "numeric", default = "1.23456789012345678901234567891")]
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `min = 1.23456789012345678901234567891` isn't held exactly by `bound`'s type: it holds too few digits, before or after the point, or for a float, the number is past its range or so small it would be zero
+  --> ui/fail/decimal_literals_must_fit.rs:14:34
+   |
+14 |     #[col(sql = "numeric", min = 1.23456789012345678901234567891)]
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
