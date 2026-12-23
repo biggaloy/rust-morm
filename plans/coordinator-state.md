@@ -2,7 +2,7 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-17, steps 05 and 11 merged; steps 06 and 09 running.
+**Last updated:** 2026-12-23, after a five-day stop at the weekly usage limit; steps 06, 09 and 12 in their fix and review rounds.
 
 ## Where things stand
 
@@ -12,12 +12,12 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 11:** done. PR #15 merged 2026-12-17 as `8c8480d` after three reviews and focused check 4 (INDEX Decisions from "Step 11 built" to "Step 11's focused check 4 and merge").
 - **Step 09 (wave 7, beside step 11):** built, PR #16 (head `4b206eb`), CI green, no new IDs; the owner answered its question (a: a supertrait of the hooks trait; the fix round writes it in). Review 1 done (S9-1 to S9-7 block; S9-7 sent to step 06); the owner took every recommendation. Fix round 1 done (head `89823d0`, CI green, no new IDs; one open question with the owner). Review 2 done (S9-10, S9-11 block); the owner took every recommendation. Fix 2 done (head `b16ba92`, CI green). Review 3 done (S9-12 to S9-14 block); the owner took every recommendation. Fix 3 done (head `1874312`). Focused check 4 done (S9-15, S9-16 block, with the owner); then a focused fix and check. 
 - **Step 06 (wave 7):** built, PR #17 (head `ff380ff`), CI green, no new IDs, S5-23 fixed; the owner answered its question (b: an upsert key for every primary key; the fix round writes it in). Review 1 done (S6-1 to S6-9 block); the owner took every recommendation. **Running:** fix round 1, `briefs/step-06-fix-1.md` (adds no IDs); then review 2.
-- **Step 12 (wave 8):** built, PR #23 (head `52c0827`), CI green, no new IDs; Review 1 done (S12-1 to S12-6 block); the owner took every recommendation. **Running:** fix round 1, `briefs/step-12-fix-1.md` (IDs from R-1303, T-0339); then review 2.
+- **Step 12 (wave 8):** built, PR #23 (head `52c0827`), CI green, no new IDs; Review 1 done (S12-1 to S12-6 block); the owner took every recommendation. Fix round 1 done (head `255fe02`, CI green; R-1303 and R-1304 used; one open question with the owner). **Running:** review 2, `briefs/step-12-review-2.md`.
 - **Dependabot PRs #18 to #22:** reviewed and merged once steps 06, 09 and 12 have merged (INDEX Decisions "Dependabot PRs, second batch").
 - **Step 13** is next once step 09 has merged (step 09's PR changes step 13's text).
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.
 - **Token use, owner decisions (2026-11-25):** keep models in `plans/models/` (the EZ round's is in `plans/models/step-55/`), a fresh session at milestones, a wake-up (hourly, every 20 minutes since 2026-12-04), and the models and efforts in `coordinator-briefs.md` (Opus 5.5 medium for the coordinator, high for every agent). Since 2026-12-04 the "Review process" in `coordinator-briefs.md` replaces the full review after wording-only fixes with a focused check.
-- **Next free IDs:** R-1303, T-0339 (step 12's fix holds them now; steps 06 and 09 add none). `check_coverage.py` requires IDs to be contiguous, so parallel steps can't hold separate ranges: give new IDs to one parallel step at a time, or have the second to merge renumber its new IDs.
+- **Next free IDs:** R-1305, T-0339 (R-1303 and R-1304 are on PR #23; until it merges no other step adds IDs). `check_coverage.py` requires IDs to be contiguous, so parallel steps can't hold separate ranges: give new IDs to one parallel step at a time, or have the second to merge renumber its new IDs.
 - Step 55's open items, reviews and designs: `reviews/step-55-open-items.md`, `reviews/step-55-review.md` and `-review-2.md` to `-review-32.md`, `reviews/stale-statement-design.md`.
 
 ## How to resume after a restart
