@@ -34,4 +34,4 @@ Claude-Session: https://claude.ai/code/session_01KwYjCnP7obwgdCBB1DGo43
 ## After it reports
 
 1. Record it in the state file and INDEX. Nits go to `plans/backlog.md`.
-2. Nothing blocking: tell the owner PR #24 is ready; it changes workflow files, so the owner merges it. Then mark step 13 done and delete the branch.
+2. Nothing blocking: the coordinator merges PR #24 (merge commit, full head SHA; the token has the `workflow` scope), marks step 13 done and deletes the branch.

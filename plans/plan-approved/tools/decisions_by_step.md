@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-39 Decisions; 0 read, 39 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -105,6 +105,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's fix 4 (2026-12-23) (IDs here: R-0367)
 - in text: Step 06's focused check 5 (2026-12-23) (IDs here: R-0367, R-0775)
 - in text: Step 06's focused fix 5 (2026-12-23) (IDs here: R-0367, R-0775)
+- in text: Workflow scope (2026-12-23) (names the step)
 
 ## Step 05: Type inference and decoding
 
@@ -1201,7 +1202,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 60: Online widening of a referenced key
 
-8 Decisions; 0 read, 8 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Online widening of a referenced key, designed (IDs here: R-1121, R-1126, T-0230; spans: 5 here)
 - in text: Step 60's scope and edge cases (BE to BH) (names the step; spans: 8 here)
@@ -1211,6 +1212,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: BZ and CA, and the pooler install (IDs here: R-1126; spans: 9 here; `libevent` in 41; 1 explained below)
 - in text: Final check, CJ1 to CJ8 (IDs here: R-1127, R-1150, T-0233, T-0239; spans: 9 here; 2 explained below)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
+- in text: Workflow scope (2026-12-23) (names the step)
 
 ## Decisions that name no step and no ID
 
