@@ -3,7 +3,8 @@
 //! A default that only contains a cast, in a call or beside an operator, is
 //! no cast and stays unchecked, as `now()` does (S9-15): a sequence default
 //! as Postgres writes it, `nextval('seq'::regclass)`, and `'a'::text ||
-//! 'b'`. Postgres's own name for a list of a built-in type, `_text`, is
+//! 'b'`, and one using the explicit operator syntax, `OPERATOR(..)`
+//! (S9-17). Postgres's own name for a list of a built-in type, `_text`, is
 //! read as that list, `text[]` (S9-16), with an `sql` and without one,
 //! where the column is the one a `Vec<String>` maps to.
 #![deny(warnings, missing_docs)]
@@ -28,6 +29,9 @@ pub struct CastsPostgresReads {
     /// A cast inside a call, with `db_check`.
     #[col(sql = "integer", default = "coalesce('5'::integer, 1)", min = 1, db_check)]
     pub in_a_call: Option<i32>,
+    /// A cast beside Postgres's explicit operator syntax (S9-17).
+    #[col(sql = "integer", default = "'1'::int4 OPERATOR(pg_catalog.+) 2", min = 1)]
+    pub explicit_operator: Option<i32>,
     /// `_text` on a `Vec<String>` with no `sql`.
     #[col(default = "'{}'::_text", len = "..=3")]
     pub underscore_list: Option<Vec<String>>,

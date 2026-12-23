@@ -1,0 +1,41 @@
+error: `default = "('5'::integer)"` breaks `paren_cast`'s own `min = 10`: a row that leaves `paren_cast` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:12:38
+   |
+12 |     #[col(sql = "integer", default = "('5'::integer)", min = 10)]
+   |                                      ^^^^^^^^^^^^^^^^
+
+error: `default = "(CAST('5' AS integer))"` breaks `paren_cast_form`'s own `min = 10`: a row that leaves `paren_cast_form` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:14:38
+   |
+14 |     #[col(sql = "integer", default = "(CAST('5' AS integer))", min = 10)]
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "CAST('5' AS integer) -- five"` breaks `line_comment`'s own `min = 10`: a row that leaves `line_comment` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:16:38
+   |
+16 |     #[col(sql = "integer", default = "CAST('5' AS integer) -- five", min = 10)]
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "/* five */ CAST('5' AS integer)"` breaks `block_comment`'s own `min = 10`: a row that leaves `block_comment` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:18:38
+   |
+18 |     #[col(sql = "integer", default = "/* five */ CAST('5' AS integer)", min = 10)]
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "integer '5' -- five"` breaks `typed_form`'s own `min = 10`: a row that leaves `typed_form` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:20:38
+   |
+20 |     #[col(sql = "integer", default = "integer '5' -- five", min = 10)]
+   |                                      ^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "(5)"` breaks `paren_literal`'s own `min = 10`: a row that leaves `paren_literal` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:22:38
+   |
+22 |     #[col(sql = "integer", default = "(5)", min = 10)]
+   |                                      ^^^^^
+
+error: `default = "5 -- five"` breaks `commented_literal`'s own `min = 10`: a row that leaves `commented_literal` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_wrapped.rs:24:38
+   |
+24 |     #[col(sql = "integer", default = "5 -- five", min = 10)]
+   |                                      ^^^^^^^^^^^
