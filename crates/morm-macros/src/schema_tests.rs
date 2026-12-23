@@ -325,6 +325,26 @@ fn postgres_own_names_are_computed_as_postgres_cuts_them() {
             "seq",
             "a_table_with_a_rather_long_na_a_column_with_a_long_name_too_seq".to_owned(),
         ),
+        // S6-13: Postgres 18's NOT NULL names, as 18.6 gives them
+        // (`tests/schema.rs` checks the same names on the server).
+        (
+            long,
+            Some("created_at_of_the_row"),
+            "not_null",
+            "a_table_with_a_rather_long_name__created_at_of_the_row_not_null".to_owned(),
+        ),
+        (
+            long,
+            Some("small_number_column"),
+            "not_null",
+            "a_table_with_a_rather_long_name_fo_small_number_column_not_null".to_owned(),
+        ),
+        (
+            long,
+            Some("id"),
+            "not_null",
+            "a_table_with_a_rather_long_name_for_testing_names_t_id_not_null".to_owned(),
+        ),
         (&e, None, "pkey", "é".repeat(29) + "_pkey"),
         (&e, Some("id"), "seq", "é".repeat(28) + "_id_seq"),
     ] {

@@ -541,3 +541,110 @@ async fn a_base_from_another_crate_with_a_foreign_key_and_a_flattened_set() {
     assert_eq!(n, 1);
     simple_rows(&client, &format!("DROP SCHEMA {SCHEMA_B} CASCADE")).await;
 }
+
+/// Step 06's fix 2: a schema of its own, as for `SCHEMA_B`.
+const SCHEMA_C: &str = "morm_s06c";
+
+/// Keys on `text` and on `email_d`, a domain over `text` (S6-11).
+#[morm::model(table = "labels", schema = "morm_s06c")]
+pub struct Label {
+    #[col(pk)]
+    pub id: i64,
+    #[col(unique)]
+    pub label: String,
+    #[col(unique, sql = "email_d", sql_base = "text")]
+    pub em: String,
+}
+
+/// Foreign keys between the domain and its base type, both ways, with
+/// `sql_base` and without, and the domain's name quoted (S6-11, S6-12).
+#[morm::model(table = "labelled", schema = "morm_s06c")]
+pub struct Labelled {
+    #[col(pk)]
+    pub id: i64,
+    #[col(fk = Label::label, sql = "email_d", sql_base = "text")]
+    pub a: String,
+    #[col(fk = Label::em)]
+    pub b: String,
+    #[col(fk = Label::label, sql = "\"email_d\"")]
+    pub c: String,
+}
+
+// covers: R-0167, R-0224, R-0330
+#[tokio::test]
+async fn domains_and_postgres_18_not_null_names() {
+    let client = connect().await;
+    for sql in [
+        format!("DROP SCHEMA IF EXISTS {SCHEMA_C} CASCADE"),
+        format!("CREATE SCHEMA {SCHEMA_C}"),
+        format!("SET search_path TO {SCHEMA_C}"),
+        "CREATE DOMAIN email_d AS text".to_owned(),
+    ] {
+        simple_rows(&client, &sql).await;
+    }
+    for meta in [Label::__MORM_META, Labelled::__MORM_META, Long::__MORM_META] {
+        build(&client, &meta).await;
+    }
+
+    // S6-11: Postgres takes each foreign key between `email_d` and `text`,
+    // and they hold.
+    simple_rows(
+        &client,
+        "INSERT INTO labels VALUES (1, 'a@x', 'b@x'); \
+         INSERT INTO labelled VALUES (1, 'a@x', 'b@x', 'a@x')",
+    )
+    .await;
+    for bad in [
+        "INSERT INTO labelled VALUES (2, 'zz', 'b@x', 'a@x')",
+        "INSERT INTO labelled VALUES (3, 'a@x', 'zz', 'a@x')",
+        "INSERT INTO labelled VALUES (4, 'a@x', 'b@x', 'zz')",
+    ] {
+        let e = client.batch_execute(bad).await.unwrap_err();
+        assert_eq!(
+            e.code(),
+            Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION),
+            "{bad}"
+        );
+    }
+
+    // S6-13: on Postgres 18, each NOT NULL column's constraint has the name
+    // `#[model]` reserves for it, cut as `pg_object_name` cuts it (its unit
+    // test holds the same names); before 18 there are none.
+    let major: i32 = client
+        .query_one(
+            "SELECT current_setting('server_version_num')::int / 10000",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let not_null = client
+        .query(
+            "SELECT conname::text FROM pg_constraint WHERE conrelid = \
+             'a_table_with_a_rather_long_name_for_testing_names_too'::regclass AND contype = 'n'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let not_null = sorted(not_null.iter().map(|r| r.get::<_, String>(0)));
+    let want: Vec<String> = if major >= 18 {
+        [
+            "a_table_with_a_rather_long_name__created_at_of_the_row_not_null",
+            "a_table_with_a_rather_long_name__quantity_of_the_items_not_null",
+            "a_table_with_a_rather_long_name__updated_at_of_the_row_not_null",
+            "a_table_with_a_rather_long_name_fo_small_number_column_not_null",
+            "a_table_with_a_rather_long_name_for_testing_names_t_id_not_null",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    } else {
+        Vec::new()
+    };
+    assert_eq!(not_null, want);
+    // A constraint of such a name is what 18 refuses, and 17 takes.
+    let r = client
+        .batch_execute("CREATE TABLE nn (a int NOT NULL, CONSTRAINT nn_a_not_null UNIQUE (a))")
+        .await;
+    assert_eq!(r.is_err(), major >= 18, "{r:?}");
+    simple_rows(&client, &format!("DROP SCHEMA {SCHEMA_C} CASCADE")).await;
+}
