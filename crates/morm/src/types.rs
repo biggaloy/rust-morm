@@ -160,6 +160,118 @@ impl serde::Serialize for Timestamp {
     }
 }
 
+/// Days from 1970-01-01 to the date, in the proleptic Gregorian calendar:
+/// [`civil`] the other way (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = i64::from(if m > 2 { m - 3 } else { m + 9 });
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Reads the RFC 3339 text `Serialize` writes, with any offset, as an
+/// instant: `2026-05-01T12:00:00.25Z`, `2026-05-01T14:00:00+02:00`. A
+/// fraction past the microsecond is refused, never rounded.
+fn parse_rfc3339(s: &str) -> Result<Timestamp, &'static str> {
+    const BAD: &str = "an RFC 3339 timestamp, such as 2026-05-01T12:00:00Z";
+    fn num(s: &str) -> Result<i64, &'static str> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(BAD);
+        }
+        s.parse().map_err(|_| BAD)
+    }
+    let b = s.as_bytes();
+    // The year: four digits, or a sign and more.
+    let (sign, rest) = match b.first() {
+        Some(b'+') => (1, &s[1..]),
+        Some(b'-') => (-1, &s[1..]),
+        _ => (1, s),
+    };
+    let dash = rest.find('-').ok_or(BAD)?;
+    if dash < 4 || (sign == 1 && dash > 4 && !s.starts_with('+')) {
+        return Err(BAD);
+    }
+    let year = sign * num(&rest[..dash])?;
+    let rest = &rest[dash..];
+    let r = rest.as_bytes();
+    if r.len() < 16 || r[0] != b'-' || r[3] != b'-' || r[9] != b':' || r[12] != b':' {
+        return Err(BAD);
+    }
+    if !matches!(r[6], b'T' | b't' | b' ') {
+        return Err(BAD);
+    }
+    let month = u32::try_from(num(&rest[1..3])?).map_err(|_| BAD)?;
+    let day = u32::try_from(num(&rest[4..6])?).map_err(|_| BAD)?;
+    let (h, mi, sec) = (num(&rest[7..9])?, num(&rest[10..12])?, num(&rest[13..15])?);
+    let leap = year.rem_euclid(4) == 0 && (year.rem_euclid(100) != 0 || year.rem_euclid(400) == 0);
+    let days_in = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return Err(BAD),
+    };
+    if day == 0 || day > days_in || h > 23 || mi > 59 || sec > 59 {
+        return Err(BAD);
+    }
+    let mut tail = &rest[15..];
+    let mut micros = 0;
+    if let Some(frac) = tail.strip_prefix('.') {
+        let n = frac.bytes().take_while(u8::is_ascii_digit).count();
+        if n == 0 {
+            return Err(BAD);
+        }
+        let (digits, more) = frac.split_at(n);
+        if digits.len() > 6 && digits[6..].bytes().any(|b| b != b'0') {
+            return Err("a timestamp to the microsecond: Postgres keeps no finer one");
+        }
+        let six: String = digits.chars().chain(std::iter::repeat('0')).take(6).collect();
+        micros = num(&six)?;
+        tail = more;
+    }
+    let offset = match tail {
+        "Z" | "z" => 0,
+        _ => {
+            let t = tail.as_bytes();
+            if t.len() != 6 || !matches!(t[0], b'+' | b'-') || t[3] != b':' {
+                return Err(BAD);
+            }
+            let (oh, om) = (num(&tail[1..3])?, num(&tail[4..6])?);
+            if oh > 23 || om > 59 {
+                return Err(BAD);
+            }
+            let o = oh * 3600 + om * 60;
+            if t[0] == b'-' { -o } else { o }
+        }
+    };
+    if year.abs() > MAX_YEAR {
+        return Err("the instant is past the years chrono can write");
+    }
+    let secs = days_from_civil(year, month, day) * 86_400 + h * 3600 + mi * 60 + sec - offset;
+    Ok(Timestamp::from_unix_micros(secs * 1_000_000 + micros))
+}
+
+// A view with `input` or `patch`, or a model with `deserialize`, reads a
+// Timestamp field back from the text `Serialize` writes (step 07).
+impl<'de> serde::Deserialize<'de> for Timestamp {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Timestamp;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an RFC 3339 timestamp, such as 2026-05-01T12:00:00Z")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Timestamp, E> {
+                parse_rfc3339(s).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_str(V)
+    }
+}
+
 /// A Postgres range of `T`, such as `int8range` or `tstzrange`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Range<T> {
@@ -315,6 +427,62 @@ impl<T: serde::Serialize> serde::Serialize for Range<T> {
         s.serialize_field("lower_inclusive", &matches!(lower, Bound::Included(_)))?;
         s.serialize_field("upper_inclusive", &matches!(upper, Bound::Included(_)))?;
         s.end()
+    }
+}
+
+// A view with `input` or `patch`, or a model with `deserialize`, reads a
+// Range field back from what `Serialize` writes (step 07): `"empty"`, or
+// all four keys, each bound `null` when unbounded. An unknown or missing key
+// is refused.
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Range<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        const FIELDS: &[&str] = &["lower", "upper", "lower_inclusive", "upper_inclusive"];
+        struct V<T>(std::marker::PhantomData<T>);
+        impl<'de, T: serde::Deserialize<'de>> Visitor<'de> for V<T> {
+            type Value = Range<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("\"empty\", or a range's lower, upper, lower_inclusive and upper_inclusive")
+            }
+            fn visit_str<E: Error>(self, s: &str) -> Result<Range<T>, E> {
+                if s == "empty" {
+                    Ok(Range::Empty)
+                } else {
+                    Err(E::invalid_value(serde::de::Unexpected::Str(s), &self))
+                }
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Range<T>, A::Error> {
+                let (mut lower, mut upper) = (None::<Option<T>>, None::<Option<T>>);
+                let (mut li, mut ui) = (None::<bool>, None::<bool>);
+                while let Some(i) = map.next_key_seed(crate::values::FieldSeed(FIELDS))? {
+                    let twice = match i {
+                        0 => lower.replace(map.next_value()?).is_some(),
+                        1 => upper.replace(map.next_value()?).is_some(),
+                        2 => li.replace(map.next_value()?).is_some(),
+                        _ => ui.replace(map.next_value()?).is_some(),
+                    };
+                    if twice {
+                        return Err(A::Error::duplicate_field(FIELDS[i]));
+                    }
+                }
+                fn bound<T>(v: Option<T>, inclusive: bool) -> Bound<T> {
+                    match v {
+                        None => Bound::Unbounded,
+                        Some(v) if inclusive => Bound::Included(v),
+                        Some(v) => Bound::Excluded(v),
+                    }
+                }
+                let lower = lower.ok_or_else(|| A::Error::missing_field("lower"))?;
+                let upper = upper.ok_or_else(|| A::Error::missing_field("upper"))?;
+                let li = li.ok_or_else(|| A::Error::missing_field("lower_inclusive"))?;
+                let ui = ui.ok_or_else(|| A::Error::missing_field("upper_inclusive"))?;
+                Ok(Range::Bounds {
+                    lower: bound(lower, li),
+                    upper: bound(upper, ui),
+                })
+            }
+        }
+        deserializer.deserialize_any(V(std::marker::PhantomData))
     }
 }
 

@@ -236,3 +236,94 @@ fn deserialize_opts_a_full_model_in_for_trusted_data() {
         .to_string();
     assert!(e.starts_with("unknown field `old`"), "{e}");
 }
+
+/// morm's own types in a request body: an input view's fields parse as the
+/// model's `Serialize` writes them.
+#[model(table = "events")]
+#[view(pub EventIn, input = "at, span, amount")]
+pub struct Event {
+    #[col(pk)]
+    pub id: i64,
+    pub at: Timestamp,
+    pub span: Option<crate::Range<i64>>,
+    #[col(sql = "numeric(1000, 2)")]
+    pub amount: crate::Numeric,
+}
+
+// covers: R-0241
+#[test]
+fn morms_own_types_parse_as_they_serialize() {
+    for micros in [
+        0,
+        1_777_636_800_250_000,
+        -1,
+        -62_167_219_200_000_000,     // 0000-01-01
+        -62_198_755_200_000_001,     // in year -1
+        253_402_300_800_000_000,     // 10000-01-01
+        1_777_636_800_123_456,
+    ] {
+        let t = Timestamp::from_unix_micros(micros);
+        let text = serde_json::to_string(&t).unwrap();
+        let back: Timestamp = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, t, "{text}");
+    }
+    let at = |s: &str| serde_json::from_value::<Timestamp>(json!(s));
+    assert_eq!(
+        at("2026-05-01T14:00:00+02:00").unwrap(),
+        at("2026-05-01T12:00:00Z").unwrap()
+    );
+    assert_eq!(
+        at("2026-05-01t12:00:00.250000000z").unwrap(),
+        at("2026-05-01T12:00:00.25Z").unwrap()
+    );
+    // Past the microsecond is refused, never rounded; so is a bad date.
+    for bad in [
+        "2026-05-01T12:00:00.0000001Z",
+        "2026-02-30T12:00:00Z",
+        "2026-05-01T12:00:00",
+        "2026-05-01",
+        "26-05-01T12:00:00Z",
+        "2026-05-01T24:00:00Z",
+    ] {
+        assert!(at(bad).is_err(), "{bad}");
+    }
+
+    let body = json!({
+        "at": "2026-05-01T12:00:00Z",
+        "span": {"lower": 1, "upper": null, "lower_inclusive": true, "upper_inclusive": false},
+        "amount": "-12.50",
+    });
+    let e: EventIn = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        e.span,
+        Some(crate::Range::Bounds {
+            lower: std::ops::Bound::Included(1),
+            upper: std::ops::Bound::Unbounded,
+        })
+    );
+    assert_eq!(e.amount.to_string(), "-12.50");
+    // The input view round-trips, and the model writes what it reads.
+    let back: EventIn = serde_json::from_value(serde_json::to_value(&e).unwrap()).unwrap();
+    assert_eq!((back.at, back.span), (e.at, e.span));
+    let full = serde_json::to_value(Event::from_parts(e)).unwrap();
+    assert_eq!(full["amount"], "-12.50");
+    let empty: crate::Range<i64> = serde_json::from_value(json!("empty")).unwrap();
+    assert_eq!(empty, crate::Range::Empty);
+    assert!(serde_json::from_value::<crate::Range<i64>>(json!({"lower": 1})).is_err());
+    assert!(serde_json::from_value::<crate::Numeric>(json!(1.5)).is_err());
+    assert_eq!(
+        serde_json::from_value::<crate::Numeric>(json!(7)).unwrap().to_string(),
+        "7"
+    );
+}
+
+impl Event {
+    fn from_parts(e: EventIn) -> Event {
+        Event {
+            id: 1,
+            at: e.at,
+            span: e.span,
+            amount: e.amount,
+        }
+    }
+}

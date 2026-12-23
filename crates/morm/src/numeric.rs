@@ -577,6 +577,32 @@ impl serde::Serialize for Numeric {
     }
 }
 
+// A view with `input` or `patch`, or a model with `deserialize`, reads a
+// Numeric field back (step 07): from a string, exactly, as `Serialize`
+// writes it, or from a JSON integer. A JSON float is refused, since it may
+// already have been rounded.
+impl<'de> serde::Deserialize<'de> for Numeric {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Numeric;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a number as a string, such as \"-12.50\", or an integer")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Numeric, E> {
+                s.parse().map_err(E::custom)
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Numeric, E> {
+                Ok(Numeric::from(v))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Numeric, E> {
+                Ok(Numeric::from(v))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 macro_rules! numeric_from_int {
     ($($ty:ty),*) => {$(
         impl From<$ty> for Numeric {
