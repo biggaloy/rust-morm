@@ -610,10 +610,12 @@ enum Cast {
 /// `sql`'s characters, with what's inside a string constant, a quoted
 /// name or a comment replaced by `\0`, so punctuation and words found in
 /// the result are SQL's own; and the span of each string constant, from
-/// its opening quote to past its closing one.
-fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
+/// its opening quote to past its closing one; and the span of each comment.
+#[allow(clippy::type_complexity)]
+fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>, Vec<(usize, usize)>) {
     let mut out = sql.to_vec();
     let mut strings = Vec::new();
+    let mut comments = Vec::new();
     let mut i = 0;
     let blank = |out: &mut Vec<char>, from: usize, to: usize| {
         for c in &mut out[from..to.min(sql.len())] {
@@ -630,6 +632,7 @@ fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
                 i += 1;
             }
             blank(&mut out, start, i);
+            comments.push((start, i));
         } else if c == '/' && next == Some('*') {
             let mut depth = 0usize;
             while i < sql.len() {
@@ -647,6 +650,7 @@ fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
                 }
             }
             blank(&mut out, start, i);
+            comments.push((start, i.min(sql.len())));
         } else if c == '\'' || c == '"' {
             // An escape string, `E'...'`, takes backslash escapes.
             let escapes = c == '\''
@@ -693,7 +697,48 @@ fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>) {
             i += 1;
         }
     }
-    (out, strings)
+    (out, strings, comments)
+}
+
+/// A `default` as Postgres reads its expression (S9-18): each comment, `--`
+/// to the end of the line or `/* */` nested, as space, and parentheses that
+/// enclose the whole of it peeled off, as often as they do. So
+/// `('5'::integer)`, `/* five */ CAST('5' AS integer) -- five` and `(5)`
+/// read as `'5'::integer`, `CAST('5' AS integer)` and `5`, which Postgres
+/// stores alike.
+fn as_postgres_reads(sql: &str) -> String {
+    let mut chars: Vec<char> = sql.chars().collect();
+    let (_, _, comments) = mask(&chars);
+    for (from, to) in comments {
+        for c in &mut chars[from..to] {
+            *c = ' ';
+        }
+    }
+    let mut s = chars.iter().collect::<String>().trim().to_owned();
+    loop {
+        let chars: Vec<char> = s.chars().collect();
+        let (masked, _, _) = mask(&chars);
+        if masked.first() != Some(&'(') {
+            return s;
+        }
+        let mut depth = 0i32;
+        let closes = masked.iter().position(|c| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        if closes != Some(chars.len() - 1) {
+            return s;
+        }
+        s = chars[1..chars.len() - 1]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_owned();
+    }
 }
 
 /// Whether `masked[at..]` starts with the word `w`, in any case, with no
@@ -718,7 +763,7 @@ fn word_at(masked: &[char], at: usize, w: &str) -> bool {
 /// as `now()` does.
 fn split_cast(sql: &str) -> Cast {
     let s: Vec<char> = sql.trim().chars().collect();
-    let (masked, strings) = mask(&s);
+    let (masked, strings, _) = mask(&s);
     let text = |from: usize, to: usize| s[from..to].iter().collect::<String>();
     let n = s.len();
     // Each `(` or `[` and the `)` or `]` closing it, outside strings, names
@@ -857,7 +902,14 @@ fn type_like(ty: &str, masked: &[char]) -> bool {
                     "ilike", "similar", "at", "overlaps", "escape",
                 ]
                 .iter()
-                .any(|w| word_at(masked, i, w));
+                .any(|w| word_at(masked, i, w))
+                    // `OPERATOR(schema.op)`, Postgres's explicit operator
+                    // syntax (S9-17).
+                    || (word_at(masked, i, "operator")
+                        && masked[i + 8..]
+                            .iter()
+                            .find(|c| !c.is_whitespace() && **c != '\0')
+                            == Some(&'('));
                 if operator {
                     return false;
                 }
@@ -942,11 +994,12 @@ fn sent(col: &ColDef) -> Result<Option<Sent>, String> {
              plain literal or such a cast, or drop the default or the rules"
         )
     };
-    let (inner, ty) = match split_cast(default) {
+    let read = as_postgres_reads(default);
+    let (inner, ty) = match split_cast(&read) {
         Cast::None => {
-            return Ok(literal(default).map(|lit| Sent {
+            return Ok(literal(&read).map(|lit| Sent {
                 lit,
-                written: default.to_owned(),
+                written: read.clone(),
                 span,
                 cast: None,
             }));
@@ -2507,6 +2560,30 @@ mod tests {
                 "{default}"
             );
         }
+        // S9-18 (a): comments are space and parentheses around the whole
+        // default are peeled, so a wrapped or commented cast, or literal,
+        // is checked too.
+        for default in [
+            "('5'::integer)",
+            "(CAST('5' AS integer))",
+            "CAST('5' AS integer) -- five",
+            "CAST('5' AS integer) /* five */",
+            "/* five */ CAST('5' AS integer)",
+            "integer '5' -- five",
+            "/* a /* nested */ one */ '5'::integer",
+            "((('5'::integer)))",
+            "(5)",
+            "5 -- five",
+            "( /* five */ 5 )",
+        ] {
+            assert_eq!(
+                refused(
+                    quote!(#[col(sql = "integer", default = #default, min = 10)] a: Option<i32>)
+                ),
+                breaks(default, "min = 10"),
+                "{default}"
+            );
+        }
         // A `len` is a const assertion, picked by the field's type.
         let out = own(quote!(
             struct S {
@@ -2608,6 +2685,15 @@ mod tests {
             ("nextval('p1_seq'::regclass)", quote!(min = 1)),
             ("coalesce('0'::integer, 0)", quote!(min = 1)),
             ("1 - '5'::integer", quote!(min = 1)),
+            // S9-17: `OPERATOR(..)` is an operator.
+            ("'1'::int4 OPERATOR(pg_catalog.+) 2", quote!(min = 10)),
+            ("'1'::int4 operator ( pg_catalog.- ) abs(2)", quote!(min = 10)),
+            // Parentheses that don't enclose the whole default stay.
+            ("('5'::integer) + 0", quote!(min = 10)),
+            ("(5) + (0)", quote!(min = 10)),
+            // A comment's text isn't read.
+            ("'50'::integer -- '5'::integer", quote!(min = 10)),
+            ("(/* (5) */ 50)", quote!(min = 10)),
         ] {
             assert!(
                 errors(quote!(
@@ -2667,6 +2753,8 @@ mod tests {
             ("coalesce('1'::int, 0)", Cast::None),
             ("'a'::text || 'b'", Cast::None),
             ("'a'::text || 'b'::text", Cast::None),
+            ("'1'::int4 OPERATOR(pg_catalog.+) 2", Cast::None),
+            ("'1'::int4 OPERATOR (pg_catalog.-) abs(2)", Cast::None),
             ("1 + '2'::integer", Cast::None),
             ("- '5'::integer", Cast::None),
             ("CAST('a' AS text) || 'b'", Cast::None),
