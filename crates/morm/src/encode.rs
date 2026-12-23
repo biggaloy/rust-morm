@@ -673,6 +673,59 @@ mod tests {
         ));
     }
 
+    // covers: R-1214
+    #[test]
+    fn the_conversions_r1214_lists_beyond_a_wider_field() {
+        // S13-10: each string type into a Box<str> and a Cow<str> field, as
+        // into a String one, each as its text.
+        let s = String::from("ab");
+        let b: Box<str> = "ab".into();
+        let c: Cow<'static, str> = Cow::Borrowed("ab");
+        for field in [
+            bytes::<Box<str>, _>(&s, &Type::TEXT),
+            bytes::<Box<str>, _>("ab", &Type::TEXT),
+            bytes::<Box<str>, _>(&b, &Type::TEXT),
+            bytes::<Box<str>, _>(&c, &Type::TEXT),
+            bytes::<Cow<'static, str>, _>(&s, &Type::VARCHAR),
+            bytes::<Cow<'static, str>, _>("ab", &Type::TEXT),
+            bytes::<Cow<'static, str>, _>(&b, &Type::TEXT),
+            bytes::<Cow<'static, str>, _>(&c, &Type::TEXT),
+            bytes::<Option<Cow<'static, str>>, _>(&b, &Type::TEXT),
+            bytes::<Option<Box<str>>, _>(&c, &Type::TEXT),
+        ] {
+            assert_eq!(field, b"ab");
+        }
+        // A NonZero* into its base type's field and into wider integer and
+        // NonZero* fields, as the same number.
+        let nz = NonZeroI32::new(-7).unwrap();
+        assert_eq!(bytes::<i32, _>(&nz, &Type::INT4), (-7_i32).to_be_bytes());
+        assert_eq!(bytes::<i64, _>(&nz, &Type::INT8), (-7_i64).to_be_bytes());
+        assert_eq!(
+            bytes::<NonZeroI64, _>(&nz, &Type::INT8),
+            (-7_i64).to_be_bytes()
+        );
+        let nu = NonZeroU64::new(u64::MAX).unwrap();
+        let mut n = BytesMut::new();
+        encode_int(false, u64::MAX.into(), &mut n);
+        assert_eq!(bytes::<u64, _>(&nu, &Type::NUMERIC), n.to_vec());
+        assert_eq!(bytes::<NonZeroU128, _>(&nu, &Type::NUMERIC), n.to_vec());
+        // Decimal into a Numeric field: the same numeric, its scale kept.
+        #[cfg(feature = "decimal")]
+        {
+            let d = rust_decimal::Decimal::new(-1250, 3);
+            let mut want = BytesMut::new();
+            crate::numeric::encode_decimal(&d, &mut want);
+            assert_eq!(bytes::<Numeric, _>(&d, &Type::NUMERIC), want.to_vec());
+            let back = Numeric::decode(&bytes::<Option<Numeric>, _>(&d, &Type::NUMERIC)).unwrap();
+            assert_eq!(back.to_string(), "-1.250");
+        }
+        // And nothing narrower: a NonZero* field takes no plain integer,
+        // and a Decimal field no Numeric (tests/ui/fail/conversions_r1214_doesnt_list.rs).
+        fn fits<T, V: Fits<T>>() {}
+        fits::<NonZeroI64, NonZeroI8>();
+        fits::<u128, NonZeroU8>();
+    }
+
     // covers: R-1207, R-0186
     #[test]
     fn bytea_writes_at_the_drivers_speed() {

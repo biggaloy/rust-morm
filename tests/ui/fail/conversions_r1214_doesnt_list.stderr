@@ -1,0 +1,75 @@
+error[E0277]: the trait bound `i32: Fits<NonZero<i32>>` is not satisfied
+  --> ui/fail/conversions_r1214_doesnt_list.rs:12:24
+   |
+12 |     fits::<NonZeroI32, _>(&5_i32);
+   |                        ^ the trait `Fits<NonZero<i32>>` is not implemented for `i32`
+   |
+   = help: `i32` implements trait `Fits<T>`:
+             Fits<&i32>
+             Fits<Option<i128>>
+             Fits<Option<i32>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i32>
+             Fits<i64>
+note: required by a bound in `fits`
+  --> ui/fail/conversions_r1214_doesnt_list.rs:9:15
+   |
+ 9 | fn fits<T, V: Fits<T>>(_: &V) {}
+   |               ^^^^^^^ required by this bound in `fits`
+
+error[E0277]: the trait bound `Numeric: Fits<morm::Decimal>` is not satisfied
+  --> ui/fail/conversions_r1214_doesnt_list.rs:13:21
+   |
+13 |     fits::<Decimal, _>(&Numeric::from(1_i32));
+   |                     ^ the trait `Fits<morm::Decimal>` is not implemented for `Numeric`
+   |
+help: `Numeric` implements trait `Fits<T>`
+  --> $WORKSPACE/crates/morm/src/query.rs
+   |
+   | /         impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+   | |         where
+   | |             for<'__morm_hr> $ty: $crate::Fits<$ty>,
+   | |___________________________________________________^ `Fits<&Numeric>`
+...
+   |   crate::field_value!(crate::numeric::Numeric);
+   |   -------------------------------------------- in this macro invocation
+   |
+  ::: $WORKSPACE/crates/morm/src/encode.rs
+   |
+   |               impl Fits<$field> for $value {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Fits<Numeric>`
+...
+   |               impl Fits<Option<$field>> for $value {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Fits<Option<Numeric>>`
+...
+   |   fits!(Numeric: Numeric);
+   |   ----------------------- in this macro invocation
+note: required by a bound in `fits`
+  --> ui/fail/conversions_r1214_doesnt_list.rs:9:15
+   |
+ 9 | fn fits<T, V: Fits<T>>(_: &V) {}
+   |               ^^^^^^^ required by this bound in `fits`
+   = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `fits` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NonZero<i64>: Fits<i32>` is not satisfied
+  --> ui/fail/conversions_r1214_doesnt_list.rs:14:17
+   |
+14 |     fits::<i32, _>(&NonZeroI64::new(1).unwrap());
+   |                 ^ the trait `Fits<i32>` is not implemented for `NonZero<i64>`
+   |
+   = help: `NonZero<i64>` implements trait `Fits<T>`:
+             Fits<&NonZero<i64>>
+             Fits<NonZero<i128>>
+             Fits<NonZero<i64>>
+             Fits<Option<NonZero<i128>>>
+             Fits<Option<NonZero<i64>>>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `fits`
+  --> ui/fail/conversions_r1214_doesnt_list.rs:9:15
+   |
+ 9 | fn fits<T, V: Fits<T>>(_: &V) {}
+   |               ^^^^^^^ required by this bound in `fits`
