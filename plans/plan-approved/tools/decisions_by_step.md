@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-32 Decisions; 0 read, 32 in text.
+33 Decisions; 0 read, 33 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -98,6 +98,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 4 here; `Error::OutOfRange` in 05, 13, 50)
 - in text: Step 05's focused check 6 and merge (2026-12-17) (names the step; spans: 2 here; 1 explained below)
 - in text: Step 06 built (2026-12-17) (IDs here: R-0163, R-0166, R-0170; spans: 1 here)
+- in text: Step 06's review 2 (2026-12-23) (names the step; spans: 1 here)
 
 ## Step 05: Type inference and decoding
 
@@ -129,7 +130,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -147,6 +148,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's review 1 (2026-12-17) (IDs here: R-0137, R-0140, R-0328, R-0329, R-1297; spans: 1 here)
 - in text: Step 06's review 1 choices (2026-12-18) (IDs here: R-0137, R-0140)
 - in text: Step 06's fix round 1 (2026-12-23) (IDs here: R-0137, R-0158, R-0167, R-0221, R-0317, R-0328, R-0329, R-0330, R-1297)
+- in text: Step 06's review 2 (2026-12-23) (IDs here: R-0330; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 

@@ -132,3 +132,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 12's review 2 (`reviews/step-12-review-2.md`, 2026-12-23), nit
 
 - **S12-13** (step 11's test `a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_until_it_ends`): an earlier race; a refused `connect()` has already opened its first connection, which closes in the background, so counting backends at once can still see it. Fix: poll the count until it reaches 2, with a deadline. Can go into step 12's next fix round.
+
+### From step 06's review 2 (`reviews/step-06-review-2.md`, 2026-12-23), nit
+
+- **S6-14** (step 06): the clash message for a feature's CHECK, and R-0329's text, don't mention `check_name`, now the simplest remedy; R-0317's "`a, b` and `a, b DESC` are allowed" needs a `name` under R-0329.
