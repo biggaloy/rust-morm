@@ -337,7 +337,18 @@ fn ci_runs_every_check_the_plan_names() {
             "pooler",
             &[
                 "bash .github/scripts/start_pgbouncer.sh",
+                "cargo test --locked -p morm-tests --features pooler --test pooler_old",
                 "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler",
+                "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler",
+                "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler \
+                 --test pooler_timezone",
+            ],
+        ),
+        (
+            "standby",
+            &[
+                "bash .github/scripts/start_standby.sh",
+                "cargo test --locked -p morm-tests --features standby --test standby",
             ],
         ),
         ("msrv", &["cargo build --locked --workspace --all-targets"]),
@@ -372,7 +383,7 @@ fn assert_step_10_setup(job: &[&str], name: &str) {
     }
 }
 
-// covers: R-0792
+// covers: R-0792, R-1238, R-1244
 #[test]
 fn integration_targets_each_version_and_transport() {
     let ci = read(".github/workflows/ci.yml");
@@ -393,139 +404,626 @@ fn integration_targets_each_version_and_transport() {
         assert!(has_line(&integration, line), "integration lacks {line}");
     }
     assert_step_10_setup(&integration, "integration");
+    // The pooler job: each supported PgBouncer in front of each Postgres.
     let pooler = job(&ci, "pooler");
     for line in [
-        "image: postgres:18",
+        "pg: [15, 16, 17, 18]",
+        "image: postgres:${{ matrix.pg }}",
         "MORM_TEST_TRANSPORT: pgbouncer",
-        "MORM_TEST_PG_MAJOR: 18",
-        "MORM_TEST_DSN: host=127.0.0.1 port=6432 user=postgres dbname=postgres",
-        "MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6432 user=postgres dbname=pgbouncer",
+        "MORM_TEST_PG_MAJOR: ${{ matrix.pg }}",
+        "MORM_TEST_DIRECT_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres",
+        "PG_MAJOR: ${{ matrix.pg }}",
     ] {
         assert!(has_line(&pooler, line), "pooler lacks {line}");
     }
+    for (version, port) in [("1.20.1", 6420), ("1.22", 6422), ("1.26.1", 6426)] {
+        let step = step(&ci, &format!("name: PgBouncer {version}"));
+        for line in [
+            format!("MORM_TEST_DSN: host=127.0.0.1 port={port} user=postgres dbname=postgres"),
+            format!(
+                "MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port={port} user=postgres \
+                 dbname=pgbouncer"
+            ),
+        ] {
+            assert!(
+                has_line(&step, &line),
+                "PgBouncer {version}'s step lacks {line}"
+            );
+        }
+    }
+    let old = step(&ci, "name: PgBouncer 1.19.1");
+    assert!(has_line(
+        &old,
+        "MORM_TEST_PGBOUNCER_REFUSES: 127.0.0.1:6419"
+    ));
+    assert!(has_line(
+        &old,
+        "MORM_TEST_PGBOUNCER_IGNORES: 127.0.0.1:6409"
+    ));
+    let newest = step(&ci, "name: PgBouncer 1.26.1");
+    assert!(has_line(
+        &newest,
+        "MORM_TEST_PGBOUNCER_DROPS_TIMEZONE: 127.0.0.1:6436"
+    ));
+    // The standby job: the primary as the job's postgres service, so its
+    // container is job.services.postgres.id, and the standby beside it.
+    let standby = job(&ci, "standby");
+    for line in [
+        "pg: [15, 16, 17, 18]",
+        "image: postgres:${{ matrix.pg }}",
+        "MORM_TEST_PG_MAJOR: ${{ matrix.pg }}",
+        "MORM_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres",
+        "MORM_TEST_STANDBY: 127.0.0.1:5433",
+        "SERVER: ${{ job.services.postgres.id }}",
+        "PG_MAJOR: ${{ matrix.pg }}",
+    ] {
+        assert!(has_line(&standby, line), "standby lacks {line}");
+    }
 }
 
-// covers: R-0792
-// Stubs stand in for `sudo`, `apt-get`, `systemctl`, `pgbouncer`, `docker` and
-// `pg_isready`, and record each call, so every path of the script runs here.
+// covers: R-1244
 #[test]
-fn pooler_starts_pgbouncer_from_another_source_when_apt_fails() {
-    let ci = read(".github/workflows/ci.yml");
+fn the_standby_is_a_streaming_hot_standby_of_the_primary_that_ends_conflicts_in_seconds() {
+    let script = read(".github/scripts/start_standby.sh");
+    for text in [
+        "image=postgres:$PG_MAJOR",
+        "pg_basebackup -h 127.0.0.1 -p 5432 -U postgres -D /tmp/standby -R -X stream",
+        "-c hot_standby=on -c hot_standby_feedback=off -c max_standby_streaming_delay=3s",
+        "--network host --user postgres",
+        "SELECT pg_is_in_recovery()",
+    ] {
+        assert!(script.contains(text), "start_standby.sh lacks {text}");
+    }
+    let tests = read("tests/Cargo.toml");
     assert!(
-        has_line(
-            &step(&ci, "Start PgBouncer"),
-            "run: bash .github/scripts/start_pgbouncer.sh"
-        ),
-        "the pooler job doesn't start PgBouncer through start_pgbouncer.sh"
+        tests.contains("[[test]]\nname = \"standby\"\nrequired-features = [\"standby\"]"),
+        "the standby tests run behind their own feature"
     );
-    let script = read(".github/scripts/start_pgbouncer.sh");
-    let image = script
-        .lines()
-        .find_map(|line| line.strip_prefix("image="))
-        .expect("start_pgbouncer.sh names no image");
-    let digest = image.split_once("@sha256:").map(|(_, d)| d).unwrap_or("");
-    assert!(
-        digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-        "the fallback image isn't pinned by digest: {image}"
-    );
+}
 
-    let dir = scratch("start-pgbouncer");
+/// Each PgBouncer instance's config, by file name without `.ini`.
+fn pgbouncer_configs() -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = fs::read_dir(root().join(".github/pgbouncer"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "ini"))
+        .map(|path| {
+            (
+                path.file_stem().unwrap().to_str().unwrap().to_owned(),
+                fs::read_to_string(&path).unwrap(),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// A config's `key = value`, outside comments; `None` when it's unset.
+fn ini_value<'a>(config: &'a str, key: &str) -> Option<&'a str> {
+    config
+        .lines()
+        .filter(|line| !line.starts_with(';'))
+        .find_map(|line| line.strip_prefix(&format!("{key} =")))
+        .map(str::trim)
+}
+
+// covers: R-1238
+#[test]
+fn each_pgbouncer_instance_has_its_own_fixed_config_as_the_plan_sets_it() {
+    let configs = pgbouncer_configs();
+    let names: Vec<&str> = configs.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "1.19.1-ignores-options",
+            "1.19.1-refuses",
+            "1.20.1",
+            "1.20.1-reconnect",
+            "1.22",
+            "1.22-reconnect",
+            "1.26.1",
+            "1.26.1-drops-timezone",
+            "1.26.1-no-prepared",
+            "1.26.1-reconnect",
+            "1.26.1-reconnect-caches",
+            "1.26.1-reconnect-reuseport-1",
+            "1.26.1-reconnect-reuseport-2",
+        ]
+    );
+    let mut ports = Vec::new();
+    for (name, config) in &configs {
+        let version = name.split('-').next().unwrap();
+        let value = |key| ini_value(config, key);
+        assert_eq!(value("pool_mode"), Some("transaction"), "{name}");
+        // Several server sessions per pool, reached in turn (EA).
+        let size: u32 = value("default_pool_size").unwrap().parse().unwrap();
+        assert!(size >= 3, "{name}");
+        assert_eq!(value("min_pool_size"), value("default_pool_size"), "{name}");
+        assert_eq!(value("server_round_robin"), Some("1"), "{name}");
+        // 1.24.0 changed max_prepared_statements' default, so 1.22 and 1.26.1
+        // set it; 1.19.1 and 1.20.1 don't know it.
+        let prepared = value("max_prepared_statements");
+        match (version, name.as_str()) {
+            ("1.19.1" | "1.20.1", _) => assert_eq!(prepared, None, "{name}"),
+            (_, "1.26.1-no-prepared" | "1.22-reconnect" | "1.26.1-reconnect")
+            | (_, "1.26.1-reconnect-reuseport-1" | "1.26.1-reconnect-reuseport-2") => {
+                assert_eq!(prepared, Some("0"), "{name}")
+            }
+            _ => assert_eq!(prepared, Some("200"), "{name}"),
+        }
+        let ignored = value("ignore_startup_parameters");
+        let expected = match name.as_str() {
+            "1.19.1-refuses" => Some(""),
+            "1.19.1-ignores-options" => Some("options"),
+            "1.26.1-drops-timezone" => Some("TimeZone"),
+            _ => None,
+        };
+        assert_eq!(ignored, expected, "{name}");
+        // The RECONNECT test's instances: a long server_lifetime, and on
+        // each, the single-connection database alone below three.
+        if name.contains("reconnect") {
+            assert_eq!(value("server_lifetime"), Some("86400"), "{name}");
+        } else {
+            assert_eq!(value("server_lifetime"), None, "{name}");
+        }
+        for line in config.lines().filter(|l| l.contains(" = host=")) {
+            if line.starts_with("reconnect_one ") {
+                assert!(line.ends_with("pool_size=1 min_pool_size=1"), "{line}");
+            } else if line.contains("pool_size=") {
+                assert!(line.ends_with("pool_size=3 min_pool_size=3"), "{line}");
+            }
+        }
+        if name.contains("reuseport") {
+            assert_eq!(value("so_reuseport"), Some("1"), "{name}");
+            assert!(value("unix_socket_dir").is_some_and(|d| d.ends_with(&name[name.len() - 1..])));
+        } else {
+            ports.push(value("listen_port").unwrap().to_owned());
+        }
+    }
+    let mut unique = ports.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), ports.len(), "each instance has its own port");
+}
+
+/// The SHA-256 the plan pins for each tarball.
+const SHA_1_19_1: &str = "58c3eff9bb72c18133b28e1f034fd59356ea76281c65e127432ca101c208a394";
+const SHA_1_20_1: &str = "24992cf557d73426d7048698dffc7b019e6364d4d8757ae2cf5e2471286a2088";
+
+/// What one run of `start_pgbouncer.sh` did, under stubs.
+struct PgBouncerRun {
+    ok: bool,
+    calls: String,
+    log: String,
+    /// What it wrote to `$GITHUB_OUTPUT`, as `name=value` lines.
+    outputs: Vec<String>,
+}
+
+/// Runs `start_pgbouncer.sh` with stubs for `sudo`, `apt-get`, `systemctl`,
+/// `pgbouncer`, `curl`, `sha256sum`, `docker` (pulling, building and running),
+/// `pg_isready` and `psql` (which runs `SHOW VERSION`), each recording its
+/// call. `faults` names what goes wrong, each `<what>=<how>`: `apt`, `pull`,
+/// `build-inputs`, `curl-<version>` and `build-<version>` with `once` or
+/// `always`; `sha-<version>=wrong`; `ready-<port>=never`; and
+/// `version-<port>=<version reported>`.
+fn run_start_pgbouncer(name: &str, faults: &[&str]) -> PgBouncerRun {
+    let dir = scratch(&format!("start-pgbouncer-{name}"));
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let record = r#"echo "$(basename "$0") $*" >> "$STUB_DIR/calls""#;
+    // Fails as STUB_FAULTS says for $1: once, then works; always; or not.
+    let fault = r#"fault() {
+  case " $STUB_FAULTS " in
+  *" $1=always "*) return 1 ;;
+  *" $1=once "*) [ -f "$STUB_DIR/failed-$1" ] && return 0; touch "$STUB_DIR/failed-$1"; return 1 ;;
+  esac
+}
+"#;
     stub(&bin, "sudo", "exec \"$@\"\n");
+    // The socket directories the configs name are under /tmp, which a test
+    // leaves alone: recorded, not made.
+    for tool in ["mkdir", "chmod"] {
+        stub(
+            &bin,
+            tool,
+            &format!(
+                "case \"$*\" in *\" /tmp/\"*) {record} ;; *) exec /usr/bin/{tool} \"$@\" ;; esac\n"
+            ),
+        );
+    }
     stub(
         &bin,
         "apt-get",
-        &format!(
-            r#"{record}
-case "$STUB_MODE" in
-flaky) [ ! -f "$STUB_DIR/failed" ] || exit 0; touch "$STUB_DIR/failed"; exit 100 ;;
-down|docker-fails|image-not-ready) exit 100 ;;
-esac
-"#
-        ),
+        &format!("{record}\n{fault}[ \"$1\" != install ] || fault apt || exit 100\n"),
     );
     stub(&bin, "systemctl", &format!("{record}\n"));
     stub(&bin, "pgbouncer", &format!("{record}\n"));
     stub(
         &bin,
+        "curl",
+        &format!(
+            r#"{record}
+{fault}while [ "$1" != -o ]; do shift; done
+file=$2
+version=${{3#https://www.pgbouncer.org/downloads/files/}}
+version=${{version%%/*}}
+fault "curl-$version" || exit 22
+case " $STUB_FAULTS " in
+*" sha-$version=wrong "*) echo 0000000000000000000000000000000000000000000000000000000000000bad > "$file" ;;
+*) eval "echo \$STUB_SHA_$(echo "$version" | tr . _)" > "$file" ;;
+esac
+"#
+        ),
+    );
+    stub(&bin, "sha256sum", "echo \"$(cat \"$1\")  $1\"\n");
+    stub(
+        &bin,
         "docker",
         &format!(
-            "{record}\n[ \"$STUB_MODE\" != docker-fails ] || exit 125\n\
-             [ \"$1\" != logs ] || echo 'FATAL cannot load config file'\n"
+            r#"{record}
+{fault}case "$1" in
+pull) fault pull || exit 1 ;;
+build) cat > /dev/null; fault build-inputs || exit 1 ;;
+run)
+  case "$*" in
+  *" --rm "*) for v in 1.19.1 1.20.1; do case "$*" in *"pgbouncer-$v "*) fault "build-$v" || exit 2 ;; esac; done ;;
+  esac ;;
+logs) echo "FATAL cannot load config file" ;;
+esac
+"#
         ),
     );
     stub(
         &bin,
         "pg_isready",
-        &format!("{record}\ncase \"$STUB_MODE\" in *not-ready) exit 2 ;; esac\n"),
-    );
-    let run = |mode: &str| {
-        let _ = fs::remove_file(dir.join("calls"));
-        let _ = fs::remove_file(dir.join("failed"));
-        let output = Command::new("bash")
-            .arg(root().join(".github/scripts/start_pgbouncer.sh"))
-            .current_dir(root())
-            .env("PATH", path_with(&bin))
-            .env("RETRY_DELAY", "0")
-            .env("STUB_DIR", &dir)
-            .env("STUB_MODE", mode)
-            .output()
-            .expect("bash should run");
-        let calls = fs::read_to_string(dir.join("calls")).unwrap_or_default();
-        let log = String::from_utf8(output.stdout.clone()).unwrap();
-        (output.status.success(), calls, log)
-    };
-    let ini = root().join(".github/pgbouncer/pgbouncer.ini");
-    let ini = ini.display();
-    let update = "apt-get update\n";
-    let install = "apt-get install -y pgbouncer\n";
-    let from_apt = format!("systemctl stop pgbouncer\npgbouncer -d {ini}\n");
-    let docker = format!(
-        "docker run -d --name morm-pgbouncer --network host -v {ini}:/etc/pgbouncer/pgbouncer.ini:ro {image}\n"
-    );
-    let ready = "pg_isready -h 127.0.0.1 -p 6432 -t 30\n";
-
-    let (ok, calls, _) = run("ok");
-    assert!(ok);
-    assert_eq!(calls, format!("{update}{install}{from_apt}{ready}"));
-
-    let (ok, calls, _) = run("flaky");
-    assert!(ok, "one failure is retried");
-    assert_eq!(calls, format!("{update}{update}{install}{from_apt}{ready}"));
-
-    let (ok, calls, log) = run("down");
-    assert!(ok, "two failures run PgBouncer from the image: {log}");
-    assert_eq!(calls, format!("{update}{update}{docker}{ready}"));
-    assert!(log.contains("::warning::"), "{log}");
-
-    let (ok, calls, log) = run("docker-fails");
-    assert!(!ok, "every source failing fails the step");
-    assert_eq!(calls, format!("{update}{update}{docker}"));
-    assert!(log.contains("::error::"), "{log}");
-
-    let (ok, calls, log) = run("not-ready");
-    assert!(!ok, "a PgBouncer that doesn't answer fails the step");
-    assert_eq!(calls, format!("{update}{install}{from_apt}{ready}"));
-    assert!(log.contains("::error::"), "{log}");
-
-    let (ok, calls, log) = run("image-not-ready");
-    assert!(!ok, "the image's PgBouncer not answering fails the step");
-    assert_eq!(
-        calls,
-        format!("{update}{update}{docker}{ready}docker logs morm-pgbouncer\n"),
-        "the container's log is printed before the step fails"
-    );
-    assert!(log.contains("::error::"), "{log}");
-    assert!(log.contains("FATAL cannot load config file"), "{log}");
-
-    assert!(
-        script.contains(
-            "sudo timeout 300 apt-get update && sudo timeout 300 apt-get install -y pgbouncer"
+        &format!(
+            r#"{record}
+case " $STUB_FAULTS " in *" ready-$4=never "*) exit 2 ;; esac
+"#
         ),
-        "each apt command must be cut off, so a hung mirror counts as a failure"
     );
+    stub(
+        &bin,
+        "psql",
+        &format!(
+            r#"{record}
+case "$*" in *"SHOW VERSION"*) ;; *) exit 0 ;; esac
+port=${{1#*port=}}
+port=${{port%% *}}
+for fault in $STUB_FAULTS; do
+  case "$fault" in "version-$port="*) echo "PgBouncer ${{fault#*=}}"; exit 0 ;; esac
+done
+for entry in $STUB_VERSIONS; do
+  case "$entry" in "$port="*) echo "PgBouncer ${{entry#*=}}"; exit 0 ;; esac
+done
+exit 2
+"#
+        ),
+    );
+    // Each instance's port, and the version it reports: apt's 1.22 as
+    // Ubuntu's archive has it.
+    let versions: Vec<String> = pgbouncer_configs()
+        .iter()
+        .map(|(name, config)| {
+            let version = match name.split('-').next().unwrap() {
+                "1.22" => "1.22.0",
+                other => other,
+            };
+            format!("{}={version}", ini_value(config, "listen_port").unwrap())
+        })
+        .collect();
+    let output_file = dir.join("github_output");
+    fs::write(&output_file, "").unwrap();
+    let runner_temp = dir.join("runner_temp");
+    fs::create_dir_all(&runner_temp).unwrap();
+    let output = Command::new("bash")
+        .arg(root().join(".github/scripts/start_pgbouncer.sh"))
+        .current_dir(root())
+        .env("PATH", path_with(&bin))
+        .env("RETRY_DELAY", "0")
+        .env("READY_PAUSE", "0")
+        .env("PG_MAJOR", "17")
+        .env("GITHUB_OUTPUT", &output_file)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("STUB_DIR", &dir)
+        .env("STUB_FAULTS", faults.join(" "))
+        .env("STUB_VERSIONS", versions.join(" "))
+        .env("STUB_SHA_1_19_1", SHA_1_19_1)
+        .env("STUB_SHA_1_20_1", SHA_1_20_1)
+        .output()
+        .expect("bash should run");
+    let calls = fs::read_to_string(dir.join("calls")).unwrap_or_default();
+    let mut log = String::from_utf8(output.stdout.clone()).unwrap();
+    log.push_str(&String::from_utf8(output.stderr.clone()).unwrap());
+    let outputs = fs::read_to_string(&output_file)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    PgBouncerRun {
+        ok: output.status.success(),
+        calls,
+        log,
+        outputs,
+    }
+}
+
+fn outputs(ran: &[&str], skipped: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = ran
+        .iter()
+        .map(|v| format!("pgbouncer_{}=ran", v.replace('.', "_")))
+        .chain(
+            skipped
+                .iter()
+                .map(|v| format!("pgbouncer_{}=skipped", v.replace('.', "_"))),
+        )
+        .collect();
+    all.sort();
+    all
+}
+
+fn sorted(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort();
+    lines
+}
+
+const VERSIONS: [&str; 4] = ["1.19.1", "1.20.1", "1.22", "1.26.1"];
+
+// covers: R-1238
+#[test]
+fn start_pgbouncer_runs_each_version_or_skips_it_with_a_warning_and_fails_one_that_misbehaves() {
+    let script = read(".github/scripts/start_pgbouncer.sh");
+    // Each source pinned: the image by digest, the Debian image by digest, the
+    // tarballs by SHA-256, and apt's version.
+    for line in [
+        "image=ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202610260932-trixie@sha256:7e21afe7cfd4f77fde5bcf80237b99538ac9c35550faae6b1ff8cf744188dd7c",
+        &format!("sha_1_19_1={SHA_1_19_1}"),
+        &format!("sha_1_20_1={SHA_1_20_1}"),
+    ] {
+        assert!(script.lines().any(|l| l == line), "{line}");
+    }
+    let debian = script
+        .lines()
+        .find_map(|line| line.strip_prefix("debian=debian:"))
+        .expect("a Debian image");
+    let digest = debian.split_once("@sha256:").map(|(_, d)| d).unwrap_or("");
+    assert!(
+        digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+        "the Debian image isn't pinned by digest: {debian}"
+    );
+    assert!(script.contains(
+        "sudo timeout 300 apt-get update && sudo timeout 300 apt-get install -y 'pgbouncer=1.22.*'"
+    ));
+    assert!(
+        !script.lines().any(|l| l.trim() == "exit 0"),
+        "it finishes normally, with no exit 0 line"
+    );
+
+    // Everything works: every version runs.
+    let run = run_start_pgbouncer("ok", &[]);
+    assert!(run.ok, "{}", run.log);
+    assert_eq!(sorted(run.outputs), outputs(&VERSIONS, &[]));
+    assert!(!run.log.contains("::warning::"), "{}", run.log);
+    let configs = root().join(".github/pgbouncer");
+    for (name, _) in pgbouncer_configs() {
+        if name.starts_with("1.22") {
+            assert!(
+                run.calls
+                    .contains(&format!("pgbouncer -d {}/{name}.ini\n", configs.display())),
+                "{name}: {}",
+                run.calls
+            );
+        } else {
+            // In a container, as a non-root user.
+            let started = run
+                .calls
+                .lines()
+                .find(|l| {
+                    l.starts_with("docker run -d --name morm-pgbouncer-")
+                        && l.ends_with(&format!("/etc/pgbouncer/morm/{name}.ini"))
+                })
+                .unwrap_or_else(|| panic!("{name} isn't started: {}", run.calls));
+            assert!(started.contains(" --user "), "{started}");
+        }
+    }
+    // Each instance's SHOW VERSION, on its port and on its socket.
+    assert!(run.calls.contains(
+        "psql host=127.0.0.1 port=6419 user=postgres dbname=pgbouncer -tAc SHOW VERSION\n"
+    ));
+    assert!(run.calls.contains("psql host=/tmp/morm-pgbouncer-reuseport-2 port=6546 user=postgres dbname=pgbouncer -tAc SHOW VERSION\n"));
+    // 1.19.1 and 1.20.1 built from their tarballs in the Debian image.
+    for version in ["1.19.1", "1.20.1"] {
+        assert!(run.calls.contains(&format!(
+            "curl -fsSL -o {}/pgbouncer/pgbouncer-{version}.tar.gz https://www.pgbouncer.org/downloads/files/{version}/pgbouncer-{version}.tar.gz\n",
+            run_temp("ok").display()
+        )), "{}", run.calls);
+    }
+    assert!(
+        run.calls
+            .contains("docker build -t morm-pgbouncer-builder -\n")
+    );
+
+    // Installed on the second try: each runs.
+    let run = run_start_pgbouncer(
+        "second-try",
+        &[
+            "apt=once",
+            "pull=once",
+            "build-inputs=once",
+            "curl-1.20.1=once",
+            "build-1.19.1=once",
+        ],
+    );
+    assert!(run.ok, "{}", run.log);
+    assert_eq!(sorted(run.outputs), outputs(&VERSIONS, &[]));
+    assert!(!run.log.contains("::warning::"), "{}", run.log);
+
+    // Failing twice: skipped, with a warning naming the PgBouncer and
+    // Postgres versions, and the script still finishes with status 0.
+    let run = run_start_pgbouncer(
+        "down",
+        &["apt=always", "pull=always", "build-inputs=always"],
+    );
+    assert!(run.ok, "{}", run.log);
+    assert_eq!(sorted(run.outputs), outputs(&[], &VERSIONS));
+    for version in VERSIONS {
+        assert!(
+            run.log.contains(&format!(
+                "::warning::PgBouncer {version} skipped on Postgres 17: install failed"
+            )),
+            "{version}: {}",
+            run.log
+        );
+    }
+    assert!(!run.calls.contains("docker run -d"), "{}", run.calls);
+    assert!(!run.calls.contains("pgbouncer -d"), "{}", run.calls);
+    let run = run_start_pgbouncer("no-download", &["curl-1.20.1=always"]);
+    assert!(run.ok, "{}", run.log);
+    assert_eq!(
+        sorted(run.outputs),
+        outputs(&["1.19.1", "1.22", "1.26.1"], &["1.20.1"])
+    );
+    assert!(run.log.contains("::warning::PgBouncer 1.20.1 skipped on Postgres 17: install failed: pgbouncer-1.20.1.tar.gz couldn't be downloaded"), "{}", run.log);
+
+    // A tarball with the wrong SHA-256: skipped the same way, its warning
+    // naming the file, the expected hash and the one found.
+    let run = run_start_pgbouncer("wrong-sha", &["sha-1.19.1=wrong"]);
+    assert!(run.ok, "{}", run.log);
+    assert_eq!(
+        sorted(run.outputs),
+        outputs(&["1.20.1", "1.22", "1.26.1"], &["1.19.1"])
+    );
+    let warning = run
+        .log
+        .lines()
+        .find(|l| l.starts_with("::warning::PgBouncer 1.19.1 skipped on Postgres 17: "))
+        .unwrap_or_else(|| panic!("{}", run.log));
+    for part in [
+        "pgbouncer-1.19.1.tar.gz",
+        SHA_1_19_1,
+        "0000000000000000000000000000000000000000000000000000000000000bad",
+    ] {
+        assert!(warning.contains(part), "{warning}");
+    }
+    assert!(
+        !run.calls.contains("pgbouncer-1.19.1 &&"),
+        "never built: {}",
+        run.calls
+    );
+
+    // Installed but not answering, or reporting another version: the job
+    // fails, with the container's log for an image's.
+    for (name, faults) in [
+        ("apt-not-ready", &["ready-6422=never"][..]),
+        ("image-not-ready", &["ready-6426=never"]),
+        ("built-not-ready", &["ready-6409=never"]),
+        ("wrong-version", &["version-6420=1.21.0"]),
+        ("wrong-apt-version", &["version-6522=1.23.1"]),
+    ] {
+        let run = run_start_pgbouncer(name, faults);
+        assert!(!run.ok, "{name}: {}", run.log);
+        assert!(run.log.contains("::error::"), "{name}: {}", run.log);
+        if name.ends_with("version") {
+            assert!(
+                run.log.contains("reports \"PgBouncer 1.2"),
+                "{name}: {}",
+                run.log
+            );
+        }
+        if name == "image-not-ready" {
+            assert!(
+                run.log.contains("FATAL cannot load config file"),
+                "{}",
+                run.log
+            );
+        }
+    }
+}
+
+/// `RUNNER_TEMP` of a stubbed run.
+fn run_temp(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("start-pgbouncer-{name}"))
+        .join("runner_temp")
+}
+
+// covers: R-1238
+#[test]
+fn the_readme_ends_with_contributing_and_its_notice_on_skipped_versions() {
+    let readme = read("README.md");
+    let (_, last) = readme
+        .rsplit_once("\n## ")
+        .expect("the README has sections");
+    assert!(
+        last.starts_with("Contributing\n"),
+        "the README's last section is Contributing: {last}"
+    );
+    assert!(
+        last.contains(
+            "> **A green `pooler` job can have skipped a PgBouncer version.** When a version \
+             can't be installed in a run, after one retry, or its download doesn't match its \
+             pinned SHA-256, its cases are skipped, not failed, and the job writes a \
+             `::warning::` naming the PgBouncer and Postgres versions, such as `PgBouncer 1.22 \
+             skipped on Postgres 17: install failed`. Open the run's summary and read its \
+             annotations before trusting a green run. If a version was skipped, rerun the job; \
+             if it's skipped again, say so in the PR, and don't merge a change to pooler \
+             behaviour until a run has covered every version."
+        ),
+        "{last}"
+    );
+}
+
+// covers: R-1238
+#[test]
+fn each_version_s_test_step_runs_unless_the_start_step_skipped_that_version() {
+    let ci = read(".github/workflows/ci.yml");
+    let start = step(&ci, "run: bash .github/scripts/start_pgbouncer.sh");
+    let id = start
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("id: "))
+        .expect("the start step has an id");
+    let written: Vec<String> = run_start_pgbouncer("workflow", &[])
+        .outputs
+        .iter()
+        .map(|line| line.split_once('=').unwrap().0.to_owned())
+        .collect();
+    let pooler = job(&ci, "pooler");
+    let mut read_outputs = Vec::new();
+    for lines in steps(&pooler.join("\n")) {
+        let Some(condition) = lines
+            .iter()
+            .find_map(|line| line.trim().trim_start_matches("- ").strip_prefix("if: "))
+        else {
+            continue;
+        };
+        // One condition, comparing with != 'skipped', so a missing or
+        // misspelled output, an empty string, runs the step.
+        let (output, rest) = condition
+            .strip_prefix(&format!("steps.{id}.outputs."))
+            .and_then(|c| c.split_once(' '))
+            .unwrap_or_else(|| panic!("{condition} doesn't read the start step's outputs"));
+        assert_eq!(rest, "!= 'skipped'", "{condition}");
+        assert!(
+            written.iter().any(|w| w == output),
+            "{output} isn't an output start_pgbouncer.sh writes: {written:?}"
+        );
+        let version = output.trim_start_matches("pgbouncer_").replace('_', ".");
+        assert!(
+            has_line(&lines, &format!("name: PgBouncer {version}")),
+            "{condition} guards another version's step"
+        );
+        assert!(
+            commands(&lines)
+                .iter()
+                .all(|c| c.starts_with("cargo test --locked -p morm-tests --features pooler")),
+            "{lines:?}"
+        );
+        read_outputs.push(output.to_owned());
+    }
+    read_outputs.sort();
+    let mut written = written;
+    written.sort();
+    assert_eq!(read_outputs, written, "one step per version");
 }
 
 // covers: R-0792
@@ -1558,6 +2056,24 @@ fn dependabot_covers_cargo_and_actions() {
 fn nothing_switches_a_job_or_step_off() {
     const ALLOWED: &[(&str, &str)] = &[
         ("ci.yml", "if: always()"),
+        // The pooler job's per-version steps, skipped when start_pgbouncer.sh
+        // skipped that version (R-1238).
+        (
+            "ci.yml",
+            "if: steps.pgbouncer.outputs.pgbouncer_1_19_1 != 'skipped'",
+        ),
+        (
+            "ci.yml",
+            "if: steps.pgbouncer.outputs.pgbouncer_1_20_1 != 'skipped'",
+        ),
+        (
+            "ci.yml",
+            "if: steps.pgbouncer.outputs.pgbouncer_1_22 != 'skipped'",
+        ),
+        (
+            "ci.yml",
+            "if: steps.pgbouncer.outputs.pgbouncer_1_26_1 != 'skipped'",
+        ),
         (
             "release.yml",
             "if: github.repository == 'biggaloy/rust-morm'",

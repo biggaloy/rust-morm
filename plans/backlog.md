@@ -128,3 +128,36 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S12-7** (`tests/tests/hold.rs`): the `db.close()` test doesn't check that idle and checked-out connections are closed.
 - **S12-8** (PR #23's body): "about a minute" for keepalives is untrue until S12-3's fix; extra tags on context/info IDs.
 - **Test leftovers** (`tests/tests/pooler.rs`, `pooler_old.rs`, `pooler_timezone.rs`, `standby.rs`): each writes a `morm.toml` into a per-process temp dir and never deletes it (`hold.rs` and `pool.rs` do).
+
+### From step 12's review 2 (`reviews/step-12-review-2.md`, 2026-12-23), nit
+
+- **S12-13** (step 11's test `a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_until_it_ends`): an earlier race; a refused `connect()` has already opened its first connection, which closes in the background, so counting backends at once can still see it. Fix: poll the count until it reaches 2, with a deadline. Can go into step 12's next fix round.
+
+### From step 06's review 2 (`reviews/step-06-review-2.md`, 2026-12-23), nit
+
+- **S6-14** (step 06): the clash message for a feature's CHECK, and R-0329's text, don't mention `check_name`, now the simplest remedy; R-0317's "`a, b` and `a, b DESC` are allowed" needs a `name` under R-0329.
+
+### From step 09's focused check 5 (`reviews/step-09-check-5.md`, 2026-12-23), nit
+
+- **S9-19** (PR #16's body, choice 28): says `-5::integer` stores -5 for every type; Postgres reads it as `-(5::T)`, so `-32768::smallint` fails every insert with "smallint out of range" (loud, no wrong value). Fix: correct the note.
+
+### From step 12's review 3 (`reviews/step-12-review-3.md`, 2026-12-23), nit
+
+- **S12-15** (README): says notices are logged "as tokio-postgres logs them", but the log target is now `morm::connect`, so `RUST_LOG=tokio_postgres=info` no longer shows them. Fix: name the target in the README.
+
+### From step 06's review 3 (`reviews/step-06-review-3.md`, 2026-12-23), nit
+
+- **S6-16** (default kind check): `'5'` on smallint, `'NaN'` on float8, `'t'` on boolean, and `5` or `true` on text are now refused on an `Option` field, as they already were without `Option`; choice 25 in PR #17's body names only `'5'`, and the error gives no way to write `'NaN'` (though `'NaN'::float8` compiles). Fix: name all five in the record and point the message at the cast form.
+
+### From step 12's focused check 4 (`reviews/step-12-check-4.md`, 2026-12-23), nit
+
+- **S12-17** (fixed in step 12 fix 4, 2026-12-23) (PR #23's body, choice 22): leaves out that `notification()` finding the loss itself on a hold that wasn't listening does return `ConnectionLost` (other uses are still told). Fix: complete the record.
+
+### From step 06's focused check 4 (`reviews/step-06-check-4.md`, 2026-12-23), nit
+
+- **S6-18** (fixed in step 06 fix 4, 2026-12-23) (R-0367, PR #17's body): "a fraction is left to Postgres, which rounds it" is wrong for an integer field over a `numeric` column with no scale: Postgres keeps `1.5` and the whole-number range check refuses the insert. Behaviour follows the owner's decision; fix the wording.
+- **S6-20** (R-0367, the doc comment on `int_range_check`, manifest): "one with digits after the point" read literally covers `1.0` and `1.5e1`, which the code counts by value as integers and accepts. Reword to "one whose value has a fraction (`1.5`, not `1.0` or `1.5e1`)" in the same places. From step 06 check 6.
+
+### From step 09's focused check 6 (`reviews/step-09-check-6.md`, 2026-12-23), nit
+
+- **S9-22** (rules): Postgres joins two string literals separated by a newline (`'0' -- c` newline `'5'`), but morm leaves that default unchecked. Predates fix 5; also happens with no comment.

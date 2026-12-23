@@ -1,0 +1,28 @@
+error[E0277]: the column `password` has a `blocking` `clean`, which can't run as its value is set
+  --> ui/fail/model_blocking_clean_cant_run_as_set.rs:35:21
+   |
+35 |     let _ = set_now(User::F.password, "pw".to_owned());
+   |             ------- ^^^^^^^^^^^^^^^^ a column with a `blocking` `clean`
+   |             |
+   |             required by a bound introduced by this call
+   |
+help: the trait `morm::__private::CleanNow` is not implemented for `password`
+  --> ui/fail/model_blocking_clean_cant_run_as_set.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^
+   = note: a `blocking` `clean` runs off the async threads: use `changes.set_blocking(..).await`
+help: the following other types implement trait `morm::__private::CleanNow`
+  --> ui/fail/model_blocking_clean_cant_run_as_set.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^
+   | |
+   | `id`
+   | `name`
+note: required by a bound in `set_now`
+  --> ui/fail/model_blocking_clean_cant_run_as_set.rs:28:37
+   |
+28 | fn set_now<M, T, C: FieldRules<T> + CleanNow>(_: Column<M, T, C>, value: T) -> morm::Result<T> {
+   |                                     ^^^^^^^^ required by this bound in `set_now`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)

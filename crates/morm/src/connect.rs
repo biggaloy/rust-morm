@@ -4,12 +4,16 @@
 
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
-use tokio_postgres::{CancelToken, Client, NoTls};
+use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
 use crate::{Error, Result};
 
@@ -87,40 +91,12 @@ impl Connector {
     async fn open_host(&self, host: &Host) -> Result<Link> {
         let c = &self.connection;
         let mode = c.sslmode_for(host);
-        let mut config = tokio_postgres::Config::new();
-        match &host.kind {
-            HostKind::Socket(dir) => config.host_path(dir),
-            HostKind::Tcp(name) => config.host(name),
-        };
-        config
-            .port(host.port)
-            .user(c.user.as_deref().expect("checked by Connector::new"))
-            .dbname(c.name.as_deref().expect("checked by Connector::new"))
-            .application_name(&c.application_name)
-            .options(options(c))
-            .connect_timeout(c.connect_timeout)
-            .target_session_attrs(match c.target_session_attrs {
-                TargetSessionAttrs::Any => tokio_postgres::config::TargetSessionAttrs::Any,
-                TargetSessionAttrs::ReadWrite => {
-                    tokio_postgres::config::TargetSessionAttrs::ReadWrite
-                }
-                TargetSessionAttrs::ReadOnly => {
-                    tokio_postgres::config::TargetSessionAttrs::ReadOnly
-                }
-            })
-            .ssl_mode(match mode {
-                SslMode::Disable => tokio_postgres::config::SslMode::Disable,
-                SslMode::Prefer => tokio_postgres::config::SslMode::Prefer,
-                SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
-                    tokio_postgres::config::SslMode::Require
-                }
-            });
-        if let Some(password) = &c.password {
-            config.password(password.expose());
-        }
+        let config = driver_config(c, host, mode);
         let open = async {
             // The server's version comes with the login, in its
             // server_version parameter, so checking it costs no round trip.
+            let watch = Arc::new(Watch::new());
+            let kept = Arc::clone(&watch);
             let (client, version, task, tls) = async {
                 #[cfg(feature = "tls")]
                 if mode != SslMode::Disable
@@ -128,16 +104,12 @@ impl Connector {
                 {
                     let (client, connection) = config.connect(tls.maker()).await?;
                     let version = connection.parameter("server_version").and_then(version_num);
-                    let task = tokio::spawn(async move {
-                        let _ = connection.await;
-                    });
+                    let task = tokio::spawn(drive(connection, kept));
                     return Ok::<_, tokio_postgres::Error>((client, version, task, true));
                 }
                 let (client, connection) = config.connect(NoTls).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
-                let task = tokio::spawn(async move {
-                    let _ = connection.await;
-                });
+                let task = tokio::spawn(drive(connection, kept));
                 Ok((client, version, task, false))
             }
             .await?;
@@ -161,7 +133,13 @@ impl Connector {
                     )
                     .await?;
             }
-            Ok::<_, tokio_postgres::Error>(Ok(Link { client, task, tls }))
+            Ok::<_, tokio_postgres::Error>(Ok(Link {
+                client,
+                task,
+                tls,
+                tcp: !host.is_socket(),
+                watch,
+            }))
         };
         match tokio::time::timeout(c.connect_timeout, open).await {
             Ok(Ok(opened)) => opened,
@@ -176,7 +154,12 @@ impl Connector {
                 ))
                 .await,
             ))),
-            Ok(Err(e)) => Err(Error::Connect(Box::new(e))),
+            Ok(Err(e)) => match old_pgbouncer(&e) {
+                Some(message) => Err(Error::Config {
+                    message: options_refused(message, c.pooler).into(),
+                }),
+                None => Err(Error::Connect(Box::new(e))),
+            },
             Err(_) => Err(Error::Connect(Box::new(
                 driver_error(format!(
                     "opening a connection to {host} took longer than connect_timeout, {:?}",
@@ -188,6 +171,43 @@ impl Connector {
     }
 }
 
+/// The driver's config for one host.
+fn driver_config(c: &Connection, host: &Host, mode: SslMode) -> tokio_postgres::Config {
+    let mut config = tokio_postgres::Config::new();
+    match &host.kind {
+        HostKind::Socket(dir) => config.host_path(dir),
+        HostKind::Tcp(name) => config.host(name),
+    };
+    config
+        .port(host.port)
+        .user(c.user.as_deref().expect("checked by Connector::new"))
+        .dbname(c.name.as_deref().expect("checked by Connector::new"))
+        .application_name(&c.application_name)
+        .options(options(c))
+        .connect_timeout(c.connect_timeout)
+        .keepalives(true)
+        .keepalives_idle(KEEPALIVE_IDLE)
+        .keepalives_interval(KEEPALIVE_INTERVAL)
+        .keepalives_retries(KEEPALIVE_RETRIES)
+        .tcp_user_timeout(TCP_USER_TIMEOUT)
+        .target_session_attrs(match c.target_session_attrs {
+            TargetSessionAttrs::Any => tokio_postgres::config::TargetSessionAttrs::Any,
+            TargetSessionAttrs::ReadWrite => tokio_postgres::config::TargetSessionAttrs::ReadWrite,
+            TargetSessionAttrs::ReadOnly => tokio_postgres::config::TargetSessionAttrs::ReadOnly,
+        })
+        .ssl_mode(match mode {
+            SslMode::Disable => tokio_postgres::config::SslMode::Disable,
+            SslMode::Prefer => tokio_postgres::config::SslMode::Prefer,
+            SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
+                tokio_postgres::config::SslMode::Require
+            }
+        });
+    if let Some(password) = &c.password {
+        config.password(password.expose());
+    }
+    config
+}
+
 /// An open connection: its client, and the task that drives its socket.
 pub(crate) struct Link {
     pub(crate) client: Client,
@@ -197,6 +217,182 @@ pub(crate) struct Link {
     /// Whether it was opened with the TLS connector, which a cancel request
     /// for it then uses too.
     pub(crate) tls: bool,
+    /// Whether it reaches its server over TCP, not a Unix socket.
+    pub(crate) tcp: bool,
+    /// What its socket task shares with the client's side: the error that
+    /// closed it, and where a hold's notifications go.
+    pub(crate) watch: Arc<Watch>,
+}
+
+/// What a connection's socket task shares with the client's side.
+pub(crate) struct Watch {
+    /// The error that closed the connection, kept by its task once it has
+    /// ended: a `FATAL` the server sent, such as a recovery conflict's
+    /// `40001` or an admin shutdown's `57P01`, or a broken socket. Empty
+    /// while it's open, and when it closed cleanly (R-0697).
+    pub(crate) closed_by: OnceLock<tokio_postgres::Error>,
+    /// Where the task sends the notifications the connection receives: the
+    /// channel of the hold that took it, set when the hold does, before it
+    /// sends anything. Unset on a pooled connection, which never listens, so
+    /// a notification there is dropped (R-1303).
+    pub(crate) notify: OnceLock<UnboundedSender<Event>>,
+    /// [`SETTING_UP`], [`ADOPTED`] once a hold has stored it fully set up,
+    /// or [`ENDED`] once the task has ended.
+    state: AtomicU8,
+    /// Tells this connection's [`Event::Closed`] from another's.
+    pub(crate) id: u64,
+}
+
+const SETTING_UP: u8 = 0;
+const ADOPTED: u8 = 1;
+const ENDED: u8 = 2;
+
+/// What a socket task sends a hold.
+pub(crate) enum Event {
+    /// A notification on a channel the hold listens on.
+    Notification(crate::Notification),
+    /// The connection the hold had stored has closed: notifications sent
+    /// meanwhile are lost.
+    Closed {
+        /// Its [`Watch::id`].
+        id: u64,
+        /// Whether a recovery conflict on a hot standby ended it.
+        recovery_conflict: bool,
+    },
+}
+
+impl Watch {
+    fn new() -> Watch {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Watch {
+            closed_by: OnceLock::new(),
+            notify: OnceLock::new(),
+            state: AtomicU8::new(SETTING_UP),
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    /// Marks the connection as its hold's, fully set up: from now on its
+    /// task tells the hold when it closes. `false` when it has closed
+    /// already, so it's lost before it was ever used.
+    pub(crate) fn adopt(&self) -> bool {
+        self.state
+            .compare_exchange(SETTING_UP, ADOPTED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    /// The task has ended, or was stopped: tells the hold, if one has
+    /// adopted the connection.
+    fn ended(&self) {
+        if self.state.swap(ENDED, Ordering::AcqRel) == ADOPTED
+            && let Some(notify) = self.notify.get()
+        {
+            let recovery_conflict = self
+                .closed_by
+                .get()
+                .and_then(tokio_postgres::Error::as_db_error)
+                .is_some_and(crate::hold::is_recovery_conflict);
+            let _ = notify.send(Event::Closed {
+                id: self.id,
+                recovery_conflict,
+            });
+        }
+    }
+}
+
+/// Calls [`Watch::ended`] when a socket task ends, however it ends: also
+/// when `db.close()` stops it or the runtime shuts down.
+struct Ending(Arc<Watch>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.ended();
+    }
+}
+
+/// Drives a connection's socket until it closes, then keeps the error that
+/// closed it, if any, where the client's side can read it (R-0697): the
+/// driver reports a `FATAL` sent while no statement was running only here,
+/// and the next statement sees just "connection closed". A notification is
+/// sent to the hold that took the connection, if any (R-1303); a notice,
+/// such as a `RAISE WARNING`, is logged through `log` at `info`, as the
+/// driver's own task logs it.
+async fn drive<S, T>(mut connection: tokio_postgres::Connection<S, T>, watch: Arc<Watch>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let ending = Ending(watch);
+    let watch = &ending.0;
+    loop {
+        match std::future::poll_fn(|cx| connection.poll_message(cx)).await {
+            Some(Ok(AsyncMessage::Notification(n))) => {
+                if let Some(notify) = watch.notify.get() {
+                    let _ = notify.send(Event::Notification(crate::Notification {
+                        channel: n.channel().to_owned(),
+                        payload: n.payload().to_owned(),
+                        process_id: n.process_id(),
+                    }));
+                }
+            }
+            Some(Ok(AsyncMessage::Notice(notice))) => {
+                log::info!("{}: {}", notice.severity(), notice.message());
+            }
+            Some(Ok(_)) => {}
+            Some(Err(e)) => {
+                let _ = watch.closed_by.set(e);
+                break;
+            }
+            None => break,
+        }
+    }
+}
+
+/// TCP keepalives on every connection morm opens over TCP, so a server or
+/// network that has gone away is noticed within about a minute: the first
+/// probe after 20 s idle, then one every 10 s, the connection dropped after
+/// 4 unanswered (R-0696). A held connection also has the server keep the
+/// same on its side, so the server clears the session as soon.
+pub(crate) const KEEPALIVE_IDLE: Duration = Duration::from_secs(20);
+pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+pub(crate) const KEEPALIVE_RETRIES: u32 = 4;
+
+/// Keepalive probes are sent only while nothing sent is waiting for an
+/// acknowledgement, so a side with data outstanding, such as a request to a
+/// dead server or a notification to a dead client, would wait out TCP's
+/// retransmissions, about 15 minutes on Linux. The user timeout drops the
+/// connection when data has gone unacknowledged this long: on every TCP
+/// connection on the client's side, and on a held one on the server's too
+/// (R-0696).
+pub(crate) const TCP_USER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// PgBouncer's refusal of the `options` startup parameter, which it accepts
+/// only from 1.20 (R-0670, DK1): its message, when `e` is that. PgBouncer
+/// doesn't translate its messages, so the text is stable.
+fn old_pgbouncer(e: &tokio_postgres::Error) -> Option<&str> {
+    let db = e.as_db_error()?;
+    db.message()
+        .starts_with("unsupported startup parameter: options")
+        .then_some(db.message())
+}
+
+/// `Error::Config`'s message for PgBouncer's refusal of `options`: it quotes
+/// PgBouncer and names both fixes, and with `pooler = "none"` first says to
+/// set `pooler = "transaction"` (R-0670).
+fn options_refused(message: &str, pooler: Pooler) -> String {
+    let first = if pooler == Pooler::None {
+        "This connection reaches PgBouncer: first set pooler = \"transaction\" in [database], \
+         or in the pool's [pools.<name>]. Then: "
+    } else {
+        ""
+    };
+    format!(
+        "PgBouncer refused the connection with \"{message}\". {first}morm sends TimeZone=UTC in \
+         the options startup parameter, which PgBouncer accepts from 1.20 on. Fix it one of two \
+         ways: upgrade PgBouncer to 1.20 or later; or add options to its \
+         ignore_startup_parameters and set the role's timezone to UTC (ALTER ROLE <role> SET \
+         timezone = 'UTC'), which morm checks when a pool starts"
+    )
 }
 
 impl Connector {
@@ -536,5 +732,144 @@ mod tests {
             "connecting failed: error communicating with the server: the server at h:5432 \
              doesn't offer TLS"
         );
+    }
+
+    /// An `ErrorResponse` with severity `severity`, SQLSTATE `code` and
+    /// message `message`.
+    fn error_response(severity: &str, code: &str, message: &str) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (field, value) in [
+            (b'S', severity),
+            (b'V', severity),
+            (b'C', code),
+            (b'M', message),
+        ] {
+            body.push(field);
+            body.extend(value.as_bytes());
+            body.push(0);
+        }
+        body.push(0);
+        let mut out = vec![b'E'];
+        out.extend((body.len() as u32 + 4).to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    /// A server on 127.0.0.1 that reads one client's startup packet, then
+    /// sends `reply` and closes.
+    async fn server_answering(reply: Vec<u8>) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let len = socket.read_u32().await.unwrap();
+            let mut startup = vec![0; len as usize - 4];
+            socket.read_exact(&mut startup).await.unwrap();
+            socket.write_all(&reply).await.unwrap();
+        });
+        port
+    }
+
+    fn tcp_file(port: u16, pooler: &str) -> String {
+        format!(
+            "[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"app\"\nname = \
+             \"app\"\nsslmode = \"disable\"\npooler = \"{pooler}\"\n"
+        )
+    }
+
+    // covers: R-0670
+    #[tokio::test]
+    async fn pgbouncers_refusal_of_options_is_config_naming_both_fixes() {
+        let refusal = "unsupported startup parameter: options";
+        for pooler in ["transaction", "none"] {
+            let port = server_answering(error_response("FATAL", "08P01", refusal)).await;
+            let connector = Connector::new(connection(&tcp_file(port, pooler))).unwrap();
+            let Err(Error::Config { message }) = connector.open().await else {
+                panic!("{pooler}: PgBouncer's refusal of options is Error::Config");
+            };
+            assert!(message.contains(&format!("\"{refusal}\"")), "{message}");
+            assert!(
+                message.contains("upgrade PgBouncer to 1.20 or later"),
+                "{message}"
+            );
+            assert!(
+                message.contains(
+                    "add options to its ignore_startup_parameters and set the role's timezone \
+                     to UTC"
+                ),
+                "{message}"
+            );
+            let says_pooler = message.find("set pooler = \"transaction\"");
+            if pooler == "none" {
+                // First, before the two fixes.
+                let at = says_pooler.expect("with pooler = \"none\", it says to set it first");
+                assert!(at < message.find("upgrade PgBouncer").unwrap(), "{message}");
+            } else {
+                assert_eq!(says_pooler, None, "{message}");
+            }
+        }
+        // Any other refusal at login stays the driver's error.
+        let port = server_answering(error_response("FATAL", "28000", "no such user: app")).await;
+        let connector = Connector::new(connection(&tcp_file(port, "transaction"))).unwrap();
+        assert!(matches!(connector.open().await, Err(Error::Connect(_))));
+    }
+
+    // covers: R-0696
+    #[test]
+    fn every_connection_sets_tcp_keepalives_of_about_a_minute() {
+        let c = connection("[database]\nhost = \"db.internal\"\nuser = \"app\"\nname = \"app\"\n");
+        let config = driver_config(&c, &c.hosts[0], SslMode::Disable);
+        assert!(config.get_keepalives());
+        assert_eq!(config.get_keepalives_idle(), Duration::from_secs(20));
+        assert_eq!(
+            config.get_keepalives_interval(),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(config.get_keepalives_retries(), Some(4));
+        let total = KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_RETRIES;
+        assert_eq!(total, Duration::from_secs(60), "about a minute");
+        // With data outstanding, keepalives stop: the user timeout bounds it.
+        assert_eq!(
+            config.get_tcp_user_timeout(),
+            Some(&Duration::from_secs(60))
+        );
+    }
+
+    // covers: R-0697
+    #[tokio::test]
+    async fn the_connection_task_keeps_the_fatal_that_closed_it() {
+        // Logged in, then, while idle, a recovery conflict's FATAL, as a hot
+        // standby's replay sends it, and the socket closes.
+        let mut reply = b"R\0\0\0\x08\0\0\0\0S".to_vec();
+        let param = "server_version\x0017.2\0";
+        reply.extend((param.len() as u32 + 4).to_be_bytes());
+        reply.extend(param.as_bytes());
+        reply.extend(b"K\0\0\0\x0c\0\0\0\x01\0\0\0\x02Z\0\0\0\x05I");
+        reply.extend(error_response(
+            "FATAL",
+            "40001",
+            "terminating connection due to conflict with recovery",
+        ));
+        let port = server_answering(reply).await;
+        let connector = Connector::new(connection(&tcp_file(port, "none"))).unwrap();
+        let mut link = connector.open().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), &mut link.task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(link.client.is_closed());
+        let kept = link.watch.closed_by.get().expect("the task kept the error");
+        let db = kept.as_db_error().expect("the server's error");
+        assert_eq!(db.code().code(), "40001");
+        assert_eq!(
+            db.parsed_severity(),
+            Some(tokio_postgres::error::Severity::Fatal)
+        );
+        // A connection still open keeps nothing.
+        let port = server_reporting("17.2").await;
+        let connector = Connector::new(connection(&tcp_file(port, "none"))).unwrap();
+        let link = connector.open().await.unwrap();
+        assert!(link.watch.closed_by.get().is_none());
     }
 }

@@ -429,6 +429,8 @@ fn log(entry: String) {
     ORDER_LOG.lock().unwrap().push(entry);
 }
 
+impl morm::__private::Rules for Order {}
+
 impl Hooks for Order {
     const OVERRIDES: Overrides<Self> = morm::__private::overrides(&[
         Hook::Validate,
@@ -554,6 +556,8 @@ impl Model for Line {
 
 impl HasPk for Line {}
 
+impl morm::__private::Rules for Line {}
+
 impl Hooks for Line {
     const OVERRIDES: Overrides<Self> = morm::__private::overrides(&[]);
 }
@@ -606,6 +610,8 @@ impl Model for Event {
         })
     }
 }
+
+impl morm::__private::Rules for Event {}
 
 impl Hooks for Event {
     const OVERRIDES: Overrides<Self> = morm::__private::overrides(&[]);

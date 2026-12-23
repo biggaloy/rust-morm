@@ -1,6 +1,6 @@
 # Brief: step 09, focused fix 3 (review 3, the owner's answers)
 
-Started 2026-12-18 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-09-validation` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: S9-12 to S9-14 fixed, head `1874312`, CI queued at hand-back, no ID changes, 2026-12-18. Started 2026-12-18 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-09-validation` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

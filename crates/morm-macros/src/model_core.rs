@@ -186,6 +186,8 @@ pub(crate) struct ColDef {
     pub(crate) sql_base: Option<String>,
     /// The SQL default, as written.
     pub(crate) default: Option<String>,
+    /// Where the default is written.
+    pub(crate) default_span: Option<Span>,
     /// The SQL default read as a Rust literal, when it is one.
     pub(crate) literal: Option<(Literal, Span)>,
     pub(crate) pk: bool,
@@ -204,6 +206,9 @@ pub(crate) struct ColDef {
     pub(crate) was: Vec<String>,
     /// Filled with a new UUIDv7 by `Default` and `new` ([`UUID_V7`]).
     pub(crate) uuid_v7: bool,
+    /// The field's `#[col]` arguments as written, for a feature that reads
+    /// keys of its own, such as step 09's rules.
+    pub(crate) metas: Vec<Meta>,
 }
 
 /// A SQL default the macro reads into `Default` and `new` (R-0367).
@@ -796,7 +801,7 @@ pub(crate) fn non_decimal_number(sql: &str) -> bool {
 }
 
 /// A numeric literal, `-1.5e2` or `.5`, written out in full.
-fn number(s: &str) -> Option<Number> {
+pub(crate) fn number(s: &str) -> Option<Number> {
     let (negative, digits) = match s.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
@@ -1246,6 +1251,7 @@ fn parse_col(
         name,
         sql,
         sql_base,
+        default_span: default.as_ref().map(|(_, s)| *s),
         default: default.map(|(d, _)| d),
         literal,
         pk,
@@ -1259,6 +1265,7 @@ fn parse_col(
         db_set,
         was: was.into_iter().map(|(w, _)| w).collect(),
         uuid_v7,
+        metas: field.col.clone(),
     })
 }
 
@@ -2312,6 +2319,21 @@ pub(crate) fn bare(ident: &Ident) -> String {
     s.strip_prefix("r#").unwrap_or(&s).to_owned()
 }
 
+/// The path of `c`'s marker type in `F`, for model `ident`: one per column
+/// `F` holds, so each column is its own type (proof 8). A flattened set's
+/// markers sit in a module named for its field.
+pub(crate) fn marker(ident: &Ident, def: &ModelDef, c: &ColDef) -> TokenStream {
+    let markers_mod = format_ident!("__morm_{}", ident);
+    let m = &c.member;
+    match c.flat {
+        None => quote!(#markers_mod::#m),
+        Some(j) => {
+            let set = &def.flats[j].field;
+            quote!(#markers_mod::#set::#m)
+        }
+    }
+}
+
 /// Appends the core items for `ir`.
 fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let def = parse(ir)?;
@@ -2323,16 +2345,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     // F: one zero-sized marker per column, so each column is its own type
     // (proof 8), with the capability traits on it. A flattened set's markers
     // sit in a module named for its field.
-    let marker = |c: &ColDef| -> TokenStream {
-        let m = &c.member;
-        match c.flat {
-            None => quote!(#markers_mod::#m),
-            Some(j) => {
-                let set = &def.flats[j].field;
-                quote!(#markers_mod::#set::#m)
-            }
-        }
-    };
+    let marker = |c: &ColDef| marker(ident, &def, c);
     let own_markers = def
         .cols
         .iter()

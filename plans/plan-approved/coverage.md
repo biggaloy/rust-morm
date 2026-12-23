@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1302 requirements, 338 test obligations.
+Totals: 1304 requirements, 338 test obligations.
 
 ## Requirements
 
@@ -554,7 +554,7 @@ Totals: 1302 requirements, 338 test obligations.
 | R-0542 | code | 37 | 1185 | **Dependencies are handled by the planner.** A column type change under a view normally fa… |
 | R-0543 | code | 29 | 1189 | No snapshots. `makemigrations` uses a scratch Postgres (`MORM_SCRATCH_URL`) and never touc… |
 | R-0544 | code | 29 | 1191 | 1. Replay the migration chain into temporary database A. |
-| R-0545 | code | 29 | 1192 | 2. Create the models and objects in temporary database B. |
+| R-0545 | code | 29 | 1192 | 2. Create the models and objects in temporary database B. Each model's `default` text goes… |
 | R-0546 | code | 29 | 1193 | 3. Read both through the same catalog queries (`pg_get_viewdef`, `pg_get_functiondef`, `pg… |
 | R-0547 | code | 30 | 1194 | 4. Diff into typed operations. Before any SQL runs, the diff refuses two objects of one sc… |
 | R-0548 | code | 30 | 1196 | Column position isn't compared. |
@@ -705,7 +705,7 @@ Totals: 1302 requirements, 338 test obligations.
 | R-0693 | code | 12 | 1486 | \| Forgot to release, early return, `?` error \| Drop \| |
 | R-0694 | code | 12 | 1487 | \| Panic, or task cancelled \| Drop, with `panic = "unwind"` \| |
 | R-0695 | code | 12 | 1488 | \| Process crash, `kill -9`, `panic = "abort"` \| The OS closes the socket, and Postgres e… |
-| R-0696 | code | 12 | 1489 | \| Machine or network dies (TCP) \| morm sets TCP keepalives, and the server clears the se… |
+| R-0696 | code | 12 | 1489 | \| Machine or network dies (TCP) \| morm sets TCP keepalives and a TCP user timeout, and t… |
 | R-0697 | code | 12 | 1490 | \| Postgres restarts, or a hot standby's replay ends the session over a recovery conflict … |
 | R-0698 | code | 12 | 1492 | - **Held connections are closed on release, never reused.** They can carry `LISTEN`, temp … |
 | R-0699 | code | 12 | 1493 | - **Reconnecting:** `db.hold_options().on_connect(...).hold()` re-applies session state af… |
@@ -1312,6 +1312,8 @@ Totals: 1302 requirements, 338 test obligations.
 | R-1300 | code | 04 | 0 | - **A model has no write-only field.** A model reads every field, and `morm::WriteOnly<T>`… |
 | R-1301 | code | 17 | 0 | - **`OrDefault<T>` as a model field.** `#[model]` takes a field of `morm::OrDefault<T>`, w… |
 | R-1302 | code | 13 | 0 | - **Reading a field on an explicit `sql` of another type it carries.** A field whose expli… |
+| R-1303 | code | 12 | 0 | - **Reading notifications:** `held.notification().await` waits for the next notification o… |
+| R-1304 | code | 12 | 0 | - **A closed pool says so.** After `db.close()`, a checkout or `db.hold()` returns `PoolCl… |
 
 ## Test obligations
 

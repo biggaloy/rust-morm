@@ -175,11 +175,22 @@ jobs:
       - name: Migration suite
         run: cargo test --locked -p morm-migrate --all-features
 
+  # Every supported PgBouncer, 1.20.1, 1.22 and 1.26.1, and 1.19.1 for the
+  # refusal of options, in transaction mode in front of each of Postgres 15 to
+  # 18; start_pgbouncer.sh says where each comes from and which instances run.
+  # A version it couldn't install is skipped with a ::warning::, and its step
+  # with it; read the run's annotations before trusting a green run.
+  # covers: R-1238
   pooler:
+    name: pooler (pg ${{ matrix.pg }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [15, 16, 17, 18]
     services:
       postgres:
-        image: postgres:18
+        image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
@@ -191,17 +202,82 @@ jobs:
           --health-retries 30
     env:
       MORM_TEST_TRANSPORT: pgbouncer
-      MORM_TEST_PG_MAJOR: 18
-      MORM_TEST_DSN: host=127.0.0.1 port=6432 user=postgres dbname=postgres
-      MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6432 user=postgres dbname=pgbouncer
+      MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
+      MORM_TEST_DIRECT_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - name: Start PgBouncer
+        id: pgbouncer
+        env:
+          PG_MAJOR: ${{ matrix.pg }}
         run: bash .github/scripts/start_pgbouncer.sh
-      - run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+      - name: PgBouncer 1.19.1
+        if: steps.pgbouncer.outputs.pgbouncer_1_19_1 != 'skipped'
+        env:
+          MORM_TEST_PGBOUNCER_REFUSES: 127.0.0.1:6419
+          MORM_TEST_PGBOUNCER_IGNORES: 127.0.0.1:6409
+        run: cargo test --locked -p morm-tests --features pooler --test pooler_old
+      - name: PgBouncer 1.20.1
+        if: steps.pgbouncer.outputs.pgbouncer_1_20_1 != 'skipped'
+        env:
+          MORM_TEST_DSN: host=127.0.0.1 port=6420 user=postgres dbname=postgres
+          MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6420 user=postgres dbname=pgbouncer
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+      - name: PgBouncer 1.22
+        if: steps.pgbouncer.outputs.pgbouncer_1_22 != 'skipped'
+        env:
+          MORM_TEST_DSN: host=127.0.0.1 port=6422 user=postgres dbname=postgres
+          MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6422 user=postgres dbname=pgbouncer
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+      - name: PgBouncer 1.26.1
+        if: steps.pgbouncer.outputs.pgbouncer_1_26_1 != 'skipped'
+        env:
+          MORM_TEST_DSN: host=127.0.0.1 port=6426 user=postgres dbname=postgres
+          MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6426 user=postgres dbname=pgbouncer
+          MORM_TEST_PGBOUNCER_DROPS_TIMEZONE: 127.0.0.1:6436
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone
+
+  # A primary, the job's postgres service, and a streaming hot standby of it
+  # made with pg_basebackup -R, in a container from the same image, on each of
+  # Postgres 15 to 18, for the tests behind the standby feature.
+  # covers: R-1244
+  standby:
+    name: standby (pg ${{ matrix.pg }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [15, 16, 17, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
+      MORM_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
+      MORM_TEST_STANDBY: 127.0.0.1:5433
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - name: Start the hot standby
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+          PG_MAJOR: ${{ matrix.pg }}
+        run: bash .github/scripts/start_standby.sh
+      - run: cargo test --locked -p morm-tests --features standby --test standby
 
   # R-0603 on a real server below 15: Db::connect() refuses it.
   old-server:
@@ -252,7 +328,7 @@ jobs:
   # covers: R-0796
   ci:
     if: always()
-    needs: [coverage, fmt, clippy, unit, trybuild, doc, integration, pooler, old-server, msrv, features]
+    needs: [coverage, fmt, clippy, unit, trybuild, doc, integration, pooler, standby, old-server, msrv, features]
     runs-on: ubuntu-24.04
     steps:
       - env:

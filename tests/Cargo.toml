@@ -9,8 +9,11 @@ repository.workspace = true
 publish = false
 
 [features]
-# Needs a PgBouncer service, so plain `cargo test` leaves it out.
+# Needs the pooler job's PgBouncers, so plain `cargo test` leaves it out.
 pooler = []
+# Needs the standby job's streaming hot standby, so plain `cargo test` leaves
+# it out (R-1244).
+standby = []
 # Needs a Postgres 14 server, which ci.yml's old-server job gives it, so plain
 # `cargo test` leaves it out (R-0603).
 old-server = []
@@ -30,6 +33,9 @@ bytes = "1.12.1"
 # Step 05: the chrono types #[model] infers a column for, in a test model.
 chrono = { version = "0.4.45", default-features = false }
 futures-util = "0.3.34"
+# Step 12: a logger that captures the server notices morm logs; already in
+# Cargo.lock through tokio-postgres.
+log = "0.4.35"
 morm.workspace = true
 morm-core.workspace = true
 # Makes the throwaway CA and server certificate step 10's TLS tests load into
@@ -45,6 +51,20 @@ trybuild = { version = "1", optional = true }
 [[test]]
 name = "pooler"
 required-features = ["pooler"]
+
+# PgBouncer 1.19.1's two instances (T-0300).
+[[test]]
+name = "pooler_old"
+required-features = ["pooler"]
+
+# PgBouncer 1.26.1's instance that drops TimeZone (R-0670).
+[[test]]
+name = "pooler_timezone"
+required-features = ["pooler"]
+
+[[test]]
+name = "standby"
+required-features = ["standby"]
 
 [[test]]
 name = "old_server"

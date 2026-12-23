@@ -12,6 +12,7 @@ pub mod convert;
 mod decode;
 mod error;
 mod groups;
+mod hold;
 mod hooks;
 mod infer;
 mod model;
@@ -19,6 +20,7 @@ mod model_support;
 mod param;
 mod pool;
 pub mod query;
+mod rules;
 mod schema_support;
 mod sqltext;
 mod stats;
@@ -34,6 +36,8 @@ extern crate self as morm;
 mod model_tests;
 #[cfg(test)]
 mod model_types_tests;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod schema_tests;
 
@@ -51,11 +55,12 @@ pub use morm_macros::base;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
-    Cache, Conn, ConnectOptions, Db, ExtraConn, Groups, Held, HoldOptions, Isolation, Once, Query,
-    Retry, RowSink, Tx, TxOptions,
+    Cache, Conn, ConnectOptions, Db, ExtraConn, Groups, Isolation, Once, Query, Retry, RowSink, Tx,
+    TxOptions,
 };
 pub use error::{Error, FieldError, Result, SchemaFinding, ValidationErrors};
 pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo};
+pub use hold::{Held, HoldOptions, Notification};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
@@ -82,9 +87,14 @@ pub mod __private {
     pub use crate::model_support::{
         DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
         FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, default_kind_fits,
-        int_default_fits, keeps_text, rounds_as_column, takes_decimal, takes_int,
+        int_default_fits, keeps_text, rounds_as_column, same_text, takes_decimal, takes_int,
     };
     pub use crate::pool::Pooled;
+    pub use crate::rules::{
+        CleanNow, Cleaned, FieldRules, RuleBound, RuleLen, RuleText, Ruled, Rules,
+        bound_takes_decimal, bound_takes_int, check as check_rules, check_field, clean_field,
+        put_back,
+    };
     pub use crate::schema_support::{
         BaseField, BaseFk, ColumnSql, Fitted, column_sql, fit_all, fitted, no_shared_name,
         same_column_type, same_str, uuid_v7,

@@ -1,0 +1,169 @@
+error[E0277]: `str` takes no `min` or `max`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:11:17
+   |
+11 |     #[col(min = 1)]
+   |                 ^ a bound on this field's type
+   |
+   = help: the trait `morm::__private::RuleBound` is not implemented for `str`
+   = note: `min` and `max` take Rust's integers and floats, also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
+   = help: the following other types implement trait `morm::__private::RuleBound`:
+             f32
+             f64
+             i128
+             i16
+             i32
+             i64
+             i8
+             u128
+           and $N others
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+ --> ui/fail/model_rule_on_the_wrong_type.rs:7:1
+  |
+7 | #[model]
+  | ^^^^^^^^ doesn't have a size known at compile-time
+  |
+  = help: the trait `Sized` is not implemented for `str`
+  = note: the return type of a function must have a statically known size
+  = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `[i32]` takes no `min` or `max`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:13:17
+   |
+13 |     #[col(max = 3)]
+   |                 ^ a bound on this field's type
+   |
+   = help: the trait `morm::__private::RuleBound` is not implemented for `[i32]`
+   = note: `min` and `max` take Rust's integers and floats, also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
+   = help: the following other types implement trait `morm::__private::RuleBound`:
+             f32
+             f64
+             i128
+             i16
+             i32
+             i64
+             i8
+             u128
+           and $N others
+
+error[E0277]: the size for values of type `[i32]` cannot be known at compilation time
+ --> ui/fail/model_rule_on_the_wrong_type.rs:7:1
+  |
+7 | #[model]
+  | ^^^^^^^^ doesn't have a size known at compile-time
+  |
+  = help: the trait `Sized` is not implemented for `[i32]`
+  = note: the return type of a function must have a statically known size
+  = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `i32` takes no `len`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:15:17
+   |
+15 |     #[col(len = "1..=3")]
+   |                 ^^^^^^^ a length on this field's type
+   |
+   = help: the trait `morm::__private::RuleLen` is not implemented for `i32`
+   = note: `len` takes text (`String`, `Box<str>`, `Cow<str>`) and lists (`Vec<T>`), also inside `Option` or `morm::OrDefault`
+help: the following other types implement trait `morm::__private::RuleLen`
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | impl RuleLen for str {
+   | ^^^^^^^^^^^^^^^^^^^^ `str`
+...
+   | impl<T> RuleLen for [T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^ `[T]`
+
+error[E0277]: `i64` takes no `choices`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:17:21
+   |
+17 |     #[col(choices = "1,2")]
+   |                     ^^^^^ choices on this field's type
+   |
+   = help: the trait `morm::__private::RuleText` is not implemented for `i64`
+   = note: `choices` takes text (`String`, `Box<str>`, `Cow<str>`), also inside `Option` or `morm::OrDefault`
+help: the trait `morm::__private::RuleText` is implemented for `str`
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | impl RuleText for str {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: `[String]` takes no `choices`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:19:21
+   |
+19 |     #[col(choices = "a,b")]
+   |                     ^^^^^ choices on this field's type
+   |
+   = help: the trait `morm::__private::RuleText` is not implemented for `[String]`
+   = note: `choices` takes text (`String`, `Box<str>`, `Cow<str>`), also inside `Option` or `morm::OrDefault`
+help: the trait `morm::__private::RuleText` is implemented for `str`
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | impl RuleText for str {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: `bool` takes no `min`, `max`, `len` or `choices`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:21:17
+   |
+21 |     #[col(min = 1)]
+   |                 ^ a rule on this field's type
+   |
+   = help: the trait `morm::__private::Ruled` is not implemented for `bool`
+   = note: `min` and `max` take Rust's integers and floats, `len` and `choices` text (`String`, `Box<str>`, `Cow<str>`), and `len` a `Vec<T>` too, each also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
+   = help: the following other types implement trait `morm::__private::Ruled`:
+             &T
+             Box<str>
+             Cow<'_, str>
+             Option<T>
+             OrDefault<T>
+             String
+             Vec<T>
+             [T]
+           and $N others
+
+error[E0277]: `str` takes no `min` or `max`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:11:17
+   |
+11 |     #[col(min = 1)]
+   |                 ^ a bound on this field's type
+   |
+   = help: the trait `morm::__private::RuleBound` is not implemented for `str`
+   = note: `min` and `max` take Rust's integers and floats, also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
+   = help: the following other types implement trait `morm::__private::RuleBound`:
+             f32
+             f64
+             i128
+             i16
+             i32
+             i64
+             i8
+             u128
+           and $N others
+note: required by a bound in `morm::__private::bound_takes_int`
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | pub const fn bound_takes_int<T: RuleBound>(negative: bool, magnitude: u128, fit: FloatFit) -> bool {
+   |                                 ^^^^^^^^^ required by this bound in `bound_takes_int`
+
+error[E0277]: `[i32]` takes no `min` or `max`
+  --> ui/fail/model_rule_on_the_wrong_type.rs:13:17
+   |
+13 |     #[col(max = 3)]
+   |                 ^ a bound on this field's type
+   |
+   = help: the trait `morm::__private::RuleBound` is not implemented for `[i32]`
+   = note: `min` and `max` take Rust's integers and floats, also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
+   = help: the following other types implement trait `morm::__private::RuleBound`:
+             f32
+             f64
+             i128
+             i16
+             i32
+             i64
+             i8
+             u128
+           and $N others
+note: required by a bound in `morm::__private::bound_takes_int`
+  --> $WORKSPACE/crates/morm/src/rules.rs
+   |
+   | pub const fn bound_takes_int<T: RuleBound>(negative: bool, magnitude: u128, fit: FloatFit) -> bool {
+   |                                 ^^^^^^^^^ required by this bound in `bound_takes_int`

@@ -381,6 +381,7 @@ impl Db {
     #[track_caller]
     pub fn hold(&self) -> impl Future<Output = Result<Held>> + Send; // step 12
     pub fn hold_options(&self) -> HoldOptions<'_>;
+    pub async fn release(&self, held: Held);                          // step 12: held.release()
     pub async fn transaction<F, T>(&self, f: F) -> Result<T> where F: AsyncFnOnce(&Tx) -> Result<T>;
     pub fn isolation(&self, i: Isolation) -> TxOptions<'_, Once>;
     pub fn retry(&self, n: u32) -> TxOptions<'_, Retry>;
@@ -416,8 +417,16 @@ pub struct HoldOptions<'d> { /* db */ }       // fields from step 12
 impl HoldOptions<'_> {
     #[track_caller]
     pub fn hold(self) -> impl Future<Output = Result<Held>> + Send; // db.hold() until step 12 applies the options
+    pub fn on_connect<F>(self, setup: F) -> Self  // step 12: run on each connection the hold opens
+    where F: for<'h> Fn(&'h Held) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'h>> + Send + Sync + 'static;
 }
-pub struct Held { /* private */ }             // Conn; release and listen are step 12's
+pub struct Held { /* private */ }             // Conn
+impl Held {                                   // step 12
+    pub async fn listen(&self, channel: &str) -> Result<()>;
+    pub async fn notification(&self) -> Result<Notification>;
+    pub async fn release(self);
+}
+pub struct Notification { pub channel: String, pub payload: String, pub process_id: i32 }
 pub struct TxOptions<'d, R> { /* db, isolation, settings, R */ }
 pub struct Once;                 // no retry: the closure runs once and may move or mutate captures
 pub struct Retry(/* n */);       // with retry: the closure must be Clone
@@ -469,7 +478,19 @@ impl Tx {
 // DB, DF3)
 pub struct Overrides<M: ?Sized>(/* private */);
 pub enum Hook { Validate, PreInsert, PostInsert, ValidateChanges, PreUpdate, PostUpdate, PreDelete, PostDelete, AfterCommit }
-pub trait Hooks: Model {
+// Hidden, step 09: #[model] implements __private::Rules for every model (RULES, CLEAN,
+// CLEAN_BLOCKING; check_rules(&self, &mut ValidationErrors), clean(&mut self),
+// clean_blocking(&mut self), all defaulted), the sum of its columns' FieldRules<T>, which it
+// implements on each column's marker C in Column<M, T, C> (RULES, CLEAN, BLOCKING;
+// check(&T, &mut ValidationErrors), clean(T) -> Result<T>), with CleanNow on every marker
+// whose clean isn't blocking. check_field(column, &value, errors) and clean_field(column,
+// value) reach one column's. Step 24 calls these: for an update's .set() and .apply(), only
+// on the fields sent; in changes.set, whose C: CleanNow bound refuses a blocking field at
+// compile time, while set_blocking runs C::clean off the async threads; and in the Rules it
+// implements for each view, from its model's columns for the fields the view holds. min and
+// max read a field through __private::Ruled and RuleBound: Rust's integers and floats, Decimal
+// and Numeric in step 13
+pub trait Hooks: Model + __private::Rules {
     const OVERRIDES: Overrides<Self>;
     fn validate(&self) -> Result<()> { Ok(()) }
     fn pre_insert(rows: &mut [Self], db: &impl Conn) -> impl Future<Output = Result<()>> + Send { async { Ok(()) } }
@@ -514,6 +535,7 @@ pub enum Error {
     Forbidden { field: Option<&'static str> }, // None: the whole model
     Validation(Box<ValidationErrors>),         // FieldError { field, code, message }
     PoolBusy,
+    PoolClosed,                                // after db.close() (step 12)
     ConnectionLost { recovery_conflict: bool },
                                                // ConnectionLost on a held connection names a recovery conflict when one ended it (SG, step 12)
     ReadOnly,

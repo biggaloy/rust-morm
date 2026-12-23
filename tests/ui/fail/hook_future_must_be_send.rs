@@ -29,6 +29,8 @@ impl Model for Note {
 
 async fn later() {}
 
+impl morm::__private::Rules for Note {}
+
 impl Hooks for Note {
     const OVERRIDES: Overrides<Self> = morm::__private::overrides(&[Hook::PreInsert]);
 

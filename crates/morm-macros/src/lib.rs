@@ -16,6 +16,7 @@ mod expand;
 mod ir;
 mod model_core;
 mod model_types;
+mod rules;
 mod schema;
 mod sql_type;
 
