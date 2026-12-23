@@ -139,7 +139,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-39 Decisions; 0 read, 39 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -179,6 +179,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's check 7 choice (2026-12-23) (names the step)
 - in text: Step 06's focused fix 7 (2026-12-23) (IDs here: R-0140)
 - in text: Step 06's focused check 8 (2026-12-23) (names the step)
+- in text: Step 06 merged (2026-12-23) (names the step)
 - in text: Step 13's review 1 (2026-12-23) (names the step)
 
 ## Step 07: Views, input, patch and secret
@@ -351,7 +352,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-35 Decisions; 0 read, 35 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -379,6 +380,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 - in text: Step 09's fix round 1 (2026-12-17) (IDs here: R-1299; spans: 1 here)
 - in text: Step 09's focused check 8 and merge (2026-12-23) (names the step)
+- in text: Step 06 merged (2026-12-23) (names the step)
 - in text: Step 13 built (2026-12-23) (names the step)
 - in text: Step 13's question (2026-12-23) (names the step)
 - in text: Step 13's review 1 (2026-12-23) (IDs here: R-0423, R-1214)
