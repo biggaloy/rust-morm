@@ -45,6 +45,7 @@ pub(crate) const FEATURE: Feature = Feature {
     ],
     col: &[
         "sql",
+        "sql_base",
         "default",
         "pk",
         "not_null",
@@ -180,6 +181,9 @@ pub(crate) struct ColDef {
     pub(crate) name: String,
     /// An explicit SQL type.
     pub(crate) sql: Option<String>,
+    /// `sql_base`: the built-in type a domain in `sql` is over, which the
+    /// foreign key check compares it as (S6-11).
+    pub(crate) sql_base: Option<String>,
     /// The SQL default, as written.
     pub(crate) default: Option<String>,
     /// The SQL default read as a Rust literal, when it is one.
@@ -958,6 +962,25 @@ fn parse_col(
         }
     }
     let sql = e.check(text(metas, "sql")).flatten().map(|(s, _)| s);
+    let sql_base = e.check(text(metas, "sql_base")).flatten();
+    if let Some((base, span)) = &sql_base {
+        use crate::sql_type::{canonical_type, is_known_type};
+        let message = match &sql {
+            None => Some(format!("`sql_base` on `{path}` goes with `sql`")),
+            Some(s) if is_known_type(&canonical_type(s)) => Some(format!(
+                "`sql = \"{s}\"` on `{path}` is a type morm knows, so it takes no `sql_base`"
+            )),
+            Some(_) if !is_known_type(&canonical_type(base)) => Some(format!(
+                "`sql_base` on `{path}` names the built-in type its `sql` is over, such as \
+                 `sql_base = \"text\"` for a domain over `text`; morm doesn't know `{base}`"
+            )),
+            Some(_) => None,
+        };
+        if let Some(message) = message {
+            e.push(syn::Error::new(*span, message));
+        }
+    }
+    let sql_base = sql_base.map(|(b, _)| b);
     let default = e.check(text(metas, "default")).flatten();
     let pk = e.check(flag(metas, "pk")).unwrap_or(false);
     let not_null = e.check(flag(metas, "not_null")).unwrap_or(false);
@@ -1187,6 +1210,7 @@ fn parse_col(
         flat,
         name,
         sql,
+        sql_base,
         default: default.map(|(d, _)| d),
         literal,
         pk,
@@ -2018,12 +2042,20 @@ fn inferred_column(c: &ColDef) -> TokenStream {
 
 /// The column's type for comparing it with another (R-0167, R-0224), as a
 /// const expression: its `sql` as Postgres's catalog names it, or the type
-/// its field maps to.
+/// its field maps to. An `sql` morm doesn't know is compared as its
+/// `sql_base`, or with none is `?` and its name, which matches any type, so
+/// Postgres decides when step 30 builds it (S6-11).
 pub(crate) fn column_sql_tokens(c: &ColDef) -> TokenStream {
+    use crate::sql_type::{canonical_type, is_known_type};
     match &c.sql {
         Some(s) => {
-            let canonical = crate::sql_type::canonical_type(s);
-            quote!(#canonical)
+            let canonical = canonical_type(s);
+            let compared = match &c.sql_base {
+                _ if is_known_type(&canonical) => canonical,
+                Some(base) => canonical_type(base),
+                None => format!("?{canonical}"),
+            };
+            quote!(#compared)
         }
         None => inferred_column(c),
     }

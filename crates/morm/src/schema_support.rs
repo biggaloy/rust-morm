@@ -29,9 +29,13 @@ pub fn uuid_v7() -> crate::Uuid {
 /// The SQL type of one column of a model, on the column's marker type
 /// (`Column`'s `Cap`), for the foreign key check (R-0167, R-0224): its `sql`
 /// as Postgres's catalog names it, which `#[model]` works out from any
-/// spelling, or with no `sql` the type its field maps to.
+/// spelling, or with no `sql` the type its field maps to. An `sql` naming a
+/// type morm doesn't know, such as a domain, is its `sql_base`, or with no
+/// `sql_base` is `?` and its name, which [`same_column_type`] takes as any
+/// type (S6-11).
 pub trait ColumnSql {
-    /// The column's type, as `int8`, `varchar`, `numeric(20,0)` or `uuid[]`.
+    /// The column's type, as `int8`, `varchar`, `numeric(20,0)`, `uuid[]`
+    /// or `?email_d`.
     const SQL: &'static str;
 }
 
@@ -56,9 +60,14 @@ pub trait BaseFk<const I: usize> {
 
 /// Whether two columns' types, as [`ColumnSql`] gives them, are one type,
 /// with type modifiers left out (`numeric(20,0)` is `numeric`): a foreign
-/// key's column has its target's type (R-0167, R-0224).
+/// key's column has its target's type (R-0167, R-0224). A type morm doesn't
+/// know (`?` and its name) is taken as one type with any other, and Postgres
+/// decides when step 30's scratch build creates the table (S6-11).
 pub const fn same_column_type(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
+    if (!a.is_empty() && a[0] == b'?') || (!b.is_empty() && b[0] == b'?') {
+        return true;
+    }
     let (mut i, mut j) = (0, 0);
     loop {
         i = skip_modifier(a, i);
@@ -288,6 +297,10 @@ mod tests {
             ("numeric(39,0)", "numeric(10,2)"),
             ("varchar", "varchar(20)"),
             ("int4[]", "int4[]"),
+            // S6-11: a type morm doesn't know matches any type.
+            ("?email_d", "text"),
+            ("int8", "?money_id"),
+            ("?a", "?b"),
         ] {
             assert!(same_column_type(a, b), "{a} {b}");
         }

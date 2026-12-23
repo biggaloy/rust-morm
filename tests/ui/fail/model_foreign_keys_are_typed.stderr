@@ -1,31 +1,55 @@
-error: `on_delete` takes one of `cascade`, `restrict`, `set null`, `set default`, `no action`
-  --> ui/fail/model_foreign_keys_are_typed.rs:89:40
+error: `sql_base` on `no_sql` goes with `sql`
+  --> ui/fail/model_foreign_keys_are_typed.rs:51:22
    |
-89 |     #[col(fk = Parent::id, on_delete = "explode", on_update = "cascade")]
-   |                                        ^^^^^^^^^
+51 |     #[col(sql_base = "text")]
+   |                      ^^^^^^
+
+error: `sql = "text"` on `known` is a type morm knows, so it takes no `sql_base`
+  --> ui/fail/model_foreign_keys_are_typed.rs:53:36
+   |
+53 |     #[col(sql = "text", sql_base = "text")]
+   |                                    ^^^^^^
+
+error: `sql_base` on `unknown_base` names the built-in type its `sql` is over, such as `sql_base = "text"` for a domain over `text`; morm doesn't know `label_base`
+  --> ui/fail/model_foreign_keys_are_typed.rs:55:39
+   |
+55 |     #[col(sql = "label_d", sql_base = "label_base")]
+   |                                       ^^^^^^^^^^^^
+
+error: `on_delete` takes one of `cascade`, `restrict`, `set null`, `set default`, `no action`
+   --> ui/fail/model_foreign_keys_are_typed.rs:112:40
+    |
+112 |     #[col(fk = Parent::id, on_delete = "explode", on_update = "cascade")]
+    |                                        ^^^^^^^^^
 
 error: `on_delete` on `loose` goes with `fk`
-  --> ui/fail/model_foreign_keys_are_typed.rs:92:9
-   |
-92 |     pub loose: i64,
-   |         ^^^^^
+   --> ui/fail/model_foreign_keys_are_typed.rs:115:9
+    |
+115 |     pub loose: i64,
+    |         ^^^^^
 
-error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column must have its target's type. If one column's `sql` is a domain over the other's type, name that type with `sql_base = ".."` beside it
   --> ui/fail/model_foreign_keys_are_typed.rs:21:11
    |
 21 |     #[col(fk = Parent::id)]
    |           ^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column must have its target's type. If one column's `sql` is a domain over the other's type, name that type with `sql_base = ".."` beside it
   --> ui/fail/model_foreign_keys_are_typed.rs:32:11
    |
 32 |     #[col(fk = Parent::id, sql = "numeric")]
    |           ^^ evaluation of `_` failed here
 
-error[E0277]: `Column<Parent, i64, plain>` is not a unique key of `Parent`
-  --> ui/fail/model_foreign_keys_are_typed.rs:50:15
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column must have its target's type. If one column's `sql` is a domain over the other's type, name that type with `sql_base = ".."` beside it
+  --> ui/fail/model_foreign_keys_are_typed.rs:43:11
    |
-50 |         #[col(fk = Parent::plain)]
+43 |     #[col(fk = Parent::id, sql = "label_d", sql_base = "text")]
+   |           ^^ evaluation of `_` failed here
+
+error[E0277]: `Column<Parent, i64, plain>` is not a unique key of `Parent`
+  --> ui/fail/model_foreign_keys_are_typed.rs:73:15
+   |
+73 |         #[col(fk = Parent::plain)]
    |               ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, plain>`
    |
    = note: declare the column unique on the model, or name a key from `Parent::UK`
@@ -35,27 +59,27 @@ help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __mo
  8 | #[model]
    | ^^^^^^^^
 note: required by a bound in `based::_::{closure#0}::unique_key`
-  --> ui/fail/model_foreign_keys_are_typed.rs:50:15
+  --> ui/fail/model_foreign_keys_are_typed.rs:73:15
    |
-50 |         #[col(fk = Parent::plain)]
+73 |         #[col(fk = Parent::plain)]
    |               ^^ required by this bound in `unique_key`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column has its target's type. Give it the same `sql` as the target column, or a field type that maps to the same column type
-  --> ui/fail/model_foreign_keys_are_typed.rs:44:15
+error[E0080]: evaluation panicked: foreign key `parent` -> `Parent::id`: the two columns' SQL types differ, and a foreign key's column must have its target's type. If one column's `sql` is a domain over the other's type, name that type with `sql_base = ".."` beside it
+  --> ui/fail/model_foreign_keys_are_typed.rs:67:15
    |
-44 |         #[col(fk = Parent::id)]
+67 |         #[col(fk = Parent::id)]
    |               ^^ evaluation of `_` failed here
 ...
-55 | #[model(base = based::Parented)]
+78 | #[model(base = based::Parented)]
    | -------------------------------- in this attribute macro expansion
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Column<Parent, i64, plain>` is not a unique key of `Parent`
-  --> ui/fail/model_foreign_keys_are_typed.rs:65:11
+  --> ui/fail/model_foreign_keys_are_typed.rs:88:11
    |
-65 |     #[col(fk = Parent::plain)]
+88 |     #[col(fk = Parent::plain)]
    |           ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, plain>`
    |
    = note: declare the column unique on the model, or name a key from `Parent::UK`
@@ -65,16 +89,16 @@ help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __mo
  8 | #[model]
    | ^^^^^^^^
 note: required by a bound in `_::{closure#0}::unique_key`
-  --> ui/fail/model_foreign_keys_are_typed.rs:65:11
+  --> ui/fail/model_foreign_keys_are_typed.rs:88:11
    |
-65 |     #[col(fk = Parent::plain)]
+88 |     #[col(fk = Parent::plain)]
    |           ^^ required by this bound in `unique_key`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Column<Parent, i64, later>` is not a unique key of `Parent`
-  --> ui/fail/model_foreign_keys_are_typed.rs:73:11
+  --> ui/fail/model_foreign_keys_are_typed.rs:96:11
    |
-73 |     #[col(fk = Parent::later)]
+96 |     #[col(fk = Parent::later)]
    |           ^^ the trait `UniqueKey<Parent>` is not implemented for `Column<Parent, i64, later>`
    |
    = note: declare the column unique on the model, or name a key from `Parent::UK`
@@ -84,14 +108,14 @@ help: the trait `UniqueKey<Parent>` is implemented for `Column<Parent, i64, __mo
  8 | #[model]
    | ^^^^^^^^
 note: required by a bound in `_::{closure#0}::unique_key`
-  --> ui/fail/model_foreign_keys_are_typed.rs:73:11
+  --> ui/fail/model_foreign_keys_are_typed.rs:96:11
    |
-73 |     #[col(fk = Parent::later)]
+96 |     #[col(fk = Parent::later)]
    |           ^^ required by this bound in `unique_key`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0080]: evaluation panicked: `on_delete = "set null"` on `parent` needs a nullable column: make the field an `Option`
-  --> ui/fail/model_foreign_keys_are_typed.rs:81:11
-   |
-81 |     #[col(fk = Parent::id, on_delete = "set null")]
-   |           ^^ evaluation of `_` failed here
+   --> ui/fail/model_foreign_keys_are_typed.rs:104:11
+    |
+104 |     #[col(fk = Parent::id, on_delete = "set null")]
+    |           ^^ evaluation of `_` failed here

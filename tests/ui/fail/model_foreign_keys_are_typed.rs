@@ -33,6 +33,29 @@ pub struct WrongSqlType {
     pub parent: i64,
 }
 
+// S6-11: a domain is compared as its `sql_base`, so a domain over `bigint`
+// to a `text` key is refused. `sql_base` goes with an `sql` morm doesn't
+// know, and names a built-in type.
+#[model]
+pub struct WrongBase {
+    #[col(pk)]
+    pub id: i64,
+    #[col(fk = Parent::id, sql = "label_d", sql_base = "text")]
+    pub parent: String,
+}
+
+#[model]
+pub struct BadBase {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql_base = "text")]
+    pub no_sql: String,
+    #[col(sql = "text", sql_base = "text")]
+    pub known: String,
+    #[col(sql = "label_d", sql_base = "label_base")]
+    pub unknown_base: String,
+}
+
 // A base's foreign key is checked the same, its target where the base is
 // written (S6-1): a column of another type, and a target that isn't a
 // unique key.

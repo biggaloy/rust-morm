@@ -632,7 +632,8 @@ pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
 /// array`, `_int4` and `int4[3]` are `int4[]`). Type modifiers are left
 /// out, since a foreign key's types don't depend on them. A type it doesn't
 /// know, such as an extension's type or a domain, is its name as Postgres
-/// folds it, so it matches only the same name.
+/// folds it, `"email_d"` and `EMAIL_D` alike, and [`is_known_type`] says
+/// it isn't known.
 pub(crate) fn canonical_type(sql: &str) -> String {
     let fallback = || {
         sql.split_whitespace()
@@ -725,10 +726,13 @@ pub(crate) fn canonical_type(sql: &str) -> String {
         name = element.to_owned();
     }
     // A quoted name is a catalog name, never a keyword: `"char"` is the
-    // one-byte type, not `bpchar`.
+    // one-byte type, not `bpchar`. One Postgres would give unquoted, such
+    // as `"email_d"`, is that name (S6-12), unless unquoted it spells a
+    // built-in type, as `"integer"` or `"char"` would.
     if quoted {
         let catalog = known_type(&name).is_some_and(|k| k == name);
-        let base = if catalog {
+        let plain = known_type(&name).is_none() && plain_identifier(&name);
+        let base = if catalog || plain {
             name
         } else {
             format!("\"{}\"", name.replace('"', "\"\""))
@@ -743,6 +747,27 @@ pub(crate) fn canonical_type(sql: &str) -> String {
         n => known_type(n).map_or_else(|| n.to_owned(), str::to_owned),
     };
     format!("{base}{}", "[]".repeat(dims))
+}
+
+/// Whether `canonical`, as [`canonical_type`] gives it, is a type morm
+/// knows: a built-in type (or the one-byte `"char"`), or a list of one. The
+/// foreign key check compares only these, or a column's `sql_base` (S6-11).
+pub(crate) fn is_known_type(canonical: &str) -> bool {
+    let mut base = canonical;
+    while let Some(b) = base.strip_suffix("[]") {
+        base = b;
+    }
+    base == "\"char\"" || known_type(base) == Some(base)
+}
+
+/// Whether Postgres would give `name` as an unquoted identifier: it reads
+/// the same unquoted, with no ASCII capital to fold (S6-12).
+fn plain_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| ident_start(c) && !c.is_ascii_uppercase())
+        && chars.all(|c| ident_char(c) && !c.is_ascii_uppercase())
 }
 
 /// A built-in type's catalog name, from any of its spellings.

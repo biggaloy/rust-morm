@@ -536,7 +536,41 @@ fn column_types_are_compared_as_postgres_names_them() {
         ("UUID", "uuid"),
         ("citext", "citext"),
         ("MyDomain", "mydomain"),
+        // S6-12: a quoted name Postgres would give unquoted is that name.
+        ("\"email_d\"", "email_d"),
+        ("\"email_d\"[]", "email_d[]"),
+        ("\"Email_D\"", "\"Email_D\""),
+        ("\"integer\"", "\"integer\""),
+        ("\"my type\"", "\"my type\""),
     ] {
         assert_eq!(c(sql), want, "{sql}");
+    }
+    assert_eq!(c("\"email_d\""), c("email_d"));
+    assert_eq!(c("\"email_d\""), c("EMAIL_D"));
+}
+
+// covers: R-0167
+#[test]
+fn only_built_in_types_are_known_to_the_foreign_key_check() {
+    use crate::sql_type::{canonical_type as c, is_known_type};
+    for sql in [
+        "bigint",
+        "int4[]",
+        "\"char\"",
+        "character varying(5)",
+        "float",
+        "_text",
+    ] {
+        assert!(is_known_type(&c(sql)), "{sql}");
+    }
+    for sql in [
+        "email_d",
+        "\"email_d\"",
+        "citext",
+        "public.email_d",
+        "hstore[]",
+        "\"integer\"",
+    ] {
+        assert!(!is_known_type(&c(sql)), "{sql}");
     }
 }

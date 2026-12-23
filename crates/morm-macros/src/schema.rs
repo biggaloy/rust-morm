@@ -1584,8 +1584,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         let tname = quote!(#target).to_string().replace(' ', "");
         let message = format!(
             "foreign key `{}` -> `{tname}::{field}`: the two columns' SQL types differ, and a \
-             foreign key's column has its target's type. Give it the same `sql` as the target \
-             column, or a field type that maps to the same column type",
+             foreign key's column must have its target's type. If one column's `sql` is a \
+             domain over the other's type, name that type with `sql_base = \"..\"` beside it",
             col.path
         );
         let own = column_sql_tokens(col);
