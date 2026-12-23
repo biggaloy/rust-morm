@@ -6,7 +6,8 @@ use quote::quote;
 use crate::attribute;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    Literal, Number, changed_on_the_way_in, fits_scale, literal, parse, quote_ident, snake_case,
+    Literal, Number, changed_on_the_way_in, fits_scale, literal, non_decimal_number, parse,
+    quote_ident, snake_case,
 };
 use crate::sql_type::{Family, Stores, stores};
 
@@ -2291,4 +2292,24 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
     // The range CHECK, by name, and a shape CHECK beside each.
     has("\"__CHK_t_n_range__\"");
     has("\"__CHK_t_n_shape__\"");
+}
+
+// covers: R-0367
+// S6-17: a number in hex, octal or binary, or with `_`, which Postgres 16
+// and later read and Postgres 15 doesn't, is told apart from a decimal one
+// and from anything that isn't a number.
+#[test]
+fn non_decimal_numbers_are_told_apart() {
+    for sql in [
+        "0x186A0", "0X1f", "-0x10", "+0o17", "0O17", "0b101", "0B11", " 100_000 ", "1_0e4",
+        "1_000.5", ".5_0",
+    ] {
+        assert!(non_decimal_number(sql), "{sql}");
+    }
+    for sql in [
+        "100000", "-1", "1e10", "1.5E5", ".5", "0", "007", "0e5", "0x", "'0x10'", "now()",
+        "x_1", "a_b()", "0x10 + 1", "true", "",
+    ] {
+        assert!(!non_decimal_number(sql), "{sql}");
+    }
 }

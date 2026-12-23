@@ -775,6 +775,26 @@ pub(crate) fn literal(sql: &str) -> Option<Literal> {
     number(s).map(Literal::Number)
 }
 
+/// Whether a default is a number in a form Postgres 16 and later read but
+/// Postgres 15 doesn't: hex, octal or binary (`0x186A0`, `0o17`, `0b101`,
+/// any case), or with `_` between digits (`100_000`). Such a default is
+/// refused on every field, so it's written in decimal (S6-17, R-0367).
+pub(crate) fn non_decimal_number(sql: &str) -> bool {
+    let s = sql.trim();
+    let body = s.strip_prefix(['-', '+']).unwrap_or(s);
+    let starts_numeric = body
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_digit() || b == b'.');
+    let numeric_chars = body
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-'));
+    let radix = body.len() > 2
+        && body.starts_with('0')
+        && matches!(body.as_bytes()[1], b'x' | b'X' | b'o' | b'O' | b'b' | b'B');
+    starts_numeric && numeric_chars && (radix || body.contains('_'))
+}
+
 /// A numeric literal, `-1.5e2` or `.5`, written out in full.
 fn number(s: &str) -> Option<Number> {
     let (negative, digits) = match s.strip_prefix('-') {
@@ -1108,6 +1128,21 @@ fn parse_col(
             format!("primary key `{field_name}` can't be `deprecated`"),
         );
     }
+    // S6-17: Postgres 16 and later read hex, octal and binary integers and
+    // `_` separators, Postgres 15 doesn't, and morm would skip the range
+    // check on them; one spelling, decimal, on every field.
+    let non_decimal = default.as_ref().filter(|(d, _)| non_decimal_number(d));
+    if let Some((d, d_span)) = non_decimal {
+        e.push(syn::Error::new(
+            *d_span,
+            format!(
+                "`default = \"{d}\"` on `{path}` is a number in hex, octal or binary, or with \
+                 `_` in it. Postgres 15, which morm supports, doesn't read these forms, and \
+                 morm checks a number default only in decimal. Write it in decimal, without \
+                 `_`"
+            ),
+        ));
+    }
     let mut literal = default
         .as_ref()
         .and_then(|(d, s)| literal(d).map(|l| (l, *s)));
@@ -1116,7 +1151,7 @@ fn parse_col(
     // the model's literal would differ from what it stores; and a literal
     // of the other kind on a text or `numeric` column is refused (question
     // 6).
-    let mut refused = false;
+    let mut refused = non_decimal.is_some();
     if let (Some(sql), Some((lit, d_span))) = (&sql, &literal)
         && let Some(why) = changed_on_the_way_in(sql, lit)
     {
