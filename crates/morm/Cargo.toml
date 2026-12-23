@@ -15,7 +15,8 @@ bytes = { version = "1.12.1", default-features = false }
 # infers a column for (R-0186), so morm implements SqlType for them (R-1298)
 # and decodes them through tokio-postgres's with-chrono-0_4 feature (step 05).
 # serde: every model implements Serialize (R-0218), so each field type must.
-chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
+# The `chrono` feature, on by default (R-0049).
+chrono = { version = "0.4.45", default-features = false, features = ["serde"], optional = true }
 # morm::Pool (R-0624, R-0013, proof 12): deadpool's managed core with morm's
 # own manager, not deadpool-postgres, whose statement cache has no size
 # limit. It waits with timeouts, closes and resizes; rt_tokio_1 runs the wait
@@ -40,7 +41,9 @@ serde_json = { version = "1.0.154", default-features = false, features = ["std"]
 # checks target_session_attrs on each host as the driver does (R-1277).
 # Step 05 turns on the decoders of the types #[model] infers a column for:
 # chrono's, uuid's and serde_json's.
-tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
+# The chrono, uuid and time decoders come with morm's features of those names
+# (step 13).
+tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-serde_json-1"] }
 # Runs each connection's driver task, and bounds connect_timeout over the
 # whole open, TLS and login included. Already in Cargo.lock through
 # tokio-postgres. sync: the lock a held connection takes per statement, so
@@ -52,16 +55,32 @@ tokio = { version = "1.54.1", default-features = false, features = ["rt", "net",
 # ssl_min_protocol_version allows it; no logging.
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
-# morm::Uuid is a re-export, so models and bases can name it before step 13
-# adds its encoding. serde: every model implements Serialize (R-0218), so a
-# Uuid field must (step 05).
-uuid = { version = "1.29.2", default-features = false, features = ["serde"] }
+# morm::Uuid is a re-export, so models and bases can name it. serde: every
+# model implements Serialize (R-0218), so a Uuid field must (step 05). v7:
+# Uuid::now_v7(), the UUIDv7 an app generates for a key (R-0050, R-0021),
+# through getrandom, already in Cargo.lock. The `uuid` feature, on by default.
+uuid = { version = "1.29.2", default-features = false, features = ["serde", "std", "v7"], optional = true }
+# Decimal for numeric columns (R-0052, R-0420): 16 bytes, Copy, no heap. morm
+# encodes and decodes it itself, so no value is rounded (R-0423), and uses
+# none of rust_decimal's database features. serde: a model's Serialize writes
+# it as a string, exactly. The `decimal` feature, on by default.
+rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"], optional = true }
+# The time crate's types for timestamps, in place of or beside chrono's
+# (R-0049): the `time` feature, off by default. serde, as for chrono.
+time = { version = "0.3.55", default-features = false, features = ["std", "serde"], optional = true }
 
 [dev-dependencies]
 # #[tokio::test], and an in-memory server for a Db that runs nothing.
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }
 
 [features]
+# R-0049, R-0050, R-0052: chrono's timestamp types, Uuid and UUIDv7, and
+# Decimal, each on by default; time's timestamp types off.
+default = ["chrono", "uuid", "decimal"]
+chrono = ["dep:chrono", "tokio-postgres/with-chrono-0_4"]
+time = ["dep:time", "tokio-postgres/with-time-0_3"]
+uuid = ["dep:uuid", "tokio-postgres/with-uuid-1"]
+decimal = ["dep:rust_decimal"]
 # rustls for TCP connections (R-0048). Its connector and certificates load
 # only for a connection whose sslmode needs them.
 tls = ["dep:rustls", "dep:tokio-rustls"]

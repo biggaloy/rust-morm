@@ -16,6 +16,7 @@ mod hooks;
 mod infer;
 mod model;
 mod model_support;
+mod numeric;
 mod param;
 mod pool;
 pub mod query;
@@ -55,8 +56,13 @@ pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sud
 pub use hold::{Held, HoldOptions, Notification};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
+pub use numeric::{Numeric, ParseNumericError};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
 pub use pool::ConnInfo;
+/// `rust_decimal`'s `Decimal`, for `numeric` columns: up to 28 significant digits,
+/// 16 bytes, no heap, read and written exactly (R-0420, R-0423).
+#[cfg(feature = "decimal")]
+pub use rust_decimal::Decimal;
 pub use stats::{HoldStat, PoolStats};
 pub use types::{Range, Timestamp, Uuid};
 pub use values::{OrDefault, Patch, WriteOnly};
