@@ -1,0 +1,53 @@
+error: `default = "'0'::integer"` breaks `cast_int`'s own `min = 1`: a row that leaves `cast_int` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_cast.rs:15:21
+   |
+15 |     #[col(default = "'0'::integer", min = 1, db_check)]
+   |                     ^^^^^^^^^^^^^^
+
+error: `default = "CAST('0' AS pg_catalog.int4)"` breaks `cast_form`'s own `min = 1`: a row that leaves `cast_form` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_cast.rs:17:35
+   |
+17 |     #[col(sql = "int4", default = "CAST('0' AS pg_catalog.int4)", min = 1)]
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "int '0'"` breaks `typed_form`'s own `min = 1`: a row that leaves `typed_form` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_cast.rs:19:38
+   |
+19 |     #[col(sql = "integer", default = "int '0'", min = 1)]
+   |                                      ^^^^^^^^^
+
+error: `default = "'xyzw'::character varying(3)"` breaks `cut`'s own `choices`: a row that leaves `cut` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_cast.rs:21:41
+   |
+21 |     #[col(sql = "varchar(3)", default = "'xyzw'::character varying(3)", choices = "xyzw")]
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "'5'::numeric"` beside `other_type`'s rules casts the literal to `numeric`, which isn't the column's own type, `text`: Postgres reads it as `numeric` before storing it, so morm can't check it against the rules. Write the default as a plain literal, or cast it to the column's own type
+  --> ui/fail/model_rule_default_cast.rs:23:35
+   |
+23 |     #[col(sql = "text", default = "'5'::numeric", choices = "5")]
+   |                                   ^^^^^^^^^^^^^^
+
+error: `default = "'5'::text::integer"` beside `chain`'s rules is a cast morm can't check: it checks a cast default only as one literal cast once to the column's own type, as `'{}'::text[]`, `CAST('0' AS integer)` or `integer '0'`. Write the default as a plain literal or such a cast, or drop the default or the rules
+  --> ui/fail/model_rule_default_cast.rs:25:38
+   |
+25 |     #[col(sql = "integer", default = "'5'::text::integer", min = 1)]
+   |                                      ^^^^^^^^^^^^^^^^^^^^
+
+error: `default = "'0.25'::numeric(5,1)"` beside `rounded`'s `min` or `max` casts `'0.25'` to `numeric(5,1)`, which keeps fewer digits, so Postgres rounds it and morm can't check it as written. Write the number as the column keeps it
+  --> ui/fail/model_rule_default_cast.rs:27:43
+   |
+27 |     #[col(sql = "numeric(5,1)", default = "'0.25'::numeric(5,1)", max = 1)]
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0080]: evaluation panicked: `default = "'{}'::text[]"` breaks `cast_list`'s own `len`: a row that leaves `cast_list` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_default_cast.rs:37:21
+   |
+37 |     #[col(default = "'{}'::text[]", len = "1..", db_check)]
+   |                     ^^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "'5'::bigint"` beside `other_than_its_own`'s rules casts the literal to `bigint`, which isn't the column's own type, the one `other_than_its_own`'s type maps to: Postgres reads it as `bigint` before storing it, so morm can't check it against the rules. Write the default as a plain literal, or cast it to the column's own type
+  --> ui/fail/model_rule_default_cast.rs:39:21
+   |
+39 |     #[col(default = "'5'::bigint", min = 1)]
+   |                     ^^^^^^^^^^^^^ evaluation of `_` failed here

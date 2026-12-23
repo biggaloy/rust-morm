@@ -15,6 +15,7 @@ mod expand;
 mod ir;
 mod model_core;
 mod model_types;
+mod rules;
 mod sql_type;
 
 use proc_macro::TokenStream;

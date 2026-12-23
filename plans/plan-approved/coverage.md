@@ -554,7 +554,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0542 | code | 37 | 1185 | **Dependencies are handled by the planner.** A column type change under a view normally fa… |
 | R-0543 | code | 29 | 1189 | No snapshots. `makemigrations` uses a scratch Postgres (`MORM_SCRATCH_URL`) and never touc… |
 | R-0544 | code | 29 | 1191 | 1. Replay the migration chain into temporary database A. |
-| R-0545 | code | 29 | 1192 | 2. Create the models and objects in temporary database B. |
+| R-0545 | code | 29 | 1192 | 2. Create the models and objects in temporary database B. Each model's `default` text goes… |
 | R-0546 | code | 29 | 1193 | 3. Read both through the same catalog queries (`pg_get_viewdef`, `pg_get_functiondef`, `pg… |
 | R-0547 | code | 30 | 1194 | 4. Diff into typed operations. |
 | R-0548 | code | 30 | 1196 | Column position isn't compared. |
