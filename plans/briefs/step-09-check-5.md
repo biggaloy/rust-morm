@@ -1,6 +1,6 @@
 # Brief: step 09, focused check 5 (fix 4)
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-09-check-5.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-09-check-5.md` at `f75b7e1`, S9-17 and S9-18 block, S9-19 nit, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-09-check-5.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 

@@ -136,3 +136,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 06's review 2 (`reviews/step-06-review-2.md`, 2026-12-23), nit
 
 - **S6-14** (step 06): the clash message for a feature's CHECK, and R-0329's text, don't mention `check_name`, now the simplest remedy; R-0317's "`a, b` and `a, b DESC` are allowed" needs a `name` under R-0329.
+
+### From step 09's focused check 5 (`reviews/step-09-check-5.md`, 2026-12-23), nit
+
+- **S9-19** (PR #16's body, choice 28): says `-5::integer` stores -5 for every type; Postgres reads it as `-(5::T)`, so `-32768::smallint` fails every insert with "smallint out of range" (loud, no wrong value). Fix: correct the note.
