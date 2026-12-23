@@ -25,7 +25,7 @@ pub struct Kinds {
     #[col(default = "'a@b.c'", sql = "email_d")]
     pub g: Option<String>,
     #[col(default = "'2026-01-01'")]
-    pub h: Option<chrono::NaiveDate>,
+    pub h: Option<time::Date>,
 }
 
 fn main() {}

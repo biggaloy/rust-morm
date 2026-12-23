@@ -68,6 +68,14 @@ use morm as _;
 > - **What you give up:** a string field on those built-in types, and a constraint or collation written into `sql`.
 > - **How to proceed:** use a type morm maps (`text`, `varchar(n)`, `numeric(p,s)`, `timestamptz`), or a type of your own whose `impl morm::SqlType` lists the column type in `CARRIES` and converts it exactly. Write the column's type alone in `sql`.
 
+> **chrono is unmaintained upstream, so morm's `chrono` feature is off by default.** chrono calls itself deprecated and unmaintained ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)). morm's default timestamps are the `time` crate's (`OffsetDateTime`, `PrimitiveDateTime`, `Date`, `Time`), with `morm::Timestamp`, and a default build has no chrono in it. chrono's `DateTime<Utc>`, `NaiveDateTime`, `NaiveDate` and `NaiveTime` work as model fields, parameters and ranges only with `features = ["chrono"]` on `morm`, which also turns on tokio-postgres's chrono support.
+>
+> - **When it's right:** an app that already uses chrono's types and can't move off them yet.
+> - **What you give up:** a dependency that gets no fixes: a bug or security problem found in chrono stays unfixed, and `cargo deny` reports the advisory for your build, so your `deny.toml` must ignore RUSTSEC-2026-0543 with a reason, as morm's own `deny-chrono.toml` does for its chrono build.
+> - **How to proceed:** use the `time` crate's types, or `morm::Timestamp`, which morm maps the same way: `OffsetDateTime` for `timestamptz`, `PrimitiveDateTime` for `timestamp`, `Date` for `date` and `Time` for `time`. They have no `Default`, so a model with one needs `no_default`, a literal `default`, or `morm::Timestamp`, which has one.
+>
+> Use this when an app's code already passes chrono values to and from its models: `morm = { version = "..", features = ["chrono"] }`.
+
 ## Shutdown and held connections
 
 - After `db.close()`, every checkout and `db.hold()` returns `Error::PoolClosed`, which never clears: end the loop that got it instead of retrying it, as you would `Error::PoolBusy`.
@@ -79,8 +87,8 @@ use morm as _;
 
 - `numeric` maps to `Decimal` (the `decimal` feature, on by default) where every value fits its 28 significant digits, and to `morm::Numeric`, which holds every `numeric` value, `NaN` and `Infinity` included, otherwise. Neither is ever rounded: a value `Decimal` can't hold exactly is `Error::Decimal` on read, and a value with more digits after the point than a `numeric(p, s)` column's scale is a validation error on write, where Postgres would round it with no error. Use `clean` when rounding is what you want.
 - `numeric` decoding is slower than integer decoding. When a column holds a fixed number of decimal places and speed matters most, store `bigint` minor units, such as cents, the fastest choice.
-- Postgres stores microseconds and chrono nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
-- Timestamps are chrono's (the `chrono` feature, on by default) or the `time` crate's (the `time` feature); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default.
+- Postgres stores microseconds and chrono and the `time` crate nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
+- Timestamps are the `time` crate's (the `time` feature, on by default) or chrono's (the `chrono` feature, opt-in, since chrono is unmaintained upstream; see the notice above); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default, and so do the `"common_uuid"` and `"pk_uuid_only"` bases, which without it are a compile error saying so.
 
 ## Requirements
 

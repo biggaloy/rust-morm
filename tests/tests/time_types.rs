@@ -8,7 +8,7 @@
 //! and each value it can't hold, `24:00:00`, `infinity` and a date past the
 //! `time` crate's range, `Error::OutOfRange` naming the field.
 //!
-//! `cargo test -p morm-tests --features time --test time_types`.
+//! `cargo test -p morm-tests --test time_types`: `time` is a default feature.
 
 use std::ops::Bound;
 

@@ -40,14 +40,20 @@ extern crate self as morm;
 
 #[cfg(test)]
 mod model_tests;
-#[cfg(all(test, feature = "chrono", feature = "uuid"))]
+#[cfg(all(test, feature = "uuid"))]
 mod model_types_tests;
 #[cfg(test)]
 mod rules_tests;
 // Its models use the UUID bases, which need the `uuid` feature.
 #[cfg(all(test, feature = "uuid"))]
 mod schema_tests;
-#[cfg(all(test, feature = "chrono", feature = "uuid", feature = "decimal"))]
+// Its timestamps are chrono's with the `chrono` feature, else `time`'s.
+#[cfg(all(
+    test,
+    feature = "uuid",
+    feature = "decimal",
+    any(feature = "chrono", feature = "time")
+))]
 mod types_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see

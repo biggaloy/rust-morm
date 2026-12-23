@@ -7,6 +7,11 @@
 //! boundary, and written as a CHECK with `db_check` (R-1299); a value past a
 //! `numeric` column's scale is a validation error on write (R-0424); and
 //! `Uuid::now_v7` (R-0050).
+//!
+//! The timestamps are chrono's with its opt-in `chrono` feature, and the
+//! `time` crate's, morm's default, without it (R-0049), through the aliases
+//! below, so the default build checks `time`'s and a build with `chrono`
+//! checks chrono's.
 #![allow(
     dead_code,
     reason = "each model's borrowed form is generated and unused here"
@@ -19,13 +24,58 @@ use std::num::{
 };
 use std::ops::Bound;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use rust_decimal::Decimal;
 use tokio_postgres::types::Type;
 
 use crate::__private::{Rules, carries};
 use crate::query::IntoField;
 use crate::{Change, Changes, Conn, Numeric, Range, SqlType, Timestamp, Uuid, model};
+
+/// An instant, a wall time, a date and a time of day: chrono's.
+#[cfg(feature = "chrono")]
+mod times {
+    pub type Tstz = chrono::DateTime<chrono::Utc>;
+    pub type Ts = chrono::NaiveDateTime;
+    pub type Day = chrono::NaiveDate;
+    pub type Tod = chrono::NaiveTime;
+
+    pub fn at() -> Tstz {
+        chrono::DateTime::from_timestamp_micros(1_777_636_800_250_000).unwrap()
+    }
+    pub fn wall(at: Tstz) -> Ts {
+        at.naive_utc()
+    }
+    pub fn day(at: Tstz) -> Day {
+        at.date_naive()
+    }
+    pub fn tod(at: Tstz) -> Tod {
+        at.time()
+    }
+}
+
+/// The same, the `time` crate's, morm's default.
+#[cfg(not(feature = "chrono"))]
+mod times {
+    pub type Tstz = time::OffsetDateTime;
+    pub type Ts = time::PrimitiveDateTime;
+    pub type Day = time::Date;
+    pub type Tod = time::Time;
+
+    pub fn at() -> Tstz {
+        time::OffsetDateTime::from_unix_timestamp_nanos(1_777_636_800_250_000_000).unwrap()
+    }
+    pub fn wall(at: Tstz) -> Ts {
+        time::PrimitiveDateTime::new(at.date(), at.time())
+    }
+    pub fn day(at: Tstz) -> Day {
+        at.date()
+    }
+    pub fn tod(at: Tstz) -> Tod {
+        at.time()
+    }
+}
+
+use times::{Day, Tod, Ts, Tstz, at, day, tod, wall};
 
 // covers: R-1213
 #[test]
@@ -85,11 +135,11 @@ fn sql_type_lists_each_column_each_type_carries() {
         ("numeric", Type::NUMERIC, &["numeric"][..], false)
     );
     assert_eq!(of::<Uuid>().2, ["uuid"]);
-    assert_eq!(of::<DateTime<Utc>>().2, ["timestamptz", "timestamp"]);
+    assert_eq!(of::<Tstz>().2, ["timestamptz", "timestamp"]);
     assert_eq!(of::<Timestamp>().2, ["timestamptz", "timestamp"]);
-    assert_eq!(of::<NaiveDateTime>().2, ["timestamp", "timestamptz"]);
-    assert_eq!(of::<NaiveDate>().2, ["date"]);
-    assert_eq!(of::<NaiveTime>().2, ["time"]);
+    assert_eq!(of::<Ts>().2, ["timestamp", "timestamptz"]);
+    assert_eq!(of::<Day>().2, ["date"]);
+    assert_eq!(of::<Tod>().2, ["time"]);
     assert_eq!(of::<serde_json::Value>().2, ["jsonb", "json"]);
     assert_eq!(
         of::<IpAddr>(),
@@ -100,10 +150,10 @@ fn sql_type_lists_each_column_each_type_carries() {
     assert_eq!(of::<Range<i64>>().1, Type::INT8_RANGE);
     assert_eq!(of::<Range<Decimal>>().0, "numrange");
     assert_eq!(of::<Range<Numeric>>().0, "numrange");
-    assert_eq!(of::<Range<NaiveDateTime>>().0, "tsrange");
-    assert_eq!(of::<Range<DateTime<Utc>>>().0, "tstzrange");
+    assert_eq!(of::<Range<Ts>>().0, "tsrange");
+    assert_eq!(of::<Range<Tstz>>().0, "tstzrange");
     assert_eq!(of::<Range<Timestamp>>().0, "tstzrange");
-    assert_eq!(of::<Range<NaiveDate>>().0, "daterange");
+    assert_eq!(of::<Range<Day>>().0, "daterange");
     assert_eq!(<Range<i32> as SqlType>::CAST_LIST, "int4range[]");
     // A list carries each of its element's columns with [], and takes its
     // element's text form; Option and &T take T's.
@@ -204,11 +254,11 @@ pub struct Every13 {
     #[col(sql = "numeric")]
     pub v_numeric: Numeric,
     pub v_uuid: Uuid,
-    pub v_tstz: DateTime<Utc>,
+    pub v_tstz: Tstz,
     pub v_stamp: Timestamp,
-    pub v_ts: NaiveDateTime,
-    pub v_date: NaiveDate,
-    pub v_time: NaiveTime,
+    pub v_ts: Ts,
+    pub v_date: Day,
+    pub v_time: Tod,
     pub v_json: serde_json::Value,
     pub v_ip: IpAddr,
     pub v_range: Range<i32>,
@@ -217,10 +267,10 @@ pub struct Every13 {
     pub o_decimal: Option<Decimal>,
     #[col(sql = "numeric")]
     pub o_numeric: Option<Numeric>,
-    pub o_tstz: Option<DateTime<Utc>>,
-    pub o_ts: Option<NaiveDateTime>,
-    pub o_date: Option<NaiveDate>,
-    pub o_time: Option<NaiveTime>,
+    pub o_tstz: Option<Tstz>,
+    pub o_ts: Option<Ts>,
+    pub o_date: Option<Day>,
+    pub o_time: Option<Tod>,
     pub o_json: Option<serde_json::Value>,
     pub o_ip: Option<IpAddr>,
     pub o_range: Option<Range<i32>>,
@@ -273,10 +323,6 @@ macro_rules! sets {
     })*};
 }
 
-fn at() -> DateTime<Utc> {
-    DateTime::from_timestamp_micros(1_777_636_800_250_000).unwrap()
-}
-
 // covers: T-0334
 #[test]
 fn every_type_morm_maps_converts_into_a_field_and_is_a_set_value() {
@@ -295,9 +341,9 @@ fn every_type_morm_maps_converts_into_a_field_and_is_a_set_value() {
         Uuid::nil(),
         at(),
         Timestamp::from_unix_micros(7),
-        at().naive_utc(),
-        at().date_naive(),
-        at().time(),
+        wall(at()),
+        day(at()),
+        tod(at()),
         serde_json::json!({"a": 1}),
         "10.0.0.1".parse::<IpAddr>().unwrap(),
         Range::Bounds {
@@ -311,9 +357,9 @@ fn every_type_morm_maps_converts_into_a_field_and_is_a_set_value() {
         v_decimal, o_decimal = Decimal::new(125, 2);
         v_numeric, o_numeric = "1.25".parse::<Numeric>().unwrap();
         v_tstz, o_tstz = at();
-        v_ts, o_ts = at().naive_utc();
-        v_date, o_date = at().date_naive();
-        v_time, o_time = at().time();
+        v_ts, o_ts = wall(at());
+        v_date, o_date = day(at());
+        v_time, o_time = tod(at());
         v_json, o_json = serde_json::json!([1, 2]);
         v_ip, o_ip = "::1".parse::<IpAddr>().unwrap();
         v_range, o_range = Range::<i32>::Empty;
@@ -379,11 +425,11 @@ keyed!(
     KeyDecimal, PairDecimal: Decimal = "numeric(12,2)";
     KeyNumeric, PairNumeric: Numeric = "numeric";
     KeyUuid, PairUuid: Uuid;
-    KeyTstz, PairTstz: DateTime<Utc>;
+    KeyTstz, PairTstz: Tstz;
     KeyStamp, PairStamp: Timestamp;
-    KeyTs, PairTs: NaiveDateTime;
-    KeyDate, PairDate: NaiveDate;
-    KeyTime, PairTime: NaiveTime;
+    KeyTs, PairTs: Ts;
+    KeyDate, PairDate: Day;
+    KeyTime, PairTime: Tod;
     KeyIp, PairIp: IpAddr;
 );
 
@@ -420,9 +466,9 @@ fn keys_on<C: Conn>(conn: &C) {
         KeyUuid, PairUuid = Uuid::nil();
         KeyTstz, PairTstz = at();
         KeyStamp, PairStamp = Timestamp::from_unix_micros(5);
-        KeyTs, PairTs = at().naive_utc();
-        KeyDate, PairDate = at().date_naive();
-        KeyTime, PairTime = at().time();
+        KeyTs, PairTs = wall(at());
+        KeyDate, PairDate = day(at());
+        KeyTime, PairTime = tod(at());
         KeyIp, PairIp = "10.0.0.1".parse::<IpAddr>().unwrap();
     );
     // A narrower integer and a &str convert into the key type.

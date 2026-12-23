@@ -8,13 +8,15 @@
 
 use std::num::{NonZeroI64, NonZeroU32};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use morm::{DecodeSlot, Decoders, Error, Model, Timestamp, Uuid};
 use morm_tests::{connect, simple_rows};
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 use tokio_postgres::Client;
 
 /// Every type R-0186 and R-0190 infer a column for, but those steps 13 and
-/// 56 own, and `u128` on `uuid` and `i32` on `bigint`.
+/// 56 own, and `u128` on `uuid` and `i32` on `bigint`. The timestamps are
+/// the `time` crate's, morm's default; chrono's, behind its opt-in feature,
+/// are in `tests/types.rs`.
 #[morm::model(table = "every", no_default)]
 #[derive(Clone, PartialEq)]
 pub struct Every {
@@ -27,11 +29,11 @@ pub struct Every {
     pub a_bool: bool,
     pub a_text: String,
     pub a_bytes: Vec<u8>,
-    pub a_tstz: DateTime<Utc>,
+    pub a_tstz: OffsetDateTime,
     pub a_stamp: Timestamp,
-    pub a_ts: NaiveDateTime,
-    pub a_date: NaiveDate,
-    pub a_time: NaiveTime,
+    pub a_ts: PrimitiveDateTime,
+    pub a_date: Date,
+    pub a_time: Time,
     pub a_uuid: Uuid,
     pub a_json: serde_json::Value,
     pub a_ints: Vec<i32>,
@@ -134,7 +136,7 @@ const LOW: &str = "2, -32768, -2147483648, 0, 0, false, '', '\\x',
     '00000000-0000-0000-0000-000000000001', -2147483648";
 
 fn high() -> Every {
-    let at = DateTime::from_timestamp_micros(1_777_636_800_250_000).unwrap();
+    let at = OffsetDateTime::from_unix_timestamp_nanos(1_777_636_800_250_000_000).unwrap();
     Every {
         id: 1,
         a_i16: i16::MAX,
@@ -146,9 +148,9 @@ fn high() -> Every {
         a_bytes: vec![0, 255],
         a_tstz: at,
         a_stamp: Timestamp::from_unix_micros(1_777_636_800_250_000),
-        a_ts: at.naive_utc(),
-        a_date: NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
-        a_time: NaiveTime::from_hms_milli_opt(12, 34, 56, 789).unwrap(),
+        a_ts: PrimitiveDateTime::new(at.date(), at.time()),
+        a_date: Date::from_calendar_date(2026, Month::May, 1).unwrap(),
+        a_time: Time::from_hms_milli(12, 34, 56, 789).unwrap(),
         a_uuid: Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef),
         a_json: serde_json::json!({"a": [1, 2]}),
         a_ints: vec![1, -2, 3],
@@ -182,14 +184,14 @@ fn low() -> Every {
         a_bool: false,
         a_text: String::new(),
         a_bytes: Vec::new(),
-        a_tstz: DateTime::UNIX_EPOCH,
+        a_tstz: OffsetDateTime::UNIX_EPOCH,
         a_stamp: Timestamp::default(),
-        a_ts: NaiveDate::from_ymd_opt(2000, 1, 1)
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap(),
-        a_date: NaiveDate::from_ymd_opt(1999, 12, 31).unwrap(),
-        a_time: NaiveTime::MIN,
+        a_ts: PrimitiveDateTime::new(
+            Date::from_calendar_date(2000, Month::January, 1).unwrap(),
+            Time::MIDNIGHT,
+        ),
+        a_date: Date::from_calendar_date(1999, Month::December, 31).unwrap(),
+        a_time: Time::MIDNIGHT,
         a_uuid: Uuid::nil(),
         a_json: serde_json::Value::Null,
         a_ints: Vec::new(),

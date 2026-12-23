@@ -316,7 +316,7 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm --lib --no-default-features --features uuid",
                 "cargo test --locked -p morm --lib --no-default-features --features decimal",
                 "cargo test --locked -p morm --lib --no-default-features --features time",
-                "cargo test --locked -p morm --lib --features time",
+                "cargo test --locked -p morm --lib --features chrono",
                 "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
                 "grep -q \"test result: ok. 1 passed\" model_meta.out",
                 "cargo install --locked --path crates/morm-admin --root \"$RUNNER_TEMP/install\"",
@@ -338,8 +338,9 @@ fn ci_runs_every_check_the_plan_names() {
                  schema.out",
                 "grep -q \"test result: ok. 4 passed\" schema.out",
                 "cargo test --locked -p morm-tests --features tls --test config",
-                // Step 13 (S13-6): the time feature's types on Postgres.
-                "cargo test --locked -p morm-tests --features time --test time_types",
+                // Step 13: chrono's types on Postgres, with its opt-in
+                // feature; time's ran in the default run above.
+                "cargo test --locked -p morm-tests --features chrono --test types",
                 "cargo test --locked -p morm-migrate --all-features",
             ],
         ),
@@ -1128,6 +1129,49 @@ fn feature_combos_checks_every_combination_and_stops_on_a_failure() {
     assert_eq!(calls.lines().count(), 4, "it must stop at the failure");
 }
 
+// covers: R-0049
+#[test]
+fn only_a_chrono_build_ignores_chronos_advisory() {
+    // deny.toml, which checks the default build, ignores nothing, and
+    // deny-chrono.toml is it with one advisory ignored, chrono's, for a
+    // stated reason (owner decision, "chrono unmaintained").
+    let deny = read("deny.toml");
+    assert!(!deny.contains("[advisories]") && !deny.contains("ignore"));
+    let chrono = read("deny-chrono.toml");
+    let extra = chrono
+        .strip_prefix(deny.as_str())
+        .expect("deny-chrono.toml starts with deny.toml, unchanged");
+    let lines: Vec<&str> = extra
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert_eq!(lines[0], "[advisories]");
+    assert_eq!(lines[1], "ignore = [");
+    assert!(
+        lines[2].starts_with("{ id = \"RUSTSEC-2026-0543\", reason = \"chrono is deprecated")
+            && lines[2].ends_with("\" },"),
+        "{}",
+        lines[2]
+    );
+    assert_eq!(lines[3], "]");
+    // The README's loud notice, with its "use this when" line.
+    let readme = read("README.md");
+    assert!(readme.contains(
+        "> **chrono is unmaintained upstream, so morm's `chrono` feature is off by default.**"
+    ));
+    assert!(readme.contains("> Use this when an app's code already passes chrono values"));
+    // morm's default features leave chrono out.
+    let cargo = read("crates/morm/Cargo.toml");
+    let cargo: Vec<&str> = cargo.lines().collect();
+    assert!(has_line(&cargo, r#"default = ["time", "uuid", "decimal"]"#));
+    assert!(has_line(
+        &cargo,
+        r#"chrono = ["dep:chrono", "tokio-postgres/with-chrono-0_4"]"#
+    ));
+}
+
 // covers: R-0793
 #[test]
 fn nightly_runs_daily_and_on_demand_with_every_long_check() {
@@ -1168,7 +1212,14 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
         &["cargo test --locked -p morm-migrate --all-features"],
     );
     assert_commands(&nightly, "audit", &["cargo audit"]);
-    assert_commands(&nightly, "deny", &["cargo deny --locked check"]);
+    assert_commands(
+        &nightly,
+        "deny",
+        &[
+            "cargo deny --locked check",
+            "cargo deny --locked --features morm/chrono --config deny-chrono.toml check",
+        ],
+    );
     let property = job(&nightly, "property");
     assert!(has_line(&property, "PROPTEST_CASES: 100000"));
     assert!(has_line(&property, "MORM_TEST_PG_MAJOR: 18"));
