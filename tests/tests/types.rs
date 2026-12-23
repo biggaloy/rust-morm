@@ -498,8 +498,11 @@ async fn the_parameter_matrix_binds_every_type_through_its_field() {
         t_ts_tstz: "timestamptz", at().naive_utc(), at().naive_utc(), Free::Differs;
         t_date: "date", NaiveDate::MIN.max(NaiveDate::from_ymd_opt(-4713, 11, 24).unwrap()),
             NaiveDate::from_ymd_opt(-4713, 11, 24).unwrap(), Free::Same;
+        // S13-6: chrono's upper end, and midnight, the other end of a day.
+        t_date: "date", NaiveDate::MAX, NaiveDate::MAX, Free::Same;
         t_time: "time", NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).unwrap(),
             NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).unwrap(), Free::Same;
+        t_time: "time", NaiveTime::MIN, NaiveTime::MIN, Free::Same;
         // JSON; jsonb written into json keeps the value, not its text.
         j: "jsonb", serde_json::json!({"b": 1, "a": [2]}), serde_json::json!({"a": [2], "b": 1}),
             Free::Same;
@@ -1053,6 +1056,50 @@ async fn each_field_reads_every_column_type_in_its_family() {
     assert_eq!(got, [1, 2]);
     let got = read_as::<Vec<i16>, { col::OWN }>(client, "'{1,70000}'", "int4[]").await;
     assert!(out_of_range(&got));
+
+    // S13-6: the time types at their real limits. A day's last microsecond
+    // and the date chrono ends on read exactly; 24:00:00, which Postgres
+    // holds, `infinity` and a date past chrono's are OutOfRange, never
+    // wrapped or clamped.
+    let got = read_as::<NaiveTime, { col::OWN }>(client, "'23:59:59.999999'", "time(6)").await;
+    assert_eq!(
+        got.unwrap(),
+        NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).unwrap()
+    );
+    let got = read_as::<NaiveTime, { col::OWN }>(client, "'24:00:00'", "time").await;
+    assert!(out_of_range(&got), "{got:?}");
+    let got = read_as::<NaiveDate, { col::OWN }>(client, "'262142-12-31'", "date").await;
+    assert_eq!(got.unwrap(), NaiveDate::MAX);
+    for (v, column) in [
+        ("'262143-01-01'", "date"),
+        ("'infinity'", "date"),
+        ("'-infinity'", "date"),
+    ] {
+        let got = read_as::<NaiveDate, { col::OWN }>(client, v, column).await;
+        assert!(out_of_range(&got), "{v}: {got:?}");
+    }
+    for v in ["'infinity'", "'-infinity'"] {
+        let got = read_as::<DateTime<Utc>, { col::OWN }>(client, v, "timestamptz").await;
+        assert!(out_of_range(&got), "{v}: {got:?}");
+        let got = read_as::<NaiveDateTime, { col::OWN }>(client, v, "timestamp").await;
+        assert!(out_of_range(&got), "{v}: {got:?}");
+        let got = read_as::<Timestamp, { col::OWN }>(client, v, "timestamptz").await;
+        assert!(out_of_range(&got), "{v}: {got:?}");
+    }
+    // NULL in each family, as an Option field reads it.
+    macro_rules! null_reads {
+        ($($ty:ty, $code:expr, $column:literal);*) => {$(
+            let got = read_as::<Option<$ty>, { $code }>(client, "NULL", $column).await;
+            assert!(matches!(got, Ok(None)), "{} on {}: {got:?}", stringify!($ty), $column);
+        )*};
+    }
+    null_reads!(
+        i32, col::OWN, "bigint"; u64, col::OWN, "numeric(25,0)"; Decimal, col::NUMERIC, "integer";
+        Numeric, col::NUMERIC, "numeric"; String, col::TEXT, "varchar(3)";
+        String, CHAR3, "char(4)"; DateTime<Utc>, col::OWN, "timestamptz(0)";
+        NaiveDateTime, col::OWN, "timestamp(3)"; NaiveDate, col::OWN, "date";
+        NaiveTime, col::OWN, "time"; Vec<i64>, col::OWN, "int2[]"
+    );
 }
 
 /// T-0338's model: fields on an explicit `sql` of another type they carry.

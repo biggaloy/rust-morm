@@ -119,13 +119,9 @@ impl Decode<'_> for Date {
     }
 
     fn decode(_: u32, _: &Type, raw: &[u8]) -> Result<Self, BoxError> {
-        let days = i32::from_be_bytes(raw.try_into().map_err(|_| "a date isn't 4 bytes")?);
-        if days == i32::MIN || days == i32::MAX {
-            return Err(out_of_range());
-        }
-        days.checked_add(POSTGRES_EPOCH_JULIAN)
-            .and_then(|j| Date::from_julian_day(j).ok())
-            .ok_or_else(out_of_range)
+        date(i32::from_be_bytes(
+            raw.try_into().map_err(|_| "a date isn't 4 bytes")?,
+        ))
     }
 }
 
@@ -179,6 +175,71 @@ crate::field_value!(OffsetDateTime);
 crate::field_value!(PrimitiveDateTime);
 crate::field_value!(Date);
 crate::field_value!(Time);
+
+/// The date `days` after 2000-01-01: `infinity`, `-infinity` and a date past
+/// the `time` crate's range are out of range.
+fn date(days: i32) -> Result<Date, BoxError> {
+    if days == i32::MIN || days == i32::MAX {
+        return Err(out_of_range());
+    }
+    days.checked_add(POSTGRES_EPOCH_JULIAN)
+        .and_then(|j| Date::from_julian_day(j).ok())
+        .ok_or_else(out_of_range)
+}
+
+// S13-6: a range of them, as of chrono's equivalents (`tstzrange`, `tsrange`,
+// `daterange`), each bound read by morm as a field of its type is, so
+// `infinity` is `Error::OutOfRange` naming the column.
+impl crate::types::RangeElem for OffsetDateTime {
+    const RANGE: &'static str = "tstzrange";
+    const RANGE_LIST: &'static str = "tstzrange[]";
+    const RANGE_TYPE: Type = Type::TSTZ_RANGE;
+    const RANGE_LIST_TYPE: Type = Type::TSTZ_RANGE_ARRAY;
+
+    fn put(&self, out: &mut BytesMut) -> Result<(), BoxError> {
+        out.put_i64(micros(*self)?);
+        Ok(())
+    }
+
+    fn take(raw: &[u8]) -> Result<Self, BoxError> {
+        instant(micros_of(raw)?)
+    }
+}
+
+impl crate::types::RangeElem for PrimitiveDateTime {
+    const RANGE: &'static str = "tsrange";
+    const RANGE_LIST: &'static str = "tsrange[]";
+    const RANGE_TYPE: Type = Type::TS_RANGE;
+    const RANGE_LIST_TYPE: Type = Type::TS_RANGE_ARRAY;
+
+    fn put(&self, out: &mut BytesMut) -> Result<(), BoxError> {
+        out.put_i64(micros(self.assume_utc())?);
+        Ok(())
+    }
+
+    fn take(raw: &[u8]) -> Result<Self, BoxError> {
+        let t = instant(micros_of(raw)?)?;
+        Ok(PrimitiveDateTime::new(t.date(), t.time()))
+    }
+}
+
+impl crate::types::RangeElem for Date {
+    const RANGE: &'static str = "daterange";
+    const RANGE_LIST: &'static str = "daterange[]";
+    const RANGE_TYPE: Type = Type::DATE_RANGE;
+    const RANGE_LIST_TYPE: Type = Type::DATE_RANGE_ARRAY;
+
+    fn put(&self, out: &mut BytesMut) -> Result<(), BoxError> {
+        out.put_i32(self.to_julian_day() - POSTGRES_EPOCH_JULIAN);
+        Ok(())
+    }
+
+    fn take(raw: &[u8]) -> Result<Self, BoxError> {
+        date(i32::from_be_bytes(
+            raw.try_into().map_err(|_| "a date isn't 4 bytes")?,
+        ))
+    }
+}
 
 #[cfg(test)]
 mod tests {
