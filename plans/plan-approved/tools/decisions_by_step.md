@@ -351,7 +351,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-34 Decisions; 0 read, 34 in text.
+35 Decisions; 0 read, 35 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -387,6 +387,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's fix 1 choice (2026-12-23) (names the step)
 - in text: Step 13's review 2 (2026-12-23) (names the step)
 - in text: Step 13's review 2 choice (2026-12-23) (names the step)
+- in text: Step 13's fix round 2 (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 
