@@ -33,16 +33,27 @@ use tokio_postgres::{Client, Row};
 
 type Params<'a> = Vec<(&'a (dyn ToSql + Sync), Type)>;
 
+/// `citext`, made once: two sessions making it at once collide.
+static CITEXT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
 /// A session whose `TimeZone` isn't UTC, so a time that moves with it shows
 /// (T-0278, T-0338), in a schema of its own.
 async fn session(schema: &str) -> Client {
     let client = connect().await;
+    CITEXT
+        .get_or_init(|| async {
+            simple_rows(
+                &client,
+                "CREATE EXTENSION IF NOT EXISTS citext SCHEMA public",
+            )
+            .await;
+        })
+        .await;
     simple_rows(
         &client,
         &format!(
             "SET TimeZone = 'Asia/Dhaka'; DROP SCHEMA IF EXISTS {schema} CASCADE; \
-             CREATE SCHEMA {schema}; SET search_path = {schema}, public; \
-             CREATE EXTENSION IF NOT EXISTS citext SCHEMA public"
+             CREATE SCHEMA {schema}; SET search_path = {schema}, public"
         ),
     )
     .await;
@@ -85,15 +96,21 @@ enum Free {
     Differs,
     /// A wrong shape: the insert's and the comparison's SQLSTATEs.
     Errors(&'static str, &'static str),
+    /// A wrong shape on insert only: `text` into `json`, which compares as
+    /// text.
+    InsertErrors(&'static str),
+    /// A wrong shape on the comparison only: a list Postgres converts on
+    /// insert, with no `=` against the column's array type.
+    CompareErrors(&'static str),
     /// Not compared free: the pair isn't one proof 9 pins.
     Skip,
 }
 
-/// How the column compares: `=`, or for `json`, which has no `=`, as
-/// `jsonb`.
+/// How the column compares: `=`, or for `json`, which has no `=`, as the
+/// text it keeps.
 fn compare(json: bool, column: &str, param: &str) -> String {
     if json {
-        format!("{column}::jsonb = ({param})::jsonb")
+        format!("{column}::text = ({param})::text")
     } else {
         format!("{column} = {param}")
     }
@@ -199,9 +216,13 @@ async fn cell<M, T: 'static, C, V>(
         let compared = exec(client, &free_eq, &params, prepared).await;
         match free {
             Free::Same => {
-                assert_eq!(free_stored.as_deref(), Some(&*stored), "{}", at("free stored"));
-                let n: i64 = compared.unwrap_or_else(|e| panic!("{}: {e}", at("free =")))[0]
-                    .get(0);
+                assert_eq!(
+                    free_stored.as_deref(),
+                    Some(&*stored),
+                    "{}",
+                    at("free stored")
+                );
+                let n: i64 = compared.unwrap_or_else(|e| panic!("{}: {e}", at("free =")))[0].get(0);
                 assert_eq!(n, 1, "{}", at("free ="));
             }
             Free::Differs => {
@@ -219,6 +240,22 @@ async fn cell<M, T: 'static, C, V>(
                     "{}",
                     at("free insert")
                 );
+                assert_eq!(
+                    compared.as_ref().map_err(code).err().as_deref(),
+                    Some(compare_code),
+                    "{}",
+                    at("free =")
+                );
+            }
+            Free::InsertErrors(insert_code) => {
+                assert_eq!(
+                    inserted.as_ref().map_err(code).err().as_deref(),
+                    Some(insert_code),
+                    "{}",
+                    at("free insert")
+                );
+            }
+            Free::CompareErrors(compare_code) => {
                 assert_eq!(
                     compared.as_ref().map_err(code).err().as_deref(),
                     Some(compare_code),
@@ -435,8 +472,8 @@ async fn the_parameter_matrix_binds_every_type_through_its_field() {
         s_citext: "citext", String::from("Alice"), String::from("alice"), Free::Differs;
         s_varchar: "varchar(5)", String::from("abcde"), String::from("abcde"), Free::Same;
         s_char: "char(5)", String::from("ab"), String::from("ab "), Free::Differs;
-        s_json: "json", String::from(r#"{"b":1,  "a":2}"#), String::from(r#"{"a":2,"b":1}"#),
-            Free::Errors("42804", "42804");
+        s_json: "json", String::from(r#"{"b":1,  "a":2}"#), String::from(r#"{"b":1,  "a":2}"#),
+            Free::InsertErrors("42804");
         s_jsonb: "jsonb", String::from(r#"{"b":1}"#), String::from(r#"{"b": 1}"#),
             Free::Errors("42804", "42883");
         c_text: "text", 'é', 'é', Free::Same;
@@ -466,7 +503,7 @@ async fn the_parameter_matrix_binds_every_type_through_its_field() {
         // JSON; jsonb written into json keeps the value, not its text.
         j: "jsonb", serde_json::json!({"b": 1, "a": [2]}), serde_json::json!({"a": [2], "b": 1}),
             Free::Same;
-        j_json: "json", serde_json::json!({"b": 1, "a": 2}), serde_json::json!({"a": 2, "b": 1}),
+        j_json: "json", serde_json::json!({"b": 1, "a": 2}), serde_json::json!({"b": 1, "a": 2}),
             Free::Differs;
         ip: "inet", "::1".parse::<IpAddr>().unwrap(), "::1".parse::<IpAddr>().unwrap(), Free::Same;
         ip_cidr: "cidr", "10.1.2.3".parse::<IpAddr>().unwrap(),
@@ -493,12 +530,15 @@ async fn the_parameter_matrix_binds_every_type_through_its_field() {
             upper: Bound::Excluded(at().date_naive().succ_opt().unwrap()) }, Free::Same;
         // Arrays, and the list pairs proof 9 pins as wrong shapes.
         l_i32: "int4[]", vec![1_i32, i32::MIN], vec![1_i32, i32::MIN], Free::Same;
-        l_i16_int4: "integer[]", vec![1_i16, -2], vec![1_i16, -2], Free::Errors("42804", "42883");
+        l_i16_int4: "integer[]", vec![1_i16, -2], vec![1_i16, -2], Free::CompareErrors("42883");
         l_citext: "citext[]", vec![String::from("A")], vec![String::from("a")],
-            Free::Errors("42804", "42883");
+            Free::CompareErrors("42883");
         l_char: "char(5)[]", vec![String::from("ab")], vec![String::from("ab ")],
-            Free::Errors("42804", "42883");
-        l_varchar: "varchar(5)[]", vec![String::from("ab")], vec![String::from("ab")], Free::Same;
+            Free::CompareErrors("42883");
+        // A text[] against varchar[] is the same wrong shape: an array of
+        // another element type has no `=` with the column's.
+        l_varchar: "varchar(5)[]", vec![String::from("ab")], vec![String::from("ab")],
+            Free::CompareErrors("42883");
         l_text: "text[]", vec![String::from("a"), String::from("")], vec![String::from("a"),
             String::from("")], Free::Same;
         l_tstz: "timestamptz[]", vec![at()], vec![at()], Free::Same;
@@ -524,7 +564,10 @@ async fn a_u128_on_uuid_reads_back_and_sorts_as_the_integers_do() {
         .await
         .unwrap();
     }
-    let rows = client.query("SELECT c FROM u ORDER BY c", &[]).await.unwrap();
+    let rows = client
+        .query("SELECT c FROM u ORDER BY c", &[])
+        .await
+        .unwrap();
     let read: Vec<u128> = rows
         .iter()
         .map(|row| Probe::<u128>::read::<_, { col::UUID }>(row, 0, "c").unwrap())
@@ -574,9 +617,19 @@ async fn free_values_need_no_cast_of_their_own_and_a_column_still_checks_its_typ
     let short_bits = String::from("101");
     let f = Matrix::F;
     for (column, value, (cast, carrier), want) in [
-        ("v", &long, (f.s_varchar.cast(), f.s_varchar.carrier()), "22001"),
+        (
+            "v",
+            &long,
+            (f.s_varchar.cast(), f.s_varchar.carrier()),
+            "22001",
+        ),
         ("c", &long, (f.s_char.cast(), f.s_char.carrier()), "22001"),
-        ("b", &short_bits, (f.s_bit.cast(), f.s_bit.carrier()), "22026"),
+        (
+            "b",
+            &short_bits,
+            (f.s_bit.cast(), f.s_bit.carrier()),
+            "22026",
+        ),
     ] {
         let f = Field::<String, String>::new(value, carrier);
         let e = exec(
@@ -590,7 +643,11 @@ async fn free_values_need_no_cast_of_their_own_and_a_column_still_checks_its_typ
         assert_eq!(code(&e), want, "{column}");
     }
     assert_eq!(
-        (Matrix::F.s_varchar.cast(), Matrix::F.s_char.cast(), Matrix::F.s_bit.cast()),
+        (
+            Matrix::F.s_varchar.cast(),
+            Matrix::F.s_char.cast(),
+            Matrix::F.s_bit.cast()
+        ),
         ("varchar", "bpchar", "varbit")
     );
 }
@@ -668,20 +725,28 @@ async fn each_field_reads_every_column_type_in_its_family() {
     let fits = "12345678901234567890123456.78";
     let thirty = "1234567890123456789012345678.91";
     for column in ["numeric(40,2)", "numeric"] {
-        let got = read_as::<Decimal, { col::NUMERIC }>(client, fits, column).await.unwrap();
+        let got = read_as::<Decimal, { col::NUMERIC }>(client, fits, column)
+            .await
+            .unwrap();
         assert_eq!(got.to_string(), fits);
         let got = read_as::<Decimal, { col::NUMERIC }>(client, thirty, column).await;
         assert!(
             matches!(got, Err(Error::Decimal { field: Some("c") })),
             "{column}: {got:?}"
         );
-        let whole = read_as::<Numeric, { col::NUMERIC }>(client, thirty, column).await.unwrap();
+        let whole = read_as::<Numeric, { col::NUMERIC }>(client, thirty, column)
+            .await
+            .unwrap();
         assert_eq!(whole.to_string(), thirty);
     }
     for v in ["'NaN'", "'Infinity'"] {
         let got = read_as::<Decimal, { col::NUMERIC }>(client, v, "numeric").await;
         assert!(matches!(got, Err(Error::Decimal { field: Some("c") })));
-        assert!(read_as::<Numeric, { col::NUMERIC }>(client, v, "numeric").await.is_ok());
+        assert!(
+            read_as::<Numeric, { col::NUMERIC }>(client, v, "numeric")
+                .await
+                .is_ok()
+        );
     }
     // Decimal and Numeric read smallint, integer and bigint at their limits.
     for (column, lo, hi) in [
@@ -705,27 +770,47 @@ async fn each_field_reads_every_column_type_in_its_family() {
     // A String built against char(3): on char(3) 'ab' reads 'ab ', as
     // Postgres sends it; on char(4) trailing spaces trim back to 3.
     const CHAR3: u32 = col::bpchar(3);
-    let s = read_as::<String, CHAR3>(client, "'ab'", "char(3)").await.unwrap();
+    let s = read_as::<String, CHAR3>(client, "'ab'", "char(3)")
+        .await
+        .unwrap();
     assert_eq!(s, "ab ");
-    for (v, want) in [("'ab'", "ab "), ("'    '", "   "), ("'abcd'", "abcd"), ("'ab  '", "ab ")] {
-        let s = read_as::<String, CHAR3>(client, v, "char(4)").await.unwrap();
+    for (v, want) in [
+        ("'ab'", "ab "),
+        ("'    '", "   "),
+        ("'abcd'", "abcd"),
+        ("'ab  '", "ab "),
+    ] {
+        let s = read_as::<String, CHAR3>(client, v, "char(4)")
+            .await
+            .unwrap();
         assert_eq!(s, want, "{v}");
         // Borrowed, as ProductRef reads it.
         let row = client
             .query_one(&format!("SELECT ({v})::char(4)"), &[])
             .await
             .unwrap();
-        assert_eq!(Probe::<&str>::read_as::<_, CHAR3>(&row, 0, "c").unwrap(), want);
+        assert_eq!(
+            Probe::<&str>::read_as::<_, CHAR3>(&row, 0, "c").unwrap(),
+            want
+        );
     }
     // Written as 'ab ' to char(4) by the field, it reads back as 'ab '.
     simple_rows(client, "CREATE TABLE ch (c char(4))").await;
     let ab = String::from("ab ");
     let f = Field::<String, String>::new(&ab, Matrix::F.s_char.carrier());
-    exec(client, "INSERT INTO ch VALUES (($1::bpchar))", &[f.arg()], false)
-        .await
-        .unwrap();
+    exec(
+        client,
+        "INSERT INTO ch VALUES (($1::bpchar))",
+        &[f.arg()],
+        false,
+    )
+    .await
+    .unwrap();
     let row = client.query_one("SELECT c FROM ch", &[]).await.unwrap();
-    assert_eq!(Probe::<String>::read_as::<_, CHAR3>(&row, 0, "c").unwrap(), "ab ");
+    assert_eq!(
+        Probe::<String>::read_as::<_, CHAR3>(&row, 0, "c").unwrap(),
+        "ab "
+    );
 
     // DateTime<Utc> reads timestamptz(0) and timestamptz, NaiveDateTime
     // timestamp(3), each exactly.
@@ -736,12 +821,20 @@ async fn each_field_reads_every_column_type_in_its_family() {
     assert_eq!(got.unwrap().timestamp_micros(), 1_777_636_800_000_000);
     let got = read_as::<Timestamp, { col::OWN }>(client, tz, "timestamptz(0)").await;
     assert_eq!(got.unwrap().unix_micros(), 1_777_636_800_000_000);
-    let got =
-        read_as::<NaiveDateTime, { col::OWN }>(client, "'2026-05-01 12:00:00.123456'", "timestamp(3)")
-            .await;
-    assert_eq!(got.unwrap().and_utc().timestamp_micros(), 1_777_636_800_123_000);
+    let got = read_as::<NaiveDateTime, { col::OWN }>(
+        client,
+        "'2026-05-01 12:00:00.123456'",
+        "timestamp(3)",
+    )
+    .await;
+    assert_eq!(
+        got.unwrap().and_utc().timestamp_micros(),
+        1_777_636_800_123_000
+    );
     // An array reads an array of its element's family.
-    let got = read_as::<Vec<i64>, { col::OWN }>(client, "'{1,2}'", "int2[]").await.unwrap();
+    let got = read_as::<Vec<i64>, { col::OWN }>(client, "'{1,2}'", "int2[]")
+        .await
+        .unwrap();
     assert_eq!(got, [1, 2]);
     let got = read_as::<Vec<i16>, { col::OWN }>(client, "'{1,70000}'", "int4[]").await;
     assert!(out_of_range(&got));
@@ -865,7 +958,12 @@ async fn fields_on_an_explicit_sql_read_rows_written_by_hand() {
         assert_eq!(OnSql::from_row_named(row).unwrap(), want);
         let borrowed = OnSqlRef::from_row(row).unwrap();
         assert_eq!(
-            (borrowed.s_varchar, borrowed.s_char, borrowed.s_citext, borrowed.s_jsonb),
+            (
+                borrowed.s_varchar,
+                borrowed.s_char,
+                borrowed.s_citext,
+                borrowed.s_jsonb
+            ),
             ("ab", "ab ", "Alice", r#"{"a": 2, "b": 1}"#)
         );
         let named = OnSqlRef::from_row_named(row).unwrap();
@@ -990,9 +1088,14 @@ async fn decimal_and_numeric_bounds_agree_in_the_app_and_on_postgres() {
     // And a value past the column's digits gets the database's error.
     let big = "123456789012345678901234567.5".parse::<Decimal>().unwrap();
     let f = Field::<Decimal, Decimal>::new(&big, Priced::F.price.carrier());
-    let e = exec(client, "SELECT ($1::numeric)::numeric(12,2)", &[f.arg()], false)
-        .await
-        .unwrap_err();
+    let e = exec(
+        client,
+        "SELECT ($1::numeric)::numeric(12,2)",
+        &[f.arg()],
+        false,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(code(&e), "22003");
     let _ = <Priced as Model>::SELECT;
 }
