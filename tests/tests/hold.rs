@@ -1087,6 +1087,12 @@ async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_
         }
     });
     assert_eq!(got.unwrap().payload, "again");
+    // The listener's ConnectionLost isn't the other uses': the next one is
+    // told too (review 3's S12-14).
+    assert!(matches!(
+        exec(&held, "SELECT 1").await,
+        Err(Error::ConnectionLost { .. })
+    ));
     assert_ne!(pid(&held).await, first);
     // Drain the rest of the burst.
     while tokio::time::timeout(Duration::from_millis(100), held.notification())
@@ -1264,7 +1270,12 @@ async fn a_listener_that_reconnects_then_reloads_then_reads_misses_nothing() {
     });
     assert!(matches!(lost, Err(Error::ConnectionLost { .. })));
     // The README's order. First reconnect, with any use of the hold:
-    // listening again subscribes every channel again.
+    // listening again subscribes every channel again. On a hold used only
+    // to listen, that use is told of the loss too, once, then reconnects.
+    assert!(matches!(
+        held.listen("orders").await,
+        Err(Error::ConnectionLost { .. })
+    ));
     held.listen("orders").await.unwrap();
     // Sent before the reload: kept.
     simple_rows(&admin, "NOTIFY orders, 'during the reload'").await;
@@ -1275,6 +1286,116 @@ async fn a_listener_that_reconnects_then_reloads_then_reads_misses_nothing() {
     // Then read: nothing sent after the reconnect is missed.
     assert_eq!(next(&held).await.unwrap().payload, "during the reload");
     assert_ne!(pid(&held).await, first);
+    held.release().await;
+}
+
+// ---------------------------------------------------------------------------
+// The listener and the hold's other uses are each told of a loss once
+// (review 3's S12-14, owner choice (a)).
+
+/// How many advisory locks the session holds.
+const ADVISORY: &str = "(SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = \
+                        pg_backend_pid())";
+
+// covers: R-1303, R-0697
+#[tokio::test]
+async fn a_worker_s_next_use_after_the_listener_heard_of_a_loss_returns_connection_lost() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = std::sync::Arc::new(db.hold().await.unwrap());
+    held.listen("ch").await.unwrap();
+    for round in 0..20 {
+        // A worker task takes an advisory lock on the hold, then waits.
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+        let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn({
+            let held = std::sync::Arc::clone(&held);
+            async move {
+                let first = holding_lock(&held, 7_012_014).await;
+                locked_tx.send(first).unwrap();
+                go_rx.await.unwrap();
+                // Its next use: the lock went with the session, so it's
+                // told, never run silently on a new backend.
+                exec(&*held, "SELECT pg_advisory_unlock(7012014)").await
+            }
+        });
+        let first = locked_rx.await.unwrap();
+        // The listener is waiting, so it hears first.
+        let (lost, ()) = tokio::join!(next(&held), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
+        });
+        assert!(
+            matches!(lost, Err(Error::ConnectionLost { .. })),
+            "round {round}: {lost:?}"
+        );
+        go_tx.send(()).unwrap();
+        let unlock = worker.await.unwrap();
+        assert!(
+            matches!(unlock, Err(Error::ConnectionLost { .. })),
+            "round {round}: {unlock:?}"
+        );
+        // Once: then a new session, with no lock, and the listener reads.
+        assert_ne!(pid(&*held).await, first);
+        assert_eq!(text(&*held, ADVISORY).await, "0");
+        simple_rows(&admin, "NOTIFY ch, 'after'").await;
+        assert_eq!(next(&held).await.unwrap().payload, "after", "round {round}");
+    }
+    std::sync::Arc::into_inner(held).unwrap().release().await;
+}
+
+// covers: R-1303, R-0697
+#[tokio::test]
+async fn a_listener_told_of_an_older_loss_never_clears_a_newer_loss_for_other_uses() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = db.hold().await.unwrap();
+    held.listen("ch").await.unwrap();
+    let mut cuts = 0;
+    for step in 0..=200_u32 {
+        let delay = Duration::from_micros(25) * step;
+        // Loss W, returned by a query: the listener's mark for it waits.
+        lose(&admin, &held).await;
+        // A new session X takes a lock and ends while a statement runs, the
+        // statement cut off anywhere from running to finding the loss.
+        let x = holding_lock(&held, 7_012_015).await;
+        let end = format!("SELECT pg_terminate_backend({x})");
+        let (cut, _) = tokio::join!(
+            tokio::time::timeout(delay, exec(&held, "SELECT pg_sleep(0.05)")),
+            one(&admin, &end)
+        );
+        while alive(&admin, x).await {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let reported = match cut {
+            Ok(Err(Error::ConnectionLost { .. })) => true,
+            Ok(Ok(_)) => false,
+            Ok(Err(e)) => panic!("{e}"),
+            Err(_) => {
+                cuts += 1;
+                false
+            }
+        };
+        // The listener reads first and is told, of W or of both at once.
+        assert!(
+            matches!(next(&held).await, Err(Error::ConnectionLost { .. })),
+            "{delay:?}"
+        );
+        // X's loss is still the other uses': told once, unless the cut-off
+        // statement returned it already.
+        if !reported {
+            let worker = exec(&held, "SELECT 1").await;
+            assert!(
+                matches!(worker, Err(Error::ConnectionLost { .. })),
+                "cut after {delay:?}: {worker:?}"
+            );
+        }
+        assert_eq!(text(&held, ADVISORY).await, "0", "{delay:?}");
+        assert_ne!(pid(&held).await, x);
+    }
+    assert!(cuts > 0);
     held.release().await;
 }
 
