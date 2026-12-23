@@ -59,9 +59,10 @@ jobs:
       - name: morm's type features
         run: |
           cargo test --locked -p morm --lib --no-default-features
-          for f in chrono uuid decimal time; do
-            cargo test --locked -p morm --lib --no-default-features --features "$f"
-          done
+          cargo test --locked -p morm --lib --no-default-features --features chrono
+          cargo test --locked -p morm --lib --no-default-features --features uuid
+          cargo test --locked -p morm --lib --no-default-features --features decimal
+          cargo test --locked -p morm --lib --no-default-features --features time
           cargo test --locked -p morm --lib --features time
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata; ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's

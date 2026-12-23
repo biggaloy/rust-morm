@@ -309,8 +309,12 @@ fn ci_runs_every_check_the_plan_names() {
             "unit",
             &[
                 "cargo test --locked --workspace --exclude morm-tests --all-targets",
-                // Step 13: morm's type features off, and time on (R-0049).
+                // Step 13: morm's type features off, each alone, and all of
+                // them (R-0049, S13-6).
                 "cargo test --locked -p morm --lib --no-default-features",
+                "cargo test --locked -p morm --lib --no-default-features --features chrono",
+                "cargo test --locked -p morm --lib --no-default-features --features uuid",
+                "cargo test --locked -p morm --lib --no-default-features --features decimal",
                 "cargo test --locked -p morm --lib --no-default-features --features time",
                 "cargo test --locked -p morm --lib --features time",
                 "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
@@ -330,6 +334,8 @@ fn ci_runs_every_check_the_plan_names() {
                 SPACE_LOCALE,
                 "cargo test --locked -p morm-tests",
                 "cargo test --locked -p morm-tests --features tls --test config",
+                // Step 13 (S13-6): the time feature's types on Postgres.
+                "cargo test --locked -p morm-tests --features time --test time_types",
                 "cargo test --locked -p morm-migrate --all-features",
             ],
         ),
