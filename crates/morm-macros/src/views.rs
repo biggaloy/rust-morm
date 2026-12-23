@@ -968,9 +968,11 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
 }
 
 /// Appends the model's `Debug`, `Serialize` and `Deserialize`, and its
-/// views.
+/// views. A model `model_core` refuses has none: it reports why.
 fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
-    let def = parse(ir)?;
+    let Ok(def) = parse(ir) else {
+        return Ok(());
+    };
     let mut errors = Errors::default();
     check_derives(ir, &mut errors);
     let mut items = model_items(ir, &def, &mut errors);

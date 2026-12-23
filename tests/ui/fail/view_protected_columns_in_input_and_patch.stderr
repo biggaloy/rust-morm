@@ -1,0 +1,53 @@
+error: `input` lists `id`, the primary key, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+ --> ui/fail/view_protected_columns_in_input_and_patch.rs:8:26
+  |
+8 | #[view(pub InId, input = "id")]
+  |                          ^^^^
+
+error: `input` lists `created_at`, a column Postgres keeps, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+ --> ui/fail/view_protected_columns_in_input_and_patch.rs:9:31
+  |
+9 | #[view(pub InCreated, input = "created_at")]
+  |                               ^^^^^^^^^^^^
+
+error: `patch` lists `updated_at`, an `auto_now` column, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:10:34
+   |
+10 | #[view(pub PatchUpdated, patch = "updated_at")]
+   |                                  ^^^^^^^^^^^^
+
+error: `input` lists `next`, a generated column, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:11:28
+   |
+11 | #[view(pub InNext, input = "next")]
+   |                            ^^^^^^
+
+error: `patch` lists `total`, an `expr` column, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:12:32
+   |
+12 | #[view(pub PatchTotal, patch = "total")]
+   |                                ^^^^^^^
+
+error: `input` lists `touched`, an `auto_now` column, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:13:31
+   |
+13 | #[view(pub InTouched, input = "touched")]
+   |                               ^^^^^^^^^
+
+error: `patch` lists `old`, a `deprecated` column, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:14:30
+   |
+14 | #[view(pub PatchOld, patch = "old")]
+   |                              ^^^^^
+
+error: `input` lists `code`, the primary key, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:29:28
+   |
+29 | #[view(pub CodeIn, input = "code")]
+   |                            ^^^^^^
+
+error: `patch` lists `seq`, an identity column, which a request body must not set: `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or `updated_at`
+  --> ui/fail/view_protected_columns_in_input_and_patch.rs:30:31
+   |
+30 | #[view(pub CodePatch, patch = "seq")]
+   |                               ^^^^^
