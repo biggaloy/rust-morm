@@ -148,3 +148,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 06's review 3 (`reviews/step-06-review-3.md`, 2026-12-23), nit
 
 - **S6-16** (default kind check): `'5'` on smallint, `'NaN'` on float8, `'t'` on boolean, and `5` or `true` on text are now refused on an `Option` field, as they already were without `Option`; choice 25 in PR #17's body names only `'5'`, and the error gives no way to write `'NaN'` (though `'NaN'::float8` compiles). Fix: name all five in the record and point the message at the cast form.
+
+### From step 12's focused check 4 (`reviews/step-12-check-4.md`, 2026-12-23), nit
+
+- **S12-17** (PR #23's body, choice 22): leaves out that `notification()` finding the loss itself on a hold that wasn't listening does return `ConnectionLost` (other uses are still told). Fix: complete the record.
