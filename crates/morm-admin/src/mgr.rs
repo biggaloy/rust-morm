@@ -141,7 +141,7 @@ fn metadata(project: &Path, env: &Env) -> Result<Value, MgrError> {
     json::parse(&out).map_err(|e| err(format!("cargo metadata: {e}")))
 }
 
-/// The keys of an object of cargo's JSON, as text.
+/// A string-valued key of an object in cargo's JSON.
 fn text<'v>(value: &'v Value, key: &str) -> Result<&'v str, MgrError> {
     value
         .get(key)
@@ -149,6 +149,7 @@ fn text<'v>(value: &'v Value, key: &str) -> Result<&'v str, MgrError> {
         .ok_or_else(|| err(format!("cargo metadata: no `{key}`")))
 }
 
+/// An array-valued key of an object in cargo's JSON.
 fn list<'v>(value: &'v Value, key: &str) -> Result<&'v [Value], MgrError> {
     value
         .get(key)
