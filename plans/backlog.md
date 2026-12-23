@@ -158,6 +158,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S6-18** (fixed in step 06 fix 4, 2026-12-23) (R-0367, PR #17's body): "a fraction is left to Postgres, which rounds it" is wrong for an integer field over a `numeric` column with no scale: Postgres keeps `1.5` and the whole-number range check refuses the insert. Behaviour follows the owner's decision; fix the wording.
 - **S6-20** (R-0367, the doc comment on `int_range_check`, manifest): "one with digits after the point" read literally covers `1.0` and `1.5e1`, which the code counts by value as integers and accepts. Reword to "one whose value has a fraction (`1.5`, not `1.0` or `1.5e1`)" in the same places. From step 06 check 6.
 - **S6-22** (tests/ui/fail/model_rule_default_breaks_a_bound_or_choices.rs, the rules' default message): the case's defaults are also refused by S6-15 now (the rules' refusals fire first, so it still shows them); its comment and the message "Change the default or the rule" don't say the default must also be of the column's kind. From step 06 check 7.
+- **S6-23** (the rules code's generated `value` parameter): a `clean` function named `value`, written `clean = "value"`, is shadowed by the parameter on every kind of field (E0618; rustc names the shadowing; `self::value` works). Fix with a `Span::mixed_site()` parameter, or refuse a bare `value` with a message pointing to `self::value`. From step 06 check 8.
 
 ### From step 09's focused check 6 (`reviews/step-09-check-6.md`, 2026-12-23), nit
 
