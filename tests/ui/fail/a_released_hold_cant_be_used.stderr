@@ -1,0 +1,25 @@
+error[E0382]: borrow of moved value: `held`
+ --> ui/fail/a_released_hold_cant_be_used.rs:9:13
+  |
+7 |     let held = db.hold().await?;
+  |         ---- move occurs because `held` has type `Held`, which does not implement the `Copy` trait
+8 |     held.release().await;
+  |          --------- `held` moved due to this method call
+9 |     let _ = held.tx();
+  |             ^^^^ value borrowed here after move
+  |
+note: `morm::Held::release` takes ownership of the receiver `self`, which moves `held`
+ --> $WORKSPACE/crates/morm/src/hold.rs
+  |
+  |     pub async fn release(mut self) {
+  |                              ^^^^
+
+error[E0382]: borrow of moved value: `held`
+  --> ui/fail/a_released_hold_cant_be_used.rs:13:5
+   |
+11 |     let held = db.hold().await?;
+   |         ---- move occurs because `held` has type `Held`, which does not implement the `Copy` trait
+12 |     db.release(held).await;
+   |                ---- value moved here
+13 |     held.listen("orders").await?;
+   |     ^^^^ value borrowed here after move

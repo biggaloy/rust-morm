@@ -36,11 +36,41 @@ use morm as _;
 >
 > Use this when the refusal names a function: `GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO app_role;` (or `pg_is_in_recovery()` or `current_setting(text)`, whichever it names), run as a superuser or the function's owner.
 
+> **Behind PgBouncer, morm needs PgBouncer 1.20 or later, and an older one refuses every connection.** morm sends `TimeZone=UTC` in the `options` startup parameter, which PgBouncer accepts from 1.20 on. PgBouncer 1.19 and older refuse every connection with `unsupported startup parameter: options`, and `Db::connect`, `connect_as`, `connect_to` and `db.pool(name)` return `Error::Config` quoting it and naming both fixes; with `pooler = "none"`, it first says to set `pooler = "transaction"`.
+>
+> - **When it's right:** always: falling back to a session `SET` isn't safe in transaction mode, where the setting would stay on a server connection other clients share.
+> - **What you give up:** PgBouncer older than 1.20 doesn't work unless it's told to drop `options`.
+> - **How to proceed:** upgrade PgBouncer to 1.20 or later; or add `options` to its `ignore_startup_parameters` and set the role's timezone to UTC, `ALTER ROLE app_role SET timezone = 'UTC'`, which morm checks when a pool starts.
+
+> **A pool whose sessions aren't in UTC refuses to start.** morm reads and writes times as UTC and sends `TimeZone=UTC` at startup. A pooler that drops it, such as PgBouncer 1.26.1 or later with `TimeZone` in `ignore_startup_parameters`, leaves sessions in the role's zone, and then opening the pool returns `Error::Config` naming the zone.
+>
+> - **When it's right:** always: a session in another zone would read and write wrong times through raw SQL.
+> - **What you give up:** a pooler set to drop `TimeZone` can't be used as it is.
+> - **How to proceed:** let the pooler pass `TimeZone` (take it out of `ignore_startup_parameters`), or set the role's timezone to UTC: `ALTER ROLE app_role SET timezone = 'UTC'`.
+
+> **With `pooler = "transaction"`, `db.hold()` returns `PoolerMode`, and `[pool] max` can't be `"auto"`.** PgBouncer in transaction mode hands each transaction any server connection, so a session can't be kept: `db.hold()` and everything that needs one (`LISTEN`, temp tables, session advisory locks, `SET`) return `Error::PoolerMode`. Postgres's `max_connections` isn't the limit there either, PgBouncer's `max_client_conn` and pool size are, and morm can't see them, so the startup adjustment to `max_connections` is skipped and opening a pool whose `max` is `"auto"` returns `Error::Config`.
+>
+> - **When it's right:** whenever the app reaches Postgres through PgBouncer in transaction mode.
+> - **What you give up:** session features through PgBouncer, and morm's automatic `max`.
+> - **How to proceed:** set `[pool] max` (or `MORM_POOL_MAX`, or `Db::options().max(n)`) to this process's share of PgBouncer's pool size. Only `application_name` and `TimeZone` go at startup there, so set `lock_timeout`, `idle_in_transaction_session_timeout`, `client_connection_check_interval` and `search_path` on the role, with `ALTER ROLE app_role SET ...`. For session features, open a pool straight to Postgres beside it. Migrations hold a session advisory lock, so `MORM_MIGRATION_URL` must point at Postgres directly, never at PgBouncer.
+
+## Shutdown and held connections
+
+- After `db.close()`, every checkout and `db.hold()` returns `Error::PoolClosed`, which never clears: end the loop that got it instead of retrying it, as you would `Error::PoolBusy`.
+- `held.notification()` keeps every notification the hold receives in memory until it's read, so read them as they come, from one listener task fanned out to the sockets. A hold that listens but never reads, or stops reading, keeps every notification until it reads or is released, growing the process without limit while they keep arriving.
+- It returns `Error::ConnectionLost` once when the connection was lost, even when the call was cut off (a `select!`, a timeout) while it found the loss, since notifications sent meanwhile are lost. The hold's statements are told separately: whichever runs next also returns `ConnectionLost` once, so a task sharing the hold with the listener learns its advisory locks, temp tables and `SET`s went with the session, even when the listener heard first. To miss nothing after that, in this order: reconnect first with `held.listen(channel)` again, which subscribes every channel again and never takes the other tasks' `ConnectionLost` from them (it returns `ConnectionLost` only if the new connection is lost too: call it again); then reload what the listener serves; then call `held.notification()` again. Notifications that arrive between are kept and may repeat what the reload read. Reloading first loses whatever is sent before the hold listens again.
+- Server notices (`RAISE NOTICE`, `RAISE WARNING`, the server's own warnings) go to the `log` crate at `info`, from every connection, as tokio-postgres logs them.
+
 ## Requirements
 
 - Rust 1.99.1 or later
 - PostgreSQL 15 or later
+- Behind PgBouncer: PgBouncer 1.20 or later, in transaction mode
 
 ## License
 
 BSD-3-Clause
+
+## Contributing
+
+> **A green `pooler` job can have skipped a PgBouncer version.** When a version can't be installed in a run, after one retry, or its download doesn't match its pinned SHA-256, its cases are skipped, not failed, and the job writes a `::warning::` naming the PgBouncer and Postgres versions, such as `PgBouncer 1.22 skipped on Postgres 17: install failed`. Open the run's summary and read its annotations before trusting a green run. If a version was skipped, rerun the job; if it's skipped again, say so in the PR, and don't merge a change to pooler behaviour until a run has covered every version.

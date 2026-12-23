@@ -1,0 +1,28 @@
+error: unused `Held` that must be used
+  --> ui/fail/a_discarded_hold_warns.rs:10:5
+   |
+10 |     db.hold().await?;
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = note: a held connection is closed as soon as it's dropped; keep it in a variable and release it with db.release(held) when its session state is no longer needed
+note: the lint level is defined here
+  --> ui/fail/a_discarded_hold_warns.rs:5:9
+   |
+ 5 | #![deny(unused_must_use)]
+   |         ^^^^^^^^^^^^^^^
+help: use `let _ = ...` to ignore the resulting value
+   |
+10 |     let _ = db.hold().await?;
+   |     +++++++
+
+error: unused `Held` that must be used
+  --> ui/fail/a_discarded_hold_warns.rs:11:5
+   |
+11 |     db.hold_options().hold().await?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: a held connection is closed as soon as it's dropped; keep it in a variable and release it with db.release(held) when its session state is no longer needed
+help: use `let _ = ...` to ignore the resulting value
+   |
+11 |     let _ = db.hold_options().hold().await?;
+   |     +++++++
