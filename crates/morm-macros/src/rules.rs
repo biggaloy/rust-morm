@@ -632,7 +632,8 @@ fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>, Vec<(usize, usize)>) {
         let next = sql.get(i + 1).copied();
         let start = i;
         if c == '-' && next == Some('-') {
-            while i < sql.len() && sql[i] != '\n' {
+            // Postgres ends a `--` comment at either newline character.
+            while i < sql.len() && !matches!(sql[i], '\n' | '\r') {
                 i += 1;
             }
             blank(&mut out, start, i);
@@ -705,8 +706,9 @@ fn mask(sql: &[char]) -> (Vec<char>, Vec<(usize, usize)>, Vec<(usize, usize)>) {
 }
 
 /// A `default` as Postgres reads its expression (S9-18): each comment, `--`
-/// to the end of the line or `/* */` nested, as space, and parentheses that
-/// enclose the whole of it peeled off, as often as they do. So
+/// to the next `\n` or `\r` (S9-20) or `/* */` nested, as space, and
+/// parentheses that enclose the whole of it peeled off, as often as they do.
+/// So
 /// `('5'::integer)`, `/* five */ CAST('5' AS integer) -- five` and `(5)`
 /// read as `'5'::integer`, `CAST('5' AS integer)` and `5`, which Postgres
 /// stores alike.
@@ -2581,6 +2583,8 @@ mod tests {
             "( /* five */ 5 )",
             "CAST /* c */ ('5' AS integer)",
             "'5' /* c */ :: -- c\n integer",
+            // S9-20: a `--` comment ends at a carriage return too.
+            "5 -- c\r",
         ] {
             assert_eq!(
                 refused(
@@ -2703,6 +2707,10 @@ mod tests {
             // A comment's text isn't read.
             ("'50'::integer -- '5'::integer", quote!(min = 10)),
             ("(/* (5) */ 50)", quote!(min = 10)),
+            // S9-20: what follows a carriage return isn't in the comment, so
+            // these are expressions and stay unchecked.
+            ("5 -- c\r+ 100", quote!(min = 10)),
+            ("50 -- c\r- 45", quote!(min = 10)),
         ] {
             assert!(
                 errors(quote!(
