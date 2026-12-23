@@ -393,7 +393,8 @@ fn a_list_field_column_has_no_list_cast() {
         *f.shorts.list_carrier(),
         tokio_postgres::types::Type::UNKNOWN
     );
-    assert_eq!(f.small.cast_list(), "int4[]");
+    // Step 13 (R-1212): the column's own type, as its `sql` spells it.
+    assert_eq!(f.small.cast_list(), "bigint[]");
     assert_eq!(f.raw.cast_list(), "");
 }
 

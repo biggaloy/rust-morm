@@ -48,8 +48,10 @@ pub(crate) struct Feature {
 pub(crate) struct Reader {
     /// Reads a column's field, of type `ty` (the second argument), from
     /// `row` at a position or a name (the third), as an expression of the
-    /// field's type that returns early with the error.
-    pub(crate) read: fn(&ColDef, &TokenStream, &TokenStream) -> TokenStream,
+    /// field's type that returns early with the error; with the fourth,
+    /// through the decoder for whichever type of the column's family the
+    /// row holds, as `from_row_as` reads (R-1103).
+    pub(crate) read: fn(&ColDef, &TokenStream, &TokenStream, bool) -> TokenStream,
     /// What each reader's body starts with, such as a trait in scope.
     pub(crate) scope: fn() -> TokenStream,
 }
@@ -75,9 +77,9 @@ fn reader() -> Option<&'static Reader> {
 
 /// Reads `col`'s field, of type `ty`, from `row` at `at`: through the
 /// feature's reader, or tokio-postgres's `try_get` with none.
-pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream) -> TokenStream {
+pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream, family: bool) -> TokenStream {
     match reader() {
-        Some(r) => (r.read)(col, ty, at),
+        Some(r) => (r.read)(col, ty, at, family),
         None => quote!(row.try_get(#at).map_err(::morm::__private::pg_error)?),
     }
 }

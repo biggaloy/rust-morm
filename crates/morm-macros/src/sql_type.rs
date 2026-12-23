@@ -1020,6 +1020,144 @@ pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
     })
 }
 
+/// What step 13 reads from a field's explicit `sql` (R-1207, R-1208,
+/// R-1212, R-1302): the cast a parameter bound through the field is written
+/// with, from `morm_core::cast::cast_name`; the column's type as `SqlType`'s
+/// `CARRIES` spells it; and what the decoder and the built-in carrier need.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ColumnType {
+    /// The cast, with no length, precision or scale (`varchar`, `bpchar[]`).
+    pub(crate) cast: String,
+    /// The element's type as `CARRIES` spells it (`int4`, `citext`).
+    pub(crate) element: String,
+    /// The element's type modifiers (`char(3)`'s `3`, `numeric(12,2)`'s
+    /// `12, 2`), as Postgres reads them.
+    pub(crate) mods: Vec<i64>,
+    /// An array of it.
+    pub(crate) list: bool,
+}
+
+impl ColumnType {
+    /// The column's type as `CARRIES` spells it: the element's, with `[]`
+    /// for an array.
+    pub(crate) fn key(&self) -> String {
+        if self.list {
+            format!("{}[]", self.element)
+        } else {
+            self.element.clone()
+        }
+    }
+
+    /// Whether it's one of Postgres's own types, which a field's type either
+    /// carries or refuses; any other, such as `ltree` or a domain, is carried
+    /// only by a type with a text form (R-1208).
+    pub(crate) fn builtin(&self) -> bool {
+        morm_core::cast::is_builtin(&self.element)
+    }
+
+    /// The decoder's column, `morm::__private::col`'s code (R-1302, R-1103).
+    pub(crate) fn read_code(&self) -> proc_macro2::TokenStream {
+        let path = quote::quote!(::morm::__private::col);
+        let name = match self.element.as_str() {
+            "int2" => "INT2",
+            "int4" => "INT4",
+            "int8" => "INT8",
+            "numeric" => "NUMERIC",
+            "uuid" => "UUID",
+            "timestamp" => "TIMESTAMP",
+            "timestamptz" => "TIMESTAMPTZ",
+            "float8" => "FLOAT8",
+            "text" | "varchar" | "citext" => "TEXT",
+            "json" => "JSON",
+            "jsonb" => "JSONB",
+            "cidr" => "CIDR",
+            "bpchar" => {
+                // `char(n)`'s length, which a longer value's trailing spaces
+                // are trimmed back to; a bare `bpchar` has none.
+                let n = self
+                    .mods
+                    .first()
+                    .and_then(|n| u32::try_from(*n).ok())
+                    .unwrap_or(0);
+                return quote::quote!(#path::bpchar(#n));
+            }
+            _ => "OWN",
+        };
+        let name = proc_macro2::Ident::new(name, proc_macro2::Span::call_site());
+        quote::quote!(#path::#name)
+    }
+
+    /// The built-in carrier of the column's type, as a
+    /// `tokio_postgres::types::Type` constant's name, or `None` for a type
+    /// with no fixed OID, whose field's own carrier is used.
+    pub(crate) fn carrier(&self, list: bool) -> Option<String> {
+        let name = match self.element.as_str() {
+            "int2" => "INT2",
+            "int4" => "INT4",
+            "int8" => "INT8",
+            "numeric" => "NUMERIC",
+            "float4" => "FLOAT4",
+            "float8" => "FLOAT8",
+            "bool" => "BOOL",
+            "text" => "TEXT",
+            "varchar" => "VARCHAR",
+            "bpchar" => "BPCHAR",
+            "bytea" => "BYTEA",
+            "uuid" => "UUID",
+            "date" => "DATE",
+            "time" => "TIME",
+            "timetz" => "TIMETZ",
+            "timestamp" => "TIMESTAMP",
+            "timestamptz" => "TIMESTAMPTZ",
+            "interval" => "INTERVAL",
+            "json" => "JSON",
+            "jsonb" => "JSONB",
+            "inet" => "INET",
+            "cidr" => "CIDR",
+            "int4range" => "INT4_RANGE",
+            "int8range" => "INT8_RANGE",
+            "numrange" => "NUM_RANGE",
+            "tsrange" => "TS_RANGE",
+            "tstzrange" => "TSTZ_RANGE",
+            "daterange" => "DATE_RANGE",
+            _ => return None,
+        };
+        Some(if list {
+            format!("{name}_ARRAY")
+        } else {
+            name.to_owned()
+        })
+    }
+}
+
+/// [`ColumnType`] of a field's `sql`.
+pub(crate) fn column_type(sql: &str) -> ColumnType {
+    let cast = morm_core::cast::cast_name(sql).into_owned();
+    if let Some(c) = canonical(sql) {
+        return ColumnType {
+            cast,
+            element: c.name,
+            mods: c.mods,
+            list: c.list,
+        };
+    }
+    // A spelling `canonical` doesn't read, such as `interval day to
+    // second`: the cast's key.
+    let key = morm_core::cast::type_key(&cast).into_owned();
+    let mut element = key.as_str();
+    let mut list = false;
+    while let Some(e) = element.strip_suffix("[]") {
+        element = e;
+        list = true;
+    }
+    ColumnType {
+        cast,
+        element: element.to_owned(),
+        mods: Vec::new(),
+        list,
+    }
+}
+
 /// Postgres's whitespace between tokens.
 fn space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')

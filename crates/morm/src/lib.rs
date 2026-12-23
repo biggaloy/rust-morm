@@ -80,7 +80,9 @@ pub mod __private {
     pub use serde;
     pub use tokio_postgres;
 
-    pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
+    pub use crate::decode::{
+        Decode, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
+    };
     pub use crate::hooks::overrides;
     pub use crate::infer::{
         Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotRanged, Ranged, SqlColumn,
@@ -92,6 +94,7 @@ pub mod __private {
         FloatFit, Rounds, Wrapper, cast_rounds_as_column, keeps_text, rounds_as_column, same_text,
         takes_decimal, takes_int,
     };
+    pub use crate::numeric::DecimalError;
     pub use crate::pool::Pooled;
     pub use crate::rules::{
         CleanNow, Cleaned, FieldRules, RuleBound, RuleLen, RuleText, Ruled, Rules,

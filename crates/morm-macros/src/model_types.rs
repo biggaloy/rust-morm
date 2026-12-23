@@ -29,7 +29,7 @@ use crate::ir::{Kind, StructIr};
 use crate::model_core::{
     ColDef, ItemDef, Literal, ModelDef, Wrapper, default_value, parse, quote_ident,
 };
-use crate::sql_type::{IntCol, column_tokens, int_column, is_bytea};
+use crate::sql_type::{IntCol, column_tokens, column_type, int_column, is_bytea};
 
 /// The feature's entry in [`crate::expand::FEATURES`]. It reads the keys
 /// `model_core` owns, through [`parse`], and gives `model_core` the row
@@ -76,11 +76,21 @@ pub(crate) fn probe(col: &ColDef, item: &str) -> TokenStream {
 
 /// Reads `col`'s field, of type `ty`, from the row at `at` (a position or a
 /// name), through the decoder its type picks, built against the column its
-/// `sql` names (R-0925). `ReadFromSql` must be in scope: see [`read_scope`].
-pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream) -> TokenStream {
-    let code = sql_column(col).unwrap_or(IntCol::Other).code();
+/// `sql` names (R-0925, R-1302), or with `family`, for `from_row_as`, the
+/// decoder for whichever column type in that column's family the row holds
+/// (R-1103). `ReadFromSql` must be in scope: see [`read_scope`].
+pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream, family: bool) -> TokenStream {
+    let code = match col.sql.as_deref() {
+        Some(sql) => column_type(sql).read_code(),
+        None => IntCol::Other.code(),
+    };
     let name = &col.name;
-    quote!(::morm::__private::Probe::<#ty>::read::<_, { #code }>(row, #at, #name)?)
+    let how = if family {
+        quote!(read_as)
+    } else {
+        quote!(read)
+    };
+    quote!(::morm::__private::Probe::<#ty>::#how::<_, { #code }>(row, #at, #name)?)
 }
 
 /// What a reader's body starts with, so [`read`] finds the `FromSql` path
@@ -528,7 +538,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
             }
         }
     }
-    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| -> Vec<TokenStream> {
+    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| -> Vec<TokenStream> {
         def.items
             .iter()
             .map(|item| match *item {
@@ -537,7 +547,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                     let f = &c.field;
                     let (ty, mapped) = col_ty(c);
                     let v = match positions[i] {
-                        Some(at) => read(c, &ty, &how(at, c)),
+                        Some(at) => read(c, &ty, &how(at, c), family),
                         None => unread(c, mapped),
                     };
                     quote!(#f: #v)
@@ -548,7 +558,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                     let values = flat.cols.clone().map(|i| {
                         let c = &def.cols[i];
                         match positions[i] {
-                            Some(at) => read(c, &c.emit_ty.to_token_stream(), &how(at, c)),
+                            Some(at) => read(c, &c.emit_ty.to_token_stream(), &how(at, c), family),
                             None => default_value(c),
                         }
                     });
@@ -557,12 +567,15 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
             })
             .collect()
     };
-    let by_position = reads(&|at, _| quote!(#at));
-    let by_name = reads(&|_, c| {
-        let n = &c.name;
-        quote!(#n)
-    });
-    let by_decoder = reads(&|at, _| quote!(decoders.slot(#at).column));
+    let by_position = reads(&|at, _| quote!(#at), false);
+    let by_name = reads(
+        &|_, c| {
+            let n = &c.name;
+            quote!(#n)
+        },
+        false,
+    );
+    let by_decoder = reads(&|at, _| quote!(decoders.slot(#at).column), true);
     let scope = read_scope();
     let debug_fields = debug.iter().map(|f| {
         let name = bare(f);
