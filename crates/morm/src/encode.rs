@@ -426,7 +426,7 @@ macro_rules! fits_text {
 
 fits_text!(str, String, Box<str>);
 
-impl<'c, 'v> Fits<String> for Cow<'v, str> {
+impl<'v> Fits<String> for Cow<'v, str> {
     #[inline]
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
         put_text(self, carrier, out)
@@ -489,7 +489,7 @@ impl<T: RangeElem + Sync> Fits<Option<Range<T>>> for Range<T> {
     }
 }
 
-impl<'a, T: RangeElem + Sync> Fits<&'a Range<T>> for Range<T> {
+impl<T: RangeElem + Sync> Fits<&Range<T>> for Range<T> {
     #[inline]
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
         Put::put(self, carrier, out)
@@ -586,7 +586,7 @@ macro_rules! fits_list {
 fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
 
 // A free list, `&[v]`: `Free` encodes a value through `Fits<Self>`.
-impl<'a, T, V: Fits<T>> Fits<&'a [T]> for [V] {
+impl<T, V: Fits<T>> Fits<&[T]> for [V] {
     #[inline]
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
         put_list(self.iter(), carrier, out)

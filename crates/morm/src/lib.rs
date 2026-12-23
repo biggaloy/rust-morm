@@ -42,6 +42,8 @@ mod model_tests;
 mod model_types_tests;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(all(test, feature = "chrono", feature = "uuid", feature = "decimal"))]
+mod types_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.

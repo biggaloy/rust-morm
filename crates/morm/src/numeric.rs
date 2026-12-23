@@ -100,7 +100,9 @@ impl Raw<'_> {
 
     pub(crate) fn digits(&self) -> impl Iterator<Item = u16> + '_ {
         self.digits
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|d| u16::from_be_bytes([d[0], d[1]]))
     }
 }
@@ -194,7 +196,7 @@ pub(crate) fn decode_decimal(raw: &[u8]) -> Result<rust_decimal::Decimal, BoxErr
     // Digits past the display scale are zeros, which Postgres pads the last
     // digit with.
     let target = i32::from(r.dscale);
-    while scale > target && m % 10 == 0 {
+    while scale > target && m.is_multiple_of(10) {
         m /= 10;
         scale -= 1;
     }
@@ -209,7 +211,7 @@ pub(crate) fn decode_decimal(raw: &[u8]) -> Result<rust_decimal::Decimal, BoxErr
         }
     }
     // Then the exact value in the fewest digits, if it must shrink.
-    while (scale > 28 || m > DECIMAL_MAX) && scale > 0 && m % 10 == 0 {
+    while (scale > 28 || m > DECIMAL_MAX) && scale > 0 && m.is_multiple_of(10) {
         m /= 10;
         scale -= 1;
     }
@@ -541,7 +543,9 @@ impl FromStr for Numeric {
             .chain(std::iter::repeat_n(b'0', rpad))
             .collect();
         let mut digits: Vec<u16> = text
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| c.iter().fold(0u16, |n, b| n * 10 + u16::from(b - b'0')))
             .collect();
         if digits.len() > MAX_DIGITS {
