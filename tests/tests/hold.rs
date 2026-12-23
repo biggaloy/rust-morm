@@ -1144,20 +1144,14 @@ async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_
 // that reconnects, reloads, then reads misses nothing (review 2's S12-9 and
 // S12-10).
 
-/// Ends backend `pid` from the server and waits until it's gone.
-async fn terminate(admin: &Client, pid: i32) {
-    one(admin, &format!("SELECT pg_terminate_backend({pid})")).await;
-    while alive(admin, pid).await {
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-}
-
-/// Runs `SELECT 1` on `held` until it succeeds, past any `ConnectionLost`.
-async fn reconnect(held: &Held) {
+/// Uses `held` until a statement runs on a session other than backend
+/// `first`'s, past any `ConnectionLost`: it holds the hold's lock while it
+/// finds the loss and while it reconnects.
+async fn reconnect(held: &Held, first: i32) {
     loop {
-        match exec(held, "SELECT 1").await {
-            Ok(_) => return,
-            Err(Error::ConnectionLost { .. }) => {}
+        match exec(held, "SELECT pg_backend_pid()").await {
+            Ok(rows) if rows[0].get::<_, i32>(0) != first => return,
+            Ok(_) | Err(Error::ConnectionLost { .. }) => {}
             Err(e) => panic!("{e}"),
         }
     }
@@ -1180,8 +1174,8 @@ async fn a_notification_read_cut_off_while_it_finds_a_loss_still_reports_it_once
         let first = pid(&held).await;
         let (read, ()) = tokio::join!(tokio::time::timeout(delay, held.notification()), async {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            terminate(&admin, first).await;
-            reconnect(&held).await;
+            one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
+            reconnect(&held, first).await;
         });
         let reported = match read {
             Ok(Err(Error::ConnectionLost { .. })) => true,
