@@ -58,7 +58,8 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 # morm::Uuid is a re-export, so models and bases can name it. serde: every
 # model implements Serialize (R-0218), so a Uuid field must (step 05). v7:
 # Uuid::now_v7(), the UUIDv7 an app generates for a key (R-0050, R-0021),
-# through getrandom, already in Cargo.lock. The `uuid` feature, on by default.
+# through getrandom, already in Cargo.lock; also the UUID bases' keys
+# (R-0131), which exist only with it. The `uuid` feature, on by default.
 uuid = { version = "1.29.2", default-features = false, features = ["serde", "std", "v7"], optional = true }
 # Decimal for numeric columns (R-0052, R-0420): 16 bytes, Copy, no heap. morm
 # encodes and decodes it itself, so no value is rounded (R-0423), and uses

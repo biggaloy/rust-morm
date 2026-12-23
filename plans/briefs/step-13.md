@@ -1,6 +1,6 @@
 # Brief: step 13, numbers and special types
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its branch `step-13-types` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #24, head `47677bb`, CI green, no new IDs, one open question, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its branch `step-13-types` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

@@ -94,6 +94,7 @@ pub(crate) fn read_scope() -> TokenStream {
 pub(crate) const FEATURES: &[Feature] = &[
     crate::model_core::FEATURE,
     crate::model_types::FEATURE,
+    crate::schema::FEATURE,
     crate::rules::FEATURE,
 ];
 
@@ -199,7 +200,10 @@ mod tests {
     #[test]
     fn steps_04_05_and_09_register_their_features() {
         let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
-        assert_eq!(names, ["model core", "model types", "rules"]);
+        assert_eq!(
+            names,
+            ["model core", "model types", "bases and indexes", "rules"]
+        );
         // S5-7: one feature owns the reader; constraints come from each.
         let readers: Vec<_> = FEATURES
             .iter()
@@ -220,7 +224,7 @@ mod tests {
         // A key no step has built yet is still refused.
         let ir = parse(
             Kind::Model,
-            quote!(base = "common"),
+            quote!(colour = "red"),
             quote!(
                 struct S {
                     a: i32,

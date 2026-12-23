@@ -178,7 +178,9 @@ fn array_suffix(toks: &[(Tok<'_>, usize, usize)]) -> (usize, usize) {
 /// to `numeric`; `timestamp(p)` to `timestamp` and `timestamp(p) with time
 /// zone` to `timestamptz`; `time(p)` and `timetz(p)` to `time` and `timetz`;
 /// any `interval ...` to `interval`; `float(1..24)` to `float4`, and other
-/// `float(p)` to `float8`. Any other name keeps its spelling, quoted parts and
+/// `float(p)` to `float8`; `serial` and `serial4`, `bigserial` and `serial8`,
+/// and `smallserial` and `serial2` to `int4`, `int8` and `int2`. Any other
+/// name keeps its spelling, quoted parts and
 /// a schema included, with a parenthesised modifier dropped, so `vector(3)`
 /// casts to `vector`.
 pub fn cast_name(sql_type: &str) -> Cow<'_, str> {
@@ -249,6 +251,15 @@ fn base_cast<'a>(sql: &'a str, toks: &[(Tok<'a>, usize, usize)]) -> Cow<'a, str>
             Some("timetz")
         } else if (at == 0 && w(0, "interval")) || named(0, "interval") {
             Some("interval")
+        } else if at == 0 && rest.len() == 1 && (w(0, "serial") || w(0, "serial4")) {
+            // `serial` and its kin name an integer type with a sequence, in
+            // a table's column only; no cast can name them (step 06's
+            // R-0137 writes `sql = "serial"` to match an existing table).
+            Some("int4")
+        } else if at == 0 && rest.len() == 1 && (w(0, "bigserial") || w(0, "serial8")) {
+            Some("int8")
+        } else if at == 0 && rest.len() == 1 && (w(0, "smallserial") || w(0, "serial2")) {
+            Some("int2")
         } else if at == 0 && w(0, "float") {
             match paren_int(rest, 1) {
                 Some(p) if (1..=24).contains(&p) => Some("float4"),
@@ -910,6 +921,14 @@ mod tests {
             ("float(25)", "float8"),
             ("float(53)", "float8"),
             ("float", "float8"),
+            ("serial", "int4"),
+            ("SERIAL4", "int4"),
+            ("bigserial", "int8"),
+            ("serial8", "int8"),
+            ("smallserial", "int2"),
+            ("serial2", "int2"),
+            ("\"serial\"", "\"serial\""),
+            ("public.serial", "public.serial"),
             ("pg_catalog.varchar(5)", "varchar"),
             ("\"pg_catalog\".\"numeric\"(10,2)", "numeric"),
             ("\"varchar\"(5)", "varchar"),

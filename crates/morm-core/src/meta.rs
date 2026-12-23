@@ -24,8 +24,14 @@ pub struct ModelMeta {
     pub constraints: &'static [ConstraintMeta],
     /// Names the table had before, newest first (`was` hints).
     pub was: &'static [&'static str],
-    /// The table's comment.
+    /// The table's comment: the model's doc comment (R-0213).
     pub comment: Option<&'static str>,
+    /// The Postgres extensions the model needs, as `extensions` names them
+    /// (R-0152).
+    pub extensions: &'static [&'static str],
+    /// The table's storage settings, as `storage` writes them, such as
+    /// `fillfactor=90` (R-0159).
+    pub storage: Option<&'static str>,
 }
 
 /// One column.
@@ -66,6 +72,10 @@ pub struct IndexMeta {
     pub method: &'static str,
     /// A partial index's `WHERE` condition.
     pub predicate: Option<&'static str>,
+    /// A covering index's extra columns, as SQL text inside `INCLUDE (..)`.
+    pub include: Option<&'static str>,
+    /// A unique index that treats `NULL`s as equal: `NULLS NOT DISTINCT`.
+    pub nulls_not_distinct: bool,
 }
 
 /// What kind of constraint a [`ConstraintMeta`] is.
@@ -122,6 +132,8 @@ mod tests {
         }],
         was: &["orders"],
         comment: Some("customer orders"),
+        extensions: &[],
+        storage: None,
     };
 
     #[test]

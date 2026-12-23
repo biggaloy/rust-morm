@@ -1,0 +1,39 @@
+error[E0277]: the trait bound `Option<i64>: PkValue` is not satisfied
+  --> ui/fail/model_option_alias_nullability.rs:15:13
+   |
+15 |     pub id: OptI,
+   |             ^^^^ the trait `PkValue` is not implemented for `Option<i64>`
+   |
+   = help: the following other types implement trait `PkValue`:
+             ()
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+             (A, B, C, D, E, F, G)
+             (A, B, C, D, E, F, G, H)
+           and $N others
+note: required by a bound in `morm::Model::Pk`
+  --> $WORKSPACE/crates/morm/src/model.rs
+   |
+   |     type Pk: PkValue;
+   |              ^^^^^^^ required by this bound in `Model::Pk`
+
+error[E0080]: evaluation panicked: primary key `id` can't be an `Option`: a key is never NULL
+  --> ui/fail/model_option_alias_nullability.rs:15:13
+   |
+15 |     pub id: OptI,
+   |             ^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: identity column `n` can't be an `Option`: it's never NULL
+  --> ui/fail/model_option_alias_nullability.rs:23:12
+   |
+23 |     pub n: OptI,
+   |            ^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `not_null` is for an `Option<T>` field that's NOT NULL in the database; `n` isn't an `Option`, so its column is NOT NULL already
+  --> ui/fail/model_option_alias_nullability.rs:31:12
+   |
+31 |     pub n: Plain,
+   |            ^^^^^ evaluation of `_` failed here

@@ -67,7 +67,7 @@
 //! `nextval('seq'::regclass)`, `'a'::text || 'b'` or `'1'::int4
 //! OPERATOR(pg_catalog.+) 2` (S9-17), isn't checked.
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::quote;
 use syn::{Expr, ExprLit, ExprUnary, Lit, Meta, UnOp};
 
@@ -82,6 +82,39 @@ use crate::sql_type::{
     Canon, Stores, TextRules, canonical, compares_numbers, counts_list, is_bytea, rewrites_text,
     stores, text_rules, varchar_length,
 };
+
+/// `tokens` pointed at `span`, the rule's, as `respan` does, but with the
+/// `value` and `self` this feature writes resolved as the rest of the
+/// model's generated code, where their bindings are (S6-21). A model that
+/// uses a base is expanded inside the base's `macro_rules!` macro, and the
+/// base's fields carry that macro's hygiene, so the rule's own hygiene may
+/// differ from the bindings' on either kind of field. Only those two names
+/// change, so a model's errors read as before.
+fn respan_bound(tokens: TokenStream, span: Span) -> TokenStream {
+    let bound = Span::call_site().located_at(span);
+    tokens
+        .into_iter()
+        .map(|tree| match tree {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), respan_bound(g.stream(), span));
+                group.set_span(span);
+                TokenTree::Group(group)
+            }
+            TokenTree::Ident(mut i) => {
+                i.set_span(if i == "value" || i == "self" {
+                    bound
+                } else {
+                    span
+                });
+                TokenTree::Ident(i)
+            }
+            mut other => {
+                other.set_span(span);
+                other
+            }
+        })
+        .collect()
+}
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
@@ -286,6 +319,44 @@ fn clean(metas: &[Meta]) -> syn::Result<Option<(syn::Path, Span)>> {
              `fn(T) -> morm::Result<T>` with `T` the field's type",
         )),
     }
+}
+
+/// For `#[morm::base]`: each of the base's fields' `clean` resolved where
+/// the base is written, as `BaseClean<I>` (`I` the field's position,
+/// inherited fields first), an inherited one through `parent`'s (S6-21). The
+/// call points at the `clean`, so a function of another signature is
+/// refused there. A `clean` the model can't read is the model's to report.
+pub(crate) fn base_cleans(
+    base: &syn::Ident,
+    parent: Option<&syn::Path>,
+    fields: &[crate::ir::FieldIr],
+    inherited: usize,
+) -> TokenStream {
+    let p = quote!(::morm::__private);
+    let mut out = TokenStream::new();
+    for (i, f) in fields.iter().enumerate() {
+        let Ok(Some((path, span))) = clean(&f.col) else {
+            continue;
+        };
+        let call = match (parent, i < inherited) {
+            (Some(parent), true) => quote!(<#parent as #p::BaseClean<#i>>::clean(value)),
+            _ => quote!(#path(value)),
+        };
+        out.extend(respan(
+            quote!(
+                impl #p::BaseClean<#i> for #base {
+                    #[inline]
+                    fn clean(
+                        value: <Self as #p::BaseField<#i>>::Ty,
+                    ) -> ::morm::Result<<Self as #p::BaseField<#i>>::Ty> {
+                        #call
+                    }
+                }
+            ),
+            span,
+        ));
+    }
+    out
 }
 
 /// Reads `col`'s rules: `None` when it has none.
@@ -1554,7 +1625,7 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
     if body.is_empty() {
         return body;
     }
-    let read = respan(
+    let read = respan_bound(
         quote!(<#ty as #p::Ruled>::ruled(value)),
         span.unwrap_or_else(Span::call_site),
     );
@@ -1613,7 +1684,7 @@ fn clean_call(col: &ColDef, field_rules: &TokenStream, span: Span) -> TokenStrea
     let member = &col.member;
     // The whole call points at the `clean`, so a field type without
     // `Default` is refused there.
-    respan(
+    respan_bound(
         quote!(
             ::morm::__private::put_back(
                 #field_rules::clean(::morm::__private::Cleaned::take_for_clean(&mut self.#member)),
@@ -1715,14 +1786,23 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             // signature or error type is refused there, naming both types.
             // In the marker's impl `Self` is the marker, so a path from
             // `Self` names the model.
-            let mut path = path.clone();
-            if path.leading_colon.is_none()
-                && let Some(first) = path.segments.first_mut()
-                && first.ident == "Self"
-            {
-                first.ident = syn::Ident::new(&ident.to_string(), first.ident.span());
-            }
-            let call = respan(quote!(#path(value)), *span);
+            // A base's field's path resolves where the base is written,
+            // through the base (S6-21).
+            let call = match &col.base {
+                Some((base, i)) => {
+                    respan_bound(quote!(<#base as #p::BaseClean<#i>>::clean(value)), *span)
+                }
+                None => {
+                    let mut path = path.clone();
+                    if path.leading_colon.is_none()
+                        && let Some(first) = path.segments.first_mut()
+                        && first.ident == "Self"
+                    {
+                        first.ident = syn::Ident::new(&ident.to_string(), first.ident.span());
+                    }
+                    respan_bound(quote!(#path(value)), *span)
+                }
+            };
             let blocking = r.blocking;
             quote!(
                 const CLEAN: bool = true;

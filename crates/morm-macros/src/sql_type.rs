@@ -385,6 +385,11 @@ pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
                 "smallint" => Some(IntCol::Int2),
                 "integer" | "int" => Some(IntCol::Int4),
                 "bigint" => Some(IntCol::Int8),
+                // The serial pseudo-types, for matching an existing table
+                // (R-0136, R-0137): their columns are int2, int4 and int8.
+                "smallserial" | "serial2" => Some(IntCol::Int2),
+                "serial" | "serial4" => Some(IntCol::Int4),
+                "bigserial" | "serial8" => Some(IntCol::Int8),
                 "decimal" | "dec" => Some(IntCol::NumericAny),
                 n => catalog(n),
             },
@@ -891,6 +896,11 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
                 "smallint" => named("int2"),
                 "integer" | "int" => named("int4"),
                 "bigint" => named("int8"),
+                // The serial pseudo-types, for matching an existing table
+                // (R-0136, R-0137): their columns are int2, int4 and int8.
+                "smallserial" | "serial2" => named("int2"),
+                "serial" | "serial4" => named("int4"),
+                "bigserial" | "serial8" => named("int8"),
                 "decimal" | "dec" => named("numeric"),
                 "real" => named("float4"),
                 "boolean" => named("bool"),
@@ -1130,6 +1140,193 @@ pub(crate) fn column_type(sql: &str) -> ColumnType {
         mods: Vec::new(),
         list,
     }
+}
+
+/// The type `sql` names, as Postgres's catalog names it, for comparing two
+/// columns' types (R-0167, R-0224): `bigint`, `int8`, `bigserial` and
+/// `pg_catalog."int8"` are all `int8`, `character varying(20)` is `varchar`,
+/// `timestamp(3) with time zone` is `timestamptz`, `float(10)` is `float4`,
+/// and an array is its element's name with `[]` per dimension (`integer
+/// array`, `_int4` and `int4[3]` are `int4[]`). Type modifiers are left
+/// out, since a foreign key's types don't depend on them. A type it doesn't
+/// know, such as an extension's type or a domain, is its name as Postgres
+/// folds it, `"email_d"` and `EMAIL_D` alike, and [`is_known_type`] says
+/// it isn't known.
+pub(crate) fn canonical_type(sql: &str) -> String {
+    let fallback = || {
+        sql.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let Some(toks) = tokens(sql) else {
+        return fallback();
+    };
+    let mut words: Vec<String> = Vec::new();
+    let mut quoted = false;
+    let mut float_p: Option<i64> = None;
+    let mut dims = 0usize;
+    let mut i = 0;
+    // `pg_catalog.` before the name.
+    if let (Some(Tok::Word(s) | Tok::Quoted(s)), Some(Tok::Punct('.'))) =
+        (toks.first(), toks.get(1))
+        && s == "pg_catalog"
+    {
+        i = 2;
+    }
+    while i < toks.len() {
+        match &toks[i] {
+            Tok::Word(w) if w == "array" => {
+                dims += 1;
+                i += 1;
+                if let Some(Tok::Punct('[')) = toks.get(i) {
+                    while i < toks.len() && toks[i] != Tok::Punct(']') {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            Tok::Word(w) if dims == 0 => {
+                words.push(w.clone());
+                i += 1;
+            }
+            Tok::Quoted(w) if dims == 0 && words.is_empty() => {
+                quoted = true;
+                words.push(w.clone());
+                i += 1;
+            }
+            Tok::Punct('(') if dims == 0 => {
+                let mut depth = 0usize;
+                let start = i;
+                while i < toks.len() {
+                    match toks[i] {
+                        Tok::Punct('(') => depth += 1,
+                        Tok::Punct(')') => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if i == toks.len() {
+                    return fallback();
+                }
+                if let (Some(Tok::Int(p)), Some(Tok::Punct(')'))) =
+                    (toks.get(start + 1), toks.get(start + 2))
+                {
+                    float_p = Some(*p);
+                }
+                i += 1;
+            }
+            Tok::Punct('[') => {
+                dims += 1;
+                while i < toks.len() && toks[i] != Tok::Punct(']') {
+                    i += 1;
+                }
+                if i == toks.len() {
+                    return fallback();
+                }
+                i += 1;
+            }
+            _ => return fallback(),
+        }
+    }
+    let mut name = words.join(" ");
+    if dims == 0
+        && words.len() == 1
+        && let Some(element) = name.strip_prefix('_')
+        && known_type(element).is_some()
+    {
+        dims = 1;
+        name = element.to_owned();
+    }
+    // A quoted name is a catalog name, never a keyword: `"char"` is the
+    // one-byte type, not `bpchar`. One Postgres would give unquoted, such
+    // as `"email_d"`, is that name (S6-12), unless unquoted it spells a
+    // built-in type, as `"integer"` or `"char"` would.
+    if quoted {
+        let catalog = known_type(&name).is_some_and(|k| k == name);
+        let plain = known_type(&name).is_none() && plain_identifier(&name);
+        let base = if catalog || plain {
+            name
+        } else {
+            format!("\"{}\"", name.replace('"', "\"\""))
+        };
+        return format!("{base}{}", "[]".repeat(dims));
+    }
+    let base = match name.as_str() {
+        "float" => match float_p {
+            Some(p) if p <= 24 => "float4".to_owned(),
+            _ => "float8".to_owned(),
+        },
+        n => known_type(n).map_or_else(|| n.to_owned(), str::to_owned),
+    };
+    format!("{base}{}", "[]".repeat(dims))
+}
+
+/// Whether `canonical`, as [`canonical_type`] gives it, is a type morm
+/// knows: a built-in type (or the one-byte `"char"`), or a list of one. The
+/// foreign key check compares only these, or a column's `sql_base` (S6-11).
+pub(crate) fn is_known_type(canonical: &str) -> bool {
+    let mut base = canonical;
+    while let Some(b) = base.strip_suffix("[]") {
+        base = b;
+    }
+    base == "\"char\"" || known_type(base) == Some(base)
+}
+
+/// Whether Postgres would give `name` as an unquoted identifier: it reads
+/// the same unquoted, with no ASCII capital to fold (S6-12).
+fn plain_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| ident_start(c) && !c.is_ascii_uppercase())
+        && chars.all(|c| ident_char(c) && !c.is_ascii_uppercase())
+}
+
+/// A built-in type's catalog name, from any of its spellings.
+fn known_type(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "int8" | "bigint" | "bigserial" | "serial8" => "int8",
+        "int4" | "integer" | "int" | "serial" | "serial4" => "int4",
+        "int2" | "smallint" | "smallserial" | "serial2" => "int2",
+        "float4" | "real" => "float4",
+        "float8" | "double precision" => "float8",
+        "numeric" | "decimal" | "dec" => "numeric",
+        "bool" | "boolean" => "bool",
+        "varchar"
+        | "character varying"
+        | "char varying"
+        | "nchar varying"
+        | "national character varying"
+        | "national char varying" => "varchar",
+        "bpchar" | "character" | "char" | "nchar" | "national character" | "national char" => {
+            "bpchar"
+        }
+        "timestamp" | "timestamp without time zone" => "timestamp",
+        "timestamptz" | "timestamp with time zone" => "timestamptz",
+        "time" | "time without time zone" => "time",
+        "timetz" | "time with time zone" => "timetz",
+        "varbit" | "bit varying" => "varbit",
+        "text" => "text",
+        "uuid" => "uuid",
+        "bytea" => "bytea",
+        "date" => "date",
+        "interval" => "interval",
+        "json" => "json",
+        "jsonb" => "jsonb",
+        "bit" => "bit",
+        "inet" => "inet",
+        "cidr" => "cidr",
+        "macaddr" => "macaddr",
+        "money" => "money",
+        "oid" => "oid",
+        _ => return None,
+    })
 }
 
 /// Postgres's whitespace between tokens.

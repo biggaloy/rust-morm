@@ -652,17 +652,17 @@ pub struct Families {
 pub struct Defaulted {
     #[col(pk)]
     pub id: i64,
-    #[col(default = "'5'", min = 1, max = 9, db_check)]
-    pub quoted_int: Option<i32>,
-    #[col(default = "'Infinity'", min = 0, db_check)]
+    #[col(default = "5", min = 1, max = 9, db_check)]
+    pub bare_int: Option<i32>,
+    #[col(default = "'Infinity'::float8", min = 0, db_check)]
     pub top: Option<f64>,
     #[col(default = "'{a,\"b c\"}'", len = "1..=2", db_check)]
     pub list: Option<Vec<String>>,
     #[col(default = "'\\x0102'", len = "..=2", db_check)]
     pub bytes: Option<Vec<u8>>,
-    #[col(default = "5.0", len = "3..=3", db_check)]
+    #[col(default = "'5.0'", len = "3..=3", db_check)]
     pub num_text: Option<String>,
-    #[col(default = "true", choices = "true,false", db_check)]
+    #[col(default = "'true'", choices = "true,false", db_check)]
     pub flag_text: Option<String>,
     #[col(default = "'{}'::text[]", len = "..=3", db_check)]
     pub cast_list: Option<Vec<String>>,
@@ -684,8 +684,8 @@ fn the_defaults_test_pins_the_checks_the_macro_writes() {
     let meta = Defaulted::__MORM_META;
     let def = |column| rules_check(&meta, column);
     assert_eq!(
-        def("quoted_int"),
-        Some("CHECK (\"quoted_int\" >= '1' AND \"quoted_int\" <= '9')")
+        def("bare_int"),
+        Some("CHECK (\"bare_int\" >= '1' AND \"bare_int\" <= '9')")
     );
     assert_eq!(
         def("top"),

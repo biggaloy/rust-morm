@@ -1,3 +1,33 @@
+error[E0599]: the associated function or constant `KIND` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+15 | pub struct Point {
+   | ---------------- doesn't satisfy `Point: SqlType` or `Point: morm::__private::Ranged`
+...
+25 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<Point>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: NotRanged`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Point: morm::__private::Ranged`
+           `Point: SqlType`
+           which is required by `morm::__private::Probe<Point>: morm::__private::NotRanged`
+note: the traits `SqlType` and `morm::__private::Ranged` must be implemented
+  --> $WORKSPACE/crates/morm/src/infer.rs
+   |
+   | pub trait Ranged {
+   | ^^^^^^^^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/param.rs
+   |
+   | pub trait SqlType {
+   | ^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0277]: the trait bound `Point: SqlType` is not satisfied
   --> ui/fail/fields_that_dont_fit.rs:38:13
    |
@@ -186,6 +216,84 @@ note: required by a bound in `_::field`
    |
 38 |     pub at: Point,
    |             ^^^^^ required by this bound in `field`
+
+error[E0599]: the associated function or constant `COLUMN` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+15 | pub struct Point {
+   | ---------------- doesn't satisfy `Point: SqlType` or `Point: morm::__private::Ranged`
+...
+25 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<Point>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: NotRanged`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Point: morm::__private::Ranged`
+           `Point: SqlType`
+           which is required by `morm::__private::Probe<Point>: morm::__private::NotRanged`
+note: the traits `SqlType` and `morm::__private::Ranged` must be implemented
+  --> $WORKSPACE/crates/morm/src/infer.rs
+   |
+   | pub trait Ranged {
+   | ^^^^^^^^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/param.rs
+   |
+   | pub trait SqlType {
+   | ^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the associated function or constant `IS_LIST` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+15 | pub struct Point {
+   | ---------------- doesn't satisfy `Point: SqlType`
+...
+25 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<Point>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: ListOf`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Point: SqlType`
+           which is required by `morm::__private::Probe<Point>: morm::__private::ListOf`
+note: the trait `SqlType` must be implemented
+  --> $WORKSPACE/crates/morm/src/param.rs
+   |
+   | pub trait SqlType {
+   | ^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the associated function or constant `NULL_ELEMS` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+15 | pub struct Point {
+   | ---------------- doesn't satisfy `Point: SqlType`
+...
+25 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<Point>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: ListOf`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Point: SqlType`
+           which is required by `morm::__private::Probe<Point>: morm::__private::ListOf`
+note: the trait `SqlType` must be implemented
+  --> $WORKSPACE/crates/morm/src/param.rs
+   |
+   | pub trait SqlType {
+   | ^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
   --> ui/fail/fields_that_dont_fit.rs:43:58

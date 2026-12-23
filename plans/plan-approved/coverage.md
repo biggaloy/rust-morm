@@ -149,7 +149,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0137 | code | 06 | 342 | PK-based helpers come through a `HasPk` trait, so a model without a PK simply doesn't have… |
 | R-0138 | info | 06 | 344 | **Custom bases** are ordinary structs: |
 | R-0139 | code | 06 | 346 | ```rust #[morm::base(base = "common_uuid")] // a base can extend another base pub struct T… |
-| R-0140 | code | 06 | 359 | - The fields become real fields of the model, with every `#[col]` option, so `invoice.id` … |
+| R-0140 | code | 06 | 359 | - The fields become real fields of the model, with every `#[col]` option, the validation r… |
 | R-0141 | code | 06 | 360 | - A macro can't read another struct's fields, so `#[morm::base]` generates a `macro_rules!… |
 | R-0142 | code | 06 | 361 | - A field defined in both the base and the model is a compile error. |
 | R-0143 | code | 06 | 362 | - The built-in bases use this same mechanism. |
@@ -176,7 +176,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0164 | code | 06 | 393 | \| `unique`, `index`, `index(using = ..., ...)` \| single-column shortcuts; `index = "hash… |
 | R-0165 | code | 06 | 394 | \| `deferrable` \| with `unique` or `fk`, a constraint checked at commit; `deferrable = "i… |
 | R-0166 | code | 04 | 395 | \| `not_null` \| `Option<T>` field that is still NOT NULL in the DB (filled by a default) … |
-| R-0167 | code | 06 | 396 | \| `fk = Type::field`, `on_delete`, `on_update` \| typed foreign key, checked at compile t… |
+| R-0167 | code | 06 | 396 | \| `fk = Type::field`, `on_delete`, `on_update`, `fk_name`, `sql_base` \| typed foreign key,… |
 | R-0168 | code | 04 | 397 | \| `expr` \| read-only computed column; excluded from writes and migrations \| |
 | R-0169 | code | 04 | 398 | \| `flatten` \| embed a reusable column set: the nested struct is declared with `#[morm::col… |
 | R-0170 | code | 04 | 399 | \| `generated`, `identity` \| generated column, identity column. A generated column is nev… |
@@ -230,7 +230,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0218 | code | 04 | 462 | - `Default` (unless `no_default`), `Product::new(...)`, `Debug`, `Serialize`. `Deserialize… |
 | R-0219 | code | 23 | 462 | - `json_schema()` is generated per model. |
 | R-0220 | code | 08 | 463 | - `Product::G.<group>` masks, when the model has scoped groups |
-| R-0221 | code | 06 | 464 | - `Product::UK.<name>`: one constant per unique constraint and unique index, for `upsert` … |
+| R-0221 | code | 06 | 464 | - `Product::UK.<name>`: one constant per unique constraint and unique index, and `UK.pkey`… |
 | R-0222 | code | 24 | 465 | - an empty `impl Hooks` (unless `hooks` is set) |
 | R-0223 | code | 04 | 466 | - schema metadata, compiled only into `morm-mgr`, with no model list to maintain |
 | R-0224 | code | 06 | 468 | Compile-time checks: unknown columns in `ordering`, `indexes` and `include`; foreign keys … |
@@ -338,8 +338,8 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0326 | code | 06 | 696 | \| Check \| `__CHK_{table}_{name}__` (new; python-morm has no convention for it) \| |
 | R-0327 | code | 06 | 698 | `{name}` is the `name` you give, or the column names joined by `_`. For an `expr` index wi… |
 | R-0328 | code | 06 | 700 | - **63-byte limit:** Postgres silently cuts longer names, so two long names could collide.… |
-| R-0329 | code | 06 | 701 | - A generated name used twice in one model, for example two partial indexes on one column,… |
-| R-0330 | code | 06 | 702 | - An explicit `name` is used as written. Over 63 bytes is a compile error. |
+| R-0329 | code | 06 | 701 | - A name used twice in one model, by two constraints, a constraint and an index, or two in… |
+| R-0330 | code | 06 | 702 | - An explicit `name` is used as written. Over 63 bytes is a compile error, and so is a nam… |
 | R-0331 | code | 44 | 703 | - `morm-admin import` keeps existing names, as explicit `name` values where they differ. |
 | R-0332 | code | 15 | 709 | In the examples, `F` is short for the relevant model's `F`, such as `Product::F`. |
 | R-0333 | code | 10 | 713 | ```rust let db = morm::Db::connect().await?; // reads morm.toml: [database], [pool] let db… |
@@ -556,7 +556,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0544 | code | 29 | 1191 | 1. Replay the migration chain into temporary database A. |
 | R-0545 | code | 29 | 1192 | 2. Create the models and objects in temporary database B. Each model's `default` text goes… |
 | R-0546 | code | 29 | 1193 | 3. Read both through the same catalog queries (`pg_get_viewdef`, `pg_get_functiondef`, `pg… |
-| R-0547 | code | 30 | 1194 | 4. Diff into typed operations. |
+| R-0547 | code | 30 | 1194 | 4. Diff into typed operations. Before any SQL runs, the diff refuses two objects of one sc… |
 | R-0548 | code | 30 | 1196 | Column position isn't compared. |
 | R-0549 | code | 32 | 1198 | **Scratch must match production.** `makemigrations` proves nothing if scratch differs, `ma… |
 | R-0550 | code | 43 | 1198 | `doctor` compares the Postgres major version and installed extensions of scratch and the t… |
