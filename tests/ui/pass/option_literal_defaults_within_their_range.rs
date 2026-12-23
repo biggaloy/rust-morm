@@ -2,8 +2,7 @@
 // Step 06's open question (a): an integer literal default on an `Option`
 // field or a `db_set` one at each bound of its type's range compiles, in
 // each form Postgres reads as an integer, and so does a fraction, which
-// Postgres rounds, and any integer on a numeric or float column wider than
-// the field's type, or on a type morm doesn't know.
+// Postgres rounds, and an integer on a float field.
 use morm::model;
 
 type OptS = Option<i16>;
@@ -50,10 +49,10 @@ pub struct Ranges {
     pub k1: Option<i16>,
     #[col(default = "1e10")]
     pub l1: Option<f64>,
-    #[col(default = "100000", sql = "my_int_d")]
-    pub m1: Option<i16>,
     #[col(default = "1")]
     pub n1: Option<std::num::NonZeroI32>,
+    #[col(default = "-32768", sql = "bigint")]
+    pub o1: Option<i16>,
 }
 
 fn main() {}

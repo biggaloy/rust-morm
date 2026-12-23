@@ -1818,9 +1818,9 @@ fn kind_check(col: &ColDef) -> Option<TokenStream> {
 /// Postgres stores, in every form Postgres reads as an integer (`100000`,
 /// `-1`, `1e10`): its column's, for `int2`, `int4` and `int8`, and its
 /// field type's own, which the column's range CHECK holds an integer type
-/// to (`-1` on `Option<u8>`). The column is the `sql`, its `sql_base` for a
-/// type morm doesn't know, or the type the field maps to. A number with
-/// digits after the point is left to Postgres, which rounds it.
+/// to (`-1` on `Option<u8>`). The column is the `sql`, or the type the field
+/// maps to; on one morm doesn't know, Postgres decides, as for S6-15. A
+/// number with digits after the point is left to Postgres, which rounds it.
 fn int_range_check(col: &ColDef) -> Option<TokenStream> {
     let (Literal::Number(n), span) = col.literal.as_ref()? else {
         return None;
@@ -1837,13 +1837,8 @@ fn int_range_check(col: &ColDef) -> Option<TokenStream> {
     let negative = n.negative;
     let column = match &col.sql {
         Some(sql) => {
-            use crate::sql_type::{canonical_type, is_known_type};
-            let canonical = canonical_type(sql);
-            let compared = match &col.sql_base {
-                Some(base) if !is_known_type(&canonical) => canonical_type(base),
-                _ => canonical,
-            };
-            quote!(#compared)
+            let canonical = crate::sql_type::canonical_type(sql);
+            quote!(#canonical)
         }
         None => inferred_column(col),
     };

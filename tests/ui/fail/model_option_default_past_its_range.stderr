@@ -1,0 +1,59 @@
+error[E0080]: evaluation panicked: `default = "100000"` on `a` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:19:21
+   |
+19 |     #[col(default = "100000")]
+   |                     ^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "1e10"` on `b` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:21:21
+   |
+21 |     #[col(default = "1e10")]
+   |                     ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "-1"` on `c` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:23:21
+   |
+23 |     #[col(default = "-1")]
+   |                     ^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "100000"` on `d` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:25:29
+   |
+25 |     #[col(db_set, default = "100000")]
+   |                             ^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "-32769"` on `e` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:27:21
+   |
+27 |     #[col(default = "-32769")]
+   |                     ^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "256"` on `f` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:29:21
+   |
+29 |     #[col(default = "256")]
+   |                     ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "9223372036854775808"` on `g` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:31:21
+   |
+31 |     #[col(default = "9223372036854775808")]
+   |                     ^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "1e40"` on `h` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:33:21
+   |
+33 |     #[col(default = "1e40")]
+   |                     ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "0"` on `i` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:35:21
+   |
+35 |     #[col(default = "0")]
+   |                     ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `default = "40000"` on `j` is past the range Postgres stores in its column: its column type's, or the range CHECK that holds the column to the field type's range, so the first insert that uses the default fails. Write a default within the field type's range
+  --> ui/fail/model_option_default_past_its_range.rs:37:21
+   |
+37 |     #[col(default = "40000", sql = "integer")]
+   |                     ^^^^^^^ evaluation of `_` failed here
