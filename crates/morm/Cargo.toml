@@ -32,7 +32,7 @@ morm-core.workspace = true
 morm-macros.workspace = true
 # Serialize: every model implements it (R-0218, step 04), and tx.emit's event
 # takes it.
-serde = { version = "1.0.229", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", default-features = false, features = ["std"] }
 # serde_json::Value is the type #[model] infers jsonb for (R-0186), so morm
 # implements SqlType for it (R-1298); already in Cargo.lock.
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
