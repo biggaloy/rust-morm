@@ -12,8 +12,10 @@
 //! Beside it, [`type_key`] spells a cast the one way morm compares column types
 //! in (`integer` and `int4` alike are `int4`), and [`is_known`] says whether
 //! a type is one morm maps a Rust type to, which every field type's `SqlType` either
-//! carries or refuses; a type that isn't, such as `ltree` or a domain, is
-//! carried only by a type with a text form (R-1208).
+//! carries or refuses; a type that isn't a Postgres built-in, such as `ltree`
+//! or a domain, is carried only by a type with a text form (R-1208), and
+//! [`is_refused_built_in`] names the built-ins no text form sits on (S13-4);
+//! [`is_one_type`] says whether a field's `sql` is one column type.
 
 use std::borrow::Cow;
 
@@ -380,11 +382,13 @@ fn finish(key: Option<String>, dims: usize, trimmed: &str) -> Cow<'_, str> {
 
 /// The column types morm knows, by [`type_key`]: those its own `SqlType`
 /// impls list in `CARRIES`. A field type's `SqlType` either carries one of
-/// them or refuses it; any other type, such as `ltree`, `hstore`, pgvector's
-/// `vector`, `xml`, `name`, the one-byte `"char"` or a domain, is one morm
+/// them or refuses it. A type that isn't a Postgres built-in ([`BUILT_IN`]),
+/// such as `ltree`, `hstore`, pgvector's `vector` or a domain, is one morm
 /// doesn't know, which only a type with a text form sits on, sent as `text`
-/// cast to it (R-1208). `citext` is known: the string types carry it, and
-/// nothing else does.
+/// cast to it (R-1208); so are the built-ins in [`TEXT_INPUT_EXACT`], such as
+/// `xml`. Any other built-in, such as `name` or the one-byte `"char"`, sits
+/// only on a type whose `CARRIES` lists it (S13-4). `citext` is known: the
+/// string types carry it, and nothing else does.
 const KNOWN: &[&str] = &[
     "bool",
     "int2",
@@ -544,7 +548,7 @@ const BUILT_IN: &[&str] = &[
 /// cutting or rounding it, so a type with a text form may sit on them as on
 /// a type morm doesn't know (R-1208, S13-4): `xml` (malformed XML is
 /// `2200N`, and the text is kept as given), `bit` and `varbit` (a bad digit
-/// is `22P02`, a length that doesn't fit `22026`), `macaddr` (too many or too
+/// is `22P02`, a length that doesn't fit `22026` or `22001`), `macaddr` (too many or too
 /// few digits is `22P02`) and `pg_lsn` (a half past 32 bits is `22P02`).
 const TEXT_INPUT_EXACT: &[&str] = &["xml", "bit", "varbit", "macaddr", "pg_lsn"];
 
@@ -558,14 +562,14 @@ fn element(key: &str) -> &str {
 }
 
 /// Whether `key`, from [`type_key`], is one of Postgres's own types
-/// ([`BUILT_IN`]) or an array of one. A schema-qualified name in another
+/// (`BUILT_IN`) or an array of one. A schema-qualified name in another
 /// schema, a quoted name in another case, and an extension's type aren't.
 pub fn is_built_in(key: &str) -> bool {
     BUILT_IN.contains(&element(key))
 }
 
 /// Whether `key` is a built-in type morm maps nothing to whose text input is
-/// proven to refuse what it can't hold ([`TEXT_INPUT_EXACT`]), or an array of
+/// proven to refuse what it can't hold (`TEXT_INPUT_EXACT`), or an array of
 /// one.
 pub fn text_input_exact(key: &str) -> bool {
     TEXT_INPUT_EXACT.contains(&element(key))

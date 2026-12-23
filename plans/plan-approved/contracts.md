@@ -78,7 +78,10 @@ pub mod cap { pub trait Set {} pub trait By {} pub trait SetExpr {} }
 // It's also DH3's column-type trait: CARRIES lists the column types (cast names) a field
 // of this type can sit on without loss, each encoded by the conversion layer as that
 // column's carrier, and a type with TEXT_FORM (String, &str, Box<str>, Cow<str>, and a list
-// of one) may also sit on a SQL type morm doesn't know, carried as text. PgEnum, PgDomain,
+// of one) may also sit on a SQL type morm doesn't know, carried as text: one that isn't a
+// Postgres built-in (an extension's type, a domain, a type of the user's). A built-in morm
+// maps nothing to sits only on a type whose CARRIES lists it, but for xml, bit, varbit,
+// macaddr and pg_lsn, whose text input refuses what it can't hold (S13-4). PgEnum, PgDomain,
 // PgComposite and TextEnum have no text form and sit only on their own types (DJ5). Every
 // integer type, unsigned and NonZero* included, carries every wider integer column and
 // numeric, and u128 also uuid; Vec<T> carries each of T's types with [] (DJ1, R-1213), from

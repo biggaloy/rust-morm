@@ -767,6 +767,106 @@ async fn every_type_morm_maps_is_a_free_param_encoded_as_its_own_type() {
     }
 }
 
+// covers: R-1208, R-1212, T-0280
+#[tokio::test]
+async fn built_ins_a_string_may_sit_on_refuse_what_they_cant_hold() {
+    // S13-4: a type morm doesn't know is one that isn't a Postgres built-in.
+    // morm's list of built-ins is the server's, on each version CI runs.
+    let client = &session("morm_step13_builtins").await;
+    let rows = client
+        .query(
+            "SELECT typname::text FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace \
+             AND typtype <> 'c' AND typname !~ '^_'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(rows.len() > 100);
+    for row in &rows {
+        let name: &str = row.get(0);
+        assert!(
+            morm_core::cast::is_built_in(name),
+            "{name} isn't in morm's list"
+        );
+    }
+    // The built-ins a string may sit on, sent as text cast to them, refuse a
+    // value they can't hold, and keep the rest as given or in their own
+    // text form, never cut or rounded.
+    let cases: &[(&str, &str, Result<&str, &str>)] = &[
+        ("xml", "<a  x=\"1\"/>", Ok("<a  x=\"1\"/>")),
+        ("xml", "<a>", Err("2200N")),
+        ("xml", "<a>&bad;</a>", Err("2200N")),
+        ("varbit", "1012", Err("22P02")),
+        ("varbit", "0101", Ok("0101")),
+        ("macaddr", "08-00-2B-01-02-03", Ok("08:00:2b:01:02:03")),
+        ("macaddr", "08:00:2b:01:02:03:04", Err("22P02")),
+        ("macaddr", "08:00:2b:01:02", Err("22P02")),
+        ("macaddr", "08002b0102030", Err("22P02")),
+        ("pg_lsn", "FFFFFFFF/FFFFFFFF", Ok("FFFFFFFF/FFFFFFFF")),
+        ("pg_lsn", "1/100000000", Err("22P02")),
+        ("pg_lsn", "100000000/1", Err("22P02")),
+        ("pg_lsn", "-1/1", Err("22P02")),
+    ];
+    for (ty, value, want) in cases {
+        assert!(morm_core::cast::text_input_exact(ty));
+        let s = String::from(*value);
+        let f = Field::<String, String>::new(&s, &Type::TEXT);
+        let got = exec(
+            client,
+            &format!("SELECT (($1::text)::{ty})::text"),
+            &[f.arg()],
+            false,
+        )
+        .await;
+        match (got, want) {
+            (Ok(rows), Ok(w)) => assert_eq!(rows[0].get::<_, &str>(0), *w, "{ty} {value}"),
+            (Err(e), Err(w)) => assert_eq!(code(&e), *w, "{ty} {value}"),
+            (got, _) => panic!("{ty} {value}: {got:?}"),
+        }
+    }
+    // The column's own length still applies to bit(n) and varbit(n).
+    simple_rows(client, "CREATE TABLE bits (b bit(8), v varbit(4))").await;
+    for (column, value, want) in [
+        ("b", "101", "22026"),
+        ("b", "101010101", "22026"),
+        ("v", "10101", "22001"),
+    ] {
+        let s = String::from(value);
+        let f = Field::<String, String>::new(&s, &Type::TEXT);
+        let e = exec(
+            client,
+            &format!("INSERT INTO bits ({column}) VALUES (($1::varbit))"),
+            &[f.arg()],
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(&e), want, "{column} {value}");
+    }
+    // Why the others are refused: their text input cuts or rounds with no
+    // error.
+    for (ty, value, stored) in [
+        ("\"char\"", "abc", "a"),
+        ("money", "1.005", "$1.01"),
+        ("interval", "1.0000005 seconds", "00:00:01"),
+        ("timetz", "12:00:00.1234567+05", "12:00:00.123457+05"),
+        ("oid", "-1", "4294967295"),
+    ] {
+        let key = morm_core::cast::type_key(ty);
+        assert!(morm_core::cast::is_refused_built_in(&key), "{ty}");
+        let row = client
+            .query_one(&format!("SELECT (('{value}'::text)::{ty})::text"), &[])
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, &str>(0), stored, "{ty}");
+    }
+    let row = client
+        .query_one("SELECT length((repeat('x', 70)::text)::name::text)", &[])
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, i32>(0), 63);
+}
+
 /// Reads the single column of `SELECT {value}::{column}` as a field of type
 /// `T` built against `C`, through `from_row_as`'s family decoder.
 async fn read_as<T, const C: u32>(client: &Client, value: &str, column: &str) -> morm::Result<T>
@@ -1316,7 +1416,7 @@ async fn decimal_and_numeric_bounds_agree_in_the_app_and_on_postgres() {
     let _ = <Priced as Model>::SELECT;
 }
 
-// covers: R-0430, R-0207
+// covers: R-0430, R-0207, R-1208
 #[test]
 fn the_readme_says_numeric_is_slower_and_how_to_compare_times() {
     let readme = include_str!("../../README.md");
@@ -1326,6 +1426,11 @@ fn the_readme_says_numeric_is_slower_and_how_to_compare_times() {
          cents, the fastest choice."
     ));
     assert!(readme.contains("compare stored values, not values read from the clock"));
+    // S13-4's loud notice.
+    assert!(readme.contains(
+        "> **A field can't sit on a Postgres built-in type morm doesn't map, such as `\"char\"`, \
+         `name`, `money`, `interval` or `timetz`.**"
+    ));
     // The section is there once (S13-11).
     assert_eq!(readme.matches("\n## Numbers and times\n").count(), 1);
 }

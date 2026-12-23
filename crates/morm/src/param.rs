@@ -42,7 +42,8 @@ pub trait SqlType {
     /// `[]`.
     const CARRIES_LIST: &'static [&'static str];
     /// Whether the type has a text form, so a field of it may also sit on an
-    /// SQL type morm doesn't know, carried and read as text.
+    /// SQL type morm doesn't know, carried and read as text: one that isn't a
+    /// Postgres built-in, or `xml`, `bit`, `varbit`, `macaddr` or `pg_lsn`.
     const TEXT_FORM: bool;
     /// The cast written after a result column of this type in every column
     /// list morm writes, such as `text` for an enum, or `""` for none (EA).
