@@ -62,7 +62,12 @@ jobs:
         env:
           SERVER: ${{ job.services.postgres.id }}
         run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
+      # Steps 11 and 12 restart the server (the pool's and a hold's restart
+      # checks): the service container, whose data survives a restart, as in
+      # ci.yml's integration job.
       - run: cargo test --locked --workspace
+        env:
+          MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
 
   fuzz:
     runs-on: ubuntu-24.04

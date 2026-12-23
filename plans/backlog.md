@@ -175,3 +175,13 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S13-16** (`SqlType` rustdoc; step 50's R-1296): the rustdoc doesn't say a user type needs `Fits<Self>` to be a free parameter, and R-1296's line doesn't say a free `&v` needs `morm::field_value!`.
 - **S13-17** (PR #24's body): open question 2 (collation) isn't marked answered (a).
 
+### From step 12's nightly-fix check (`reviews/step-12-nightly-check.md`, 2026-12-23), nits
+
+- **S12-18** (`tests/tests/repo_policy.rs`, the restart guard): names `hold.rs` and `pool.rs` by hand and reads `MORM_TEST_DSN` only on the job; a new restarting test in another file, a DSN set on the step or the workflow, `cargo test --locked`, `--all`, `--package morm-tests`, or tests run from a script all pass it without the variable. Find the test files that call `restart_server(`, treat a DSN at any level alike, count those command forms.
+- **S12-19** (`tests/src/lib.rs:132`, `ci.yml`'s integration job comment): both still name only step 11 as needing the restart command.
+- **S12-20** (INDEX "Step 12's nightly fix", PR #27's body): the panic comes halfway through the test, so its termination half ran and passed and only the restart half went untested. INDEX corrected 2026-12-23; the PR body still overstates it.
+
+### From the serde-minimum PR (#28, 2026-12-23), nit
+
+- **Deps-1** (`tests/Cargo.toml` line 47): `tokio = { version = "1", ... }` names the yanked 1.0.0 as its minimum. The crate is `publish = false` and the lock file has 1.54.2, so no user is affected; raise it to `1.54.1` to match `crates/morm`, so no `Cargo.toml` names a yanked minimum.
+
