@@ -1,8 +1,8 @@
 // covers: R-0367
 // Step 06's open question (a): an integer literal default on an `Option`
 // field or a `db_set` one at each bound of its type's range compiles, in
-// each form Postgres reads as an integer, and so does a fraction, which
-// Postgres rounds, and an integer on a float field.
+// each decimal form, and so does a fraction, which Postgres rounds on an
+// integer column, and an integer on a float field.
 use morm::model;
 
 type OptS = Option<i16>;

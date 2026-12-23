@@ -1850,12 +1850,14 @@ fn kind_check(col: &ColDef) -> Option<TokenStream> {
 /// Step 06's open question (a): an integer literal default `Default` and
 /// `new` don't hold (on an `Option` field, however it's spelled, an
 /// `OrDefault` one or a `db_set` one) is still checked against the range
-/// Postgres stores, in every form Postgres reads as an integer (`100000`,
-/// `-1`, `1e10`): its column's, for `int2`, `int4` and `int8`, and its
+/// Postgres stores, written in decimal (`100000`, `-1`, `1e10`; S6-17
+/// refuses the other forms): its column's, for `int2`, `int4` and `int8`, and its
 /// field type's own, which the column's range CHECK holds an integer type
 /// to (`-1` on `Option<u8>`). The column is the `sql`, or the type the field
 /// maps to; on one morm doesn't know, Postgres decides, as for S6-15. A
-/// number with digits after the point is left to Postgres, which rounds it.
+/// number with digits after the point is left to Postgres: an integer
+/// column rounds it, and a `numeric` one's range CHECK refuses a fraction
+/// left after its scale.
 fn int_range_check(col: &ColDef) -> Option<TokenStream> {
     let (Literal::Number(n), span) = col.literal.as_ref()? else {
         return None;

@@ -2301,14 +2301,23 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
 #[test]
 fn non_decimal_numbers_are_told_apart() {
     for sql in [
-        "0x186A0", "0X1f", "-0x10", "+0o17", "0O17", "0b101", "0B11", " 100_000 ", "1_0e4",
-        "1_000.5", ".5_0",
+        "0x186A0",
+        "0X1f",
+        "-0x10",
+        "+0o17",
+        "0O17",
+        "0b101",
+        "0B11",
+        " 100_000 ",
+        "1_0e4",
+        "1_000.5",
+        ".5_0",
     ] {
         assert!(non_decimal_number(sql), "{sql}");
     }
     for sql in [
-        "100000", "-1", "1e10", "1.5E5", ".5", "0", "007", "0e5", "0x", "'0x10'", "now()",
-        "x_1", "a_b()", "0x10 + 1", "true", "",
+        "100000", "-1", "1e10", "1.5E5", ".5", "0", "007", "0e5", "0x", "'0x10'", "now()", "x_1",
+        "a_b()", "0x10 + 1", "true", "",
     ] {
         assert!(!non_decimal_number(sql), "{sql}");
     }

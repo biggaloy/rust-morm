@@ -1,7 +1,7 @@
 // covers: R-0367
 // Step 06's open question (a): an integer literal default `Default` and `new`
 // don't hold, on an `Option` field or a `db_set` one, is checked against the
-// range Postgres stores, in every form Postgres reads as an integer, since
+// range Postgres stores, in each decimal form (S6-17 refuses the others), since
 // the first insert that uses it fails otherwise: `100000` past `smallint`,
 // `1e10` past `integer`, `-1` past an `Option<u8>`'s range CHECK (its column
 // is `smallint`), and `100000` on a `db_set` `i16`, written out and behind an
