@@ -31,10 +31,13 @@ const PINF: u16 = 0xD000;
 /// `-Infinity`.
 const NINF: u16 = 0xF000;
 
-/// The largest number of digits a `numeric` holds: Postgres's own limit on a
-/// value's digits in base 10000 (`NUMERIC_MAX_PRECISION` and the weight's
-/// range keep it far below this).
-const MAX_DIGITS: usize = i16::MAX as usize;
+/// The most digits before the point a `numeric` holds, as Postgres's own
+/// limit is (S13-9).
+pub(crate) const MAX_WHOLE: usize = 131_072;
+/// The most digits after the point a `numeric` holds, Postgres's
+/// `NUMERIC_DSCALE_MAX`. With [`MAX_WHOLE`], at most 32,768 + 4,096 digits
+/// in base 10000, which the binary form's `u16` count holds.
+pub(crate) const MAX_SCALE: usize = 16_383;
 
 /// A `numeric` value `Decimal` can't hold exactly: past its 28 significant
 /// digits, `NaN` or an infinity (R-0423), which `read_error` turns into
@@ -110,7 +113,8 @@ impl Raw<'_> {
 /// Writes a `numeric` with these parts.
 fn write(out: &mut BytesMut, weight: i16, sign: u16, dscale: u16, digits: &[u16]) {
     out.reserve(8 + digits.len() * 2);
-    // At most MAX_DIGITS digits, checked by every caller.
+    // At most 36,864 digits (MAX_WHOLE and MAX_SCALE), or as many as were
+    // read from a `u16` count.
     #[allow(clippy::cast_possible_truncation)]
     out.put_u16(digits.len() as u16);
     out.put_i16(weight);
@@ -368,7 +372,7 @@ impl Numeric {
     fn normal(sign: u16, mut weight: i16, dscale: u16, digits: &mut Vec<u16>) -> Numeric {
         let lead = digits.iter().take_while(|d| **d == 0).count();
         digits.drain(..lead);
-        // At most MAX_DIGITS.
+        // At most 36,864, or a count read from a `u16`.
         #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
         {
             weight = weight.saturating_sub(lead as i16);
@@ -531,8 +535,12 @@ impl FromStr for Numeric {
         {
             return Err(ParseNumericError);
         }
-        let dscale = u16::try_from(frac.len()).map_err(|_| ParseNumericError)?;
         let whole = whole.trim_start_matches('0');
+        // As much as Postgres's `numeric` holds, and no more (S13-9).
+        if whole.len() > MAX_WHOLE || frac.len() > MAX_SCALE {
+            return Err(ParseNumericError);
+        }
+        let dscale = u16::try_from(frac.len()).map_err(|_| ParseNumericError)?;
         // Pad the whole part on the left and the fraction on the right to
         // whole digits of 10000.
         let lpad = (4 - whole.len() % 4) % 4;
@@ -548,10 +556,11 @@ impl FromStr for Numeric {
             .iter()
             .map(|c| c.iter().fold(0u16, |n, b| n * 10 + u16::from(b - b'0')))
             .collect();
-        if digits.len() > MAX_DIGITS {
-            return Err(ParseNumericError);
-        }
-        let weight = i16::try_from((lpad + whole.len()) / 4).map_err(|_| ParseNumericError)? - 1;
+        // At most 32,768 digits of 10000 before the point: a weight of 32,767.
+        let weight = i16::try_from(
+            i32::try_from((lpad + whole.len()) / 4).map_err(|_| ParseNumericError)? - 1,
+        )
+        .map_err(|_| ParseNumericError)?;
         Ok(Numeric::normal(
             if negative { NEG } else { POS },
             weight,
@@ -622,6 +631,45 @@ mod tests {
 
     fn n(s: &str) -> Numeric {
         s.parse().unwrap()
+    }
+
+    // covers: R-0421, R-1299
+    #[test]
+    fn a_numeric_parses_every_value_postgres_holds_and_no_more() {
+        // S13-9: 131,072 digits before the point and 16,383 after, Postgres's
+        // own limits, read and written back whole, through text and binary.
+        let nines = |k: usize| "9".repeat(k);
+        for s in [
+            nines(MAX_WHOLE),
+            format!("-{}.{}", nines(MAX_WHOLE), nines(MAX_SCALE)),
+            format!("{}.{}", nines(120_000), nines(MAX_SCALE)),
+            format!("0.{}1", "0".repeat(MAX_SCALE - 1)),
+            format!("1{}", "0".repeat(MAX_WHOLE - 1)),
+        ] {
+            let v = n(&s);
+            assert_eq!(v.to_string(), s);
+            let mut out = BytesMut::new();
+            v.encode(&mut out);
+            assert_eq!(Numeric::decode(&out).unwrap(), v);
+            assert_eq!(Numeric::decode(&out).unwrap().to_string(), s);
+        }
+        // Leading zeros before the point aren't digits Postgres keeps.
+        assert!(
+            format!("000{}", nines(MAX_WHOLE))
+                .parse::<Numeric>()
+                .is_ok()
+        );
+        for s in [nines(MAX_WHOLE + 1), format!("1.{}", nines(MAX_SCALE + 1))] {
+            assert!(s.parse::<Numeric>().is_err());
+        }
+        // A literal default at the limit fills Default with no panic: the
+        // compile-time check's Digits are what FromStr takes.
+        use crate::model_support::DefaultLiteral;
+        let d = <Numeric as DefaultLiteral>::DECIMAL;
+        assert_eq!((d.whole, d.scale), (MAX_WHOLE as u32, MAX_SCALE as u32));
+        let text: &'static str =
+            Box::leak(format!("{}.{}", nines(MAX_WHOLE), nines(MAX_SCALE)).into_boxed_str());
+        assert_eq!(<Numeric as DefaultLiteral>::decimal(text).to_string(), text);
     }
 
     // covers: R-0421

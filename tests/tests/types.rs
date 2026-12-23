@@ -1353,6 +1353,21 @@ async fn numeric_holds_what_no_fixed_size_type_does_and_numeric_reads_it_whole()
             .unwrap();
         assert_eq!(back[0].get::<_, String>(0), v);
     }
+    // S13-9: Numeric parses every value Postgres holds, 131,072 digits before
+    // the point and 16,383 after, and Postgres reads back what it sends.
+    let limit = format!("-{}.{}", "9".repeat(131_072), "9".repeat(16_383));
+    let n: Numeric = limit.parse().unwrap();
+    let f = Field::<Numeric, Numeric>::new(&n, &Type::NUMERIC);
+    let back = exec(
+        client,
+        &format!("SELECT ($1::numeric)::text, ($1::numeric) = '{limit}'::numeric"),
+        &[f.arg()],
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(back[0].get::<_, String>(0), limit);
+    assert!(back[0].get::<_, bool>(1));
     // Decimal at its limits.
     for v in [
         "79228162514264337593543950335",
