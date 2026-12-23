@@ -1,6 +1,6 @@
 # Brief: step 28, registration and `morm-mgr`
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its branch `step-28-manifest` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #29, head `6c3a7c9`, CI green, no new IDs, one open question, 2026-12-24. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its branch `step-28-manifest` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

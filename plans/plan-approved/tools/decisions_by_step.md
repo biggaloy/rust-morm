@@ -690,8 +690,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 28: Registration and `morm-mgr`
 
-0 Decisions; 0 read, 0 in text.
+2 Decisions; 0 read, 2 in text.
 
+- in text: Step 28 built (2026-12-24) (IDs here: R-0046)
+- in text: Step 28's question (2026-12-24) (IDs here: R-0046)
 
 ## Step 29: Schema IR, catalog and scratch
 
@@ -764,10 +766,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 35: Managed objects: declarations
 
-2 Decisions; 0 read, 2 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: Third review corrections (IDs here: R-0964, R-0990; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: How `plpgsql_check` runs (IDs here: R-1065, T-0191; spans: 4 here; `PERFORM 'PRAGMA:...'` in 50, 55, 59; `makemigrations` in 38, 50, 55, 59; `plpgsql_check` in 38, 50, 55, 59; `plpgsql_check.mode` in 55, 59)
+- in text: Step 28 built (2026-12-24) (names the step)
+- in text: Step 28's question (2026-12-24) (names the step)
 
 ## Step 36: Managed objects: catalog and ops
 
