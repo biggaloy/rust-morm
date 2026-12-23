@@ -127,6 +127,7 @@ pub mod __private {
         same_column_type, same_str,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
+    pub use crate::values::{FieldSeed, Redacted, RedactedPatch, missing_field};
 
     /// The built-in bases, by the names `base = ".."` takes.
     pub mod bases {
