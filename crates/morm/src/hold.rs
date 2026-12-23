@@ -156,7 +156,8 @@ struct Notes {
 /// in for another task's, whose session state went with the session.
 #[derive(Default)]
 struct Losses {
-    /// Not yet returned by a use other than `notification()`.
+    /// Not yet returned by a statement use: any use but `notification()`
+    /// and `listen()`, which reconnects for the listener.
     uses: Option<Lost>,
     /// Not yet returned by `notification()`, which learns of every loss
     /// while the hold listens, even one another use has reported.
@@ -349,9 +350,16 @@ impl Held {
     /// Subscribes this connection to `channel`, with `LISTEN`, and keeps the
     /// name, so a connection opened after a lost one subscribes again by
     /// itself (R-0689, R-0699).
+    ///
+    /// It's also how a listener reconnects after `notification()` returned
+    /// `ConnectionLost`: it never reports or clears a loss the hold's other
+    /// uses haven't been told of, since `LISTEN`'s only session state is
+    /// the channel list, subscribed again here. It returns `ConnectionLost`
+    /// only for a loss it finds itself, and the other uses and the listener
+    /// are still told of that one (R-0697, R-1303).
     pub async fn listen(&self, channel: &str) -> Result<()> {
         let statement = format!("LISTEN {}", quote_ident(channel));
-        let mut inner = self.ready().await?;
+        let mut inner = self.ready(By::Listen).await?;
         inner.in_flight = true;
         let client = inner.object.as_ref().expect("ready").client();
         let result = client.simple_query(&statement).await;
@@ -363,7 +371,7 @@ impl Held {
                 }
                 Ok(())
             }
-            Err(e) => Err(self.failed(&mut inner, e).await),
+            Err(e) => Err(self.failed(&mut inner, e, By::Listen).await),
         }
     }
 
@@ -379,25 +387,25 @@ impl Held {
     /// listener always learns it may have missed some. The hold's other
     /// uses are told separately: the next one also returns `ConnectionLost`
     /// once, so a task that relied on the lost session's state (an advisory
-    /// lock, a temp table, a `SET`) learns it's gone (R-0697).
+    /// lock, a temp table, a `SET`) learns it's gone (R-0697). Neither this
+    /// nor `listen()` takes that report from them.
     ///
-    /// Then, to miss nothing: first make the hold reconnect with any use of
-    /// it, such as `held.listen(channel)` again (every channel is
-    /// subscribed again); on a hold used only to listen, that call returns
-    /// `ConnectionLost` once more, as the hold's other uses are told of the
-    /// loss too, so call it again until it succeeds. Then reload what the
-    /// listener serves, then call this again. What arrives meanwhile is
-    /// kept, and may repeat what the reload read (R-0699).
+    /// Then, to miss nothing: first make the hold reconnect with
+    /// `held.listen(channel)` again (every channel is subscribed again; it
+    /// returns `ConnectionLost` only if the new connection is lost too, so
+    /// call it again until it succeeds). Then reload what the listener
+    /// serves, then call this again. What arrives meanwhile is kept, and
+    /// may repeat what the reload read (R-0699).
     pub async fn notification(&self) -> Result<Notification> {
         loop {
             {
                 let mut inner = self.inner.lock().await;
-                if let Some(e) = self.report(&mut inner, true) {
+                if let Some(e) = self.report(&mut inner, By::Listener) {
                     return Err(e);
                 }
                 self.reopen(&mut inner).await?;
                 if inner.object.as_ref().expect("open").client().is_closed() {
-                    return Err(self.lost(&mut inner, None, true).await);
+                    return Err(self.lost(&mut inner, None, By::Listener).await);
                 }
             }
             let event = self.notes.rx.lock().await.recv().await;
@@ -465,23 +473,23 @@ impl Held {
     /// holds the lock, so other uses wait for it to finish. A connection
     /// found closed is lost: `ConnectionLost`, and its slot is freed
     /// (R-0697).
-    async fn ready(&self) -> Result<tokio::sync::MutexGuard<'_, Inner>> {
+    async fn ready(&self, by: By) -> Result<tokio::sync::MutexGuard<'_, Inner>> {
         let mut inner = self.inner.lock().await;
-        if let Some(e) = self.report(&mut inner, false) {
+        if let Some(e) = self.report(&mut inner, by) {
             return Err(e);
         }
         self.reopen(&mut inner).await?;
         if inner.object.as_ref().expect("open").client().is_closed() {
-            return Err(self.lost(&mut inner, None, false).await);
+            return Err(self.lost(&mut inner, None, by).await);
         }
         Ok(inner)
     }
 
     /// The error for a failed statement: `ConnectionLost` when the session is
     /// gone, freeing its slot; otherwise the server's error.
-    async fn failed(&self, inner: &mut Inner, e: tokio_postgres::Error) -> Error {
+    async fn failed(&self, inner: &mut Inner, e: tokio_postgres::Error, by: By) -> Error {
         if ends_session(&e) {
-            self.lost(inner, Some(&e), false).await
+            self.lost(inner, Some(&e), by).await
         } else {
             Error::Postgres(Box::new(e))
         }
@@ -492,14 +500,9 @@ impl Held {
     /// read from the statement's error or from the error the socket task kept
     /// (R-0697, SG). The loss is recorded before the wait for the socket
     /// task, so if this future is dropped there, the next use returns it.
-    /// `listener` for `notification()`, which returns the listener's mark;
-    /// any other use returns the other uses' mark.
-    async fn lost(
-        &self,
-        inner: &mut Inner,
-        e: Option<&tokio_postgres::Error>,
-        listener: bool,
-    ) -> Error {
+    /// What it returns is the mark of the use `by` names, or for `listen()`
+    /// this loss, leaving both marks.
+    async fn lost(&self, inner: &mut Inner, e: Option<&tokio_postgres::Error>, by: By) -> Error {
         let object = inner.object.take().expect("lost only once");
         inner.in_flight = false;
         let mut slot = Object::take(object);
@@ -518,36 +521,58 @@ impl Held {
         drop(slot.client.take());
         let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
         // Only a use holding the hold's lock, as this one does, clears it.
-        self.report(inner, listener).unwrap_or_else(|| lost.error())
+        self.report(inner, by).unwrap_or_else(|| lost.error())
     }
 
     /// A loss not yet returned, cleared here, in the poll that returns it:
-    /// for `notification()` (`listener`), one the listener hasn't had; for
-    /// any other use, one no other use has had. Each clears only its own
-    /// mark, so the listener and the other uses are each told of a loss
-    /// once, and a listener told of an older loss never clears the mark of
-    /// a newer one (R-0697, R-1303). A connection still stored whose loss
-    /// it is is taken out, freeing its slot.
-    fn report(&self, inner: &mut Inner, listener: bool) -> Option<Error> {
-        let lost = {
+    /// for `notification()`, one the listener hasn't had; for a statement,
+    /// one no statement use has had; for `listen()`, none. Each clears only
+    /// its own mark, so the listener and the other uses are each told of a
+    /// loss once, a listener told of an older loss never clears the mark of
+    /// a newer one, and the listener's reconnecting `listen()` never takes
+    /// another task's report (R-0697, R-1303). A connection still stored
+    /// whose loss is recorded is taken out, freeing its slot, so the use
+    /// opens a new one.
+    fn report(&self, inner: &mut Inner, by: By) -> Option<Error> {
+        let (lost, known) = {
             let mut losses = self.losses();
-            if listener {
-                losses.listener.take()
-            } else {
-                losses.uses.take()
-            }?
+            let lost = match by {
+                By::Listener => losses.listener.take(),
+                By::Statement => losses.uses.take(),
+                By::Listen => None,
+            };
+            let known = inner.object.as_ref().is_some_and(|o| {
+                let id = o.watch.id;
+                [&lost, &losses.uses, &losses.listener]
+                    .into_iter()
+                    .flatten()
+                    .any(|l| l.id == id)
+            });
+            (lost, known)
         };
-        if inner.object.as_ref().is_some_and(|o| o.watch.id == lost.id) {
+        if known {
             let mut slot = Object::take(inner.object.take().expect("checked"));
             inner.in_flight = false;
             drop(slot.client.take());
         }
-        Some(lost.error())
+        lost.map(|l| l.error())
     }
 
     fn losses(&self) -> std::sync::MutexGuard<'_, Losses> {
         self.losses.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// Which kind of use is asking, for the loss mark it reports and clears.
+#[derive(Clone, Copy)]
+enum By {
+    /// `notification()`: the listener's mark.
+    Listener,
+    /// `listen()`: neither; it reconnects for the listener and never takes
+    /// another task's report (R-1303).
+    Listen,
+    /// Any statement: the other uses' mark.
+    Statement,
 }
 
 impl Losses {
@@ -679,7 +704,7 @@ impl Conn for Held {
         P: Params + ?Sized,
         S: RowSink,
     {
-        let mut inner = self.ready().await?;
+        let mut inner = self.ready(By::Statement).await?;
         inner.in_flight = true;
         let client: &Client = inner.object.as_ref().expect("ready").client();
         let result = rows(client, &query, &mut sink).await;
@@ -687,7 +712,7 @@ impl Conn for Held {
         match result {
             Ok(rows) => sink.finish(rows),
             Err(Failure::Sink(e)) => Err(e),
-            Err(Failure::Postgres(e)) => Err(self.failed(&mut inner, e).await),
+            Err(Failure::Postgres(e)) => Err(self.failed(&mut inner, e, By::Statement).await),
         }
     }
 }
