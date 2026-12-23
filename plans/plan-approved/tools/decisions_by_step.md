@@ -138,7 +138,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-37 Decisions; 0 read, 37 in text.
+38 Decisions; 0 read, 38 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -176,6 +176,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's main taken in (2026-12-23) (names the step)
 - in text: Step 06's focused check 7 (2026-12-23) (names the step)
 - in text: Step 06's check 7 choice (2026-12-23) (names the step)
+- in text: Step 06's focused fix 7 (2026-12-23) (IDs here: R-0140)
 - in text: Step 13's review 1 (2026-12-23) (names the step)
 
 ## Step 07: Views, input, patch and secret
