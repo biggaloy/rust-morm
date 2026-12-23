@@ -72,6 +72,13 @@ rust_decimal = { version = "1.43.0", default-features = false, features = ["std"
 # default in chrono's place. serde: every model implements Serialize.
 time = { version = "0.3.55", default-features = false, features = ["std", "serde"], optional = true }
 
+# morm-mgr's distributed list of models and sql! queries (R-0046, proof 10):
+# each registers itself, with no central list. A dependency only when morm
+# is built with --cfg morm_mgr, as morm-admin builds morm-mgr, so an app's
+# build never compiles or links it. No dependencies of its own.
+[target.'cfg(morm_mgr)'.dependencies]
+inventory = { version = "0.3.25", default-features = false }
+
 [dev-dependencies]
 # #[tokio::test], and an in-memory server for a Db that runs nothing.
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }

@@ -2236,6 +2236,8 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
         let was = &c.was;
         let was = quote!(&[#(#was),*]);
         let comment = opt_str(c.comment.as_ref());
+        // An enum's labels, from its field type (step 28's manifest).
+        let labels = self::sql_type(c);
         quote!(#meta::ColumnMeta {
             name: #name,
             field: #field,
@@ -2246,6 +2248,7 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
             generated: #generated,
             was: #was,
             comment: #comment,
+            labels: #labels::LABELS,
         })
     });
     let pk = def.cols.iter().filter(|c| c.pk).map(|c| &c.name);
@@ -2298,7 +2301,10 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 storage: #storage,
             };
         }
-    })
+    }
+    // R-0046: registers the model in morm-mgr's distributed list, which
+    // morm expands to nothing outside morm-mgr's build (proof 10).
+    ::morm::__morm_register!(model #ident);)
 }
 
 /// `field: value` for each of the struct's fields, a flattened set built
