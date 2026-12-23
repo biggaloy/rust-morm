@@ -30,6 +30,18 @@ pub struct Cuts {
     pub flags: Vec<String>,
     #[col(sql = "pg_catalog.name")]
     pub other: String,
+    // S13-15: Postgres's own name for a built-in's array is that array,
+    // refused or carried as it would be: `tstzrange[]`, which a string
+    // doesn't carry, rounds a bound past the microsecond.
+    #[col(sql = "_tstzrange")]
+    pub spans: String,
+    // `cid[]`: '-1' stores 4294967295.
+    #[col(sql = "_cid")]
+    pub cids: Vec<String>,
+    // A system catalog's row type is a built-in too: its `name` attributes
+    // keep 63 bytes.
+    #[col(sql = "pg_class")]
+    pub class: String,
 }
 
 #[model]
