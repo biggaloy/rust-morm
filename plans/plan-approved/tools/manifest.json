@@ -1118,8 +1118,8 @@
 "kind": "code",
 "step": "bases-indexes",
 "line": 359,
-"text": "- The fields become real fields of the model, with every `#[col]` option, so `invoice.id` works and there is no nested struct or runtime cost.",
-"block": "- **R-0140** The fields become real fields of the model, with every `#[col]` option, so `invoice.id` works and there is no nested struct or runtime cost."
+"text": "- The fields become real fields of the model, with every `#[col]` option, the validation rules and `clean` included, so `invoice.id` works and there is no nested struct or runtime cost. What an option names, such as an `fk` target or a `clean` function, resolves where the base is written.",
+"block": "- **R-0140** The fields become real fields of the model, with every `#[col]` option, the validation rules and `clean` included, so `invoice.id` works and there is no nested struct or runtime cost. What an option names, such as an `fk` target or a `clean` function, resolves where the base is written."
 },
 {
 "id": "R-0141",

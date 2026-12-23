@@ -149,7 +149,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0137 | code | 06 | 342 | PK-based helpers come through a `HasPk` trait, so a model without a PK simply doesn't have… |
 | R-0138 | info | 06 | 344 | **Custom bases** are ordinary structs: |
 | R-0139 | code | 06 | 346 | ```rust #[morm::base(base = "common_uuid")] // a base can extend another base pub struct T… |
-| R-0140 | code | 06 | 359 | - The fields become real fields of the model, with every `#[col]` option, so `invoice.id` … |
+| R-0140 | code | 06 | 359 | - The fields become real fields of the model, with every `#[col]` option, the validation r… |
 | R-0141 | code | 06 | 360 | - A macro can't read another struct's fields, so `#[morm::base]` generates a `macro_rules!… |
 | R-0142 | code | 06 | 361 | - A field defined in both the base and the model is a compile error. |
 | R-0143 | code | 06 | 362 | - The built-in bases use this same mechanism. |

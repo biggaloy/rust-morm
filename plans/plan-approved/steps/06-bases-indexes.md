@@ -78,7 +78,7 @@ pub struct Tenanted {
 pub struct Invoice { pub total: Decimal }       // invoice.tenant_id is a plain field
 ```
 
-- **R-0140** The fields become real fields of the model, with every `#[col]` option, so `invoice.id` works and there is no nested struct or runtime cost.
+- **R-0140** The fields become real fields of the model, with every `#[col]` option, the validation rules and `clean` included, so `invoice.id` works and there is no nested struct or runtime cost. What an option names, such as an `fk` target or a `clean` function, resolves where the base is written.
 - **R-0141** A macro can't read another struct's fields, so `#[morm::base]` generates a `macro_rules!` macro holding its fields, and `#[model]` calls it to get them. Bases work across crates, and they carry indexes and `ordering`.
 - **R-0142** A field defined in both the base and the model is a compile error.
 - **R-0143** The built-in bases use this same mechanism.
