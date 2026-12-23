@@ -22,6 +22,14 @@ use morm as _;
 > - **What you give up:** a value you set on the field before `insert` is discarded, with no error, and replaced by Postgres's.
 > - **How to proceed:** for a value you sometimes set and otherwise leave to the default, declare the field `Option<T>` with `not_null`, or `morm::OrDefault<T>`, instead of `db_set`.
 
+> **A foreign key on a column type morm doesn't know isn't type-checked at compile time.** `#[model]` checks that a foreign key's column has its target's SQL type, for the built-in types it knows (`bigint`, `text`, `uuid` and the rest, however they're spelled). When either column's `sql` names another type, such as a domain, an enum or an extension's type, and has no `sql_base`, the check is skipped: the model compiles, and if Postgres refuses the pair, step 30's scratch build reports Postgres's own error, with the model and field, before any migration is written.
+>
+> - **When it's right:** a domain or another type whose base morm can't see, such as a column on an existing table that uses a domain.
+> - **What you give up:** a mismatched pair is caught when the migration is built, not by `cargo build`.
+> - **How to proceed:** for a domain over a built-in type, add `sql_base` naming that type, as `#[col(sql = "email_d", sql_base = "text")]`, and the check runs again, comparing the domain as its base type.
+>
+> Use `sql_base` when a column's `sql` is a domain over a built-in type and it's a foreign key or a foreign key's target.
+
 > **A pool opened when the connection budget is used up keeps 1 connection over it, and a second is refused.** Pools open in one process share each server's connection budget, `(max_connections - reserved - 5) / processes`, however they reach the server (socket, TCP or another name). When the process's other pools on that server already hold all of it, the next pool keeps 1 connection over the budget and warns; one more on that server is refused with `Error::Config`.
 >
 > - **When it's right:** a small extra pool, such as `db.pool("jobs")`, beside a default pool whose generous automatic `max` takes the whole budget.

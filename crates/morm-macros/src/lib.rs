@@ -42,7 +42,8 @@ use crate::ir::{Kind, StructIr};
 /// `was`, `no_default`, `indexes(index(..), ..)`, `checks(name = "..", sql
 /// = "..")` (or `constraint = ".."`, the whole name, in place of `name`),
 /// `storage`, `extensions`. Field options, in `#[col(..)]`: `sql`,
-/// `default`, `pk`, `not_null`, `expr`, `generated`, `identity`,
+/// `sql_base` (the built-in type a domain in `sql` is over, which a foreign
+/// key compares it as), `default`, `pk`, `not_null`, `expr`, `generated`, `identity`,
 /// `deprecated`, `help`, `auto_now`, `db_set`, `name`, `keep_case`, `was`,
 /// `unique`, `index`, `index = "hash,btree"`, `index(..)`, `deferrable`,
 /// `fk = Model::field` with `on_delete`, `on_update` and `fk_name`, `check`
@@ -56,7 +57,8 @@ use crate::ir::{Kind, StructIr};
 /// index (one with the same columns in the same sort order, or read
 /// backwards), a name used twice, an explicit name over 63 bytes, or one
 /// Postgres already gives the table's own objects (the table, `{table}_pkey`,
-/// a sequence's `{table}_{column}_seq`) is a compile error; generated names
+/// a sequence's `{table}_{column}_seq`, and for a constraint a NOT NULL
+/// column's `{table}_{column}_not_null`) is a compile error; generated names
 /// follow `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_`, shortened with a hash at
 /// 63 bytes. A foreign key's column must have its target's SQL type, as
 /// Postgres names it.
