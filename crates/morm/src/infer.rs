@@ -986,6 +986,71 @@ pub const fn checks<const N: usize>(checks: &[Option<ConstraintMeta>]) -> [Const
     out
 }
 
+/// R-1208: whether a field of type `T` sits on a column of type `key`, as
+/// `morm_core::cast::type_key` spells it, without loss: `T` carries it, or
+/// `key` is a type morm doesn't know (`unknown`) and `T` has a text form,
+/// sent as `text` cast to it. `#[model]` calls it in a const assertion, so a
+/// type alias resolves to its real type.
+pub const fn carries<T: SqlType + ?Sized>(key: &str, unknown: bool) -> bool {
+    let list = T::CARRIES;
+    let mut i = 0;
+    while i < list.len() {
+        if crate::model_support::same_text(list[i], key) {
+            return true;
+        }
+        i += 1;
+    }
+    unknown && T::TEXT_FORM
+}
+
+/// [`Probe`]'s `DECIMAL` for a type that isn't `Decimal` or a list or
+/// `Option` of one: R-0425's precision check reads it.
+pub trait NotDecimal {
+    /// Not `Decimal`.
+    const DECIMAL: bool = false;
+}
+
+impl<T: ?Sized> NotDecimal for Probe<T> {}
+
+macro_rules! decimal_probe {
+    ($($ty:ty),*) => {$(
+        #[cfg(feature = "decimal")]
+        impl Probe<$ty> {
+            /// `Decimal`, which holds 28 significant digits (R-0425).
+            pub const DECIMAL: bool = true;
+        }
+    )*};
+}
+
+decimal_probe!(
+    rust_decimal::Decimal,
+    Option<rust_decimal::Decimal>,
+    Vec<rust_decimal::Decimal>,
+    Vec<Option<rust_decimal::Decimal>>,
+    Option<Vec<rust_decimal::Decimal>>,
+    Option<Vec<Option<rust_decimal::Decimal>>>
+);
+
+// R-1208: morm's own wrappers take their inner type's.
+macro_rules! wrapper_sql_type {
+    ($($w:ident),*) => {$(
+        impl<T: SqlType> SqlType for crate::values::$w<T> {
+            const CAST: &'static str = T::CAST;
+            const CAST_LIST: &'static str = T::CAST_LIST;
+            const CARRIER: Type = T::CARRIER;
+            const LIST_CARRIER: Type = T::LIST_CARRIER;
+            const CARRIES: &'static [&'static str] = T::CARRIES;
+            const CARRIES_LIST: &'static [&'static str] = T::CARRIES_LIST;
+            const TEXT_FORM: bool = T::TEXT_FORM;
+            const READ_AS: &'static str = T::READ_AS;
+            const READ_AS_LIST: &'static str = T::READ_AS_LIST;
+            const LABELS: &'static [&'static str] = T::LABELS;
+        }
+    )*};
+}
+
+wrapper_sql_type!(OrDefault, WriteOnly);
+
 #[cfg(test)]
 mod tests {
     use super::*;

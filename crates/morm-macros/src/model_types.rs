@@ -47,12 +47,6 @@ pub(crate) const FEATURE: Feature = Feature {
     }),
 };
 
-/// The column an explicit `sql` names, for the integer rules: the scalar
-/// column, or a list's element column.
-pub(crate) fn sql_column(col: &ColDef) -> Option<IntCol> {
-    col.sql.as_deref().map(|sql| int_column(sql).0)
-}
-
 /// The type a field holds inside its wrapper: `T` of `OrDefault<T>`.
 fn value_ty(col: &ColDef) -> TokenStream {
     let ty = &col.emit_ty;
@@ -279,11 +273,16 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             col.ty_span,
         ));
     }
+    // R-1208: a field's type is one morm can store, an `SqlType`, through a
+    // type alias too, or the error names the field.
+    out.extend(sql_type_check(col));
     // R-0201, R-0763, R-0199, S5-1 to S5-3, S5-6: the field's `sql` holds
-    // its whole type, in the same shape.
+    // its whole type, in the same shape; and then, R-1208, the type carries
+    // the `sql`'s type without loss.
     if let Some(sql) = &col.sql {
         let kind = probe(col, "KIND");
         let column = column_tokens(sql);
+        let (carries, decimal) = carries_check(col, sql);
         // A literal format string: braces in the `sql` are doubled.
         let messages = [
             format!(
@@ -362,7 +361,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
         out.extend(respan(
             quote!(
                 const _: () = match #p::fit(#kind, #column) {
-                    #p::Fit::Ok => (),
+                    #p::Fit::Ok => #carries,
                     #p::Fit::NotInt => ::core::panic!(#not_int),
                     #p::Fit::Rounds => ::core::panic!(#rounds),
                     #p::Fit::Fraction => ::core::panic!(#fraction),
@@ -377,7 +376,131 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             ),
             col.ty_span,
         ));
+        out.extend(decimal);
     }
+}
+
+/// The Rust type as written, for a message: `Vec<f32>`, not `Vec < f32 >`.
+fn written(ty: &Type) -> String {
+    let mut s = ty.to_token_stream().to_string();
+    for (from, to) in [
+        (" < ", "<"),
+        ("< ", "<"),
+        (" >", ">"),
+        (" :: ", "::"),
+        (":: ", "::"),
+        (" ,", ","),
+        ("& ", "&"),
+        ("' ", "'"),
+        (" [", "["),
+        ("[ ", "["),
+        (" ]", "]"),
+    ] {
+        s = s.replace(from, to);
+    }
+    s
+}
+
+/// R-1208: a const assertion that the field's type implements `SqlType`,
+/// through a trait of its own whose message names the field, so a type with
+/// none, through a type alias too, is refused saying which field.
+fn sql_type_check(col: &ColDef) -> TokenStream {
+    let ty = value_ty(col);
+    let field = &col.path;
+    let written = written(&col.ty);
+    let message = format!(
+        "`{field}`'s type `{written}` isn't a type morm can store in a column: it doesn't \
+         implement `morm::SqlType`"
+    )
+    .replace('{', "{{")
+    .replace('}', "}}");
+    let label = "this field's type has no `SqlType`";
+    let note = "morm maps Rust's integers and floats, `bool`, `char`, the string types, \
+                `Vec<u8>`, `Decimal`, `morm::Numeric`, the timestamp types, `Uuid`, \
+                `serde_json::Value`, `IpAddr`, `morm::Range<T>` and lists of them; a type of \
+                your own implements `morm::SqlType` to declare its cast, its carrier and the \
+                column types it carries";
+    respan(
+        quote!(
+            const _: () = {
+                #[diagnostic::on_unimplemented(message = #message, label = #label, note = #note)]
+                trait MormField {}
+                impl<T: ::morm::SqlType + ?Sized> MormField for T {}
+                const fn field<T: MormField + ?Sized>() {}
+                field::<#ty>();
+            };
+        ),
+        col.ty_span,
+    )
+}
+
+/// R-1208's check of a field's `sql`, the `Fit::Ok` arm of step 05's
+/// assertion: the field's type carries the column's type without loss, by
+/// `SqlType::CARRIES`, or, on a type morm doesn't know, has a text form.
+/// And R-0425's: `Decimal` on a `numeric` whose precision or scale is past
+/// its 28 digits.
+fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
+    let ty = value_ty(col);
+    let field = &col.path;
+    let written = written(&col.ty);
+    let ct = column_type(sql);
+    let key = ct.key();
+    let unknown = !ct.builtin();
+    let p = quote!(::morm::__private);
+    let why = if unknown {
+        format!(
+            "`{key}` is a type morm doesn't know, which only a type with a text form (`String`, \
+             `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to \
+             it; morm's enum, domain and composite types sit only on their own type"
+        )
+    } else if ct.element == "numeric" {
+        "a `numeric` column takes an integer type, `Decimal` or `morm::Numeric`: a float can't \
+         hold a decimal fraction exactly, so `f32` and `f64` are refused there"
+            .to_owned()
+    } else {
+        format!(
+            "its `morm::SqlType` lists the column types it carries without loss, and `{key}` \
+             isn't one of them"
+        )
+    };
+    let message = format!(
+        "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: {why}. Write a column type \
+         the field's type carries, or change the field's type"
+    )
+    .replace('{', "{{")
+    .replace('}', "}}");
+    let carries = quote!(
+        if !#p::carries::<#ty>(#key, #unknown) {
+            ::core::panic!(#message)
+        }
+    );
+    let mut decimal = TokenStream::new();
+    if ct.element == "numeric"
+        && let [precision, scale] = ct.mods.as_slice()
+        && (*precision > 28 || *scale > 28)
+    {
+        let message = format!(
+            "`{field}` is a `Decimal` on `{sql}`, whose values may have more than the 28 \
+             significant digits `Decimal` holds exactly, so a value read back could only be \
+             refused. Use `morm::Numeric`, which holds every `numeric` value, or a `numeric` \
+             with a precision and scale of 28 or less"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}");
+        decimal = respan(
+            quote!(
+                const _: () = {
+                    #[allow(unused_imports)]
+                    use #p::NotDecimal as _;
+                    if #p::Probe::<#ty>::DECIMAL {
+                        ::core::panic!(#message)
+                    }
+                };
+            ),
+            col.ty_span,
+        );
+    }
+    (carries, decimal)
 }
 
 /// `tokens` with every span set to `span`, so an assertion points at the
