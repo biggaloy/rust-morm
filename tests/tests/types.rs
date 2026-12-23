@@ -25,7 +25,7 @@ use std::ops::Bound;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use morm::__private::{Probe, col};
-use morm::convert::{Arg, Field, FieldList, Own};
+use morm::convert::{Arg, Field, FieldList, Free as FreeArg};
 use morm::{Column, Decimal, Error, Fits, Model, Numeric, Range, SqlType, Timestamp, Uuid};
 use morm_tests::{connect, simple_rows};
 use tokio_postgres::types::{ToSql, Type};
@@ -185,7 +185,7 @@ async fn cell<M, T: 'static, C, V>(
         }
         let own = V::CAST;
         simple_rows(client, "TRUNCATE m").await;
-        let fw = Own(write);
+        let fw = FreeArg(write);
         let params: Params = vec![fw.arg()];
         let inserted = exec(
             client,
@@ -207,7 +207,7 @@ async fn cell<M, T: 'static, C, V>(
         simple_rows(client, "TRUNCATE m").await;
         let params: Params = vec![w.arg()];
         exec(client, &insert, &params, prepared).await.unwrap();
-        let fp = Own(probe);
+        let fp = FreeArg(probe);
         let params: Params = vec![fp.arg()];
         let free_eq = format!(
             "SELECT count(*) FROM m WHERE {}",
@@ -584,7 +584,7 @@ async fn free_values_need_no_cast_of_their_own_and_a_column_still_checks_its_typ
     let s = String::from("x");
     let list = vec![String::from("a"), String::from("b")];
     for prepared in [false, true] {
-        let (n, v, l) = (Own(&null), Own(&s), Own(&list));
+        let (n, v, l) = (FreeArg(&null), FreeArg(&s), FreeArg(&list));
         let row = &exec(
             client,
             &format!(
@@ -650,6 +650,121 @@ async fn free_values_need_no_cast_of_their_own_and_a_column_still_checks_its_typ
         ),
         ("varchar", "bpchar", "varbit")
     );
+}
+
+// covers: R-1209, R-1213, T-0278
+#[tokio::test]
+async fn every_type_morm_maps_is_a_free_param_encoded_as_its_own_type() {
+    // `Param` encodes through `Fits<Self>` (owner decision, "Step 13's
+    // question"), so each of these binds free as `&dyn Param`, as
+    // `sql_unchecked`, `set_local` and `emit_keyed` take it, with its own
+    // cast and carrier; u32 and i8 no longer go as oid and "char".
+    let client = &session("morm_step13_param").await;
+    let n: Numeric = "-12345678901234567890.5".parse().unwrap();
+    let dec = Decimal::new(-15, 1);
+    let ts = Timestamp::from_unix_micros(0);
+    let id: Uuid = "00000000-0000-0000-0000-00000000002a".parse().unwrap();
+    let ip: IpAddr = "10.0.0.1".parse().unwrap();
+    let range = Range::Bounds {
+        lower: Bound::Included(1_i32),
+        upper: Bound::Excluded(5),
+    };
+    let s = String::from("hé");
+    let (s_ref, s_ref2) = (&*s, &s);
+    let json = serde_json::json!({"a": 1});
+    let boxed: Box<str> = "b".into();
+    let cow: std::borrow::Cow<'static, str> = "c".into();
+    let some: Option<u16> = Some(7);
+    let none: Option<u64> = None;
+    let bytes = vec![0_u8, 255];
+    let list: &[u32] = &[1, u32::MAX];
+    let date = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+    let time = NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).unwrap();
+    let cases: Vec<(&dyn morm::Param, &str, Option<&str>)> = vec![
+        (&u8::MAX, "int2", Some("255")),
+        (&u16::MAX, "int4", Some("65535")),
+        (&u32::MAX, "int8", Some("4294967295")),
+        (&u64::MAX, "numeric", Some("18446744073709551615")),
+        (&i8::MIN, "int2", Some("-128")),
+        (
+            &i128::MIN,
+            "numeric",
+            Some("-170141183460469231731687303715884105728"),
+        ),
+        (
+            &u128::MAX,
+            "numeric",
+            Some("340282366920938463463374607431768211455"),
+        ),
+        (&NonZeroI8::MIN, "int2", Some("-128")),
+        (&NonZeroI16::MAX, "int2", Some("32767")),
+        (&NonZeroI32::MIN, "int4", Some("-2147483648")),
+        (&NonZeroI64::MAX, "int8", Some("9223372036854775807")),
+        (
+            &NonZeroI128::MAX,
+            "numeric",
+            Some("170141183460469231731687303715884105727"),
+        ),
+        (&NonZeroU8::MAX, "int2", Some("255")),
+        (&NonZeroU16::MAX, "int4", Some("65535")),
+        (&NonZeroU32::MAX, "int8", Some("4294967295")),
+        (&NonZeroU64::MAX, "numeric", Some("18446744073709551615")),
+        (
+            &NonZeroU128::MAX,
+            "numeric",
+            Some("340282366920938463463374607431768211455"),
+        ),
+        (&-0.5_f32, "float4", Some("-0.5")),
+        (&true, "bool", Some("true")),
+        (&'x', "text", Some("x")),
+        (&s, "text", Some("hé")),
+        (&s_ref, "text", Some("hé")),
+        (&s_ref2, "text", Some("hé")),
+        (&boxed, "text", Some("b")),
+        (&cow, "text", Some("c")),
+        (&n, "numeric", Some("-12345678901234567890.5")),
+        (&dec, "numeric", Some("-1.5")),
+        (&ts, "timestamptz", Some("1970-01-01 06:00:00+06")),
+        (&id, "uuid", Some("00000000-0000-0000-0000-00000000002a")),
+        (&ip, "inet", Some("10.0.0.1/32")),
+        (&range, "int4range", Some("[1,5)")),
+        (&some, "int4", Some("7")),
+        (&none, "numeric", None),
+        (&bytes, "bytea", Some("\\x00ff")),
+        (&list, "int8[]", Some("{1,4294967295}")),
+        (&date, "date", Some("2024-02-29")),
+        (&time, "time", Some("23:59:59.999999")),
+        (&json, "jsonb", Some("{\"a\": 1}")),
+    ];
+    for prepared in [false, true] {
+        for (value, cast, want) in &cases {
+            assert_eq!(value.cast(), *cast);
+            let free = FreeArg(*value);
+            let row = &exec(
+                client,
+                &format!("SELECT (($1::{cast}))::text"),
+                &[free.arg()],
+                prepared,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{cast}: {e}"))[0];
+            assert_eq!(row.get::<_, Option<&str>>(0), *want, "{cast}");
+        }
+        // str and [T] themselves, unsized, are Params too.
+        let (s, l) = (FreeArg("x"), FreeArg(&[1_u8, 2][..]));
+        let row = &exec(
+            client,
+            "SELECT (($1::text)), (($2::bytea))::text",
+            &[s.arg(), l.arg()],
+            prepared,
+        )
+        .await
+        .unwrap()[0];
+        assert_eq!(
+            (row.get::<_, &str>(0), row.get::<_, &str>(1)),
+            ("x", "\\x0102")
+        );
+    }
 }
 
 /// Reads the single column of `SELECT {value}::{column}` as a field of type
@@ -1108,6 +1223,8 @@ fn the_readme_says_numeric_is_slower_and_how_to_compare_times() {
          cents, the fastest choice."
     ));
     assert!(readme.contains("compare stored values, not values read from the clock"));
+    // The section is there once (S13-11).
+    assert_eq!(readme.matches("\n## Numbers and times\n").count(), 1);
 }
 
 // covers: R-0419, R-0421, R-0420

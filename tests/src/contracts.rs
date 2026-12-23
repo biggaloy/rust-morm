@@ -270,6 +270,10 @@ impl Param for Shout {
     fn is_null(&self) -> bool {
         false
     }
+
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
+        self.to_sql_checked(carrier, out)
+    }
 }
 
 // ---- Groups: MaskBits and GlobalGroups by hand, as `groups!` emits them ----

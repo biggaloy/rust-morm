@@ -6,8 +6,8 @@
 //! `timestamp` as its UTC wall time, a `NaiveDateTime` on `timestamptz` as UTC,
 //! `IpAddr` on `cidr`, `String` on `json` or `jsonb` as a text carrier cast to
 //! the column's type, and each element alike for a list. Sessions always run
-//! with `TimeZone = 'UTC'`. A free value is encoded by its own `ToSql`, as its
-//! own [`SqlType`]'s carrier.
+//! with `TimeZone = 'UTC'`. A free value is encoded the same way, as its own
+//! [`SqlType`]'s carrier, through `Fits<Self>`.
 //!
 //! This module freezes the layer's shape: [`Field`], [`FieldList`] and [`Free`]
 //! are the carrier-tagged borrows `sql!` and the builders put in a query's
@@ -22,7 +22,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use bytes::BytesMut;
-use tokio_postgres::types::{Format, IsNull, ToSql, Type};
+use tokio_postgres::types::{IsNull, ToSql, Type};
 
 #[cfg(doc)]
 use crate::param::SqlType;
@@ -63,7 +63,10 @@ pub trait Arg: Send + Sync {
     }
 }
 
-/// A free value: encoded by its own `ToSql`, as its own carrier.
+/// A free value: encoded by the conversion layer as its own [`SqlType`]'s
+/// carrier, through [`Param`] (for an `SqlType`, its `Fits<Self>`), so every
+/// type morm maps binds free as its own type, `u8` to `u128` and `NonZero*`
+/// among them.
 pub struct Free<'a, V: ?Sized>(pub &'a V);
 
 impl<V: Param + ?Sized> Arg for Free<'_, V> {
@@ -74,56 +77,16 @@ impl<V: Param + ?Sized> Arg for Free<'_, V> {
 
 impl<V: Param + ?Sized> ToSql for Free<'_, V> {
     fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> EncodeResult {
-        self.0.to_sql_checked(ty, out)
-    }
-
-    fn accepts(_: &Type) -> bool {
-        // The carrier comes from the value itself, and the value checks it.
-        true
-    }
-
-    fn to_sql_checked(&self, ty: &Type, out: &mut BytesMut) -> EncodeResult {
-        self.0.to_sql_checked(ty, out)
-    }
-
-    fn encode_format(&self, ty: &Type) -> Format {
-        self.0.encode_format(ty)
-    }
-}
-
-/// A free value of a type with an [`SqlType`](crate::SqlType), encoded by the
-/// conversion layer as its own carrier, through `Fits<Self>`, where [`Free`]
-/// encodes through the value's `ToSql`. Every type morm maps has a `Fits<Self>`
-/// (step 13), so `u8`, `u16`, `u64`, `i128`, `u128` and `NonZero*`, which have
-/// no `ToSql`, and `u32` and `i8`, whose `ToSql` writes `oid` and `"char"`,
-/// bind free as their own types, `int2` to `numeric`. Not public API.
-#[doc(hidden)]
-pub struct Own<'a, V: ?Sized>(pub &'a V);
-
-impl<V: crate::param::SqlType + Fits<V> + Sync> Arg for Own<'_, V> {
-    fn arg(&self) -> (&(dyn ToSql + Sync), Type) {
-        (self, V::CARRIER)
-    }
-}
-
-impl<V: Fits<V> + Sync> ToSql for Own<'_, V> {
-    fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> EncodeResult {
         self.0.encode(ty, out)
     }
 
     fn accepts(_: &Type) -> bool {
-        // Declared as the value's own carrier, which Fits encodes.
+        // Declared as the value's own carrier, which the value encodes.
         true
     }
 
     fn to_sql_checked(&self, ty: &Type, out: &mut BytesMut) -> EncodeResult {
         self.0.encode(ty, out)
-    }
-}
-
-impl<V: ?Sized> fmt::Debug for Own<'_, V> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Own(..)")
     }
 }
 

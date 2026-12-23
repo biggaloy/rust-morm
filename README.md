@@ -68,13 +68,6 @@ use morm as _;
 - Postgres stores microseconds and chrono nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
 - Timestamps are chrono's (the `chrono` feature, on by default) or the `time` crate's (the `time` feature); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default.
 
-## Numbers and times
-
-- `numeric` maps to `Decimal` (the `decimal` feature, on by default) where every value fits its 28 significant digits, and to `morm::Numeric`, which holds every `numeric` value, `NaN` and `Infinity` included, otherwise. Neither is ever rounded: a value `Decimal` can't hold exactly is `Error::Decimal` on read, and a value with more digits after the point than a `numeric(p, s)` column's scale is a validation error on write, where Postgres would round it with no error. Use `clean` when rounding is what you want.
-- `numeric` decoding is slower than integer decoding. When a column holds a fixed number of decimal places and speed matters most, store `bigint` minor units, such as cents, the fastest choice.
-- Postgres stores microseconds and chrono nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
-- Timestamps are chrono's (the `chrono` feature, on by default) or the `time` crate's (the `time` feature); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default.
-
 ## Requirements
 
 - Rust 1.99.1 or later

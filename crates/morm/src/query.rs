@@ -311,6 +311,29 @@ macro_rules! field_value {
                 ::core::convert::Into::into(::core::clone::Clone::clone(self))
             }
         }
+
+        // A type with a `Fits<Self>` also fits a field of its own reference
+        // type, so `&v` is a free parameter as `v` is (`Param` encodes through
+        // `Fits<Self>`, owner decision "Step 13's question"). `for<..>` keeps
+        // the bound from being trivially false for a type with no `Fits<Self>`,
+        // so it still registers.
+        impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+        where
+            for<'__morm_hr> $ty: $crate::Fits<$ty>,
+            $($($bound)*)?
+        {
+            #[inline]
+            fn encode(
+                &self,
+                carrier: &$crate::__private::tokio_postgres::types::Type,
+                out: &mut $crate::__private::bytes::BytesMut,
+            ) -> ::core::result::Result<
+                $crate::__private::tokio_postgres::types::IsNull,
+                ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>,
+            > {
+                <$ty as $crate::Fits<$ty>>::encode(self, carrier, out)
+            }
+        }
     };
 
     // A type with no parameters.

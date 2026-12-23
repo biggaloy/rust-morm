@@ -291,8 +291,8 @@ impl<T: RangeElem> Put for Range<T> {
     }
 }
 
-/// `value` fits fields of each of these types, and an `Option` of each, and
-/// a free reference to one encodes as the value does.
+/// `value` fits fields of each of these types, and an `Option` of each (a
+/// free reference to one gets its `Fits<&V>` from `field_value!`).
 macro_rules! fits {
     ($value:ty: $($field:ty),+ $(,)?) => {
         $(
@@ -310,14 +310,6 @@ macro_rules! fits {
                 }
             }
         )+
-
-        // A free `&v`: `Free` encodes a value through `Fits<Self>`.
-        impl<'a> Fits<&'a $value> for $value {
-            #[inline]
-            fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-                Put::put(self, carrier, out)
-            }
-        }
     };
 }
 
@@ -489,13 +481,6 @@ impl<T: RangeElem + Sync> Fits<Option<Range<T>>> for Range<T> {
     }
 }
 
-impl<T: RangeElem + Sync> Fits<&Range<T>> for Range<T> {
-    #[inline]
-    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-        Put::put(self, carrier, out)
-    }
-}
-
 /// Writes `items` as `carrier`, an array type, each element through its
 /// field's `Fits` as the array's element type; or, for `bytea`, a list of
 /// `u8` as its bytes (R-0186).
@@ -585,7 +570,7 @@ macro_rules! fits_list {
 
 fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
 
-// A free list, `&[v]`: `Free` encodes a value through `Fits<Self>`.
+// A free list, `&[v]`: `[T]`'s `Param` encodes through it.
 impl<T, V: Fits<T>> Fits<&[T]> for [V] {
     #[inline]
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {

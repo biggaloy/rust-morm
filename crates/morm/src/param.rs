@@ -118,22 +118,34 @@ macro_rules! list_sql_type {
 list_sql_type!(Vec<T>);
 list_sql_type!([T]);
 
-/// A parameter: a value with its cast and carrier. Object safe, so runtime
-/// fragments take `&[&dyn Param]`.
+/// A parameter: a value with its cast and carrier, encoded by the conversion
+/// layer. Object safe, so runtime fragments take `&[&dyn Param]`.
 ///
-/// Every type that implements [`SqlType`] and `ToSql` is a `Param`, with
-/// `SqlType`'s cast and carrier; `Option<T>` is `NULL` when it's `None`. A
-/// type that isn't an `SqlType` may implement it by hand.
-pub trait Param: ToSql + Sync {
+/// Every type that implements [`SqlType`] and [`Fits<Self>`](Fits) is a
+/// `Param`, with `SqlType`'s cast and carrier, encoded as that carrier through
+/// `Fits<Self>` (owner decision, "Step 13's question"), so every type morm
+/// maps is a free parameter, `u8`, `u16`, `u32`, `u64`, `i8`, `i128`, `u128`
+/// and `NonZero*` among them, each as its own `SqlType`'s carrier. `str` and
+/// `[T]` are `Param`s too, through `Fits<&str>` and `Fits<&[T]>`; `&T` is one
+/// when `T` has a `Fits<&T>`, as every type morm maps has; `Option<T>` is
+/// `NULL` when it's `None`. A type that isn't an `SqlType` may implement it by
+/// hand, writing `encode`.
+pub trait Param: Sync {
     /// The cast written after the parameter, as `($n::cast)`.
     fn cast(&self) -> &'static str;
     /// The built-in type the parameter is declared and encoded as.
     fn carrier(&self) -> Type;
     /// Whether the value is `NULL`.
     fn is_null(&self) -> bool;
+    /// Writes the value as `carrier`, its own carrier.
+    fn encode(
+        &self,
+        carrier: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>>;
 }
 
-impl<T: SqlType + ToSql + Sync + ?Sized> Param for T {
+impl<T: SqlType + Fits<T> + Sync> Param for T {
     fn cast(&self) -> &'static str {
         T::CAST
     }
@@ -144,6 +156,58 @@ impl<T: SqlType + ToSql + Sync + ?Sized> Param for T {
 
     fn is_null(&self) -> bool {
         SqlType::is_null(self)
+    }
+
+    fn encode(
+        &self,
+        carrier: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>> {
+        Fits::<T>::encode(self, carrier, out)
+    }
+}
+
+impl Param for str {
+    fn cast(&self) -> &'static str {
+        <str as SqlType>::CAST
+    }
+
+    fn carrier(&self) -> Type {
+        <str as SqlType>::CARRIER
+    }
+
+    fn is_null(&self) -> bool {
+        false
+    }
+
+    fn encode(
+        &self,
+        carrier: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>> {
+        Fits::<&str>::encode(self, carrier, out)
+    }
+}
+
+impl<T: SqlType + Fits<T> + Sync> Param for [T] {
+    fn cast(&self) -> &'static str {
+        <[T] as SqlType>::CAST
+    }
+
+    fn carrier(&self) -> Type {
+        <[T] as SqlType>::CARRIER
+    }
+
+    fn is_null(&self) -> bool {
+        false
+    }
+
+    fn encode(
+        &self,
+        carrier: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn StdError + Sync + Send>> {
+        Fits::<&[T]>::encode(self, carrier, out)
     }
 }
 
