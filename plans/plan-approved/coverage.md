@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1304 requirements, 338 test obligations.
+Totals: 1306 requirements, 340 test obligations.
 
 ## Requirements
 
@@ -58,7 +58,7 @@ Totals: 1304 requirements, 338 test obligations.
 | R-0046 | code | 28 | 85 | **Registration:** models, objects and `sql!` queries register themselves through a distrib… |
 | R-0047 | info | 01 | 87 | Cargo features of `morm`: |
 | R-0048 | code | 10 | 89 | - `tls`: rustls for TCP connections. The connector and its certificates load only when `ss… |
-| R-0049 | code | 13 | 90 | - `chrono` (default) / `time`: timestamp types |
+| R-0049 | code | 13 | 90 | - `time` (default) / `chrono` (opt-in): timestamp types. chrono is deprecated and unmaint… |
 | R-0050 | code | 13 | 91 | - `uuid` (default): UUID columns and UUIDv7 generation |
 | R-0051 | code | 23 | 92 | - `json` (default): `jsonb` and JSON output |
 | R-0052 | code | 13 | 93 | - `decimal` (default): `Decimal` for `numeric` columns, through `rust_decimal` (section 8) |
@@ -1314,6 +1314,8 @@ Totals: 1304 requirements, 338 test obligations.
 | R-1302 | code | 13 | 0 | - **Reading a field on an explicit `sql` of another type it carries.** A field whose expli… |
 | R-1303 | code | 12 | 0 | - **Reading notifications:** `held.notification().await` waits for the next notification o… |
 | R-1304 | code | 12 | 0 | - **A closed pool says so.** After `db.close()`, a checkout or `db.hold()` returns `PoolCl… |
+| R-1305 | code | 41 | 0 | **The startup check refuses a type of Postgres's own that morm doesn't list.** morm-core'… |
+| R-1306 | code | 50 | 0 | **A new Postgres major is supported only once CI runs it.** Before a release, its README … |
 
 ## Test obligations
 
@@ -1657,3 +1659,5 @@ Totals: 1304 requirements, 338 test obligations.
 | T-0336 | trybuild | 04 | **`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from anothe… |
 | T-0337 | integration | 17 | **`OrDefault<T>` as a model field, on Postgres 15–18:** a model with an `OrDefault<i64>` f… |
 | T-0338 | integration | 13 | **Reading on an explicit `sql`, on Postgres 15–18:** with the session's `TimeZone` not UTC… |
+| T-0339 | integration | 41 | **A type of Postgres's own that morm doesn't list, at startup, on Postgres 15–18:** with … |
+| T-0340 | suite | 50 | **Supported Postgres majors match CI:** a check in `ci` reads the README's requirements a… |
