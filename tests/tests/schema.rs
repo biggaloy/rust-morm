@@ -648,3 +648,209 @@ async fn domains_and_postgres_18_not_null_names() {
     assert_eq!(r.is_err(), major >= 18, "{r:?}");
     simple_rows(&client, &format!("DROP SCHEMA {SCHEMA_C} CASCADE")).await;
 }
+
+/// S6-21's schema of its own, as for `SCHEMA_B`.
+const SCHEMA_D: &str = "morm_s06d";
+
+/// `RuledHere`'s `clean`: a private function of this file.
+fn trimmed_here(s: String) -> morm::Result<String> {
+    Ok(s.trim().to_owned())
+}
+
+/// `RuledHere`'s `blocking` `clean`.
+fn lowered_here(s: String) -> morm::Result<String> {
+    Ok(s.to_lowercase())
+}
+
+/// Every rule key on a base's fields, the base in this crate (S6-21), as
+/// `morm_tests::bases::RuledThere` has them in another.
+#[morm::base(base = "pk_only")]
+pub struct RuledHere {
+    #[col(min = 1, max = 100, db_check)]
+    pub qty: i32,
+    #[col(len = "2..=4", db_check)]
+    pub code: String,
+    #[col(choices = "a,b", db_check)]
+    pub kind: String,
+    #[col(clean = "trimmed_here")]
+    pub name: String,
+    #[col(clean = "lowered_here", blocking)]
+    pub secret: String,
+}
+
+/// A model on `RuledHere`, with a rule and a `clean` of its own, which a
+/// model that uses a base needs to work as well (S6-21).
+#[morm::model(table = "ruled_near", schema = "morm_s06d", base = RuledHere)]
+pub struct RuledNear {
+    #[col(min = 0, db_check)]
+    pub own: i32,
+    #[col(clean = "trimmed_here")]
+    pub own_name: String,
+}
+
+/// A model on `RuledThereToo`, from another crate, through two bases, with
+/// a rule and a `clean` of its own.
+#[morm::model(
+    table = "ruled_far",
+    schema = "morm_s06d",
+    base = morm_tests::bases::RuledThereToo
+)]
+pub struct RuledFar {
+    #[col(min = 0, db_check)]
+    pub own: i32,
+    #[col(clean = "trimmed_here")]
+    pub own_name: String,
+}
+
+/// What a model on a ruled base gives each field, for one row.
+trait RuledRow: morm::__private::Rules + Default {
+    fn set(&mut self, field: &str, value: &str);
+    fn get(&self, field: &str) -> String;
+}
+
+macro_rules! ruled_row {
+    ($m:ty, $($extra:ident),*) => {
+        impl RuledRow for $m {
+            fn set(&mut self, field: &str, value: &str) {
+                match field {
+                    "qty" => self.qty = value.parse().unwrap(),
+                    "code" => self.code = value.to_owned(),
+                    "kind" => self.kind = value.to_owned(),
+                    "name" => self.name = value.to_owned(),
+                    "secret" => self.secret = value.to_owned(),
+                    "own" => self.own = value.parse().unwrap(),
+                    "own_name" => self.own_name = value.to_owned(),
+                    $(stringify!($extra) => self.$extra = value.parse().unwrap(),)*
+                    _ => panic!("{field}"),
+                }
+            }
+            fn get(&self, field: &str) -> String {
+                match field {
+                    "name" => self.name.clone(),
+                    "secret" => self.secret.clone(),
+                    "own_name" => self.own_name.clone(),
+                    _ => panic!("{field}"),
+                }
+            }
+        }
+    };
+}
+ruled_row!(RuledNear,);
+ruled_row!(RuledFar, extra);
+
+/// A row every rule takes.
+fn ruled_good<M: RuledRow>() -> M {
+    let mut row = M::default();
+    for (field, value) in [("qty", "1"), ("code", "ab"), ("kind", "a")] {
+        row.set(field, value);
+    }
+    row
+}
+
+/// The fields whose rules `row` breaks, through `check_rules` as a write
+/// runs it.
+fn ruled_refuses<M: morm::__private::Rules>(row: &M) -> Vec<&'static str> {
+    match morm::__private::check_rules(row) {
+        Ok(()) => Vec::new(),
+        Err(morm::Error::Validation(errors)) => {
+            errors.errors().iter().filter_map(|e| e.field).collect()
+        }
+        Err(other) => panic!("{other}"),
+    }
+}
+
+/// Each rule on a base's field, on one model: the app refuses each value at
+/// each boundary its rule refuses, `clean` and a `blocking` one run their
+/// functions, and Postgres's CHECK from `db_check` refuses what the rule
+/// does.
+async fn ruled_base<M: RuledRow>(client: &Client, meta: &ModelMeta, extra: &[(&str, &str, &str)]) {
+    // (field, a value its rule refuses, the same as SQL), each at a boundary.
+    let mut cases = vec![
+        ("qty", "0", "0"),
+        ("qty", "101", "101"),
+        ("code", "a", "'a'"),
+        ("code", "abcde", "'abcde'"),
+        ("kind", "c", "'c'"),
+        ("own", "-1", "-1"),
+    ];
+    cases.extend_from_slice(extra);
+    assert_eq!(ruled_refuses(&ruled_good::<M>()), Vec::<&str>::new());
+    for (field, bad, _) in &cases {
+        let mut row = ruled_good::<M>();
+        row.set(field, bad);
+        assert_eq!(ruled_refuses(&row), vec![*field], "{field} = {bad}");
+    }
+
+    let mut row = ruled_good::<M>();
+    row.set("name", "  n  ");
+    row.set("secret", "SeCret");
+    row.set("own_name", " o ");
+    row.clean().unwrap();
+    assert_eq!(row.get("own_name"), "o");
+    assert_eq!(
+        (row.get("name"), row.get("secret")),
+        ("n".into(), "SeCret".into())
+    );
+    row.clean_blocking().unwrap();
+    assert_eq!(row.get("secret"), "secret");
+    assert!(M::RULES && M::CLEAN && M::CLEAN_BLOCKING);
+
+    build(client, meta).await;
+    let table = meta.table;
+    let names: Vec<&str> = meta.constraints.iter().map(|c| c.name).collect();
+    for (field, _, _) in &cases {
+        let name = format!("__CHK_{table}_{field}_rules__");
+        assert!(names.contains(&name.as_str()), "{name} in {names:?}");
+    }
+    let insert = |over: Option<(&str, &str)>| {
+        let mut values = vec![
+            ("id", "1"),
+            ("qty", "1"),
+            ("code", "'ab'"),
+            ("kind", "'a'"),
+            ("name", "'n'"),
+            ("secret", "'s'"),
+            ("own", "0"),
+            ("own_name", "'o'"),
+        ];
+        values.extend(extra.iter().map(|(f, _, _)| (*f, "0")));
+        if let Some((field, value)) = over {
+            values.iter_mut().find(|(f, _)| *f == field).unwrap().1 = value;
+        }
+        let (cols, vals): (Vec<&str>, Vec<&str>) = values.into_iter().unzip();
+        format!(
+            "INSERT INTO {table} ({}) VALUES ({})",
+            cols.join(", "),
+            vals.join(", ")
+        )
+    };
+    for (field, _, sql) in &cases {
+        let e = client
+            .batch_execute(&insert(Some((field, sql))))
+            .await
+            .unwrap_err();
+        let db = e.as_db_error().unwrap_or_else(|| panic!("{e}"));
+        assert_eq!(db.code().code(), "23514", "{db}");
+        assert_eq!(
+            db.constraint(),
+            Some(format!("__CHK_{table}_{field}_rules__").as_str())
+        );
+    }
+    simple_rows(client, &insert(None)).await;
+}
+
+// covers: R-0138, R-0140, R-0141, R-0176, R-0292, R-0302
+#[tokio::test]
+async fn every_rule_key_works_on_a_base_field_here_and_from_another_crate() {
+    let client = connect().await;
+    for sql in [
+        format!("DROP SCHEMA IF EXISTS {SCHEMA_D} CASCADE"),
+        format!("CREATE SCHEMA {SCHEMA_D}"),
+        format!("SET search_path TO {SCHEMA_D}"),
+    ] {
+        simple_rows(&client, &sql).await;
+    }
+    ruled_base::<RuledNear>(&client, &RuledNear::__MORM_META, &[]).await;
+    ruled_base::<RuledFar>(&client, &RuledFar::__MORM_META, &[("extra", "6", "6")]).await;
+    simple_rows(&client, &format!("DROP SCHEMA {SCHEMA_D} CASCADE")).await;
+}

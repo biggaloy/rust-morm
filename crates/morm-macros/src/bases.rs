@@ -336,6 +336,13 @@ pub(crate) fn base(args: TokenStream, item: TokenStream, salt: &str) -> TokenStr
         &ir.fields,
         inherited,
     ));
+    // Its fields' `clean`, where the base is written (S6-21).
+    out.extend(crate::rules::base_cleans(
+        ident,
+        parent.as_ref(),
+        &ir.fields,
+        inherited,
+    ));
     // Each field's type, where the base is written.
     for (i, f) in ir.fields.iter().enumerate() {
         let ty = match (&parent, i < inherited) {

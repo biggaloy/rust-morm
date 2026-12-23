@@ -209,6 +209,10 @@ pub(crate) struct ColDef {
     /// The field's `#[col]` arguments as written, for a feature that reads
     /// keys of its own, such as step 09's rules.
     pub(crate) metas: Vec<Meta>,
+    /// For a base's field, the base's path and the field's position in it
+    /// ([`FieldIr::base`](crate::ir::FieldIr)), through which what its
+    /// options name resolves where the base is written: its `clean`.
+    pub(crate) base: Option<(syn::Path, usize)>,
 }
 
 /// A SQL default the macro reads into `Default` and `new` (R-0367).
@@ -1266,6 +1270,7 @@ fn parse_col(
         was: was.into_iter().map(|(w, _)| w).collect(),
         uuid_v7,
         metas: field.col.clone(),
+        base: field.base.clone(),
     })
 }
 

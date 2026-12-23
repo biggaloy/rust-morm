@@ -52,3 +52,39 @@ pub struct Owned {
     pub code: String,
     pub archived_at: Option<Timestamp>,
 }
+
+/// `RuledThere`'s `clean`: a private function of this module, named by a
+/// path that resolves only here, so a model in another crate reaches it
+/// through the base (S6-21).
+fn trimmed(s: String) -> morm::Result<String> {
+    Ok(s.trim().to_owned())
+}
+
+/// `RuledThere`'s `blocking` `clean`, as `trimmed`.
+fn lowered(s: String) -> morm::Result<String> {
+    Ok(s.to_lowercase())
+}
+
+/// Every rule key on a base's fields, for `tests/schema.rs` to use from
+/// another crate (S6-21): each works as on a model's own field.
+#[morm::base(base = "pk_only")]
+pub struct RuledThere {
+    #[col(min = 1, max = 100, db_check)]
+    pub qty: i32,
+    #[col(len = "2..=4", db_check)]
+    pub code: String,
+    #[col(choices = "a,b", db_check)]
+    pub kind: String,
+    #[col(clean = "trimmed")]
+    pub name: String,
+    #[col(clean = "lowered", blocking)]
+    pub secret: String,
+}
+
+/// A base extending `RuledThere`, so a model takes its rules and `clean`
+/// through two bases (S6-21).
+#[morm::base(base = RuledThere)]
+pub struct RuledThereToo {
+    #[col(max = 5, db_check)]
+    pub extra: i16,
+}
