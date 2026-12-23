@@ -1,6 +1,6 @@
 # Brief: serde minimum off the yanked version
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its PR isn't open after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #28 merged, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its PR isn't open after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

@@ -1,6 +1,6 @@
 # Brief: step 12, the nightly property-test failure
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its work isn't on a PR after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #27, head `72c92d5`, CI green, workflows only, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its work isn't on a PR after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
