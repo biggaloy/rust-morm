@@ -156,3 +156,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 06's focused check 4 (`reviews/step-06-check-4.md`, 2026-12-23), nit
 
 - **S6-18** (R-0367, PR #17's body): "a fraction is left to Postgres, which rounds it" is wrong for an integer field over a `numeric` column with no scale: Postgres keeps `1.5` and the whole-number range check refuses the insert. Behaviour follows the owner's decision; fix the wording.
+
+### From step 09's focused check 6 (`reviews/step-09-check-6.md`, 2026-12-23), nit
+
+- **S9-22** (rules): Postgres joins two string literals separated by a newline (`'0' -- c` newline `'5'`), but morm leaves that default unchecked. Predates fix 5; also happens with no comment.
