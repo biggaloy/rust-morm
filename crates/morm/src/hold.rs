@@ -151,10 +151,12 @@ struct Notes {
 
 /// A hold's lost connections, recorded as soon as a loss is found and
 /// cleared only by returning `ConnectionLost`, so a use cut off between the
-/// two never loses the report (R-0697, R-1303).
+/// two never loses the report (R-0697, R-1303). Two marks, each cleared
+/// only by its own kind of use: the listener's `ConnectionLost` never stands
+/// in for another task's, whose session state went with the session.
 #[derive(Default)]
 struct Losses {
-    /// Not yet returned by any use.
+    /// Not yet returned by a use other than `notification()`.
     uses: Option<Lost>,
     /// Not yet returned by `notification()`, which learns of every loss
     /// while the hold listens, even one another use has reported.
@@ -370,16 +372,22 @@ impl Held {
     /// come; a hold that listens but never reads keeps every one until it
     /// reads or is released.
     ///
-    /// When the connection is lost, it returns `ConnectionLost` once, as
-    /// any use does, since notifications sent meanwhile are lost; also if
-    /// another use has reported the loss and opened a new connection, and
-    /// also if a call is cut off, as by a `select!` or a timeout, while it
-    /// finds the loss: a listener always learns it may have missed some.
+    /// When the connection is lost, it returns `ConnectionLost` once, since
+    /// notifications sent meanwhile are lost; also if another use has
+    /// reported the loss and opened a new connection, and also if a call is
+    /// cut off, as by a `select!` or a timeout, while it finds the loss: a
+    /// listener always learns it may have missed some. The hold's other
+    /// uses are told separately: the next one also returns `ConnectionLost`
+    /// once, so a task that relied on the lost session's state (an advisory
+    /// lock, a temp table, a `SET`) learns it's gone (R-0697).
+    ///
     /// Then, to miss nothing: first make the hold reconnect with any use of
     /// it, such as `held.listen(channel)` again (every channel is
-    /// subscribed again), then reload what the listener serves, then call
-    /// this again. What arrives meanwhile is kept, and may repeat what the
-    /// reload read (R-0699).
+    /// subscribed again); on a hold used only to listen, that call returns
+    /// `ConnectionLost` once more, as the hold's other uses are told of the
+    /// loss too, so call it again until it succeeds. Then reload what the
+    /// listener serves, then call this again. What arrives meanwhile is
+    /// kept, and may repeat what the reload read (R-0699).
     pub async fn notification(&self) -> Result<Notification> {
         loop {
             {
@@ -484,7 +492,8 @@ impl Held {
     /// read from the statement's error or from the error the socket task kept
     /// (R-0697, SG). The loss is recorded before the wait for the socket
     /// task, so if this future is dropped there, the next use returns it.
-    /// `listener` for `notification()`, which reports it to the listener too.
+    /// `listener` for `notification()`, which returns the listener's mark;
+    /// any other use returns the other uses' mark.
     async fn lost(
         &self,
         inner: &mut Inner,
@@ -514,18 +523,19 @@ impl Held {
 
     /// A loss not yet returned, cleared here, in the poll that returns it:
     /// for `notification()` (`listener`), one the listener hasn't had; for
-    /// any other use, one no use has had. A connection still stored whose
-    /// loss it is is taken out, freeing its slot.
+    /// any other use, one no other use has had. Each clears only its own
+    /// mark, so the listener and the other uses are each told of a loss
+    /// once, and a listener told of an older loss never clears the mark of
+    /// a newer one (R-0697, R-1303). A connection still stored whose loss
+    /// it is is taken out, freeing its slot.
     fn report(&self, inner: &mut Inner, listener: bool) -> Option<Error> {
         let lost = {
             let mut losses = self.losses();
-            let uses = losses.uses.take();
-            let heard = if listener {
+            if listener {
                 losses.listener.take()
             } else {
-                None
-            };
-            heard.or(uses)?
+                losses.uses.take()
+            }?
         };
         if inner.object.as_ref().is_some_and(|o| o.watch.id == lost.id) {
             let mut slot = Object::take(inner.object.take().expect("checked"));
