@@ -325,7 +325,28 @@ fits!(i16: i16, i32, i64, i128);
 fits!(i32: i32, i64, i128);
 fits!(i64: i64, i128);
 fits!(i128: i128);
-fits!(u8: u8, i16, u16, i32, u32, i64, u64, i128, u128);
+fits!(u8: i16, u16, i32, u32, i64, u64, i128, u128);
+
+// u8 on its own field, whose list is `bytea`: a list of them is copied as
+// the bytes they are, at the driver's speed (S13-8).
+impl Fits<u8> for u8 {
+    #[inline]
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
+        Put::put(self, carrier, out)
+    }
+
+    #[inline]
+    fn bytes(list: &[Self]) -> Option<&[u8]> {
+        Some(list)
+    }
+}
+
+impl Fits<Option<u8>> for u8 {
+    #[inline]
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
+        Put::put(self, carrier, out)
+    }
+}
 fits!(u16: u16, i32, u32, i64, u64, i128, u128);
 fits!(u32: u32, i64, u64, i128, u128);
 fits!(u64: u64, i128, u128);
@@ -484,14 +505,15 @@ impl<T: RangeElem + Sync> Fits<Option<Range<T>>> for Range<T> {
 /// Writes `items` as `carrier`, an array type, each element through its
 /// field's `Fits` as the array's element type; or, for `bytea`, a list of
 /// `u8` as its bytes (R-0186).
-fn put_list<'v, T, V: Fits<T> + 'v>(
-    items: impl ExactSizeIterator<Item = &'v V>,
-    carrier: &Type,
-    out: &mut BytesMut,
-) -> EncodeResult {
+fn put_list<T, V: Fits<T>>(items: &[V], carrier: &Type, out: &mut BytesMut) -> EncodeResult {
     if *carrier == Type::BYTEA {
-        // Each element is a u8: written as an int2 and read back, so the
-        // value's own encoder decides, with no heap use.
+        // A list of u8: its bytes, in one copy (S13-8).
+        if let Some(bytes) = V::bytes(items) {
+            out.put_slice(bytes);
+            return Ok(IsNull::No);
+        }
+        // Any other element that fits a u8 field: written as an int2 and
+        // read back, so the value's own encoder decides, with no heap use.
         for item in items {
             let at = out.len();
             item.encode(&Type::INT2, out)?;
@@ -510,6 +532,7 @@ fn put_list<'v, T, V: Fits<T> + 'v>(
         return Err(refused("list", carrier));
     };
     let len = i32::try_from(items.len()).map_err(|_| "a list too long for an array")?;
+    let items = items.iter();
     let start = out.len();
     out.put_i32(i32::from(len > 0));
     // Whether an element is NULL, filled in below.
@@ -548,21 +571,21 @@ macro_rules! fits_list {
         impl<T, V: Fits<T>, $($gen)*> Fits<Vec<T>> for $value {
             #[inline]
             fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-                put_list(self.iter(), carrier, out)
+                put_list(&self[..], carrier, out)
             }
         }
 
         impl<T, V: Fits<T>, $($gen)*> Fits<Option<Vec<T>>> for $value {
             #[inline]
             fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-                put_list(self.iter(), carrier, out)
+                put_list(&self[..], carrier, out)
             }
         }
 
         impl<T, V: Fits<T>, $($gen)*> FitsList<T> for $value {
             #[inline]
             fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-                put_list(self.iter(), carrier, out)
+                put_list(&self[..], carrier, out)
             }
         }
     )*};
@@ -574,7 +597,7 @@ fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
 impl<T, V: Fits<T>> Fits<&[T]> for [V] {
     #[inline]
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-        put_list(self.iter(), carrier, out)
+        put_list(&self[..], carrier, out)
     }
 }
 
@@ -648,6 +671,48 @@ mod tests {
             Fits::<Option<i64>>::encode(&none, &Type::INT8, &mut out).unwrap(),
             IsNull::Yes
         ));
+    }
+
+    // covers: R-1207, R-0186
+    #[test]
+    fn bytea_writes_at_the_drivers_speed() {
+        // S13-8: a list of u8 on bytea is one copy of its bytes, as
+        // tokio-postgres's own Vec<u8> encoding is, never a byte at a time.
+        use std::time::{Duration, Instant};
+        use tokio_postgres::types::ToSql;
+        let data: Vec<u8> = (0..16 << 20).map(|i: u32| i as u8).collect();
+        assert_eq!(
+            <u8 as Fits<u8>>::bytes(&data).map(<[u8]>::len),
+            Some(data.len())
+        );
+        let best = |f: &dyn Fn(&mut BytesMut)| {
+            let mut out = BytesMut::with_capacity(data.len());
+            (0..5)
+                .map(|_| {
+                    out.clear();
+                    let start = Instant::now();
+                    f(&mut out);
+                    start.elapsed()
+                })
+                .min()
+                .unwrap_or(Duration::MAX)
+        };
+        let ours = best(&|out| {
+            Fits::<Vec<u8>>::encode(&data, &Type::BYTEA, out).unwrap();
+        });
+        let theirs = best(&|out| {
+            data.to_sql(&Type::BYTEA, out).unwrap();
+        });
+        // The same copy; a byte-at-a-time path is 15 times slower or more.
+        assert!(
+            ours <= theirs * 3 + Duration::from_millis(2),
+            "morm {ours:?}, tokio-postgres {theirs:?}"
+        );
+        let mut a = BytesMut::new();
+        let mut b = BytesMut::new();
+        Fits::<Vec<u8>>::encode(&data[..], &Type::BYTEA, &mut a).unwrap();
+        data.to_sql(&Type::BYTEA, &mut b).unwrap();
+        assert_eq!(a, b);
     }
 
     // covers: R-1207, R-1214, R-1213

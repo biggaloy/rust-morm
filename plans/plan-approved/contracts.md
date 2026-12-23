@@ -167,6 +167,8 @@ pub trait Fits<T>: Sync {
     fn encode(&self, carrier: &tokio_postgres::types::Type, out: &mut bytes::BytesMut)
         -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
     #[doc(hidden)] fn is_list(&self) -> bool { false }  // true only for List: the list cast and carrier
+    // Step 13 (S13-8): a list of u8 on bytea, copied as its bytes in one go; Some only for u8
+    #[doc(hidden)] fn bytes(list: &[Self]) -> Option<&[u8]> where Self: Sized { None }
 }   // an impl that wraps another value (Option's, &V's) forwards is_list()
 // A reference fits wherever its value does, so reads by key and by a column take &v as they
 // take v: step 13's impl, brought forward (owner decision, "Step 03's question 16")

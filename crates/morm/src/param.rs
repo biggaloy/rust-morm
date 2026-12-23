@@ -233,6 +233,17 @@ pub trait Fits<T>: Sync {
     fn is_list(&self) -> bool {
         false
     }
+
+    /// A list of these values as `bytea`'s bytes in one copy: `Some` only
+    /// for `u8` (S13-8). Not public API.
+    #[doc(hidden)]
+    fn bytes(list: &[Self]) -> Option<&[u8]>
+    where
+        Self: Sized,
+    {
+        let _ = list;
+        None
+    }
 }
 
 /// A reference fits wherever its value does, so reads by key and by a column
