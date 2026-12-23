@@ -99,7 +99,7 @@ pub mod __private {
     pub use crate::numeric::DecimalError;
     pub use crate::pool::Pooled;
     pub use crate::rules::{
-        CleanNow, Cleaned, FieldRules, RuleBound, RuleLen, RuleText, Ruled, Rules,
+        CleanNow, Cleaned, FieldRules, NotScaled, RuleBound, RuleLen, RuleText, Ruled, Rules,
         bound_takes_decimal, bound_takes_int, check as check_rules, check_field, clean_field,
         put_back,
     };

@@ -1565,6 +1565,48 @@ fn checks(col: &ColDef, r: &ColRules, asserts: &mut TokenStream) -> TokenStream 
     )
 }
 
+/// R-0424: Postgres rounds a value past a `numeric(p, s)` column's scale
+/// without complaint, so a field the app writes on one, of an exact number
+/// type (`Decimal`, `morm::Numeric`, or an `Option` or list of one), refuses
+/// such a value with a validation error, as a rule of the column. Use
+/// `clean` when rounding is what you want. Any other type, an integer among
+/// them, holds no digit past the scale, and the check is nothing.
+fn scale_check(col: &ColDef) -> TokenStream {
+    if col.flat.is_some() || !col.writable() || col.identity || col.db_set {
+        return TokenStream::new();
+    }
+    let Some(Stores::Numeric(scale)) = col.sql.as_deref().map(stores) else {
+        return TokenStream::new();
+    };
+    let ty = &col.emit_ty;
+    let field = &col.path;
+    let message = if scale >= 0 {
+        format!(
+            "has more than {scale} digits after the point, which the column would round; round \
+             it with `clean` if that's what you want"
+        )
+    } else {
+        format!(
+            "isn't a multiple of 1{}, which the column would round to; round it with `clean` if \
+             that's what you want",
+            "0".repeat(usize::try_from(scale.unsigned_abs()).unwrap_or(0))
+        )
+    };
+    quote!(
+        {
+            #[allow(unused_imports)]
+            use ::morm::__private::NotScaled as _;
+            if ::morm::__private::Probe::<#ty>::past_scale(value, #scale) {
+                errors.push(::morm::FieldError::new(
+                    ::core::option::Option::Some(#field),
+                    "scale",
+                    #message,
+                ));
+            }
+        }
+    )
+}
+
 /// One field's `clean` in `clean` or `clean_blocking`, through its
 /// column's `FieldRules`.
 fn clean_call(col: &ColDef, field_rules: &TokenStream, span: Span) -> TokenStream {
@@ -1624,15 +1666,33 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             .iter()
             .find(|(c, _)| std::ptr::eq(*c, col))
             .map(|(_, r)| r);
+        let scale = scale_check(col);
         let Some(r) = r else {
-            per_column.extend(quote!(
-                impl #p::FieldRules<#ty> for #m {}
-                impl #p::CleanNow for #m {}
-            ));
+            if scale.is_empty() {
+                per_column.extend(quote!(
+                    impl #p::FieldRules<#ty> for #m {}
+                    impl #p::CleanNow for #m {}
+                ));
+            } else {
+                // R-0424: the scale check alone.
+                let member = &col.member;
+                check.extend(quote!(<#m as #p::FieldRules<#ty>>::check(&self.#member, errors);));
+                per_column.extend(quote!(
+                    impl #p::FieldRules<#ty> for #m {
+                        const RULES: bool = true;
+                        #[inline]
+                        fn check(value: &#ty, errors: &mut ::morm::ValidationErrors) {
+                            #scale
+                        }
+                    }
+                    impl #p::CleanNow for #m {}
+                ));
+            }
             continue;
         };
         let field_rules = quote!(<#m as #p::FieldRules<#ty>>);
-        let body = checks(col, r, &mut asserts);
+        let mut body = checks(col, r, &mut asserts);
+        body.extend(scale);
         let member = &col.member;
         let check_fn = (!body.is_empty()).then(|| {
             check.extend(quote!(#field_rules::check(&self.#member, errors);));
