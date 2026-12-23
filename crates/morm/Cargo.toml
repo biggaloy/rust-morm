@@ -55,7 +55,9 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 # morm::Uuid is a re-export, so models and bases can name it before step 13
 # adds its encoding. serde: every model implements Serialize (R-0218), so a
 # Uuid field must (step 05).
-uuid = { version = "1.29.2", default-features = false, features = ["serde"] }
+# v7: the UUID bases' keys, generated in the app (R-0131); its getrandom is
+# already in Cargo.lock.
+uuid = { version = "1.29.2", default-features = false, features = ["serde", "std", "v7"] }
 
 [dev-dependencies]
 # #[tokio::test], and an in-memory server for a Db that runs nothing.

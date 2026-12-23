@@ -13,6 +13,9 @@ error[E0308]: mismatched types
 error[E0308]: mismatched types
   --> ui/fail/model_clean_takes_the_fields_type.rs:29:19
    |
+23 | #[model]
+   | -------- in this attribute macro expansion
+...
 29 |     #[col(clean = "from_int")]
    |                   ^^^^^^^^^^
    |                   |
@@ -24,6 +27,7 @@ note: function defined here
    |
 11 | fn from_int(n: i32) -> morm::Result<String> {
    |    ^^^^^^^^ ------
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0308]: mismatched types
   --> ui/fail/model_clean_takes_the_fields_type.rs:31:19

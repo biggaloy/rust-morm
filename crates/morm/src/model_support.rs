@@ -341,6 +341,127 @@ pub const fn keeps_text(cast: &str) -> bool {
     false
 }
 
+/// Whether a literal default of `kind` (0 a bare number, 1 `true` or
+/// `false`, 2 quoted text) is of the kind of `column`, a column type as
+/// Postgres's catalog names it (`int2`, `numeric(20,0)`, `bool`, `text[]`),
+/// for a field `Default` and `new` don't write it into (S6-15): a number
+/// on a numeric column, a boolean on a `boolean` one, text on neither. A
+/// type it doesn't know takes any literal.
+pub const fn default_kind_fits(column: &str, kind: u8) -> bool {
+    const NUMERIC: [&str; 6] = ["int2", "int4", "int8", "numeric", "float4", "float8"];
+    const OTHER: [&str; 20] = [
+        "bool",
+        "text",
+        "varchar",
+        "bpchar",
+        "\"char\"",
+        "uuid",
+        "bytea",
+        "date",
+        "timestamp",
+        "timestamptz",
+        "time",
+        "timetz",
+        "interval",
+        "json",
+        "jsonb",
+        "bit",
+        "varbit",
+        "inet",
+        "cidr",
+        "macaddr",
+    ];
+    // The name before any `(..)` or `[]`.
+    let bytes = column.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && bytes[end] != b'(' && bytes[end] != b'[' {
+        end += 1;
+    }
+    let mut array = false;
+    let mut i = end;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            array = true;
+        }
+        i += 1;
+    }
+    let (base, _) = bytes.split_at(end);
+    let numeric = among(base, &NUMERIC);
+    let known = numeric || among(base, &OTHER);
+    let boolean = eq(base, b"bool");
+    match kind {
+        0 => !array && (numeric || !known),
+        1 => !array && (boolean || !known),
+        _ => array || !(numeric || boolean),
+    }
+}
+
+/// Whether `name` is one of `names`.
+const fn among(name: &[u8], names: &[&str]) -> bool {
+    let mut i = 0;
+    while i < names.len() {
+        if eq(name, names[i].as_bytes()) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether `a` and `b` are the same bytes.
+const fn eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether an integer literal default, `-magnitude` or `magnitude` (`huge`
+/// when it's past even a `u128`), is one Postgres stores on a field of
+/// `kind` whose column is `column`, as Postgres's catalog names it, for a
+/// field `Default` and `new` don't write it into (step 06's open question
+/// (a)): within `int2`'s, `int4`'s or `int8`'s range on such a column, and
+/// within an integer type's own range and off zero for a `NonZero*` type,
+/// as the column's range CHECK holds it (R-0190, R-0198). A column of any
+/// other type, or a field of another kind, sets no range here.
+pub const fn int_default_fits(
+    column: &str,
+    kind: crate::infer::Kind,
+    negative: bool,
+    magnitude: u128,
+    huge: bool,
+) -> bool {
+    /// Whether the literal is within `-below..=above`.
+    const fn within(negative: bool, magnitude: u128, huge: bool, below: u128, above: u128) -> bool {
+        !huge && magnitude <= if negative { below } else { above }
+    }
+    let bytes = column.as_bytes();
+    let column_fits = if eq(bytes, b"int2") {
+        within(negative, magnitude, huge, 1 << 15, (1 << 15) - 1)
+    } else if eq(bytes, b"int4") {
+        within(negative, magnitude, huge, 1 << 31, (1 << 31) - 1)
+    } else if eq(bytes, b"int8") {
+        within(negative, magnitude, huge, 1 << 63, (1 << 63) - 1)
+    } else {
+        true
+    };
+    let kind_fits = match kind {
+        crate::infer::Kind::Int(info) => {
+            within(negative, magnitude, huge, info.min.unsigned_abs(), info.max)
+                && !(info.nonzero && magnitude == 0)
+        }
+        _ => true,
+    };
+    column_fits && kind_fits
+}
+
 /// The type's `Default`, for a field `#[model]` fills itself: one `new`
 /// doesn't take, or a `deprecated` one it never reads.
 #[diagnostic::on_unimplemented(
@@ -377,6 +498,56 @@ pub trait DefaultForModel: Sized {
 impl<T: Default> DefaultForModel for T {
     fn model_default() -> Self {
         T::default()
+    }
+}
+
+/// An `Option` field leaves a literal default to the database: `Default` and
+/// `new` give it `None` (R-0366), whatever the literal, as for `Option<T>`
+/// written out. `#[model]` names the type as written, so this reaches an
+/// `Option` behind a type alias too, which it can't tell from the spelling
+/// (S6-9, S5-23).
+impl<T> DefaultLiteral for Option<T> {
+    const BELOW_ZERO: u128 = u128::MAX;
+    const ABOVE_ZERO: u128 = u128::MAX;
+    const DECIMAL: Digits = Digits::ANY;
+
+    fn int(_: bool, _: u128) -> Self {
+        None
+    }
+
+    fn decimal(_: &'static str) -> Self {
+        None
+    }
+}
+
+/// As for [`DefaultLiteral`]: `None`.
+impl<T> DefaultText for Option<T> {
+    fn text(_: &'static str) -> Self {
+        None
+    }
+}
+
+/// A type a `true` or `false` default can be read into: `bool`, or an
+/// `Option`, which leaves it to the database (`None`), however the `Option`
+/// is spelled (S6-9).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't take a `true` or `false` `default`",
+    label = "this field's type isn't `bool`"
+)]
+pub trait DefaultBool {
+    /// The value `Default` and `new` give the field.
+    fn boolean(b: bool) -> Self;
+}
+
+impl DefaultBool for bool {
+    fn boolean(b: bool) -> Self {
+        b
+    }
+}
+
+impl<T> DefaultBool for Option<T> {
+    fn boolean(_: bool) -> Self {
+        None
     }
 }
 
@@ -513,5 +684,108 @@ mod tests {
         assert!(cast_rounds_as_column("float8", Rounds::ToF64, false));
         assert!(cast_rounds_as_column("float4", Rounds::ToF32, false));
         assert!(cast_rounds_as_column("int8", Rounds::ToF32, false));
+    }
+
+    // covers: R-0367
+    #[test]
+    fn a_literal_default_is_of_its_columns_kind() {
+        const { assert!(!default_kind_fits("bool", 0)) };
+        for (column, number, boolean, text) in [
+            ("int2", true, false, false),
+            ("numeric(20,0)", true, false, false),
+            ("float8", true, false, false),
+            ("bool", false, true, false),
+            ("text", false, false, true),
+            ("varchar", false, false, true),
+            ("jsonb", false, false, true),
+            ("uuid", false, false, true),
+            ("timestamptz", false, false, true),
+            ("int4[]", false, false, true),
+            ("email_d", true, true, true),
+            ("hstore", true, true, true),
+        ] {
+            assert_eq!(default_kind_fits(column, 0), number, "{column} number");
+            assert_eq!(default_kind_fits(column, 1), boolean, "{column} bool");
+            assert_eq!(default_kind_fits(column, 2), text, "{column} text");
+        }
+    }
+
+    // covers: R-0367
+    #[test]
+    fn an_integer_default_is_within_its_columns_range() {
+        use crate::infer::{Kind, Ranged};
+        use std::num::NonZeroI32;
+        const {
+            assert!(!int_default_fits(
+                "int2",
+                Kind::Other,
+                false,
+                100_000,
+                false
+            ))
+        };
+        let fits = |column, kind, value: i128| {
+            int_default_fits(column, kind, value < 0, value.unsigned_abs(), false)
+        };
+        for (column, kind, low, high) in [
+            ("int2", <i16 as Ranged>::KIND, -32_768, 32_767),
+            (
+                "int4",
+                <i32 as Ranged>::KIND,
+                i128::from(i32::MIN),
+                i128::from(i32::MAX),
+            ),
+            (
+                "int8",
+                <i64 as Ranged>::KIND,
+                i128::from(i64::MIN),
+                i128::from(i64::MAX),
+            ),
+            ("int2", <u8 as Ranged>::KIND, 0, 255),
+            ("int4", <i16 as Ranged>::KIND, -32_768, 32_767),
+            (
+                "int4",
+                Kind::Other,
+                i128::from(i32::MIN),
+                i128::from(i32::MAX),
+            ),
+            ("int8", <u32 as Ranged>::KIND, 0, i128::from(u32::MAX)),
+            (
+                "numeric(20,0)",
+                <u64 as Ranged>::KIND,
+                0,
+                i128::from(u64::MAX),
+            ),
+        ] {
+            assert!(fits(column, kind, low), "{column} {low}");
+            assert!(fits(column, kind, high), "{column} {high}");
+            assert!(!fits(column, kind, low - 1), "{column} {}", low - 1);
+            assert!(!fits(column, kind, high + 1), "{column} {}", high + 1);
+        }
+        // `0` on a `NonZero*` type, which its range CHECK refuses.
+        assert!(!fits("int4", <NonZeroI32 as Ranged>::KIND, 0));
+        assert!(fits("int4", <NonZeroI32 as Ranged>::KIND, 1));
+        // Past a `u128`, on a column or type with a range.
+        assert!(!int_default_fits(
+            "int8",
+            Kind::Other,
+            false,
+            u128::MAX,
+            true
+        ));
+        assert!(!int_default_fits(
+            "float8",
+            <u128 as Ranged>::KIND,
+            false,
+            u128::MAX,
+            true
+        ));
+        // No range: another column type, and a field of another kind.
+        for column in ["float8", "numeric", "text", "email_d"] {
+            assert!(
+                int_default_fits(column, Kind::Other, true, u128::MAX, true),
+                "{column}"
+            );
+        }
     }
 }

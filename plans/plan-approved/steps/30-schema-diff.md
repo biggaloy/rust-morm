@@ -57,7 +57,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Migrations / Source of truth
 
-- **R-0547** Diff into typed operations.
+- **R-0547** Diff into typed operations. Before any SQL runs, the diff refuses two objects of one schema that share a relation name, such as two models' generated unique constraints (`__UNQ_a_b_c__` from table `a`'s `b_c` and table `a_b`'s `c`), or an explicit index name equal to another model's table or index, naming both models and fields and saying to give one an explicit `name`.
 
 **R-0548** Column position isn't compared.
 

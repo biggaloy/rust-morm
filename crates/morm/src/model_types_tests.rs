@@ -462,3 +462,90 @@ fn product_ref_borrows_text_and_bytes() {
     );
     assert!(format!("{d:?}").starts_with("DocRef { id: 1, title: \"T\""));
 }
+
+type OptI = Option<i32>;
+type OptBytes = Option<Vec<u8>>;
+type OptText = Option<String>;
+type Plain = i32;
+
+/// S5-23: an `Option` written through a type alias, beside the same types
+/// written out.
+#[model(table = "via_alias", no_default)]
+pub struct ViaAlias {
+    #[col(pk)]
+    pub id: Plain,
+    pub direct_i: Option<i32>,
+    pub via_i: OptI,
+    pub direct_bytes: Option<Vec<u8>>,
+    pub via_bytes: OptBytes,
+    #[col(not_null)]
+    pub via_kept: OptText,
+    pub plain: Plain,
+}
+
+#[test]
+fn an_option_behind_a_type_alias_is_nullable() {
+    // covers: R-0186
+    let meta = ViaAlias::__MORM_META;
+    let nullable = |n: &str| column(&meta, n).nullable;
+    for n in ["direct_i", "via_i", "direct_bytes", "via_bytes"] {
+        assert!(nullable(n), "{n}");
+    }
+    for n in ["id", "via_kept", "plain"] {
+        assert!(!nullable(n), "{n}");
+    }
+    assert_eq!(column(&meta, "via_i").sql_type, "int4");
+    assert_eq!(column(&meta, "via_bytes").sql_type, "bytea");
+}
+
+type OptF = Option<f32>;
+type OptB = Option<bool>;
+type OptJson = Option<serde_json::Value>;
+
+/// S6-9: a literal `default` on an `Option` behind a type alias, beside the
+/// same written out: each compiles, the column keeps the default, and
+/// `Default` leaves the field `None` (R-0366), whatever the literal.
+#[model(table = "alias_defaults")]
+pub struct AliasDefaults {
+    #[col(pk)]
+    pub id: i64,
+    #[col(default = "5")]
+    pub direct_i: Option<i32>,
+    #[col(default = "5")]
+    pub via_i: OptI,
+    #[col(default = "-2.5", sql = "real")]
+    pub via_f: OptF,
+    #[col(default = "0.5", sql = "double precision")]
+    pub via_f_wide: OptF,
+    #[col(default = "true")]
+    pub via_b: OptB,
+    #[col(default = "'x'")]
+    pub via_text: OptText,
+    #[col(default = "'{}'")]
+    pub via_json: OptJson,
+    #[col(default = "7")]
+    pub plain: Plain,
+}
+
+#[test]
+fn a_literal_default_on_an_option_behind_an_alias_is_none() {
+    // covers: R-0186, R-0366
+    let d = AliasDefaults::default();
+    assert_eq!(
+        (d.direct_i, d.via_i, d.via_f, d.via_f_wide, d.via_b),
+        (None, None, None, None, None)
+    );
+    assert_eq!((d.via_text, d.via_json, d.plain), (None, None, 7));
+    let meta = AliasDefaults::__MORM_META;
+    for (n, default) in [
+        ("via_i", "5"),
+        ("via_f", "-2.5"),
+        ("via_b", "true"),
+        ("via_text", "'x'"),
+    ] {
+        assert_eq!(column(&meta, n).default, Some(default), "{n}");
+        assert!(column(&meta, n).nullable, "{n}");
+    }
+    let n = AliasDefaults::new(1);
+    assert_eq!((n.id, n.via_i, n.plain), (1, None, 7));
+}

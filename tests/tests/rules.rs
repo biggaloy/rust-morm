@@ -440,26 +440,27 @@ async fn each_column_family_db_check_takes_agrees_with_the_app() {
     simple_rows(&client, "DROP SCHEMA morm_step09_families CASCADE").await;
 }
 
-/// Literal defaults the rules take, each as Postgres stores it (S9-10): a
-/// quoted number on a number field, `Infinity` beside a `min`, a list and
-/// `bytea` beside `len`, and a bare number and a boolean on a text field;
-/// and a literal cast to the column's own type, read as the literal inside
+/// Literal defaults the rules take, each as Postgres stores it (S9-10), every
+/// one of its column's own kind (S6-15): a bare number on a number field,
+/// `'Infinity'::float8` beside a `min`, a list and `bytea` beside `len`, and
+/// quoted text that reads as a number or a boolean on a text field; and a
+/// literal cast to the column's own type, read as the literal inside
 /// (S9-12), with a cast to `varchar(n)` cut as Postgres cuts it.
 #[morm::model(table = "defaulted")]
 pub struct Defaulted {
     #[col(pk)]
     pub id: i64,
-    #[col(default = "'5'", min = 1, max = 9, db_check)]
-    pub quoted_int: Option<i32>,
-    #[col(default = "'Infinity'", min = 0, db_check)]
+    #[col(default = "5", min = 1, max = 9, db_check)]
+    pub bare_int: Option<i32>,
+    #[col(default = "'Infinity'::float8", min = 0, db_check)]
     pub top: Option<f64>,
     #[col(default = "'{a,\"b c\"}'", len = "1..=2", db_check)]
     pub list: Option<Vec<String>>,
     #[col(default = "'\\x0102'", len = "..=2", db_check)]
     pub bytes: Option<Vec<u8>>,
-    #[col(default = "5.0", len = "3..=3", db_check)]
+    #[col(default = "'5.0'", len = "3..=3", db_check)]
     pub num_text: Option<String>,
-    #[col(default = "true", choices = "true,false", db_check)]
+    #[col(default = "'true'", choices = "true,false", db_check)]
     pub flag_text: Option<String>,
     #[col(default = "'{}'::text[]", len = "..=3", db_check)]
     pub cast_list: Option<Vec<String>>,
@@ -483,17 +484,17 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
     // Its CHECKs as the macro writes them, in the form `CHECKED` gives.
     let table = "CREATE TABLE defaulted (
     \"id\" bigint PRIMARY KEY,
-    \"quoted_int\" integer DEFAULT '5',
-    \"top\" double precision DEFAULT 'Infinity',
+    \"bare_int\" integer DEFAULT 5,
+    \"top\" double precision DEFAULT 'Infinity'::float8,
     \"list\" text[] DEFAULT '{a,\"b c\"}',
     \"bytes\" bytea DEFAULT '\\x0102',
-    \"num_text\" text DEFAULT 5.0,
-    \"flag_text\" text DEFAULT true,
+    \"num_text\" text DEFAULT '5.0',
+    \"flag_text\" text DEFAULT 'true',
     \"cast_list\" text[] DEFAULT '{}'::text[],
     \"cast_int\" integer DEFAULT '0'::integer,
     \"cut\" varchar(3) DEFAULT 'abcd'::varchar(3),
-    CONSTRAINT \"__CHK_defaulted_quoted_int_rules__\"
-        CHECK (\"quoted_int\" >= '1' AND \"quoted_int\" <= '9'),
+    CONSTRAINT \"__CHK_defaulted_bare_int_rules__\"
+        CHECK (\"bare_int\" >= '1' AND \"bare_int\" <= '9'),
     CONSTRAINT \"__CHK_defaulted_top_rules__\" CHECK (\"top\" >= '0' AND \"top\" <> 'NaN'),
     CONSTRAINT \"__CHK_defaulted_list_rules__\"
         CHECK (cardinality(\"list\") >= 1 AND cardinality(\"list\") <= 2),
@@ -517,7 +518,7 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
     }
     let row = client
         .query_one(
-            "SELECT quoted_int, top, list, bytes, num_text, flag_text, cast_list, cast_int, cut \
+            "SELECT bare_int, top, list, bytes, num_text, flag_text, cast_list, cast_int, cut \
              FROM defaulted",
             &[],
         )
@@ -525,7 +526,7 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
         .unwrap();
     let stored = Defaulted {
         id: 1,
-        quoted_int: row.get(0),
+        bare_int: row.get(0),
         top: row.get(1),
         list: row.get(2),
         bytes: row.get(3),
@@ -535,7 +536,7 @@ async fn a_literal_default_the_rules_take_is_stored_as_they_take_it() {
         cast_int: row.get(7),
         cut: row.get(8),
     };
-    assert_eq!(stored.quoted_int, Some(5));
+    assert_eq!(stored.bare_int, Some(5));
     assert_eq!(stored.top, Some(f64::INFINITY));
     assert_eq!(stored.list, Some(vec!["a".to_owned(), "b c".to_owned()]));
     assert_eq!(stored.bytes, Some(vec![1, 2]));

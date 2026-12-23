@@ -1,0 +1,47 @@
+error: `index(cols = "x", name = "inv")` is named `inv`, which Postgres already gives the table `inv` itself, so it would refuse the table: give it another name
+  --> ui/fail/model_names_postgres_holds.rs:14:9
+   |
+14 |         index(cols = "x", name = "inv"),
+   |         ^^^^^
+
+error: `index(cols = "x", using = "hash", name = "inv_pkey")` is named `inv_pkey`, which Postgres already gives table `inv`'s primary key, so it would refuse the table: give it another name
+  --> ui/fail/model_names_postgres_holds.rs:15:9
+   |
+15 |         index(cols = "x", using = "hash", name = "inv_pkey"),
+   |         ^^^^^
+
+error: `index(cols = "x", using = "brin", name = "inv_id_seq")` is named `inv_id_seq`, which Postgres already gives `id`'s sequence in table `inv`, so it would refuse the table: give it another name
+  --> ui/fail/model_names_postgres_holds.rs:16:9
+   |
+16 |         index(cols = "x", using = "brin", name = "inv_id_seq"),
+   |         ^^^^^
+
+error: `index(cols = "x", using = "gist", name = "inv_s_seq")` is named `inv_s_seq`, which Postgres already gives `s`'s sequence in table `inv`, so it would refuse the table: give it another name
+  --> ui/fail/model_names_postgres_holds.rs:17:9
+   |
+17 |         index(cols = "x", using = "gist", name = "inv_s_seq"),
+   |         ^^^^^
+
+error: `#[col(check)]` on `x` is named `inv_pkey`, which Postgres already gives table `inv`'s primary key, so it would refuse the table: give it another name
+  --> ui/fail/model_names_postgres_holds.rs:25:19
+   |
+25 |     #[col(check = "x > 0", check_name = "inv_pkey")]
+   |                   ^^^^^^^
+
+error: foreign key name `a_foreign_key_name_that_is_far_too_long_for_postgres_to_keep_whole` is 66 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses an explicit name that long
+  --> ui/fail/model_names_postgres_holds.rs:44:19
+   |
+44 |         fk_name = "a_foreign_key_name_that_is_far_too_long_for_postgres_to_keep_whole"
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: CHECK name `a_table_check_name_that_is_far_too_long_for_postgres_to_keep_whole` is 66 bytes, over Postgres's 63-byte limit: Postgres would silently cut it, so morm refuses an explicit name that long
+  --> ui/fail/model_names_postgres_holds.rs:36:18
+   |
+36 |     constraint = "a_table_check_name_that_is_far_too_long_for_postgres_to_keep_whole",
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[col(unique)]` on `pkey` and the primary key are both the unique key `UK.pkey`: give one a `name`
+  --> ui/fail/model_names_postgres_holds.rs:54:9
+   |
+54 |     pub pkey: i64,
+   |         ^^^^

@@ -1,0 +1,17 @@
+error: `id` is a field of the base `"common"` too: a field is defined once, in the base or in the model. Remove it here, or rename it
+  --> ui/fail/model_duplicate_base_fields.rs:21:9
+   |
+21 |     pub id: i64,
+   |         ^^
+
+error: `id` is a field of the base `"pk_only"` too: a field is defined once, in the base or in the base that extends it. Remove it here, or rename it
+  --> ui/fail/model_duplicate_base_fields.rs:26:9
+   |
+26 |     pub id: i64,
+   |         ^^
+
+error: `note` is a field of the base `Audited` too: a field is defined once, in the base or in the model. Remove it here, or rename it
+  --> ui/fail/model_duplicate_base_fields.rs:16:9
+   |
+16 |     pub note: String,
+   |         ^^^^

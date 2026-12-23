@@ -92,6 +92,17 @@ pub trait FieldRules<T> {
     }
 }
 
+/// A base's field's `clean`, resolved where the base is written, as its
+/// type is through [`BaseField`](crate::schema_support::BaseField)
+/// (R-0141, S6-21): `#[morm::base]` implements it for each of its fields
+/// with a `clean`, inherited ones through its parent's, and a model's
+/// [`FieldRules`] for that field calls it. `I` is the field's position in
+/// the base.
+pub trait BaseClean<const I: usize>: crate::schema_support::BaseField<I> {
+    /// `value` through the field's `clean` function.
+    fn clean(value: Self::Ty) -> Result<Self::Ty>;
+}
+
 /// A column whose `clean`, if it has one, isn't `blocking`, so it may run
 /// where a value is set: `#[model]` implements it on every column's marker
 /// type but those.
