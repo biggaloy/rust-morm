@@ -22,7 +22,7 @@ Declare every managed object in Rust, next to its model.
 
 ## Deliverables
 
-- `pg_function!`, `pg_trigger!`, `pg_policy!`, `pg_procedure!`, `pg_grant!`, `pg_sequence!`, `#[pg_view]` with `materialized`, `#[pg_domain]`, `#[pg_composite]`, `#[pg_enum]` with its variant attributes, `file` paths, one or more `proof` lines on functions and procedures, `on = Model` references, each object in the manifest
+- `pg_function!`, `pg_trigger!`, `pg_policy!`, `pg_procedure!`, `pg_grant!`, `pg_sequence!`, `#[pg_view]` with `materialized`, `#[pg_domain]`, `#[pg_composite]`, `#[pg_enum]` with its variant attributes, `file` paths, one or more `proof` lines on functions and procedures, `on = Model` references, each object in the manifest's `objects` key through an `object` arm on `__morm_register!` (the manifest stays format 1)
 
 ## End-to-end check
 
@@ -38,7 +38,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Migrations / Triggers, functions and other objects
 
-**R-0530** They live next to the model they belong to. Objects are ordinary Rust items, auto-registered with no central list. Short ones go inline. Long ones go in a real `.sql` file beside the module, so editors highlight them and they can be pasted into `psql`.
+**R-0530** They live next to the model they belong to. Objects are ordinary Rust items, auto-registered with no central list. Short ones go inline. Long ones go in a real `.sql` file beside the module, so editors highlight them and they can be pasted into `psql`. Each registers through an `object` arm that this step adds to `morm::__morm_register!`, beside `model` and `query`, with its own `ObjectMeta`, and reaches the manifest under an `objects` key, which keeps the manifest at format 1 (`contracts.md`). Like a model, an object declared in a binary crate is a compile error under `cfg(morm_mgr)`. A test builds `morm-mgr` and finds every object under `objects`.
 
 **R-0531**
 

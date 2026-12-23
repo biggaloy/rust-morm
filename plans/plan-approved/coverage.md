@@ -55,7 +55,7 @@ Totals: 1306 requirements, 340 test obligations.
 | R-0043 | code | 42 | 81 | \| `morm-mgr` \| small package in each project \| Links your models and prints their schem… |
 | R-0044 | code | 41 | 81 | - `morm-mgr` also runs a migration's Rust data hooks, and nothing else. Build it in CI and… |
 | R-0045 | code | 28 | 83 | **How it fits together:** `morm-admin` holds the engine. When a command needs the models, … |
-| R-0046 | code | 28 | 85 | **Registration:** models, objects and `sql!` queries register themselves through a distrib… |
+| R-0046 | code | 28 | 85 | **Registration:** models and `sql!` queries register themselves through a distributed stat… |
 | R-0047 | info | 01 | 87 | Cargo features of `morm`: |
 | R-0048 | code | 10 | 89 | - `tls`: rustls for TCP connections. The connector and its certificates load only when `ss… |
 | R-0049 | code | 13 | 90 | - `time` (default) / `chrono` (opt-in): timestamp types. chrono is deprecated and unmaint… |

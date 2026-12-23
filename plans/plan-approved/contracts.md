@@ -642,7 +642,14 @@ These are shared by steps that can run side by side, so step 03 froze each befor
 
 ## Between `morm-mgr` and `morm-admin`
 
-Registration is proven in `proofs.md`, proof 10: `#[model]` calls a `macro_rules!` that `morm` defines under `cfg(morm_mgr)` and `cfg(not(morm_mgr))`, so user crates never see the cfg, and the generated `morm-mgr` names each crate with models as `use <crate> as _;`, because a crate only listed in `Cargo.toml` is dropped with its models.
+Registration is proven in `proofs.md`, proof 10: `#[model]` calls a `macro_rules!` that `morm` defines under `cfg(morm_mgr)` and `cfg(not(morm_mgr))`, so user crates never see the cfg, and `morm-mgr` names each crate with models as `use <crate> as _;`, because a crate only listed in `Cargo.toml` is dropped with its models.
+
+Step 28's interface, which `sql!` (step 45) and managed objects (step 35) register through:
+
+- `morm::__morm_register!` (hidden), arms `model Type`, `query PATH` (a `morm_core::meta::QueryMeta`, with `ParamMeta`s) and step 35's `object`; under the cfg a model in a binary crate is a compile error.
+- `morm::__private::mgr_main(env!("CARGO_MANIFEST_DIR"))`, `morm-mgr`'s `main`; without the cfg it exits with `morm_core::manifest::NO_CFG_EXIT`.
+- `morm_core::manifest`, format 1: keys `format`, `mgr_dir`, `models`, `extensions`, `queries`, and step 35's `objects`. The reader refuses a missing, unknown, repeated or mistyped key.
+- `morm-admin` writes `morm-mgr`'s crate list between its `Cargo.toml`'s `# morm-admin: crates` and `# morm-admin: end of crates` lines and in `src/crates.rs`, which `main.rs` includes; it builds in `<target>/morm-mgr/<workspace key>/` and refuses a manifest whose `mgr_dir` isn't this workspace's.
 
 `morm-mgr` prints one JSON manifest: `format`, then models (table, schema, columns, types, nullability, defaults, flags, indexes, constraints, enum labels, `was` hints, comments), managed objects, extensions, and registered `sql!` queries, each with its text, file and line, and for each parameter its number, kind (field, field list or free), cast, model and column, and its `${..}` source (DH2). Step 28 defines it, in `morm-core`. Everything else reads it, and it's versioned by `format`.
 

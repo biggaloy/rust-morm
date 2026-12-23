@@ -73,8 +73,8 @@ jobs:
       # (step 28); ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
       # build has none. The test file is empty without the flag, so the step
       # fails unless both tests ran. morm-admin's own tests, in the step
-      # above, build tests/mgr's morm-mgr and app (step 28's end-to-end
-      # check).
+      # above, build copies of tests/mgr, a project of its own, as
+      # morm-admin builds them (step 28's end-to-end check).
       # covers: R-0223, R-0046
       - name: Schema metadata under --cfg morm_mgr
         shell: bash
