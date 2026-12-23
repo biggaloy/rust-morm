@@ -1138,3 +1138,274 @@ async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_
         .unwrap();
     assert!(matches!(next(&held).await, Err(Error::PoolClosed)));
 }
+
+// ---------------------------------------------------------------------------
+// A loss is reported even to a use cut off while it finds it, and a listener
+// that reconnects, reloads, then reads misses nothing (review 2's S12-9 and
+// S12-10).
+
+/// Ends backend `pid` from the server and waits until it's gone.
+async fn terminate(admin: &Client, pid: i32) {
+    one(admin, &format!("SELECT pg_terminate_backend({pid})")).await;
+    while alive(admin, pid).await {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// Runs `SELECT 1` on `held` until it succeeds, past any `ConnectionLost`.
+async fn reconnect(held: &Held) {
+    loop {
+        match exec(held, "SELECT 1").await {
+            Ok(_) => return,
+            Err(Error::ConnectionLost { .. }) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+// covers: R-1303, R-0697
+#[tokio::test]
+async fn a_notification_read_cut_off_while_it_finds_a_loss_still_reports_it_once() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = db.hold().await.unwrap();
+    held.listen("ch").await.unwrap();
+    let mut cuts = 0;
+    // The read is cut off at delays from just before the loss to well
+    // after it, so some land in each of its awaits: the queue, the hold's
+    // lock while another use reconnects, and the wait for the socket task.
+    for step in 0..=200_u32 {
+        let delay = Duration::from_millis(50) + Duration::from_micros(50) * step;
+        let first = pid(&held).await;
+        let (read, ()) = tokio::join!(tokio::time::timeout(delay, held.notification()), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            terminate(&admin, first).await;
+            reconnect(&held).await;
+        });
+        let reported = match read {
+            Ok(Err(Error::ConnectionLost { .. })) => true,
+            Ok(other) => panic!("read after {delay:?}: {other:?}"),
+            Err(_) => {
+                cuts += 1;
+                false
+            }
+        };
+        assert_ne!(pid(&held).await, first);
+        simple_rows(&admin, "NOTIFY ch, 'after'").await;
+        // Cut off, the loss is still the next read's, and only then what
+        // the new session receives; returned, it isn't returned again.
+        if !reported {
+            assert!(
+                matches!(next(&held).await, Err(Error::ConnectionLost { .. })),
+                "cut after {delay:?}"
+            );
+        }
+        assert_eq!(next(&held).await.unwrap().payload, "after", "{delay:?}");
+    }
+    assert!(cuts > 0);
+    held.release().await;
+}
+
+// covers: R-0697, R-0699
+#[tokio::test]
+async fn a_query_cut_off_while_it_finds_a_loss_never_lets_the_next_use_reconnect_silently() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = db.hold().await.unwrap();
+    let locks = "(SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = \
+                 pg_backend_pid())";
+    let mut cuts = 0;
+    for step in 0..=200_u32 {
+        let delay = Duration::from_micros(25) * step;
+        let first = holding_lock(&held, 7_012_009).await;
+        // Not waited for, so the cut lands anywhere from the statement on a
+        // session about to end to the wait for its socket task.
+        one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
+        let cut = tokio::time::timeout(delay, exec(&held, "SELECT 1")).await;
+        while alive(&admin, first).await {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let reported = match cut {
+            Ok(Err(Error::ConnectionLost { .. })) => true,
+            Ok(Ok(_)) => false,
+            Ok(Err(e)) => panic!("{e}"),
+            Err(_) => {
+                cuts += 1;
+                false
+            }
+        };
+        // The session and its lock are gone: the next use says so, once,
+        // before one runs on a new session.
+        if !reported {
+            assert!(
+                matches!(
+                    exec(&held, "SELECT 1").await,
+                    Err(Error::ConnectionLost { .. })
+                ),
+                "cut after {delay:?}"
+            );
+        }
+        assert_eq!(text(&held, locks).await, "0", "{delay:?}");
+        assert_ne!(pid(&held).await, first);
+    }
+    assert!(cuts > 0);
+    held.release().await;
+}
+
+// covers: R-1303, R-0699
+#[tokio::test]
+async fn a_listener_that_reconnects_then_reloads_then_reads_misses_nothing() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = db.hold().await.unwrap();
+    held.listen("orders").await.unwrap();
+    let first = pid(&held).await;
+    let (lost, ()) = tokio::join!(next(&held), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
+    });
+    assert!(matches!(lost, Err(Error::ConnectionLost { .. })));
+    // The README's order. First reconnect, with any use of the hold:
+    // listening again subscribes every channel again.
+    held.listen("orders").await.unwrap();
+    // Sent before the reload: kept.
+    simple_rows(&admin, "NOTIFY orders, 'during the reload'").await;
+    // Then reload what the listener serves, here through the pool.
+    let mut c = db.__client().await.unwrap();
+    pooled_pid(&mut c).await;
+    drop(c);
+    // Then read: nothing sent after the reconnect is missed.
+    assert_eq!(next(&held).await.unwrap().payload, "during the reload");
+    assert_ne!(pid(&held).await, first);
+    held.release().await;
+}
+
+// ---------------------------------------------------------------------------
+// A hold whose on_connect abandons a statement (review 2's S12-12).
+
+// covers: R-0698, R-0629
+#[tokio::test]
+async fn a_hold_whose_on_connect_abandons_a_statement_never_puts_the_pool_over_max() {
+    let mut s = scene().await;
+    let app = "morm_hold_abandoned";
+    s.file(&database(&socket(), "max = 2\nmax_holds = 1\n").replace(
+        "sslmode = \"disable\"\n",
+        &format!("sslmode = \"disable\"\napplication_name = \"{app}\"\n"),
+    ));
+    let db = Db::connect().await.unwrap();
+    let admin = connect().await;
+    let held = db
+        .hold_options()
+        .on_connect(|held| {
+            Box::pin(async move {
+                // Cut off: the statement still runs on the server.
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(50),
+                    exec(held, "SELECT pg_sleep(3)"),
+                )
+                .await;
+                Ok(())
+            })
+        })
+        .hold()
+        .await
+        .unwrap();
+    held.release().await;
+    // Two checkouts at once, the app's backends counted all the while.
+    let count = format!("SELECT count(*) FROM pg_stat_activity WHERE application_name = '{app}'");
+    let start = Instant::now();
+    let (most, ()) = tokio::join!(
+        async {
+            let mut most = 0_u32;
+            while start.elapsed() < Duration::from_millis(1500) {
+                most = most.max(one(&admin, &count).await.parse().unwrap());
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            most
+        },
+        async {
+            let (a, b) = tokio::join!(db.__client(), db.__client());
+            let (mut a, mut b) = (a.unwrap(), b.unwrap());
+            pooled_pid(&mut a).await;
+            pooled_pid(&mut b).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    );
+    assert!(most <= 2, "{most} backends on a pool of max = 2");
+    // The abandoned statement was cancelled, not left to run its 3 s.
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert_eq!(
+        one(
+            &admin,
+            "SELECT count(*) FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(3)'"
+        )
+        .await,
+        "0"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Server notices (review 2's S12-11, the owner's (a)).
+
+/// What morm logs at `info` and above.
+struct Logged(std::sync::Mutex<Vec<String>>);
+
+impl log::Log for Logged {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            let mut logged = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            logged.push(record.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+
+static LOGGED: Logged = Logged(std::sync::Mutex::new(Vec::new()));
+
+#[tokio::test]
+async fn server_notices_are_logged_at_info_from_pooled_and_held_connections() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let _ = log::set_logger(&LOGGED);
+    log::set_max_level(log::LevelFilter::Info);
+    let mut c = db.__client().await.unwrap();
+    let result = c
+        .start()
+        .batch_execute("DO $$ BEGIN RAISE WARNING 'morm notice from the pool'; END $$")
+        .await;
+    c.finished(result).unwrap();
+    drop(c);
+    let held = db.hold().await.unwrap();
+    exec(
+        &held,
+        "DO $$ BEGIN RAISE NOTICE 'morm notice from a hold'; END $$",
+    )
+    .await
+    .unwrap();
+    for want in [
+        "WARNING: morm notice from the pool",
+        "NOTICE: morm notice from a hold",
+    ] {
+        let start = Instant::now();
+        while !LOGGED
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|l| l == want)
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{want} not logged"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    held.release().await;
+}

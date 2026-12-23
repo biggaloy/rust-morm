@@ -509,8 +509,7 @@ impl Held {
         drop(slot.client.take());
         let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
         // Only a use holding the hold's lock, as this one does, clears it.
-        self.report(inner, listener)
-            .unwrap_or_else(|| lost.error())
+        self.report(inner, listener).unwrap_or_else(|| lost.error())
     }
 
     /// A loss not yet returned, cleared here, in the poll that returns it:

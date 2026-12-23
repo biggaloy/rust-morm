@@ -33,6 +33,9 @@ bytes = "1.12.1"
 # Step 05: the chrono types #[model] infers a column for, in a test model.
 chrono = { version = "0.4.45", default-features = false }
 futures-util = "0.3.34"
+# Step 12: a logger that captures the server notices morm logs; already in
+# Cargo.lock through tokio-postgres.
+log = "0.4.35"
 morm.workspace = true
 morm-core.workspace = true
 # Makes the throwaway CA and server certificate step 10's TLS tests load into
