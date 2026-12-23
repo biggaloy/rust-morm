@@ -1,4 +1,4 @@
-// covers: T-0019, R-0243
+// covers: T-0019, R-0243, R-1307
 // `input` and `patch` can't list a primary key, identity, generated, `expr`,
 // `auto_now` or `deprecated` column, or `created_at` and `updated_at`: each
 // is a compile error naming the field and why, also for a flattened set

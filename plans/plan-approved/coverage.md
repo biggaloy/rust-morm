@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1306 requirements, 340 test obligations.
+Totals: 1307 requirements, 342 test obligations.
 
 ## Requirements
 
@@ -1316,6 +1316,7 @@ Totals: 1306 requirements, 340 test obligations.
 | R-1304 | code | 12 | 0 | - **A closed pool says so.** After `db.close()`, a checkout or `db.hold()` returns `PoolCl… |
 | R-1305 | code | 41 | 0 | **The startup check refuses a type of Postgres's own that morm doesn't list.** morm-core'… |
 | R-1306 | code | 50 | 0 | **A new Postgres major is supported only once CI runs it.** Before a release, its README … |
+| R-1307 | code | 07 | 0 | - **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, whi… |
 
 ## Test obligations
 
@@ -1661,3 +1662,5 @@ Totals: 1306 requirements, 340 test obligations.
 | T-0338 | integration | 13 | **Reading on an explicit `sql`, on Postgres 15–18:** with the session's `TimeZone` not UTC… |
 | T-0339 | integration | 41 | **A type of Postgres's own that morm doesn't list, at startup, on Postgres 15–18:** with … |
 | T-0340 | suite | 50 | **Supported Postgres majors match CI:** a check in `ci` reads the README's requirements a… |
+| T-0341 | suite | 23 | **No secret in a schema:** for a model with a `#[col(secret)]` field and its `fields`, `in… |
+| T-0342 | trybuild | 18 | **`version` in a view:** a model with a `#[col(version)]` column, and an `input` view and … |

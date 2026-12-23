@@ -98,6 +98,7 @@ pub(in crate::auth) struct UserAdmin {
 - **R-0243** `input` and `patch` can't list a primary key, identity, generated, `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` and `updated_at`. That's a compile error.
 - **R-0244** A `secret` field can be listed in `input` or `patch`, because a password has to arrive somewhere. It's write-only in that view, so it can't be read back or printed.
 - **R-0245** `#[model(deserialize)]` opts a full model in, for trusted data such as a cache or a file. It's marked as unsafe for request bodies in the docs.
+- **R-1307** **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, which refuses unknown fields, so a flattened set in an `input` view or under `#[model(deserialize)]` parses as a nested object, whole, and in a `patch` view as `Patch<Set>`: missing, or sent whole with every key present, `null` refused on a field whose column is `NOT NULL`. A set's field can't be `secret`, so every secret is a model's own field and keeps every rule above. `input` and `patch` can't list a flattened set holding a column they can't list.
 
 **R-0247** **Partial updates.** A PATCH field has three states: missing, null or a value. A `patch` view holds them with one small enum, not `Option<Option<T>>`:
 

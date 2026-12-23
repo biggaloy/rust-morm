@@ -268,7 +268,7 @@ fn err<T: serde::de::DeserializeOwned + std::fmt::Debug>(body: &str) -> String {
     serde_json::from_str::<T>(body).unwrap_err().to_string()
 }
 
-// covers: R-0241, R-0242, R-0247, R-0249, R-0251, R-0157
+// covers: R-1307, R-0241, R-0242, R-0247, R-0249, R-0251, R-0157
 #[test]
 fn a_flattened_set_parses_as_a_nested_object() {
     // Input: the set whole, with unknown fields refused inside it too; a
@@ -357,7 +357,7 @@ fn a_flattened_set_parses_as_a_nested_object() {
     );
 }
 
-// covers: R-0251, R-0248, R-0241, R-0247, R-0228
+// covers: R-1307, R-0251, R-0248, R-0241, R-0247, R-0228
 #[tokio::test]
 async fn a_set_and_a_not_null_option_write_and_read_back_through_views() {
     let client = connect().await;

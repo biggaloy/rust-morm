@@ -1,4 +1,4 @@
-// covers: R-0226, R-0240, R-0241, R-0247
+// covers: R-0226, R-0240, R-0241, R-0247, R-1307
 // Each view's options are checked at compile time, each mistake an error
 // at its own name: a field the model doesn't have, one listed twice, an
 // allow-list mixed with a hide list or with another allow-list, an option
