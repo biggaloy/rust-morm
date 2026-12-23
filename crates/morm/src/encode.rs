@@ -597,7 +597,7 @@ fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
 impl<T, V: Fits<T>> Fits<&[T]> for [V] {
     #[inline]
     fn encode(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
-        put_list(&self[..], carrier, out)
+        put_list(self, carrier, out)
     }
 }
 
