@@ -91,6 +91,42 @@ impl<V: Param + ?Sized> ToSql for Free<'_, V> {
     }
 }
 
+/// A free value of a type with an [`SqlType`](crate::SqlType), encoded by the
+/// conversion layer as its own carrier, through `Fits<Self>`, where [`Free`]
+/// encodes through the value's `ToSql`. Every type morm maps has a `Fits<Self>`
+/// (step 13), so `u8`, `u16`, `u64`, `i128`, `u128` and `NonZero*`, which have
+/// no `ToSql`, and `u32` and `i8`, whose `ToSql` writes `oid` and `"char"`,
+/// bind free as their own types, `int2` to `numeric`. Not public API.
+#[doc(hidden)]
+pub struct Own<'a, V: ?Sized>(pub &'a V);
+
+impl<V: crate::param::SqlType + Fits<V> + Sync> Arg for Own<'_, V> {
+    fn arg(&self) -> (&(dyn ToSql + Sync), Type) {
+        (self, V::CARRIER)
+    }
+}
+
+impl<V: Fits<V> + Sync> ToSql for Own<'_, V> {
+    fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> EncodeResult {
+        self.0.encode(ty, out)
+    }
+
+    fn accepts(_: &Type) -> bool {
+        // Declared as the value's own carrier, which Fits encodes.
+        true
+    }
+
+    fn to_sql_checked(&self, ty: &Type, out: &mut BytesMut) -> EncodeResult {
+        self.0.encode(ty, out)
+    }
+}
+
+impl<V: ?Sized> fmt::Debug for Own<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Own(..)")
+    }
+}
+
 /// A value bound through a field of type `T`: encoded by `Fits<T>` as the
 /// column's carrier.
 pub struct Field<'a, T, V: ?Sized> {

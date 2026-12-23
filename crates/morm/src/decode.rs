@@ -65,7 +65,7 @@ impl fmt::Display for OutOfRange {
 
 impl StdError for OutOfRange {}
 
-fn out_of_range() -> BoxError {
+pub(crate) fn out_of_range() -> BoxError {
     // A zero-sized error: boxing it allocates nothing.
     Box::new(OutOfRange)
 }

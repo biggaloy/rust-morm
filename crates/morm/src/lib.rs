@@ -4,11 +4,14 @@
 // step 03 from contracts.md. Where a later step fills in behaviour, the entry
 // point names that step and panics until then.
 
+#[cfg(feature = "chrono")]
+mod chrono_types;
 mod column;
 mod conn;
 mod connect;
 pub mod convert;
 mod decode;
+mod encode;
 mod error;
 mod groups;
 mod hold;
@@ -64,7 +67,9 @@ pub use pool::ConnInfo;
 #[cfg(feature = "decimal")]
 pub use rust_decimal::Decimal;
 pub use stats::{HoldStat, PoolStats};
-pub use types::{Range, Timestamp, Uuid};
+#[cfg(feature = "uuid")]
+pub use types::Uuid;
+pub use types::{Range, Timestamp};
 pub use values::{OrDefault, Patch, WriteOnly};
 
 /// What macro-generated code uses. Not public API: it changes without notice.

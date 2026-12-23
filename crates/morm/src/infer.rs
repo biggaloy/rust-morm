@@ -1,14 +1,21 @@
-//! Type inference (step 05): the `SqlType` of each type `#[model]` infers a
-//! column for (R-0186, R-1298), and what the macro reads about a field's type
+//! Type inference (steps 05 and 13): the `SqlType` of every type morm maps
+//! (R-0186, R-1298, R-1213), and what the macro reads about a field's type
 //! at compile time for the integer table (R-0190 to R-0203) and `identity`
 //! (R-1131).
 //!
 //! The `SqlType` impls give each type its own column type, as cast names
-//! (`int8`, `timestamptz`), the list cast `CAST[]`, its carriers, and
-//! `CARRIES` with its own column type; step 13 widens `CARRIES` and adds the
-//! conversions. `u8`'s list is `bytea`, so `Vec<u8>`, which takes `u8`'s list
-//! constants, is `bytea` (R-0186). `usize` and `isize` have none, so a field
-//! of either, through a type alias too, doesn't compile (R-0200).
+//! (`int8`, `timestamptz`), the list cast `CAST[]`, its carriers, and in
+//! `CARRIES` each column type it sits on without loss, spelled as
+//! `morm_core::cast::type_key` spells it (R-1213): every integer type also
+//! carries every wider integer column and `numeric`, and `u128` `uuid`;
+//! `f32` carries `float8`; the instants carry `timestamp` and a naive time
+//! `timestamptz`; the string types carry `varchar`, `bpchar`, `citext`,
+//! `json` and `jsonb`, with a text form; `char` carries `varchar` and
+//! `bpchar`, with none; `serde_json::Value` carries `json` and `IpAddr`
+//! `cidr`. `u8`'s list is `bytea`, so `Vec<u8>`, which takes `u8`'s list
+//! constants, is `bytea`, and carries the integer arrays too (R-0186).
+//! `usize` and `isize` have none, so a field of either, through a type alias
+//! too, doesn't compile (R-0200).
 //!
 //! The rest is hidden. [`Ranged`] is what an integer type, `NonZero*` and
 //! `char` hold, and the column they map to; [`Probe`]'s associated consts read
@@ -16,29 +23,32 @@
 //! so the macro's const assertions and the schema metadata see through a type
 //! alias.
 
+use std::borrow::Cow;
+use std::net::IpAddr;
 use std::num::{
     NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroI128, NonZeroU8, NonZeroU16, NonZeroU32,
     NonZeroU64, NonZeroU128,
 };
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use morm_core::meta::ConstraintMeta;
 use tokio_postgres::types::Type;
 
 use crate::decode::{Elem, Probe};
 use crate::model::PkValue;
+use crate::numeric::Numeric;
 use crate::param::SqlType;
-use crate::types::{Timestamp, Uuid};
+use crate::types::{Range, RangeElem, Timestamp};
 
 macro_rules! sql_type {
-    ($($ty:ty: $cast:literal, $carrier:ident, $list_cast:expr, $list:ident, $text_form:literal);* $(;)?) => {$(
+    ($($ty:ty: $cast:literal, $carrier:ident, $list_cast:expr, $list:ident, $text_form:literal,
+        [$($carries:literal),+], [$($carries_list:literal),+]);* $(;)?) => {$(
         impl SqlType for $ty {
             const CAST: &'static str = $cast;
             const CAST_LIST: &'static str = $list_cast;
             const CARRIER: Type = Type::$carrier;
             const LIST_CARRIER: Type = Type::$list;
-            const CARRIES: &'static [&'static str] = &[$cast];
-            const CARRIES_LIST: &'static [&'static str] = &[$list_cast];
+            const CARRIES: &'static [&'static str] = &[$($carries),+];
+            const CARRIES_LIST: &'static [&'static str] = &[$($carries_list),+];
             const TEXT_FORM: bool = $text_form;
             const READ_AS: &'static str = "";
             const READ_AS_LIST: &'static str = "";
@@ -46,46 +56,109 @@ macro_rules! sql_type {
     )*};
 }
 
+// R-1213: each type's own column first, then each column it also sits on
+// without loss.
 sql_type!(
-    i8: "int2", INT2, "int2[]", INT2_ARRAY, false;
-    i16: "int2", INT2, "int2[]", INT2_ARRAY, false;
-    i32: "int4", INT4, "int4[]", INT4_ARRAY, false;
-    i64: "int8", INT8, "int8[]", INT8_ARRAY, false;
-    i128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false;
-    // A list of u8 is bytea, so Vec<u8> is (R-0186).
-    u8: "int2", INT2, "bytea", BYTEA, false;
-    u16: "int4", INT4, "int4[]", INT4_ARRAY, false;
-    u32: "int8", INT8, "int8[]", INT8_ARRAY, false;
-    u64: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false;
-    u128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false;
-    NonZeroI8: "int2", INT2, "int2[]", INT2_ARRAY, false;
-    NonZeroI16: "int2", INT2, "int2[]", INT2_ARRAY, false;
-    NonZeroI32: "int4", INT4, "int4[]", INT4_ARRAY, false;
-    NonZeroI64: "int8", INT8, "int8[]", INT8_ARRAY, false;
-    NonZeroI128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false;
-    NonZeroU8: "int2", INT2, "int2[]", INT2_ARRAY, false;
-    NonZeroU16: "int4", INT4, "int4[]", INT4_ARRAY, false;
-    NonZeroU32: "int8", INT8, "int8[]", INT8_ARRAY, false;
-    NonZeroU64: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false;
-    NonZeroU128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false;
-    f32: "float4", FLOAT4, "float4[]", FLOAT4_ARRAY, false;
-    f64: "float8", FLOAT8, "float8[]", FLOAT8_ARRAY, false;
-    bool: "bool", BOOL, "bool[]", BOOL_ARRAY, false;
-    char: "text", TEXT, "text[]", TEXT_ARRAY, false;
-    String: "text", TEXT, "text[]", TEXT_ARRAY, true;
-    DateTime<Utc>: "timestamptz", TIMESTAMPTZ, "timestamptz[]", TIMESTAMPTZ_ARRAY, false;
-    Timestamp: "timestamptz", TIMESTAMPTZ, "timestamptz[]", TIMESTAMPTZ_ARRAY, false;
-    NaiveDateTime: "timestamp", TIMESTAMP, "timestamp[]", TIMESTAMP_ARRAY, false;
-    NaiveDate: "date", DATE, "date[]", DATE_ARRAY, false;
-    NaiveTime: "time", TIME, "time[]", TIME_ARRAY, false;
-    Uuid: "uuid", UUID, "uuid[]", UUID_ARRAY, false;
-    serde_json::Value: "jsonb", JSONB, "jsonb[]", JSONB_ARRAY, false;
+    i8: "int2", INT2, "int2[]", INT2_ARRAY, false,
+        ["int2", "int4", "int8", "numeric"], ["int2[]", "int4[]", "int8[]", "numeric[]"];
+    i16: "int2", INT2, "int2[]", INT2_ARRAY, false,
+        ["int2", "int4", "int8", "numeric"], ["int2[]", "int4[]", "int8[]", "numeric[]"];
+    i32: "int4", INT4, "int4[]", INT4_ARRAY, false,
+        ["int4", "int8", "numeric"], ["int4[]", "int8[]", "numeric[]"];
+    i64: "int8", INT8, "int8[]", INT8_ARRAY, false, ["int8", "numeric"], ["int8[]", "numeric[]"];
+    i128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false, ["numeric"], ["numeric[]"];
+    // A list of u8 is bytea, so Vec<u8> is (R-0186), and on an integer
+    // array's `sql` a list of numbers (R-1213).
+    u8: "int2", INT2, "bytea", BYTEA, false,
+        ["int2", "int4", "int8", "numeric"], ["bytea", "int2[]", "int4[]", "int8[]", "numeric[]"];
+    u16: "int4", INT4, "int4[]", INT4_ARRAY, false,
+        ["int4", "int8", "numeric"], ["int4[]", "int8[]", "numeric[]"];
+    u32: "int8", INT8, "int8[]", INT8_ARRAY, false, ["int8", "numeric"], ["int8[]", "numeric[]"];
+    u64: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false, ["numeric"], ["numeric[]"];
+    u128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false,
+        ["numeric", "uuid"], ["numeric[]", "uuid[]"];
+    NonZeroI8: "int2", INT2, "int2[]", INT2_ARRAY, false,
+        ["int2", "int4", "int8", "numeric"], ["int2[]", "int4[]", "int8[]", "numeric[]"];
+    NonZeroI16: "int2", INT2, "int2[]", INT2_ARRAY, false,
+        ["int2", "int4", "int8", "numeric"], ["int2[]", "int4[]", "int8[]", "numeric[]"];
+    NonZeroI32: "int4", INT4, "int4[]", INT4_ARRAY, false,
+        ["int4", "int8", "numeric"], ["int4[]", "int8[]", "numeric[]"];
+    NonZeroI64: "int8", INT8, "int8[]", INT8_ARRAY, false,
+        ["int8", "numeric"], ["int8[]", "numeric[]"];
+    NonZeroI128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false, ["numeric"], ["numeric[]"];
+    NonZeroU8: "int2", INT2, "int2[]", INT2_ARRAY, false,
+        ["int2", "int4", "int8", "numeric"], ["int2[]", "int4[]", "int8[]", "numeric[]"];
+    NonZeroU16: "int4", INT4, "int4[]", INT4_ARRAY, false,
+        ["int4", "int8", "numeric"], ["int4[]", "int8[]", "numeric[]"];
+    NonZeroU32: "int8", INT8, "int8[]", INT8_ARRAY, false,
+        ["int8", "numeric"], ["int8[]", "numeric[]"];
+    NonZeroU64: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false, ["numeric"], ["numeric[]"];
+    NonZeroU128: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false,
+        ["numeric", "uuid"], ["numeric[]", "uuid[]"];
+    f32: "float4", FLOAT4, "float4[]", FLOAT4_ARRAY, false,
+        ["float4", "float8"], ["float4[]", "float8[]"];
+    f64: "float8", FLOAT8, "float8[]", FLOAT8_ARRAY, false, ["float8"], ["float8[]"];
+    bool: "bool", BOOL, "bool[]", BOOL_ARRAY, false, ["bool"], ["bool[]"];
+    // `char` sits on a one-character `bpchar` only; step 05's fit check
+    // refuses a longer one.
+    char: "text", TEXT, "text[]", TEXT_ARRAY, false,
+        ["text", "varchar", "bpchar"], ["text[]", "varchar[]", "bpchar[]"];
+    String: "text", TEXT, "text[]", TEXT_ARRAY, true,
+        ["text", "varchar", "bpchar", "citext", "json", "jsonb"],
+        ["text[]", "varchar[]", "bpchar[]", "citext[]", "json[]", "jsonb[]"];
+    str: "text", TEXT, "text[]", TEXT_ARRAY, true,
+        ["text", "varchar", "bpchar", "citext", "json", "jsonb"],
+        ["text[]", "varchar[]", "bpchar[]", "citext[]", "json[]", "jsonb[]"];
+    Box<str>: "text", TEXT, "text[]", TEXT_ARRAY, true,
+        ["text", "varchar", "bpchar", "citext", "json", "jsonb"],
+        ["text[]", "varchar[]", "bpchar[]", "citext[]", "json[]", "jsonb[]"];
+    Cow<'_, str>: "text", TEXT, "text[]", TEXT_ARRAY, true,
+        ["text", "varchar", "bpchar", "citext", "json", "jsonb"],
+        ["text[]", "varchar[]", "bpchar[]", "citext[]", "json[]", "jsonb[]"];
+    Timestamp: "timestamptz", TIMESTAMPTZ, "timestamptz[]", TIMESTAMPTZ_ARRAY, false,
+        ["timestamptz", "timestamp"], ["timestamptz[]", "timestamp[]"];
+    serde_json::Value: "jsonb", JSONB, "jsonb[]", JSONB_ARRAY, false,
+        ["jsonb", "json"], ["jsonb[]", "json[]"];
+    IpAddr: "inet", INET, "inet[]", INET_ARRAY, false, ["inet", "cidr"], ["inet[]", "cidr[]"];
+    Numeric: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false, ["numeric"], ["numeric[]"];
 );
 
+#[cfg(feature = "chrono")]
+sql_type!(
+    chrono::DateTime<chrono::Utc>: "timestamptz", TIMESTAMPTZ, "timestamptz[]", TIMESTAMPTZ_ARRAY,
+        false, ["timestamptz", "timestamp"], ["timestamptz[]", "timestamp[]"];
+    chrono::NaiveDateTime: "timestamp", TIMESTAMP, "timestamp[]", TIMESTAMP_ARRAY, false,
+        ["timestamp", "timestamptz"], ["timestamp[]", "timestamptz[]"];
+    chrono::NaiveDate: "date", DATE, "date[]", DATE_ARRAY, false, ["date"], ["date[]"];
+    chrono::NaiveTime: "time", TIME, "time[]", TIME_ARRAY, false, ["time"], ["time[]"];
+);
+
+#[cfg(feature = "uuid")]
+sql_type!(uuid::Uuid: "uuid", UUID, "uuid[]", UUID_ARRAY, false, ["uuid"], ["uuid[]"]);
+
+#[cfg(feature = "decimal")]
+sql_type!(
+    rust_decimal::Decimal: "numeric", NUMERIC, "numeric[]", NUMERIC_ARRAY, false, ["numeric"],
+        ["numeric[]"];
+);
+
+// R-1213: a range of `T` is `T`'s range type.
+impl<T: RangeElem> SqlType for Range<T> {
+    const CAST: &'static str = T::RANGE;
+    const CAST_LIST: &'static str = T::RANGE_LIST;
+    const CARRIER: Type = T::RANGE_TYPE;
+    const LIST_CARRIER: Type = T::RANGE_LIST_TYPE;
+    const CARRIES: &'static [&'static str] = &[T::RANGE];
+    const CARRIES_LIST: &'static [&'static str] = &[T::RANGE_LIST];
+    const TEXT_FORM: bool = false;
+    const READ_AS: &'static str = "";
+    const READ_AS_LIST: &'static str = "";
+}
+
 // The types that can be a key, beside their SqlType: every integer and
-// NonZero type, text, bool, the times, uuid and bytea. Floats and jsonb
-// aren't keys: equality on a float isn't a reliable key, and jsonb has no
-// meaningful order.
+// NonZero type, text, bool, the times, uuid, bytea, the exact numbers and an
+// address. Floats, jsonb and ranges aren't keys: equality on a float isn't a
+// reliable key, and jsonb and a range have no meaningful order.
 macro_rules! pk_value {
     ($($ty:ty),* $(,)?) => {$(impl PkValue for $ty {})*};
 }
@@ -115,13 +188,50 @@ pk_value!(
     char,
     String,
     Vec<u8>,
-    DateTime<Utc>,
     Timestamp,
-    NaiveDateTime,
-    NaiveDate,
-    NaiveTime,
-    Uuid,
+    Numeric,
+    IpAddr,
 );
+
+#[cfg(feature = "chrono")]
+pk_value!(
+    chrono::DateTime<chrono::Utc>,
+    chrono::NaiveDateTime,
+    chrono::NaiveDate,
+    chrono::NaiveTime,
+);
+
+#[cfg(feature = "uuid")]
+pk_value!(uuid::Uuid);
+
+#[cfg(feature = "decimal")]
+pk_value!(rust_decimal::Decimal);
+
+/// A list bound through a `u8` field is a list of numbers, `int2[]`, not
+/// `bytea`, so `F`'s column for a `u8` field gives `int2[]` as its list cast
+/// and list carrier (R-1213, step 05's question 4).
+impl Probe<u8> {
+    /// `int2[]`.
+    pub const LIST_CAST: &'static str = "int2[]";
+    /// `int2[]`.
+    pub const LIST_CARRIER: &'static Type = &Type::INT2_ARRAY;
+    /// Not a list.
+    pub const IS_LIST: bool = false;
+    /// No `Option` element.
+    pub const NULL_ELEMS: bool = false;
+}
+
+/// As for `u8`.
+impl Probe<Option<u8>> {
+    /// `int2[]`.
+    pub const LIST_CAST: &'static str = "int2[]";
+    /// `int2[]`.
+    pub const LIST_CARRIER: &'static Type = &Type::INT2_ARRAY;
+    /// Not a list.
+    pub const IS_LIST: bool = false;
+    /// No `Option` element.
+    pub const NULL_ELEMS: bool = false;
+}
 
 /// An integer column, as the macro reads a field's `sql`, or the column an
 /// integer type maps to.
@@ -883,8 +993,11 @@ mod tests {
     type Small = u8;
 
     // covers: R-0186, R-1298
+    #[cfg(all(feature = "chrono", feature = "uuid"))]
     #[test]
     fn each_inferred_type_has_its_own_column() {
+        use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+        use uuid::Uuid;
         fn cast<T: SqlType + ?Sized>() -> (&'static str, &'static str, Type, Type) {
             (T::CAST, T::CAST_LIST, T::CARRIER, T::LIST_CARRIER)
         }
@@ -921,10 +1034,11 @@ mod tests {
         assert_eq!(one::<Vec<i32>>(), ("int4[]", Type::INT4_ARRAY));
 
         assert_eq!(cast::<Option<String>>().0, "text");
-        // R-1298: each lists its own column type, and reads with no cast.
+        // R-1298: each lists its own column type first, and reads with no
+        // cast; R-1213 adds the columns it also sits on.
         assert_eq!(<u64 as SqlType>::CARRIES, ["numeric"]);
         assert_eq!(<u64 as SqlType>::CARRIES_LIST, ["numeric[]"]);
-        assert_eq!(<u8 as SqlType>::CARRIES_LIST, ["bytea"]);
+        assert_eq!(<u8 as SqlType>::CARRIES_LIST[0], "bytea");
         assert_eq!(<char as SqlType>::READ_AS, "");
         assert_eq!(<Vec<u16> as SqlType>::READ_AS, "");
         const { assert!(<String as SqlType>::TEXT_FORM) };
