@@ -1269,13 +1269,9 @@ async fn a_listener_that_reconnects_then_reloads_then_reads_misses_nothing() {
         one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
     });
     assert!(matches!(lost, Err(Error::ConnectionLost { .. })));
-    // The README's order. First reconnect, with any use of the hold:
-    // listening again subscribes every channel again. On a hold used only
-    // to listen, that use is told of the loss too, once, then reconnects.
-    assert!(matches!(
-        held.listen("orders").await,
-        Err(Error::ConnectionLost { .. })
-    ));
+    // The README's order. First reconnect with listen(): it subscribes
+    // every channel again, and on a hold used only to listen it succeeds at
+    // once, with no ConnectionLost of its own (check 4's S12-16).
     held.listen("orders").await.unwrap();
     // Sent before the reload: kept.
     simple_rows(&admin, "NOTIFY orders, 'during the reload'").await;
@@ -1285,6 +1281,12 @@ async fn a_listener_that_reconnects_then_reloads_then_reads_misses_nothing() {
     drop(c);
     // Then read: nothing sent after the reconnect is missed.
     assert_eq!(next(&held).await.unwrap().payload, "during the reload");
+    // listen() left the statements' report: the hold's first statement is
+    // told of the loss, once, then runs on the new session.
+    assert!(matches!(
+        exec(&held, "SELECT 1").await,
+        Err(Error::ConnectionLost { .. })
+    ));
     assert_ne!(pid(&held).await, first);
     held.release().await;
 }
@@ -1341,6 +1343,60 @@ async fn a_worker_s_next_use_after_the_listener_heard_of_a_loss_returns_connecti
         assert_eq!(text(&*held, ADVISORY).await, "0");
         simple_rows(&admin, "NOTIFY ch, 'after'").await;
         assert_eq!(next(&held).await.unwrap().payload, "after", "round {round}");
+    }
+    std::sync::Arc::into_inner(held).unwrap().release().await;
+}
+
+// covers: R-1303, R-0697, R-0699
+#[tokio::test]
+async fn a_listener_reconnecting_with_listen_never_takes_a_worker_s_connection_lost() {
+    let mut s = scene().await;
+    let db = s.db("max = 4\n").await;
+    let admin = connect().await;
+    let held = std::sync::Arc::new(db.hold().await.unwrap());
+    held.listen("ch").await.unwrap();
+    for round in 0..10 {
+        // A worker task takes an advisory lock on the hold, then waits.
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+        let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn({
+            let held = std::sync::Arc::clone(&held);
+            async move {
+                let first = holding_lock(&held, 7_012_016).await;
+                locked_tx.send(first).unwrap();
+                go_rx.await.unwrap();
+                exec(&*held, "SELECT pg_advisory_unlock(7012016)").await
+            }
+        });
+        let first = locked_rx.await.unwrap();
+        // The listener hears first.
+        let (lost, ()) = tokio::join!(next(&held), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
+        });
+        assert!(
+            matches!(lost, Err(Error::ConnectionLost { .. })),
+            "round {round}: {lost:?}"
+        );
+        // The README's order: reconnect with listen(), which succeeds at
+        // once, then reload, then read.
+        held.listen("ch").await.unwrap();
+        simple_rows(&admin, "NOTIFY ch, 'after the reconnect'").await;
+        assert_eq!(
+            next(&held).await.unwrap().payload,
+            "after the reconnect",
+            "round {round}"
+        );
+        // The worker's next use is still told its lock went with the
+        // session, never run silently on the new backend (check 4's S12-16).
+        go_tx.send(()).unwrap();
+        let unlock = worker.await.unwrap();
+        assert!(
+            matches!(unlock, Err(Error::ConnectionLost { .. })),
+            "round {round}: {unlock:?}"
+        );
+        assert_ne!(pid(&*held).await, first);
+        assert_eq!(text(&*held, ADVISORY).await, "0");
     }
     std::sync::Arc::into_inner(held).unwrap().release().await;
 }
