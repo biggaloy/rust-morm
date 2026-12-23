@@ -328,7 +328,7 @@ fn ci_runs_every_check_the_plan_names() {
                 // Step 06: tables built from the schema metadata.
                 "cargo test --locked -p morm-tests --features mgr --test schema 2>&1 | tee \
                  schema.out",
-                "grep -q \"test result: ok. 2 passed\" schema.out",
+                "grep -q \"test result: ok. 3 passed\" schema.out",
                 "cargo test --locked -p morm-tests --features tls --test config",
                 "cargo test --locked -p morm-migrate --all-features",
             ],
