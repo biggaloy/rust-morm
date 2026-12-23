@@ -56,7 +56,8 @@ jobs:
       # Their code is gated on each alone (only tests gate on several), so
       # none, each alone, the defaults (the step above) and the defaults with
       # chrono cover every path, chrono off and on; the features job builds
-      # every combination.
+      # every combination. The doc tests with uuid off check that a UUID base
+      # is then a compile error naming the feature.
       # covers: R-0049, R-0050, R-0052
       - name: morm's type features
         run: |
@@ -66,6 +67,7 @@ jobs:
           cargo test --locked -p morm --lib --no-default-features --features decimal
           cargo test --locked -p morm --lib --no-default-features --features time
           cargo test --locked -p morm --lib --features chrono
+          cargo test --locked -p morm --doc --no-default-features --features time,decimal
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata; ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
       # build has none. The test file is empty without the flag, so the step

@@ -68,6 +68,13 @@ jobs:
       - run: cargo test --locked --workspace
         env:
           MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
+      # Step 13: the run above is morm's default build, with the time
+      # crate's types; chrono's, behind its opt-in feature, round-trip in
+      # tests/types.rs here, as in ci.yml's integration job. It doesn't reach
+      # the restart checks, so it needs no MORM_TEST_RESTART.
+      # covers: R-0049
+      - name: chrono's types on Postgres, with the chrono feature
+        run: cargo test --locked -p morm-tests --features chrono --test types
 
   fuzz:
     runs-on: ubuntu-24.04

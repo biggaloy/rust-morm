@@ -59,7 +59,7 @@ Totals: 1306 requirements, 340 test obligations.
 | R-0047 | info | 01 | 87 | Cargo features of `morm`: |
 | R-0048 | code | 10 | 89 | - `tls`: rustls for TCP connections. The connector and its certificates load only when `ss… |
 | R-0049 | code | 13 | 90 | - `time` (default) / `chrono` (opt-in): timestamp types. chrono is deprecated and unmaint… |
-| R-0050 | code | 13 | 91 | - `uuid` (default): UUID columns and UUIDv7 generation |
+| R-0050 | code | 13 | 91 | - `uuid` (default): UUID columns and UUIDv7 generation. The UUID bases (`common_uuid`, `pk… |
 | R-0051 | code | 23 | 92 | - `json` (default): `jsonb` and JSON output |
 | R-0052 | code | 13 | 93 | - `decimal` (default): `Decimal` for `numeric` columns, through `rust_decimal` (section 8) |
 | R-0053 | code | 47 | 94 | - `tracing`: sampled query spans with SQL text, duration, row count and pool wait time, co… |

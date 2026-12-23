@@ -48,7 +48,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 ### Crates and tools
 
 - **R-0049** `time` (default) / `chrono` (opt-in): timestamp types. chrono is deprecated and unmaintained upstream (RUSTSEC-2026-0543), so the `chrono` feature, with tokio-postgres's chrono support only behind it, is off by default: a default build has no chrono in it and passes `cargo deny` and `cargo audit` with no advisory ignored, and only the check of a build that opts in ignores that one advisory, with a stated reason. The README says so in a loud notice with a "use this when" line. Owner decision, "chrono unmaintained".
-- **R-0050** `uuid` (default): UUID columns and UUIDv7 generation
+- **R-0050** `uuid` (default): UUID columns and UUIDv7 generation. The UUID bases (`common_uuid`, `pk_uuid_only`) need it: in a build without it, naming one is a compile error that names the `uuid` feature.
 - **R-0052** `decimal` (default): `Decimal` for `numeric` columns, through `rust_decimal` (section 8)
 
 ### Models / Type inference

@@ -317,6 +317,7 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm --lib --no-default-features --features decimal",
                 "cargo test --locked -p morm --lib --no-default-features --features time",
                 "cargo test --locked -p morm --lib --features chrono",
+                "cargo test --locked -p morm --doc --no-default-features --features time,decimal",
                 "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
                 "grep -q \"test result: ok. 1 passed\" model_meta.out",
                 "cargo install --locked --path crates/morm-admin --root \"$RUNNER_TEMP/install\"",
@@ -1186,7 +1187,11 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
     assert_commands(
         &nightly,
         "property",
-        &[SPACE_LOCALE, "cargo test --locked --workspace"],
+        &[
+            SPACE_LOCALE,
+            "cargo test --locked --workspace",
+            "cargo test --locked -p morm-tests --features chrono --test types",
+        ],
     );
     assert_commands(
         &nightly,
@@ -1309,6 +1314,49 @@ fn every_test_run_against_a_service_container_can_restart_it() {
             "release.yml test"
         ],
         "the jobs that run the restart tests against a service container"
+    );
+}
+
+// Step 13: tests/types.rs, chrono's round trips, needs morm's opt-in chrono
+// feature, so a plain `cargo test` leaves it out. Every job that runs the
+// integration tests against a service container also runs it with the
+// feature; nightly.yml and release.yml once didn't.
+// covers: R-0049
+#[test]
+fn every_integration_run_also_runs_chrono_types() {
+    const CHRONO: &str = "cargo test --locked -p morm-tests --features chrono --test types";
+    let mut checked = Vec::new();
+    for path in workflow_files() {
+        let workflow = fs::read_to_string(&path).unwrap();
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        for name in job_names(&workflow) {
+            let lines = job(&workflow, &name);
+            if !job_env(&lines)
+                .iter()
+                .any(|l| l.trim().starts_with("MORM_TEST_DSN:"))
+            {
+                continue;
+            }
+            let text = lines.join("\n");
+            let commands: Vec<String> = steps(&text).iter().flat_map(|s| commands(s)).collect();
+            if !commands.iter().any(|c| runs_restart_tests(c)) {
+                continue;
+            }
+            assert!(
+                commands.iter().any(|c| c == CHRONO),
+                "{file} job {name} runs the integration tests without `{CHRONO}`"
+            );
+            checked.push(format!("{file} {name}"));
+        }
+    }
+    checked.sort();
+    assert_eq!(
+        checked,
+        [
+            "ci.yml integration",
+            "nightly.yml property",
+            "release.yml test"
+        ]
     );
 }
 
@@ -1846,7 +1894,11 @@ fn release_tests_publishes_and_builds_binaries_on_a_tag() {
     assert_commands(
         &release,
         "test",
-        &[SPACE_LOCALE, "cargo test --locked --workspace"],
+        &[
+            SPACE_LOCALE,
+            "cargo test --locked --workspace",
+            "cargo test --locked -p morm-tests --features chrono --test types",
+        ],
     );
     assert_commands(&release, "publish", &["cargo publish --locked --workspace"]);
     assert_commands(

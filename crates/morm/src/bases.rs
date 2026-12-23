@@ -62,7 +62,16 @@ pub struct PkUuidOnly {
 }
 
 /// Without the `uuid` feature, `base = "common_uuid"` names this, which
-/// stops the build with a message saying which feature it needs.
+/// stops the build with a message saying which feature it needs (R-0050).
+/// This doc test exists only in a build without it; ci.yml runs it so.
+///
+/// ```compile_fail
+/// #[morm::model(base = "common_uuid")]
+/// pub struct Note {
+///     pub body: String,
+/// }
+/// ```
+// covers: R-0050
 #[cfg(not(feature = "uuid"))]
 #[doc(hidden)]
 #[macro_export]
@@ -79,6 +88,13 @@ pub use __morm_base_common_uuid_needs_the_uuid_feature as CommonUuid;
 
 /// Without the `uuid` feature, `base = "pk_uuid_only"` names this, as
 /// `CommonUuid` does.
+///
+/// ```compile_fail
+/// #[morm::model(base = "pk_uuid_only")]
+/// pub struct Tag {
+///     pub name: String,
+/// }
+/// ```
 #[cfg(not(feature = "uuid"))]
 #[doc(hidden)]
 #[macro_export]
