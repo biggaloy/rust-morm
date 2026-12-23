@@ -1,6 +1,6 @@
 # Brief: step 07, review 1 (deep)
 
-Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-07-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-07-review-1.md` at `e40bfd1`, S7-1 to S7-6 block, four nits, 2026-12-24. Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-07-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 

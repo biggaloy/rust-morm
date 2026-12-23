@@ -190,3 +190,15 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S13-25** (cast and type check): `serial[]` and `"serial"[]` are taken as `int4[]`, so a `Vec<i32>` on either compiles, but Postgres refuses them ("array of serial is not implemented") when the table is created. Refuse them at compile time.
 - **S13-26** (`canonical_type`): `canonical_type("pg_catalog.serial")` gives `int4` while `canonical` gives `serial`; the cast and integer check refuse it, and Postgres refuses the column. Make the two agree (no type) and PR #24's "stay no type" literally true.
 
+### From step 28's review 1 (`reviews/step-28-review-1.md`, 2026-12-24), nits
+
+- **S28-8** (PR #29's body): says "the first run failed" (five pushes failed before `6c3a7c9`), and implies `sql!` already registers through the macro, though the fixture's `QueryMeta` is hand-written; step 45 wires `sql!` to it.
+- **S28-9** (CI's clippy): never compiles the `cfg(morm_mgr)` code with `-D warnings`.
+
+### From step 07's review 1 (`reviews/step-07-review-1.md`, 2026-12-24), nits
+
+- **S7-7** (`Range`'s `Deserialize`): accepts an inclusive flag on an unbounded side and drops it; no stored value changes.
+- **S7-8** (tests): no test reads a view through `from_row_as`.
+- **S7-9** (PR #30's body; tests): claims a derive written above `#[model]` is caught; true by the same mechanism, but no test compiles such a derive (the tests crate's serde has no derive feature).
+- **S7-10** (PR #30's body): the probe claim needs S7-5's caveat.
+
