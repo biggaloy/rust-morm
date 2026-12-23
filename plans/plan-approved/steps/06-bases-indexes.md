@@ -59,7 +59,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 **R-0136** `BY DEFAULT` allows explicit ids where needed, such as data imports, through `.explicit_ids()` (section 8). `serial` and `bigserial` remain available through `sql`, for matching existing tables.
 
-**R-0137** PK-based helpers come through a `HasPk` trait, so a model without a PK simply doesn't have them: a compile error, not a runtime failure. To match an existing table, write for example `#[col(pk, sql = "serial")] id: i32`, with explicit index and constraint names.
+**R-0137** PK-based helpers come through a `HasPk` trait, so a model without a PK simply doesn't have them: a compile error, not a runtime failure. To match an existing table, write for example `#[col(pk, sql = "serial")] id: i32`, with explicit index and constraint names: an index's `name`, a foreign key's `fk_name`, a column `check`'s `check_name`, and `constraint` in place of `name` in `checks(..)`, each used as written.
 
 **R-0138** **Custom bases** are ordinary structs:
 
@@ -78,7 +78,7 @@ pub struct Tenanted {
 pub struct Invoice { pub total: Decimal }       // invoice.tenant_id is a plain field
 ```
 
-- **R-0140** The fields become real fields of the model, with every `#[col]` option, so `invoice.id` works and there is no nested struct or runtime cost.
+- **R-0140** The fields become real fields of the model, with every `#[col]` option, the validation rules and `clean` included, so `invoice.id` works and there is no nested struct or runtime cost. What an option names, such as an `fk` target or a `clean` function, resolves where the base is written.
 - **R-0141** A macro can't read another struct's fields, so `#[morm::base]` generates a `macro_rules!` macro holding its fields, and `#[model]` calls it to get them. Bases work across crates, and they carry indexes and `ordering`.
 - **R-0142** A field defined in both the base and the model is a compile error.
 - **R-0143** The built-in bases use this same mechanism.
@@ -92,7 +92,7 @@ pub struct Invoice { pub total: Decimal }       // invoice.tenant_id is a plain 
 | R-0148 | `base` | `"common"`, `"common_uuid"`, `"pk_only"`, `"pk_uuid_only"`, `"bare"`, or a `#[morm::base]` type |
 | R-0151 | `indexes(...)` | list of indexes (section 7) |
 | R-0152 | `extensions` | Postgres extensions the model needs |
-| R-0158 | `checks(...)` | table-level CHECK constraints, tracked by migrations: `checks(name = "ends_after_starts", sql = "ends_at > starts_at")` |
+| R-0158 | `checks(...)` | table-level CHECK constraints, tracked by migrations: `checks(name = "ends_after_starts", sql = "ends_at > starts_at")`; `constraint = ".."` in place of `name` is the whole name, used as written |
 | R-0159 | `storage` | table storage settings, tracked by migrations: `storage = "fillfactor=90"` |
 
 ### Models / Field options (`#[col(...)]`)
@@ -101,8 +101,8 @@ pub struct Invoice { pub total: Decimal }       // invoice.tenant_id is a plain 
 |---|---|---|
 | R-0164 | `unique`, `index`, `index(using = ..., ...)` | single-column shortcuts; `index = "hash,btree"` makes two. Rules in section 7 |
 | R-0165 | `deferrable` | with `unique` or `fk`, a constraint checked at commit; `deferrable = "initially deferred"` sets the start state |
-| R-0167 | `fk = Type::field`, `on_delete`, `on_update` | typed foreign key, checked at compile time; actions: `cascade`, `restrict`, `set null`, `set default`, `no action` |
-| R-1297 | `check` | check constraint on the column, as SQL, as in `#[col(check = "price >= 0")]`, tracked by migrations. Its name is R-0326's, `__CHK_{table}_{name}__` with the column's name as `{name}`, made by `object_name` with `NameKind::Check` and shortened by R-0328, and it's in the model's metadata |
+| R-0167 | `fk = Type::field`, `on_delete`, `on_update`, `fk_name`, `sql_base` | typed foreign key, checked at compile time: the target is a unique key, and the two columns' SQL types, as Postgres names them (`bigint` is `int8`, `"email_d"` is `email_d`) and without type modifiers, are one type; an `sql` morm doesn't know, such as a domain, is compared as its `sql_base`, the built-in type it's over, or with none isn't compared, and the migration's scratch build reports Postgres's error; actions: `cascade`, `restrict`, `set null`, `set default`, `no action`; `fk_name` is the constraint's whole name, used as written |
+| R-1297 | `check` | check constraint on the column, as SQL, as in `#[col(check = "price >= 0")]`, tracked by migrations. Its name is R-0326's, `__CHK_{table}_{name}__` with the column's name as `{name}`, made by `object_name` with `NameKind::Check` and shortened by R-0328, or `check_name`'s, used as written, and it's in the model's metadata. On a column named `{column}_range`, for example, it's the name a feature's CHECK on `{column}` gets, which R-0329 refuses |
 
 ### Models / Plain structs, no `save`
 
@@ -110,7 +110,7 @@ pub struct Invoice { pub total: Decimal }       // invoice.tenant_id is a plain 
 
 ### Models / Generated per model
 
-- **R-0221** `Product::UK.<name>`: one constant per unique constraint and unique index, for `upsert` targets
+- **R-0221** `Product::UK.<name>`: one constant per unique constraint and unique index, and `UK.pkey` for the primary key, one column or several, for `upsert` targets
 
 **R-0224** Compile-time checks: unknown columns in `ordering`, `indexes` and `include`; foreign keys whose types don't match; generic structs. Group limits are in section 5.
 
@@ -150,7 +150,7 @@ indexes(
 **R-0315** Rules:
 
 - **R-0316** **`unique` gives both a constraint and an index.** Postgres backs a UNIQUE constraint with a unique index of the same name, so morm creates one object that serves as both. This applies to `#[col(unique)]` and to `index(cols = "a, b", unique)`, and `include` is kept on the constraint. A unique index with `filter` or `expr` stays an index only, because constraints can't be partial or use expressions.
-- **R-0317** **Duplicates are compile errors.** The macro sees every declaration, so it rejects a second btree index with the same columns in the same order, as `#[col(unique, index)]`, `#[col(unique)]` plus `index(cols = "email")`, a repeated `indexes(...)` entry, or an index matching the primary key. Inherited base fields are included. Indexes differing in `using`, `ops`, `filter`, `expr` or `include` are allowed, and `lint` reports the ones that look redundant.
+- **R-0317** **Duplicates are compile errors.** The macro sees every declaration, so it rejects a second btree index with the same columns in the same order, each with the same direction and NULLs order or all of them reversed, since Postgres reads a btree index backwards, as `#[col(unique, index)]`, `#[col(unique)]` plus `index(cols = "email")`, a repeated `indexes(...)` entry, or an index matching the primary key. Inherited base fields are included. Indexes differing in `using`, `ops`, `filter`, `expr`, `include` or another sort order, such as `a, b` and `a, b DESC`, are allowed, and `lint` reports the ones that look redundant.
 
 ### Indexes / Names
 
@@ -167,9 +167,9 @@ indexes(
 
 **R-0327** `{name}` is the `name` you give, or the column names joined by `_`. For an `expr` index with no `name`, it's the expression with everything but letters, digits and `_` collapsed to `_`, so `lower(email)` gives `lower_email`. `Product::UK` uses the same `{name}`. A primary key keeps the Postgres name `{table}_pkey`, and an identity column's sequence keeps `{table}_{column}_seq`.
 
-- **R-0328** **63-byte limit:** Postgres silently cuts longer names, so two long names could collide. morm counts bytes, not characters. A longer name is cut and ends in 8 hex characters of its full SHA-256, as `__IDX_{start of name}_{hash}__`, so it stays at 63 bytes, is stable across builds and still shows the table. The range CHECKs of a model's integer and `char` columns, named `__CHK_{table}_{column}_range__`, and the shape CHECKs of its list columns, `__CHK_{table}_{column}_shape__`, which the model types' feature writes into the metadata's constraints, go through `fit_name` the same way, since they too can pass 63 bytes.
-- **R-0329** A generated name used twice in one model, for example two partial indexes on one column, is a compile error asking for an explicit `name`.
-- **R-0330** An explicit `name` is used as written. Over 63 bytes is a compile error.
+- **R-0328** **63-byte limit:** Postgres silently cuts longer names, so two long names could collide. morm counts bytes, not characters. A longer name is cut and ends in 8 hex characters of its full SHA-256, as `__IDX_{start of name}_{hash}__`, so it stays at 63 bytes, is stable across builds and still shows the table. Every CHECK a feature writes into the metadata's constraints goes through `fit_name` the same way, since it too can pass 63 bytes: the range CHECKs of a model's integer and `char` columns, named `__CHK_{table}_{column}_range__`, the shape CHECKs of its list columns, `__CHK_{table}_{column}_shape__`, and the validation rules' `__CHK_{table}_{column}_rules__`, for example.
+- **R-0329** A name used twice in one model, by two constraints, a constraint and an index, or two indexes, for example two partial indexes on one column, is a compile error naming both, and the names a feature generates for its CHECKs are compared too. A clash of generated index names asks for an explicit `name`; a clash with a feature's CHECK, which takes no name, asks to rename the column or the `checks` entry.
+- **R-0330** An explicit `name` is used as written. Over 63 bytes is a compile error, and so is a name Postgres already gives the table's own objects, as Postgres cuts them to fit: for an index or unique constraint, the table's name or an identity or `serial` column's `{table}_{column}_seq`; for any constraint, a NOT NULL column's `{table}_{column}_not_null`, which Postgres 18 gives it; and for both, `{table}_pkey`.
 
 ### Hard to misuse
 

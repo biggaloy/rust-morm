@@ -13,6 +13,7 @@ error[E0277]: the trait bound `Event: HasPk` is not satisfied
             Purchase
             Shipment
             Slot
+            Tenant
 note: required by a bound in `update`
  --> $WORKSPACE/crates/morm/src/conn.rs
   |
@@ -126,6 +127,7 @@ error[E0277]: the trait bound `Event: HasPk` is not satisfied
             Purchase
             Shipment
             Slot
+            Tenant
 note: required by a bound in `delete`
  --> $WORKSPACE/crates/morm/src/conn.rs
   |
@@ -263,11 +265,12 @@ error[E0277]: `Column<Event, Code, EventCode>` is not a unique key of `Event`
    |                  required by a bound introduced by this call
    |
    = note: declare the column unique on the model, or name a key from `Event::UK`
-help: the trait `UniqueKey<Order>` is implemented for `Column<Order, Code, OrderCode>`
-  --> src/contracts.rs
-   |
-   | impl UniqueKey<Order> for Column<Order, Code, marker::OrderCode> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `UniqueKey<M>`:
+             `Column<Order, Code, OrderCode>` implements `UniqueKey<Order>`
+             `Column<Parcel, Int8, morm_tests::models::__morm_Parcel::id>` implements `UniqueKey<Parcel>`
+             `Column<Purchase, Int8, morm_tests::models::__morm_Purchase::id>` implements `UniqueKey<Purchase>`
+             `Column<Shipment, Int8, morm_tests::models::__morm_Shipment::id>` implements `UniqueKey<Shipment>`
+             `Column<Tenant, Uuid, morm_tests::bases::parents::__morm_Tenant::id>` implements `UniqueKey<Tenant>`
 note: required by a bound in `upsert`
   --> $WORKSPACE/crates/morm/src/conn.rs
    |

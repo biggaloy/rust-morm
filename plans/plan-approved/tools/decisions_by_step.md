@@ -108,7 +108,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-23 Decisions; 0 read, 23 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -132,11 +132,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's focused check 6 and merge (2026-12-17) (IDs here: R-0186; spans: 2 here; 1 explained below)
 - in text: S5-23 choice (2026-12-17) (IDs here: R-0186; spans: 1 here)
 - in text: Step 06 built (2026-12-17) (IDs here: R-0186; spans: 1 here)
+- in text: Step 13's review 1 (2026-12-23) (IDs here: R-0186)
+- in text: Step 13's review 1 choices (2026-12-23) (IDs here: R-0186)
+- in text: Step 13's fix round 1 (2026-12-23) (IDs here: R-0186)
+- in text: Step 13's review 3 (2026-12-23) (names the step)
 - in text: Step 11's review 3 (2026-12-17) (names the step)
 
 ## Step 06: Bases, indexes and constraint names
 
-35 Decisions; 0 read, 35 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -173,6 +177,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's main take-in choice (2026-12-23) (names the step)
 - in text: Step 06's main taken in (2026-12-23) (names the step)
 - in text: Step 06's focused check 7 (2026-12-23) (names the step)
+- in text: Step 06's check 7 choice (2026-12-23) (names the step)
+- in text: Step 06's focused fix 7 (2026-12-23) (IDs here: R-0140)
+- in text: Step 06's focused check 8 (2026-12-23) (names the step)
+- in text: Step 06 merged (2026-12-23) (names the step)
+- in text: Step 13's review 1 (2026-12-23) (names the step)
 
 ## Step 07: Views, input, patch and secret
 
@@ -187,7 +196,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-28 Decisions; 0 read, 28 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -217,6 +226,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's main take-in stopped (2026-12-23) (names the step)
 - in text: Step 06's main take-in choice (2026-12-23) (names the step)
 - in text: Step 06's main taken in (2026-12-23) (names the step)
+- in text: Step 13's fix round 1 (2026-12-23) (names the step)
+- in text: Step 13's fix 1 choice (2026-12-23) (names the step)
+- in text: Step 13's review 2 (2026-12-23) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -298,7 +310,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-38 Decisions; 0 read, 38 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -338,10 +350,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's check 4 choice (2026-12-23) (names the step)
 - in text: Step 12's fix 4 (2026-12-23) (IDs here: R-1303)
 - in text: Step 12's focused check 5 and merge (2026-12-23) (names the step)
+- in text: Dependabot second batch reviewed (2026-12-23) (names the step)
+- in text: Nightly watched (2026-12-23) (names the step)
 
 ## Step 13: Numbers and special types
 
-26 Decisions; 0 read, 26 in text.
+39 Decisions; 0 read, 39 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -369,6 +383,19 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 - in text: Step 09's fix round 1 (2026-12-17) (IDs here: R-1299; spans: 1 here)
 - in text: Step 09's focused check 8 and merge (2026-12-23) (names the step)
+- in text: Step 06 merged (2026-12-23) (names the step)
+- in text: Step 13 built (2026-12-23) (names the step)
+- in text: Step 13's question (2026-12-23) (names the step)
+- in text: Step 13's review 1 (2026-12-23) (IDs here: R-0423, R-1214)
+- in text: Step 13's review 1 choices (2026-12-23) (IDs here: R-1214)
+- in text: Step 13's fix round 1 (2026-12-23) (IDs here: R-0425, R-1208, R-1213, R-1214)
+- in text: Step 13's fix 1 choice (2026-12-23) (names the step)
+- in text: Step 13's review 2 (2026-12-23) (names the step)
+- in text: Step 13's review 2 choice (2026-12-23) (names the step)
+- in text: Step 13's fix round 2 (2026-12-23) (names the step)
+- in text: Step 13's review 3 (2026-12-23) (names the step)
+- in text: Step 13's review 3 choice (2026-12-23) (names the step)
+- in text: chrono unmaintained (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 
@@ -476,7 +503,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
-6 Decisions; 0 read, 6 in text.
+7 Decisions; 0 read, 7 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
@@ -484,6 +511,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0403; spans: 3 here)
 - in text: Step 03's question 15 (2026-12-09) (names the step; spans: 6 here)
 - in text: Step 03's fix round 6 landed (2026-12-09) (IDs here: T-0331; spans: 1 here)
+- in text: Step 13 built (2026-12-23) (names the step)
 
 ## Step 17: Inserts
 
@@ -645,7 +673,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-9 Decisions; 0 read, 9 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -656,6 +684,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's check 7 choices (2026-12-23) (IDs here: R-0545)
 - in text: Step 09's focused fix 7 (2026-12-23) (IDs here: R-0545)
 - in text: Step 09's focused check 8 and merge (2026-12-23) (IDs here: R-0545)
+- in text: Step 13's fix 1 choice (2026-12-23) (IDs here: R-0528)
 
 ## Step 30: Diff and typed ops
 
@@ -782,7 +811,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-46 Decisions; 0 read, 46 in text.
+47 Decisions; 0 read, 47 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -830,6 +859,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's fix round 5 landed (2026-12-16) (IDs here: R-1234, T-0297; spans: 2 here)
 - in text: Step 12's fix round 1 (2026-12-18) (names the step)
 - in text: Step 09's fix round 1 (2026-12-17) (names the step; spans: 1 here)
+- in text: Step 13's review 3 choice (2026-12-23) (names the step)
 
 ## Step 42: `morm-admin init` and project setup
 
@@ -1180,6 +1210,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Managed enums take new steps: steps 51 to 60's text; `Error::SchemaChanged` in `contracts.md`
 - Fallback variants have no label: step 56's text ("This variant has no label")
 - Dependabot PRs merged (2026-12-16): a record of dependency bumps merged into main; the lock file holds them
+- serde_json minimum (2026-12-23): a dependency floor in Cargo.toml set by a deps PR; no step text holds it
 - `import` never writes `TextEnum`: step 44's text
 - Changing a domain or composite: step 57's text
 - Reviews trace plan changes: `rules.md`'s review rule

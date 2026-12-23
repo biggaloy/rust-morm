@@ -491,6 +491,23 @@ impl<E: SqlType> Probe<Option<Vec<Option<E>>>> {
     pub const NULL_ELEMS: bool = true;
 }
 
+/// An `Option` field's column may hold `NULL`, however its type is spelled:
+/// `#[model]` reads this, not the type as written, so an `Option` behind a
+/// type alias is nullable too (R-0186, S5-23).
+impl<T> Probe<Option<T>> {
+    /// The field may be `None`.
+    pub const NULLABLE: bool = true;
+}
+
+/// [`Probe`]'s nullability for a type that isn't an `Option`: `#[model]`
+/// brings it into scope, and the inherent const on `Option<T>` comes first.
+pub trait NotNullable {
+    /// Not an `Option`.
+    const NULLABLE: bool = false;
+}
+
+impl<T: ?Sized> NotNullable for Probe<T> {}
+
 /// [`Probe`]'s list consts for a field that isn't a list: its type's own
 /// `SqlType::CAST_LIST` and `LIST_CARRIER`. `#[model]` brings it into scope.
 pub trait ListOf {

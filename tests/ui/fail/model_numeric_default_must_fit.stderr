@@ -22,7 +22,11 @@ error[E0277]: `Moment` can't take a numeric literal `default`
              Float4
              Float8
              Int8
+<<<<<<< HEAD
              Numeric
+=======
+             Option<T>
+>>>>>>> origin/main
              f32
              f64
              i128
@@ -46,7 +50,11 @@ error[E0277]: `Moment` can't take a numeric literal `default`
              Float4
              Float8
              Int8
+<<<<<<< HEAD
              Numeric
+=======
+             Option<T>
+>>>>>>> origin/main
              f32
              f64
              i128

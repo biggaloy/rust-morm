@@ -6,7 +6,8 @@ use quote::quote;
 use crate::attribute;
 use crate::ir::{Kind, StructIr};
 use crate::model_core::{
-    Literal, Number, changed_on_the_way_in, fits_scale, literal, parse, quote_ident, snake_case,
+    Literal, Number, changed_on_the_way_in, fits_scale, literal, non_decimal_number, parse,
+    quote_ident, snake_case,
 };
 use crate::sql_type::{Family, Stores, stores};
 
@@ -365,7 +366,7 @@ fn literal_defaults_are_read() {
         "f : < f64 as :: morm :: __private :: DefaultLiteral > :: int (false , 0u128)",
         "i : < u8 as :: morm :: __private :: DefaultLiteral > :: int (false , 7u128)",
         "s : < String as :: morm :: __private :: DefaultText > :: text (\"x\")",
-        "b : true",
+        "b : < bool as :: morm :: __private :: DefaultBool > :: boolean (true)",
         "o : :: core :: option :: Option :: None",
     ] {
         assert!(out.contains(v), "missing {v} in {out}");
@@ -385,16 +386,10 @@ fn literal_defaults_are_read() {
 // covers: R-0166, R-0168, R-0170, R-0163, R-0173
 #[test]
 fn contradictory_options_are_refused() {
+    // `not_null` on a type not written as `Option<..>` is a const assertion
+    // now, since an alias may hide an `Option` (S5-23):
+    // `ui/fail/model_option_alias_nullability.rs`.
     for (item, message) in [
-        (
-            quote!(
-                struct P {
-                    #[col(not_null)]
-                    a: i64,
-                }
-            ),
-            "`not_null` is for an `Option<T>` field",
-        ),
         (
             quote!(
                 struct P {
@@ -684,7 +679,7 @@ fn numeric_defaults_go_through_default_literal() {
         "price : < Dec as :: morm :: __private :: DefaultLiteral > :: decimal (\"12.5\")",
         "delta : < Dec as :: morm :: __private :: DefaultLiteral > :: int (true , 3u128)",
         "big : < i32 as :: morm :: __private :: DefaultLiteral > :: int (false , 1000u128)",
-        "const _ : () = :: core :: assert ! (:: morm :: __private :: takes_decimal :: < Dec > \
+        ":: morm :: __private :: takes_decimal :: < Dec > \
          (2u32 , 1u32 , 3u32 , :: morm :: __private :: FloatFit { f32 : true , f64 : true }) , \
          \"`default = \\\"12.50\\\"` isn't held exactly by `price`'s type",
         "takes_int :: < Dec > (true , 3u128 , :: morm :: __private :: FloatFit { f32 : true , \
@@ -1538,12 +1533,22 @@ fn a_float_on_the_other_floats_column_is_checked_by_both_roundings() {
         ("0.10000000149011612", true),
         ("-2.25e3", true),
         ("0", true),
-        ("1e39", true),
         ("0.3", false),
     ] {
         let out = check("float8", quote!(f32), d);
         assert!(out.contains(&call("ToF64", "f32", same)), "{d}: {out}");
     }
+    // Past f32's range, they agree where the field holds the literal, which
+    // its type decides: an `Option` behind an alias doesn't (S6-9).
+    let out = check("float8", quote!(f32), "1e39");
+    assert!(
+        out.contains(
+            "rounds_as_column :: < f32 > (:: morm :: __private :: Rounds :: ToF64 , (! { # \
+             [allow (unused_imports)] use :: morm :: __private :: NotNullable as _ ; :: morm :: \
+             __private :: Probe :: < f32 > :: NULLABLE }))"
+        ),
+        "{out}"
+    );
     // A type that rounds to f64 on `real`: Postgres rounds to f32, and
     // refuses a number past its range.
     let out = check("real", quote!(Wide), "0.1");
@@ -1644,7 +1649,7 @@ fn a_model_asks_each_set_for_its_fields() {
     let out = expand(quote!(table = "orders"), item.clone());
     assert!(
         out.starts_with(
-            "shop :: Address ! { @ morm_flatten shipping [table = \"orders\"] struct Order"
+            "shop :: Address ! { @ morm_flatten model shipping [table = \"orders\"] struct Order"
         ),
         "{out}"
     );
@@ -1652,7 +1657,9 @@ fn a_model_asks_each_set_for_its_fields() {
     let a = address();
     let out = expand(quote!(__flatten(shipping, #a), table = "orders"), item);
     assert!(
-        out.starts_with("shop :: Address ! { @ morm_flatten billing [__flatten (shipping , {"),
+        out.starts_with(
+            "shop :: Address ! { @ morm_flatten model billing [__flatten (shipping , {"
+        ),
         "{out}"
     );
 }
@@ -1985,7 +1992,7 @@ fn a_column_set_writes_its_macro_and_constructor() {
         "pub fn __morm_new (city : String , zip : Option < String >) -> Self { Address { city , zip } }",
     );
     has(
-        "macro_rules ! __morm_columns_Address_s1 { (@ morm_flatten $ field : ident [$ ($ args : tt) *] $ ($ item : tt) *) => { # [:: morm :: model (__flatten ($ field , { # [doc = r\" The city.\"] city : String , # [col (sql = \"varchar(10)\")] zip : Option < String > , }) , $ ($ args) *)] $ ($ item) * } ; }",
+        "macro_rules ! __morm_columns_Address_s1 { (@ morm_flatten $ kind : ident $ field : ident [$ ($ args : tt) *] $ ($ item : tt) *) => { # [:: morm :: $ kind (__flatten ($ field , { # [doc = r\" The city.\"] city : String , # [col (sql = \"varchar(10)\")] zip : Option < String > , }) , $ ($ args) *)] $ ($ item) * } ; }",
     );
     has("pub use __morm_columns_Address_s1 as Address ;");
     has("impl :: core :: fmt :: Debug for Address");
@@ -2285,4 +2292,33 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
     // The range CHECK, by name, and a shape CHECK beside each.
     has("\"__CHK_t_n_range__\"");
     has("\"__CHK_t_n_shape__\"");
+}
+
+// covers: R-0367
+// S6-17: a number in hex, octal or binary, or with `_`, which Postgres 16
+// and later read and Postgres 15 doesn't, is told apart from a decimal one
+// and from anything that isn't a number.
+#[test]
+fn non_decimal_numbers_are_told_apart() {
+    for sql in [
+        "0x186A0",
+        "0X1f",
+        "-0x10",
+        "+0o17",
+        "0O17",
+        "0b101",
+        "0B11",
+        " 100_000 ",
+        "1_0e4",
+        "1_000.5",
+        ".5_0",
+    ] {
+        assert!(non_decimal_number(sql), "{sql}");
+    }
+    for sql in [
+        "100000", "-1", "1e10", "1.5E5", ".5", "0", "007", "0e5", "0x", "'0x10'", "now()", "x_1",
+        "a_b()", "0x10 + 1", "true", "",
+    ] {
+        assert!(!non_decimal_number(sql), "{sql}");
+    }
 }

@@ -1,0 +1,41 @@
+error: `#[col(index)]` on `email` duplicates `#[col(unique)]` on `email`: both are a btree index on (email), in the same order or read backwards, and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are allowed
+  --> ui/fail/model_duplicate_indexes.rs:16:19
+   |
+16 |     #[col(unique, index)]
+   |                   ^^^^^
+
+error: `index(cols = "email")` duplicates `#[col(unique)]` on `email`: both are a btree index on (email), in the same order or read backwards, and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are allowed
+  --> ui/fail/model_duplicate_indexes.rs:20:17
+   |
+20 | #[model(indexes(index(cols = "email")))]
+   |                 ^^^^^
+
+error: `index(cols = "a, b")` duplicates `index(cols = "a, b")`: both are a btree index on (a, b), in the same order or read backwards, and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are allowed
+  --> ui/fail/model_duplicate_indexes.rs:30:5
+   |
+30 |     index(cols = "a, b"),
+   |     ^^^^^
+
+error: `index(cols = "a DESC, b DESC NULLS FIRST")` duplicates `index(cols = "a, b")`: both are a btree index on (a, b), in the same order or read backwards, and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are allowed
+  --> ui/fail/model_duplicate_indexes.rs:31:5
+   |
+31 |     index(cols = "a DESC, b DESC NULLS FIRST")
+   |     ^^^^^
+
+error: `index(cols = "id")` duplicates the primary key: Postgres already has a unique btree index on (id). Remove it
+  --> ui/fail/model_duplicate_indexes.rs:40:17
+   |
+40 | #[model(indexes(index(cols = "id"), index(cols = "id DESC", name = "id_desc")))]
+   |                 ^^^^^
+
+error: `index(cols = "id DESC", name = "id_desc")` duplicates the primary key: Postgres already has a unique btree index on (id). Remove it
+  --> ui/fail/model_duplicate_indexes.rs:40:37
+   |
+40 | #[model(indexes(index(cols = "id"), index(cols = "id DESC", name = "id_desc")))]
+   |                                     ^^^^^
+
+error: `index(cols = "owner")` duplicates `#[col(index)]` on `owner`: both are a btree index on (owner), in the same order or read backwards, and one index serves both. Keep one; indexes that differ in `using`, `ops`, `filter`, `expr`, `include` or a column's sort order are allowed
+  --> ui/fail/model_duplicate_indexes.rs:52:31
+   |
+52 | #[model(base = Owned, indexes(index(cols = "owner")))]
+   |                               ^^^^^

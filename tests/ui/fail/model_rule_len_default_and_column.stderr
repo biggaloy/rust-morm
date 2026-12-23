@@ -34,11 +34,19 @@ error[E0080]: evaluation panicked: `default = "'abc\000'"` breaks `escaped_bytes
 22 |     #[col(default = "'abc\\000'", len = "..=3")]
    |                     ^^^^^^^^^^^^ evaluation of `_` failed here
 
+<<<<<<< HEAD
 error[E0080]: evaluation panicked: `default = "5"` breaks `num_text`'s own `len`: a row that leaves `num_text` to the database would hold a value its rules refuse. Change the default or the rule
   --> ui/fail/model_rule_len_default_and_column.rs:24:21
    |
 24 |     #[col(default = "5", len = "2..", db_check)]
    |                     ^^^ evaluation of `_` failed here
+=======
+error[E0080]: evaluation panicked: `default = "'5'"` breaks `num_text`'s own `len`: a row that leaves `num_text` to the database would hold a value its rules refuse. Change the default or the rule
+  --> ui/fail/model_rule_len_default_and_column.rs:22:21
+   |
+22 |     #[col(default = "'5'", len = "2..", db_check)]
+   |                     ^^^^^ evaluation of `_` failed here
+>>>>>>> origin/main
 
 error[E0080]: evaluation panicked: `default = "'{{a},{b}}'"` beside `nested`'s `len`: morm counts the elements only of a plain one-dimensional list, as `'{}'` or `'{a,"b c",NULL}'`, so morm can't check the default against the rule. Write the default as a plain list, as `'{a,b}'`, or drop the default or the `len`
   --> ui/fail/model_rule_len_default_and_column.rs:26:21

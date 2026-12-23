@@ -1,0 +1,47 @@
+error: `default = "0x186A0"` on `a` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:13:21
+   |
+13 |     #[col(default = "0x186A0")]
+   |                     ^^^^^^^^^
+
+error: `default = "100_000"` on `b` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:15:21
+   |
+15 |     #[col(default = "100_000")]
+   |                     ^^^^^^^^^
+
+error: `default = "0o17"` on `c` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:17:21
+   |
+17 |     #[col(default = "0o17")]
+   |                     ^^^^^^
+
+error: `default = "0b101"` on `d` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:19:21
+   |
+19 |     #[col(default = "0b101")]
+   |                     ^^^^^^^
+
+error: `default = "0x10"` on `e` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:21:21
+   |
+21 |     #[col(default = "0x10")]
+   |                     ^^^^^^
+
+error: `default = "1_000"` on `f` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:23:21
+   |
+23 |     #[col(default = "1_000")]
+   |                     ^^^^^^^
+
+error: `default = "0O17"` on `g` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:25:21
+   |
+25 |     #[col(default = "0O17")]
+   |                     ^^^^^^
+
+error: `default = "0B101"` on `h` is a number in hex, octal or binary, or with `_` in it. Postgres 15, which morm supports, doesn't read these forms, and morm checks a number default only in decimal. Write it in decimal, without `_`
+  --> ui/fail/model_default_not_in_decimal.rs:27:21
+   |
+27 |     #[col(default = "0B101")]
+   |                     ^^^^^^^
