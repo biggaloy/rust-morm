@@ -1,0 +1,83 @@
+error: `a`'s type `String` can't sit on its `sql` `text not null`: that isn't one column type, and morm writes the `sql` into every cast as it is. Write the type alone, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation isn't part of a column's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:52:12
+   |
+52 |     pub a: String,
+   |            ^^^^^^
+
+error: `b`'s type `String` can't sit on its `sql` `text collate "C"`: that isn't one column type, and morm writes the `sql` into every cast as it is. Write the type alone, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation isn't part of a column's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:54:12
+   |
+54 |     pub b: String,
+   |            ^^^^^^
+
+error: `c`'s type `morm::Decimal` can't sit on its `sql` `numeric(12,2) not null`: that isn't one column type, and morm writes the `sql` into every cast as it is. Write the type alone, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation isn't part of a column's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:56:12
+   |
+56 |     pub c: morm::Decimal,
+   |            ^^^^
+
+error: `d`'s type `String` can't sit on its `sql` `ltree default ''`: that isn't one column type, and morm writes the `sql` into every cast as it is. Write the type alone, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation isn't part of a column's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:58:12
+   |
+58 |     pub d: String,
+   |            ^^^^^^
+
+error[E0080]: evaluation panicked: `flag`'s type `String` can't sit on its `sql` `"char"`: `"char"` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `"char"` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:16:15
+   |
+16 |     pub flag: String,
+   |               ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `label`'s type `Box<str>` can't sit on its `sql` `name`: `name` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `name` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:19:16
+   |
+19 |     pub label: Box<str>,
+   |                ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `price`'s type `String` can't sit on its `sql` `money`: `money` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `money` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:22:16
+   |
+22 |     pub price: String,
+   |                ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `wait`'s type `Option<String>` can't sit on its `sql` `interval`: `interval` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `interval` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:25:15
+   |
+25 |     pub wait: Option<String>,
+   |               ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `at`'s type `Cow<'static, str>` can't sit on its `sql` `time with time zone`: `timetz` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `timetz` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:27:13
+   |
+27 |     pub at: Cow<'static, str>,
+   |             ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `flags`'s type `Vec<String>` can't sit on its `sql` `"char"[]`: `"char"[]` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `"char"[]` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:30:16
+   |
+30 |     pub flags: Vec<String>,
+   |                ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `other`'s type `String` can't sit on its `sql` `pg_catalog.name`: `name` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `name` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:32:16
+   |
+32 |     pub other: String,
+   |                ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `spans`'s type `String` can't sit on its `sql` `_tstzrange`: its `morm::SqlType` lists the column types it carries without loss, and `tstzrange[]` isn't one of them. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:37:16
+   |
+37 |     pub spans: String,
+   |                ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `cids`'s type `Vec<String>` can't sit on its `sql` `_cid`: `cid[]` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `cid[]` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:40:15
+   |
+40 |     pub cids: Vec<String>,
+   |               ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `class`'s type `String` can't sit on its `sql` `pg_class`: `pg_class` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `pg_class` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:44:16
+   |
+44 |     pub class: String,
+   |                ^^^^^^ evaluation of `_` failed here

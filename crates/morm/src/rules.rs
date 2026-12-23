@@ -280,6 +280,132 @@ macro_rules! int_bound {
 
 int_bound!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
 
+/// R-0424: a value of an exact number type with more digits after the point
+/// than a `numeric(p, s)` column's scale `s`, or under a negative scale one
+/// that isn't a multiple of `10^-s`, which Postgres would round without
+/// complaint. `#[model]` checks it on write, as a rule of the column.
+pub trait Scaled {
+    /// Whether the value is past `scale`.
+    fn past_scale(&self, scale: i64) -> bool;
+}
+
+#[cfg(feature = "decimal")]
+impl Scaled for rust_decimal::Decimal {
+    fn past_scale(&self, scale: i64) -> bool {
+        let exact = self.normalize();
+        let after = i64::from(exact.scale());
+        if scale >= 0 {
+            return after > scale;
+        }
+        // A whole number, a multiple of 10^-scale.
+        after > 0
+            || u32::try_from(scale.unsigned_abs())
+                .ok()
+                .and_then(|z| 10i128.checked_pow(z))
+                .is_none_or(|m| exact.mantissa() % m != 0)
+    }
+}
+
+impl Scaled for crate::numeric::Numeric {
+    fn past_scale(&self, scale: i64) -> bool {
+        let Some(after) = self.exact_scale() else {
+            return false;
+        };
+        if scale >= 0 {
+            return i64::from(after) > scale;
+        }
+        let text = self.to_string();
+        let zeros = text.len() - text.trim_end_matches('0').len();
+        after > 0 || (text != "0" && i64::try_from(zeros).unwrap_or(i64::MAX) < -scale)
+    }
+}
+
+impl<T: Scaled> Scaled for Option<T> {
+    fn past_scale(&self, scale: i64) -> bool {
+        self.as_ref().is_some_and(|v| v.past_scale(scale))
+    }
+}
+
+impl<T: Scaled> Scaled for Vec<T> {
+    fn past_scale(&self, scale: i64) -> bool {
+        self.iter().any(|v| v.past_scale(scale))
+    }
+}
+
+impl<T: Scaled> Scaled for OrDefault<T> {
+    fn past_scale(&self, scale: i64) -> bool {
+        match self {
+            OrDefault::Default => false,
+            OrDefault::Set(v) => v.past_scale(scale),
+        }
+    }
+}
+
+impl<T: Scaled> crate::decode::Probe<T> {
+    /// R-0424's check for a field of type `T`: see [`Scaled`].
+    #[inline]
+    pub fn past_scale(value: &T, scale: i64) -> bool {
+        value.past_scale(scale)
+    }
+}
+
+/// [`Probe`](crate::decode::Probe)'s `past_scale` for a type that isn't
+/// [`Scaled`]: an integer, which holds no fraction, or a type of the user's.
+pub trait NotScaled<T> {
+    /// Never past.
+    #[inline]
+    fn past_scale(value: &T, scale: i64) -> bool {
+        let _ = (value, scale);
+        false
+    }
+}
+
+impl<T> NotScaled<T> for crate::decode::Probe<T> {}
+
+// R-1299: `min` and `max` on `Decimal` and `morm::Numeric`, each bound read
+// exactly, checked at compile time as a literal `default` is.
+#[cfg(feature = "decimal")]
+impl Ruled for rust_decimal::Decimal {
+    type Value = rust_decimal::Decimal;
+    #[inline]
+    fn ruled(&self) -> Option<&rust_decimal::Decimal> {
+        Some(self)
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl RuleBound for rust_decimal::Decimal {
+    #[inline]
+    fn int(negative: bool, magnitude: u128) -> Self {
+        crate::model_support::decimal_int(negative, magnitude)
+    }
+
+    fn decimal(text: &'static str, _: f32, _: f64) -> Self {
+        <Self as crate::model_support::DefaultLiteral>::decimal(text)
+    }
+}
+
+impl Ruled for crate::numeric::Numeric {
+    type Value = crate::numeric::Numeric;
+    #[inline]
+    fn ruled(&self) -> Option<&crate::numeric::Numeric> {
+        Some(self)
+    }
+}
+
+// `NaN` compares with no number, so a bound refuses it.
+impl RuleBound for crate::numeric::Numeric {
+    const NAN: bool = true;
+
+    fn int(negative: bool, magnitude: u128) -> Self {
+        crate::model_support::numeric_int(negative, magnitude)
+    }
+
+    fn decimal(text: &'static str, _: f32, _: f64) -> Self {
+        <Self as crate::model_support::DefaultLiteral>::decimal(text)
+    }
+}
+
 impl RuleBound for f32 {
     const NAN: bool = true;
 

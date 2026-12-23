@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: `price` is a `Decimal`, whose `numeric` column needs its precision stated: write an explicit `sql`, such as `#[col(sql = "numeric(12, 2)")]`, or `sql = "numeric"` for any precision
+  --> ui/fail/decimal_needs_its_precision.rs:10:16
+   |
+10 |     pub price: Decimal,
+   |                ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `total` is a `Option<Numeric>`, whose `numeric` column needs its precision stated: write an explicit `sql`, such as `#[col(sql = "numeric(12, 2)")]`, or `sql = "numeric"` for any precision
+  --> ui/fail/decimal_needs_its_precision.rs:11:16
+   |
+11 |     pub total: Option<Numeric>,
+   |                ^^^^^^ evaluation of `_` failed here

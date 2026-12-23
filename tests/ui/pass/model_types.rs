@@ -10,7 +10,7 @@ use std::error::Error;
 use std::num::NonZeroU32;
 
 use bytes::BytesMut;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use time::{Date, OffsetDateTime, PrimitiveDateTime, Time};
 use morm::{Model, Timestamp, Uuid, model};
 use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
 
@@ -142,8 +142,10 @@ pub struct Wide {
     pub n: Vec<u8>,
 }
 
-/// Each type R-0186 infers a column for, owned by this step.
-#[model]
+/// Each type R-0186 infers a column for, owned by this step. The `time`
+/// crate's types, morm's default timestamps, have no `Default`, so neither
+/// has the model.
+#[model(no_default)]
 pub struct Inferred {
     /// The key.
     #[col(pk)]
@@ -159,15 +161,15 @@ pub struct Inferred {
     /// bytea.
     pub e: Vec<u8>,
     /// timestamptz.
-    pub f: DateTime<Utc>,
+    pub f: OffsetDateTime,
     /// timestamptz.
     pub g: Timestamp,
     /// timestamp.
-    pub h: NaiveDateTime,
+    pub h: PrimitiveDateTime,
     /// date.
-    pub i: NaiveDate,
+    pub i: Date,
     /// time.
-    pub j: NaiveTime,
+    pub j: Time,
     /// uuid.
     pub k: Uuid,
     /// jsonb.

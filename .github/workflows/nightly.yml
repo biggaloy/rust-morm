@@ -68,6 +68,13 @@ jobs:
       - run: cargo test --locked --workspace
         env:
           MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
+      # Step 13: the run above is morm's default build, with the time
+      # crate's types; chrono's, behind its opt-in feature, round-trip in
+      # tests/types.rs here, as in ci.yml's integration job. It doesn't reach
+      # the restart checks, so it needs no MORM_TEST_RESTART.
+      # covers: R-0049
+      - name: chrono's types on Postgres, with the chrono feature
+        run: cargo test --locked -p morm-tests --features chrono --test types
 
   fuzz:
     runs-on: ubuntu-24.04
@@ -130,6 +137,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - run: cargo install --locked cargo-audit --version 0.22.2
+      # No advisory is ignored. cargo audit reads Cargo.lock, which lists
+      # chrono for the builds that opt in to it, and reports chrono's
+      # RUSTSEC-2026-0543 (unmaintained) as a warning, which doesn't fail
+      # the job; the deny job below is the gate that tells the default build
+      # from a chrono build.
       - run: cargo audit
 
   deny:
@@ -140,4 +152,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - run: cargo install --locked cargo-deny --version 0.20.2
+      # The default build: chrono isn't in it, and nothing is ignored.
       - run: cargo deny --locked check
+      # A build that opts in to chrono (R-0049): deny-chrono.toml is deny.toml
+      # with chrono's RUSTSEC-2026-0543 ignored, and only that, for the
+      # reason it gives.
+      - name: With morm's chrono feature
+        run: cargo deny --locked --features morm/chrono --config deny-chrono.toml check

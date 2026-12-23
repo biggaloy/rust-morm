@@ -269,6 +269,75 @@ macro_rules! float_literal {
 
 float_literal!(f32: ToF32; f64: ToF64);
 
+/// `Decimal`'s largest mantissa, 2^96 − 1.
+#[cfg(feature = "decimal")]
+const DECIMAL_MAX: u128 = (1 << 96) - 1;
+
+/// The integer `-magnitude` or `magnitude`, checked to fit `Decimal`.
+#[cfg(feature = "decimal")]
+pub(crate) fn decimal_int(negative: bool, magnitude: u128) -> rust_decimal::Decimal {
+    // At most 2^96 - 1, checked against ABOVE_ZERO and BELOW_ZERO.
+    let m = i128::try_from(magnitude).unwrap_or(i128::MAX);
+    rust_decimal::Decimal::from_i128_with_scale(if negative { -m } else { m }, 0)
+}
+
+/// R-1299: a literal default on `Decimal` is read exactly, and one past its
+/// 28 significant digits is a compile error at the `default`, as it is for
+/// Rust's own number types.
+#[cfg(feature = "decimal")]
+impl DefaultLiteral for rust_decimal::Decimal {
+    const BELOW_ZERO: u128 = DECIMAL_MAX;
+    const ABOVE_ZERO: u128 = DECIMAL_MAX;
+    const DECIMAL: Digits = Digits {
+        whole: 28,
+        scale: 28,
+        total: 28,
+    };
+
+    fn int(negative: bool, magnitude: u128) -> Self {
+        decimal_int(negative, magnitude)
+    }
+
+    fn decimal(text: &'static str) -> Self {
+        rust_decimal::Decimal::from_str_exact(text)
+            .unwrap_or_else(|_| unreachable!("checked to fit at compile time: {text}"))
+    }
+}
+
+/// R-1299: a literal default on `morm::Numeric` is read exactly; it holds
+/// every number Postgres's `numeric` does, 131,072 digits before the point
+/// and 16,383 after.
+impl DefaultLiteral for crate::numeric::Numeric {
+    const BELOW_ZERO: u128 = u128::MAX;
+    const ABOVE_ZERO: u128 = u128::MAX;
+    const DECIMAL: Digits = Digits {
+        whole: 131_072,
+        scale: 16_383,
+        total: u32::MAX,
+    };
+
+    fn int(negative: bool, magnitude: u128) -> Self {
+        numeric_int(negative, magnitude)
+    }
+
+    fn decimal(text: &'static str) -> Self {
+        text.parse()
+            .unwrap_or_else(|_| unreachable!("checked to fit at compile time: {text}"))
+    }
+}
+
+/// The integer `-magnitude` or `magnitude` as a `Numeric`.
+pub(crate) fn numeric_int(negative: bool, magnitude: u128) -> crate::numeric::Numeric {
+    let n = crate::numeric::Numeric::from(magnitude);
+    if negative && magnitude != 0 {
+        format!("-{n}")
+            .parse()
+            .unwrap_or_else(|_| unreachable!("a negated integer is a number"))
+    } else {
+        n
+    }
+}
+
 /// A type a quoted literal default can be read into: `default = "'new'"`,
 /// as `#[model]` writes it into `Default` and `new` (R-0367). A quoted
 /// default is the text the field holds, exactly as written, so only morm's

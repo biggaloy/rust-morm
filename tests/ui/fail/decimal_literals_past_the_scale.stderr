@@ -1,0 +1,11 @@
+error: `default = "1.005"` on `price` doesn't fit `numeric(12,2)`, which keeps 2 digits after the point, so Postgres would store it rounded and the model's default wouldn't be what the database holds. Write the default as Postgres stores it, or give the column a scale that holds it
+  --> ui/fail/decimal_literals_past_the_scale.rs:11:44
+   |
+11 |     #[col(sql = "numeric(12,2)", default = "1.005")]
+   |                                            ^^^^^^^
+
+error: `max = 1.005` is finer than `total`'s `numeric(40,2)` column keeps (2 digits after the point): Postgres rounds a value at the bound past it, so the app would take a value that's stored breaking the rule. Round the bound to the column's scale, or widen the scale
+  --> ui/fail/decimal_literals_past_the_scale.rs:19:40
+   |
+19 |     #[col(sql = "numeric(40,2)", max = 1.005)]
+   |                                        ^^^^^

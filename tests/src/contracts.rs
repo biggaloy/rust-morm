@@ -17,9 +17,9 @@ use futures_util::StreamExt;
 use morm::convert::{Field, Free, OwnedArg};
 use morm::{
     Bits, Cache, Change, Changes, Column, Committed, Conn, Decoders, Error, FieldError, Fits,
-    FitsList, GlobalGroup, GlobalGroups, GroupMask, HasPk, Hook, Hooks, Key, MaskBits, Model,
-    Overrides, Param, Params, PkValue, Query, Result, RowSink, Sql, SqlSite, SqlType, Target, Tx,
-    UniqueKey, ValidationErrors, cap,
+    GlobalGroup, GlobalGroups, GroupMask, HasPk, Hook, Hooks, Key, MaskBits, Model, Overrides,
+    Param, Params, PkValue, Query, Result, RowSink, Sql, SqlSite, SqlType, Target, Tx, UniqueKey,
+    ValidationErrors, cap,
 };
 use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Row};
@@ -99,18 +99,8 @@ impl From<i32> for Id {
 // question 16"); a derived type gets this line from its derive.
 morm::field_value!(Id);
 
-impl FitsList<Id> for Vec<i32> {
-    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
-        self[..].encode(carrier, out)
-    }
-}
-
-impl FitsList<Id> for [i32] {
-    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
-        let wide: Vec<i64> = self.iter().copied().map(i64::from).collect();
-        wide.to_sql_checked(carrier, out)
-    }
-}
+// A list of i32 fits an Id column element by element through morm's own
+// FitsList, from `Fits<Id> for i32` (step 13).
 
 /// A `text` code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,13 +164,8 @@ impl From<&str> for Code {
 
 morm::field_value!(Code);
 
-// A list of codes, bound with [] through a Code field.
-impl FitsList<Code> for [Code] {
-    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
-        let texts: Vec<&str> = self.iter().map(|c| c.0.as_str()).collect();
-        texts.to_sql_checked(carrier, out)
-    }
-}
+// A list of codes, bound with [] through a Code field: morm's own FitsList,
+// from `Fits<Code> for Code` (step 13).
 
 // A plain value fits an Option field too (K); morm's own impl lets an Option
 // value fit an Option field, and nothing lets it fit a plain one.
@@ -284,6 +269,10 @@ impl Param for Shout {
 
     fn is_null(&self) -> bool {
         false
+    }
+
+    fn encode(&self, carrier: &Type, out: &mut BytesMut) -> std::result::Result<IsNull, BoxError> {
+        self.to_sql_checked(carrier, out)
     }
 }
 

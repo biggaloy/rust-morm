@@ -19,7 +19,7 @@ use morm_tests::models::Int8;
 use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
 
 macro_rules! stand_in {
-    ($ty:ident($inner:ty), $cast:literal, $carrier:ident, $list:ident) => {
+    ($ty:ident($inner:ty), $cast:literal, $carrier:ident, $list:ident $(, $also:literal)*) => {
         #[derive(Debug, Default)]
         pub struct $ty(pub $inner);
 
@@ -56,8 +56,8 @@ macro_rules! stand_in {
             const CAST_LIST: &'static str = concat!($cast, "[]");
             const CARRIER: Type = Type::$carrier;
             const LIST_CARRIER: Type = Type::$list;
-            const CARRIES: &'static [&'static str] = &[$cast];
-            const CARRIES_LIST: &'static [&'static str] = &[concat!($cast, "[]")];
+            const CARRIES: &'static [&'static str] = &[$cast $(, $also)*];
+            const CARRIES_LIST: &'static [&'static str] = &[concat!($cast, "[]") $(, concat!($also, "[]"))*];
             const TEXT_FORM: bool = false;
             const READ_AS: &'static str = "";
             const READ_AS_LIST: &'static str = "";
@@ -72,7 +72,7 @@ macro_rules! stand_in {
 }
 
 stand_in!(Blob(Vec<u8>), "bytea", BYTEA, BYTEA_ARRAY);
-stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY);
+stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY, "json");
 
 #[model]
 pub struct Quoted {

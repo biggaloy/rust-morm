@@ -29,7 +29,7 @@ use crate::ir::{Kind, StructIr};
 use crate::model_core::{
     ColDef, ItemDef, Literal, ModelDef, Wrapper, default_value, parse, quote_ident,
 };
-use crate::sql_type::{IntCol, column_tokens, int_column, is_bytea};
+use crate::sql_type::{IntCol, column_tokens, column_type, int_column, is_bytea};
 
 /// The feature's entry in [`crate::expand::FEATURES`]. It reads the keys
 /// `model_core` owns, through [`parse`], and gives `model_core` the row
@@ -46,12 +46,6 @@ pub(crate) const FEATURE: Feature = Feature {
         scope: read_scope,
     }),
 };
-
-/// The column an explicit `sql` names, for the integer rules: the scalar
-/// column, or a list's element column.
-pub(crate) fn sql_column(col: &ColDef) -> Option<IntCol> {
-    col.sql.as_deref().map(|sql| int_column(sql).0)
-}
 
 /// The type a field holds inside its wrapper: `T` of `OrDefault<T>`.
 fn value_ty(col: &ColDef) -> TokenStream {
@@ -76,11 +70,21 @@ pub(crate) fn probe(col: &ColDef, item: &str) -> TokenStream {
 
 /// Reads `col`'s field, of type `ty`, from the row at `at` (a position or a
 /// name), through the decoder its type picks, built against the column its
-/// `sql` names (R-0925). `ReadFromSql` must be in scope: see [`read_scope`].
-pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream) -> TokenStream {
-    let code = sql_column(col).unwrap_or(IntCol::Other).code();
+/// `sql` names (R-0925, R-1302), or with `family`, for `from_row_as`, the
+/// decoder for whichever column type in that column's family the row holds
+/// (R-1103). `ReadFromSql` must be in scope: see [`read_scope`].
+pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream, family: bool) -> TokenStream {
+    let code = match col.sql.as_deref() {
+        Some(sql) => column_type(sql).read_code(),
+        None => IntCol::Other.code(),
+    };
     let name = &col.name;
-    quote!(::morm::__private::Probe::<#ty>::read::<_, { #code }>(row, #at, #name)?)
+    let how = if family {
+        quote!(read_as)
+    } else {
+        quote!(read)
+    };
+    quote!(::morm::__private::Probe::<#ty>::#how::<_, { #code }>(row, #at, #name)?)
 }
 
 /// What a reader's body starts with, so [`read`] finds the `FromSql` path
@@ -269,11 +273,43 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             col.ty_span,
         ));
     }
+    // R-1208: a field's type is one morm can store, an `SqlType`, through a
+    // type alias too, or the error names the field.
+    out.extend(sql_type_check(col));
+    // R-0186: `Decimal` and `morm::Numeric` need their precision stated.
+    if col.sql.is_none() && col.expr.is_none() {
+        let ty = value_ty(col);
+        let written = written(&col.ty);
+        let message = format!(
+            "`{field}` is a `{written}`, whose `numeric` column needs its precision stated: write \
+             an explicit `sql`, such as `#[col(sql = \"numeric(12, 2)\")]`, or \
+             `sql = \"numeric\"` for any precision"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}");
+        out.extend(respan(
+            quote!(
+                const _: () = {
+                    #[allow(unused_imports)]
+                    use ::morm::__private::NotDecimal as _;
+                    if ::morm::__private::Probe::<#ty>::NEEDS_SQL {
+                        ::core::panic!(#message)
+                    }
+                };
+            ),
+            col.ty_span,
+        ));
+    }
     // R-0201, R-0763, R-0199, S5-1 to S5-3, S5-6: the field's `sql` holds
-    // its whole type, in the same shape.
+    // its whole type, in the same shape; and then, R-1208, the type carries
+    // the `sql`'s type without loss.
     if let Some(sql) = &col.sql {
         let kind = probe(col, "KIND");
         let column = column_tokens(sql);
+        let (carries, decimal) = carries_check(col, sql);
+        // R-1208: each message names the field, its Rust type as written and
+        // the `sql`.
+        let field = format!("{field}: {}", written(&col.ty));
         // A literal format string: braces in the `sql` are doubled.
         let messages = [
             format!(
@@ -322,10 +358,9 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             format!(
                 "`{field}` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers \
                  on an integer array such as `int2[]`, but its `sql` is `{sql}`, which is \
-                 neither. Postgres's `_int2` spelling isn't read as an integer array, and an \
-                 `sql` naming a domain doesn't say what the domain is over, so both are \
-                 refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out \
-                 for `bytea`"
+                 neither. An `sql` naming a domain doesn't say what the domain is over, so \
+                 it's refused, as is every other type. Use `int2[]` (or Postgres's `_int2`) \
+                 or `bytea`, or leave `sql` out for `bytea`"
             ),
             format!(
                 "`{field}` holds a `char`, so its column must hold one character: `text` or \
@@ -352,7 +387,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
         out.extend(respan(
             quote!(
                 const _: () = match #p::fit(#kind, #column) {
-                    #p::Fit::Ok => (),
+                    #p::Fit::Ok => #carries,
                     #p::Fit::NotInt => ::core::panic!(#not_int),
                     #p::Fit::Rounds => ::core::panic!(#rounds),
                     #p::Fit::Fraction => ::core::panic!(#fraction),
@@ -367,7 +402,178 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             ),
             col.ty_span,
         ));
+        out.extend(decimal);
     }
+}
+
+/// The Rust type as written, for a message: `Vec<f32>`, not `Vec < f32 >`.
+fn written(ty: &Type) -> String {
+    let mut s = ty.to_token_stream().to_string();
+    for (from, to) in [
+        (" < ", "<"),
+        ("< ", "<"),
+        (" >", ">"),
+        (" :: ", "::"),
+        (":: ", "::"),
+        (" ,", ","),
+        ("& ", "&"),
+        ("' ", "'"),
+        (" [", "["),
+        ("[ ", "["),
+        (" ]", "]"),
+    ] {
+        s = s.replace(from, to);
+    }
+    s
+}
+
+/// R-1208: a const assertion that the field's type implements `SqlType`,
+/// through a trait of its own whose message names the field, so a type with
+/// none, through a type alias too, is refused saying which field.
+fn sql_type_check(col: &ColDef) -> TokenStream {
+    let ty = value_ty(col);
+    let field = &col.path;
+    let written = written(&col.ty);
+    let message = format!(
+        "`{field}`'s type `{written}` isn't a type morm can store in a column: it doesn't \
+         implement `morm::SqlType`"
+    )
+    .replace('{', "{{")
+    .replace('}', "}}");
+    let label = "this field's type has no `SqlType`";
+    let note = "morm maps Rust's integers and floats, `bool`, `char`, the string types, \
+                `Vec<u8>`, `Decimal`, `morm::Numeric`, the timestamp types, `Uuid`, \
+                `serde_json::Value`, `IpAddr`, `morm::Range<T>` and lists of them; a type of \
+                your own implements `morm::SqlType` to declare its cast, its carrier and the \
+                column types it carries";
+    respan(
+        quote!(
+            const _: () = {
+                #[diagnostic::on_unimplemented(message = #message, label = #label, note = #note)]
+                trait MormField {}
+                impl<T: ::morm::SqlType + ?Sized> MormField for T {}
+                const fn field<T: MormField + ?Sized>() {}
+                field::<#ty>();
+            };
+        ),
+        col.ty_span,
+    )
+}
+
+/// R-1208's check of a field's `sql`, the `Fit::Ok` arm of step 05's
+/// assertion: the field's type carries the column's type without loss, by
+/// `SqlType::CARRIES`, or, on a type morm doesn't know, has a text form.
+/// And R-0425's: `Decimal` on a `numeric` whose precision or scale is past
+/// its 28 digits, a negative scale's digits counted with the precision's.
+fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
+    let ty = value_ty(col);
+    let field = &col.path;
+    let written = written(&col.ty);
+    // S13-4: an `sql` is one column type; a constraint, a default or a
+    // collation after it would be written into every cast.
+    if !morm_core::cast::is_one_type(sql) {
+        let message = format!(
+            "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: that isn't one column \
+             type, and morm writes the `sql` into every cast as it is. Write the type alone, such \
+             as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation \
+             isn't part of a column's type"
+        );
+        let error = quote!({ ::core::compile_error!(#message) });
+        return (respan(error, col.ty_span), TokenStream::new());
+    }
+    let ct = column_type(sql);
+    let key = ct.key();
+    // S13-4: one of Postgres's own types that morm maps nothing to, whose
+    // text input cuts or rounds, sits only on a type whose `SqlType` lists
+    // it; any other type morm doesn't know takes a type with a text form.
+    let refused = ct.refused_built_in();
+    let unknown = !ct.known() && !refused;
+    let p = quote!(::morm::__private);
+    // The one-byte `"char"` keeps its quotes, so it isn't read as `char(1)`.
+    let shown = if ct.element == "char" {
+        key.replacen("char", "\"char\"", 1)
+    } else {
+        key.clone()
+    };
+    let why = if refused {
+        let key = &shown;
+        format!(
+            "`{key}` is a Postgres built-in type morm maps no Rust type to, and its text input \
+             cuts or rounds some values with no error (`'abc'::\"char\"` is `a`, a `name` keeps \
+             63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to \
+             it as for a type morm doesn't know. Use a column type morm maps, such as `text`, \
+             `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists \
+             `{key}` in `CARRIES`"
+        )
+    } else if unknown {
+        format!(
+            "`{key}` is a type morm doesn't know, which only a type with a text form (`String`, \
+             `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to \
+             it; morm's enum, domain and composite types sit only on their own type"
+        )
+    } else {
+        format!(
+            "its `morm::SqlType` lists the column types it carries without loss, and `{key}` \
+             isn't one of them"
+        )
+    };
+    let message = |why: &str| {
+        format!(
+            "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: {why}. Write a column \
+             type the field's type carries, or change the field's type"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}")
+    };
+    let general = message(&why);
+    // R-0425: a float on `numeric` says why.
+    let float = message(
+        "a float can't hold a decimal fraction exactly, so `f32` and `f64` are refused on \
+         `numeric`; use `Decimal`, or `morm::Numeric` for a value past its 28 digits",
+    );
+    let numeric = ct.element == "numeric";
+    let carries = quote!(
+        if !#p::carries::<#ty>(#key, #unknown) {
+            if #numeric
+                && (#p::same_text(<#ty as ::morm::SqlType>::CAST, "float4")
+                    || #p::same_text(<#ty as ::morm::SqlType>::CAST, "float8"))
+            {
+                ::core::panic!(#float)
+            }
+            ::core::panic!(#general)
+        }
+    );
+    let mut decimal = TokenStream::new();
+    if ct.element == "numeric"
+        && let Some(&precision) = ct.mods.first()
+        && let scale = ct.mods.get(1).copied().unwrap_or(0)
+        // S13-3: a negative scale holds whole numbers of `precision - scale`
+        // digits, so `numeric(28,-5)` holds 33.
+        && (precision - scale.min(0) > 28 || scale > 28)
+    {
+        let message = format!(
+            "`{field}` is a `Decimal` on `{sql}`, whose values may have more than the 28 \
+             significant digits `Decimal` holds exactly (a negative scale adds its digits \
+             before the point), so a value read back could only be refused. Use \
+             `morm::Numeric`, which holds every `numeric` value, or a `numeric` whose \
+             precision, less a negative scale, and scale are 28 or less"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}");
+        decimal = respan(
+            quote!(
+                const _: () = {
+                    #[allow(unused_imports)]
+                    use #p::NotDecimal as _;
+                    if #p::Probe::<#ty>::DECIMAL {
+                        ::core::panic!(#message)
+                    }
+                };
+            ),
+            col.ty_span,
+        );
+    }
+    (carries, decimal)
 }
 
 /// `tokens` with every span set to `span`, so an assertion points at the
@@ -528,7 +734,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
             }
         }
     }
-    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| -> Vec<TokenStream> {
+    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| -> Vec<TokenStream> {
         def.items
             .iter()
             .map(|item| match *item {
@@ -537,7 +743,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                     let f = &c.field;
                     let (ty, mapped) = col_ty(c);
                     let v = match positions[i] {
-                        Some(at) => read(c, &ty, &how(at, c)),
+                        Some(at) => read(c, &ty, &how(at, c), family),
                         None => unread(c, mapped),
                     };
                     quote!(#f: #v)
@@ -548,7 +754,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                     let values = flat.cols.clone().map(|i| {
                         let c = &def.cols[i];
                         match positions[i] {
-                            Some(at) => read(c, &c.emit_ty.to_token_stream(), &how(at, c)),
+                            Some(at) => read(c, &c.emit_ty.to_token_stream(), &how(at, c), family),
                             None => default_value(c),
                         }
                     });
@@ -557,12 +763,15 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
             })
             .collect()
     };
-    let by_position = reads(&|at, _| quote!(#at));
-    let by_name = reads(&|_, c| {
-        let n = &c.name;
-        quote!(#n)
-    });
-    let by_decoder = reads(&|at, _| quote!(decoders.slot(#at).column));
+    let by_position = reads(&|at, _| quote!(#at), false);
+    let by_name = reads(
+        &|_, c| {
+            let n = &c.name;
+            quote!(#n)
+        },
+        false,
+    );
+    let by_decoder = reads(&|at, _| quote!(decoders.slot(#at).column), true);
     let scope = read_scope();
     let debug_fields = debug.iter().map(|f| {
         let name = bare(f);

@@ -176,7 +176,8 @@ async fn a_flattened_set_runs_on_postgres() {
         Parcel::INSERT,
         "INSERT INTO \"parcel\" (\"shipping_city\", \"shipping_zip\", \"shipping_floor\", \
          \"billing_city\", \"billing_zip\", \"billing_floor\", \"weight\") VALUES \
-         (($1::text), ($2::text), ($3::int8), ($4::text), ($5::text), ($6::int8), ($7::int8))"
+         (($1::text), ($2::varchar), ($3::int8), ($4::text), ($5::varchar), ($6::int8), \
+         ($7::int8))"
     );
     assert_eq!(Parcel::F.shipping.city.name(), "shipping_city");
     assert_eq!(Parcel::F.billing.code.name(), "billing_zip");
@@ -270,7 +271,8 @@ async fn a_prefixed_set_and_text_defaults_run_on_postgres() {
     assert_eq!(
         Shipment::INSERT,
         "INSERT INTO \"shipment\" (\"dest_city\", \"dest_zip\", \"dest_floor\", \"code\", \
-         \"note\") VALUES (($1::text), ($2::text), ($3::int8), ($4::text), ($5::text))"
+         \"note\") VALUES (($1::text), ($2::varchar), ($3::int8), ($4::bpchar), \
+         ($5::varchar))"
     );
     assert_eq!(Shipment::F.to.code.name(), "dest_zip");
     // S4-12: a text default written as Postgres stores it, padded to the
@@ -349,11 +351,13 @@ async fn an_f32_default_on_double_precision_runs_on_postgres() {
         .unwrap();
     let same: (bool, bool, bool) = (row.get(0), row.get(1), row.get(2));
     assert_eq!(same, (true, true, false));
-    // The model's own row, sent, stores the same values.
+    // The model's own row, sent, stores the same values: each f32 bound
+    // through its `double precision` column is sent as that column's
+    // carrier, widened exactly, as the conversion layer sends it (R-1207).
     let row = client
         .query_one(
             &format!("{} RETURNING \"tenth\", \"big\"", Gauge::INSERT),
-            &[&Int8(2), &d.tenth, &d.big],
+            &[&Int8(2), &f64::from(d.tenth.0), &f64::from(d.big.0)],
         )
         .await
         .unwrap();

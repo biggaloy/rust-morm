@@ -28,7 +28,7 @@ use syn::{Expr, ExprLit, Ident, Lit, LitStr, Meta, Token, Type};
 
 use crate::expand::{Feature, no_constraints};
 use crate::ir::{FieldIr, Kind, StructIr, fields_ir, key};
-use crate::sql_type::{Family, Stores, stores};
+use crate::sql_type::{Family, Stores, column_type, stores};
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
@@ -1620,12 +1620,17 @@ fn value_ty(col: &ColDef) -> TokenStream {
     }
 }
 
-/// A parameter bound through `col`'s field: `($n::cast)`.
+/// A parameter bound through `col`'s field: `($n::cast)`, the cast its
+/// column's type, an explicit `sql` included, with no length, precision or
+/// scale (R-1207, R-1212).
 fn param(sql: &mut Sql, n: usize, col: &ColDef) {
     let t = sql_type(col);
-    sql.text(&format!("(${n}::"))
-        .constant(quote!(#t::CAST))
-        .text(")");
+    sql.text(&format!("(${n}::"));
+    match &col.sql {
+        Some(s) => sql.text(&column_type(s).cast),
+        None => sql.constant(quote!(#t::CAST)),
+    };
+    sql.text(")");
 }
 
 /// One result column with its read cast, as `SELECT` and `RETURNING` list it.
@@ -2390,18 +2395,47 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         // `unknown`, where its type's would refuse a list of lists
         // (`contracts.md`'s `Column`, R-0186).
         let field_ty = &c.emit_ty;
+        let probe = quote!(::morm::__private::Probe::<#field_ty>);
+        let Some(sql) = &c.sql else {
+            return quote!({
+                #[allow(unused_imports)]
+                use ::morm::__private::ListOf as _;
+                const CARRIER: &#ty = &#t::CARRIER;
+                const LIST_CARRIER: &#ty = #probe::LIST_CARRIER;
+                ::morm::Column::new(#name, #t::CAST, #probe::LIST_CAST, CARRIER, LIST_CARRIER)
+            });
+        };
+        // R-1207: an explicit `sql`'s cast, and its type's built-in carrier;
+        // a type with a text form goes as its own text carrier, cast to the
+        // column's type, and so does any type on a type with no fixed OID.
+        let ct = column_type(sql);
+        let cast = &ct.cast;
+        let list_cast = format!("{cast}[]");
+        let builtin = |list: bool| match ct.carrier(list) {
+            Some(name) => {
+                let name = format_ident!("{name}");
+                quote!(&#ty::#name)
+            }
+            None if list => quote!(#probe::LIST_CARRIER),
+            None => quote!(&#t::CARRIER),
+        };
+        let (column_carrier, column_list_carrier) = (builtin(ct.list), builtin(true));
         quote!({
             #[allow(unused_imports)]
             use ::morm::__private::ListOf as _;
-            const CARRIER: &#ty = &#t::CARRIER;
-            const LIST_CARRIER: &#ty = ::morm::__private::Probe::<#field_ty>::LIST_CARRIER;
-            ::morm::Column::new(
-                #name,
-                #t::CAST,
-                ::morm::__private::Probe::<#field_ty>::LIST_CAST,
-                CARRIER,
-                LIST_CARRIER,
-            )
+            const OWN: &#ty = &#t::CARRIER;
+            const COLUMN: &#ty = #column_carrier;
+            const CARRIER: &#ty = if #t::TEXT_FORM { OWN } else { COLUMN };
+            const LIST_COLUMN: &#ty = #column_list_carrier;
+            const LIST_CARRIER: &#ty = if #probe::IS_LIST {
+                #probe::LIST_CARRIER
+            } else if #t::TEXT_FORM {
+                &::morm::__private::tokio_postgres::types::Type::TEXT_ARRAY
+            } else {
+                LIST_COLUMN
+            };
+            const LIST_CAST: &str = if #probe::IS_LIST { "" } else { #list_cast };
+            ::morm::Column::new(#name, #cast, LIST_CAST, CARRIER, LIST_CARRIER)
         })
     };
     let column_type = |c: &ColDef| {
@@ -2565,22 +2599,25 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     }
     // Each field through the reader a feature gives (`Feature::reader`):
     // step 05's decoder its type picks, built against its column (R-0925).
-    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream| {
+    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| {
         fields_of(&def, &|i, c| match positions[i] {
             Some(at) => {
                 let at = how(at, c);
-                crate::expand::read(c, &c.emit_ty.to_token_stream(), &at)
+                crate::expand::read(c, &c.emit_ty.to_token_stream(), &at, family)
             }
             None => default_value(c),
         })
     };
     let scope = crate::expand::read_scope();
-    let by_position = reads(&|i, _| quote!(#i));
-    let by_name = reads(&|_, c| {
-        let n = &c.name;
-        quote!(#n)
-    });
-    let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column));
+    let by_position = reads(&|i, _| quote!(#i), false);
+    let by_name = reads(
+        &|_, c| {
+            let n = &c.name;
+            quote!(#n)
+        },
+        false,
+    );
+    let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column), true);
     let meta = metadata(ir, &def);
     let row = quote!(::morm::__private::tokio_postgres::Row);
 

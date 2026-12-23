@@ -7,8 +7,13 @@
 //! `Default` or `new` makes the row (R-0021). `created_at` and `updated_at`
 //! are `timestamptz` that Postgres sets: `now()` on insert, and on each
 //! update for `updated_at`.
+//!
+//! The two UUID bases exist only with the `uuid` feature (R-0050), which is
+//! on by default; without it, naming one is a compile error that says so.
 
-use crate::{Timestamp, Uuid};
+use crate::Timestamp;
+#[cfg(feature = "uuid")]
+use crate::Uuid;
 
 /// `base = "common"`: an identity `bigint` key, `created_at`, `updated_at`.
 #[crate::base]
@@ -25,6 +30,7 @@ pub struct Common {
 }
 
 /// `base = "common_uuid"`: a UUIDv7 key, `created_at`, `updated_at`.
+#[cfg(feature = "uuid")]
 #[crate::base]
 pub struct CommonUuid {
     /// The row's id, a UUIDv7.
@@ -47,9 +53,58 @@ pub struct PkOnly {
 }
 
 /// `base = "pk_uuid_only"`: a UUIDv7 key only.
+#[cfg(feature = "uuid")]
 #[crate::base]
 pub struct PkUuidOnly {
     /// The row's id, a UUIDv7.
     #[col(pk, __uuid_v7)]
     pub id: Uuid,
 }
+
+/// Without the `uuid` feature, `base = "common_uuid"` names this, which
+/// stops the build with a message saying which feature it needs (R-0050).
+/// This doc test exists only in a build without it; ci.yml runs it so.
+///
+/// ```compile_fail
+/// #[morm::model(base = "common_uuid")]
+/// pub struct Note {
+///     pub body: String,
+/// }
+/// ```
+// covers: R-0050
+#[cfg(not(feature = "uuid"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __morm_base_common_uuid_needs_the_uuid_feature {
+    ($($t:tt)*) => {
+        ::core::compile_error!(
+            "`base = \"common_uuid\"` needs morm's `uuid` feature, which is on by default: \
+             turn it back on in Cargo.toml, or use `base = \"common\"`"
+        );
+    };
+}
+#[cfg(not(feature = "uuid"))]
+pub use __morm_base_common_uuid_needs_the_uuid_feature as CommonUuid;
+
+/// Without the `uuid` feature, `base = "pk_uuid_only"` names this, as
+/// `CommonUuid` does.
+///
+/// ```compile_fail
+/// #[morm::model(base = "pk_uuid_only")]
+/// pub struct Tag {
+///     pub name: String,
+/// }
+/// ```
+#[cfg(not(feature = "uuid"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __morm_base_pk_uuid_only_needs_the_uuid_feature {
+    ($($t:tt)*) => {
+        ::core::compile_error!(
+            "`base = \"pk_uuid_only\"` needs morm's `uuid` feature, which is on by default: \
+             turn it back on in Cargo.toml, or use `base = \"pk_only\"`"
+        );
+    };
+}
+#[cfg(not(feature = "uuid"))]
+pub use __morm_base_pk_uuid_only_needs_the_uuid_feature as PkUuidOnly;

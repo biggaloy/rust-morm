@@ -78,13 +78,19 @@ pub mod cap { pub trait Set {} pub trait By {} pub trait SetExpr {} }
 // It's also DH3's column-type trait: CARRIES lists the column types (cast names) a field
 // of this type can sit on without loss, each encoded by the conversion layer as that
 // column's carrier, and a type with TEXT_FORM (String, &str, Box<str>, Cow<str>, and a list
-// of one) may also sit on a SQL type morm doesn't know, carried as text. PgEnum, PgDomain,
+// of one) may also sit on a SQL type morm doesn't know, carried as text: one that isn't a
+// Postgres built-in (an extension's type, a domain, a type of the user's). A built-in morm
+// maps nothing to sits only on a type whose CARRIES lists it, but for xml, bit, varbit,
+// macaddr and pg_lsn, whose text input refuses what it can't hold (S13-4). PgEnum, PgDomain,
 // PgComposite and TextEnum have no text form and sit only on their own types (DJ5). Every
 // integer type, unsigned and NonZero* included, carries every wider integer column and
 // numeric, and u128 also uuid; Vec<T> carries each of T's types with [] (DJ1, R-1213), from
 // T's CARRIES_LIST. #[model] checks a field's `sql` against them in a const
 // assertion, so a type alias resolves, and the error names the field, its type and the
-// `sql`. A user type implements it to be a field or a free parameter (steps 13 and 56)
+// `sql`. A user type implements it to be a field or a free parameter (steps 13 and 56),
+// with a Fits<Self>, through which it's encoded as a field of its own type and as a free
+// parameter (Param), and morm::field_value!, which adds Fits<&Self>; step 56's derives
+// write both
 pub trait SqlType {
     const CAST: &'static str;
     const CAST_LIST: &'static str;
@@ -113,16 +119,27 @@ pub trait SqlType {
 // For &T and Option<T>, T's constants; for Vec<T> and [T], T's list ones as their own. A
 // list of lists has none: using one is a compile error
 // A parameter, object safe for &dyn Param in runtime fragments (R-0723), with a blanket
-// impl from SqlType: Option<T> and &T take T's cast and carrier, Vec<T> and &[T] T's list
-// ones; a type that isn't an SqlType may implement it by hand. Every carrier is built in,
-// so every parameter goes in binary format, from &[&dyn Param] into query_typed_raw or a
-// prepared statement through an iterator, with nothing boxed or collected
-pub trait Param: tokio_postgres::types::ToSql + Sync {
+// impl from SqlType and Fits<Self>: it encodes through the conversion layer as its own
+// carrier (owner decision, "Step 13's question"), so every type morm maps is a free
+// parameter in sql_unchecked, set_local and emit_keyed, u8, u16, u32, u64, i8, i128, u128
+// and NonZero* among them, which have no ToSql of their own or whose ToSql writes oid or
+// "char". Option<T> and &T take T's cast and carrier, Vec<T> and [T] T's list ones; str
+// and [T] through Fits<&str> and Fits<&[T]>, and &T through Fits<&T>, which
+// morm::field_value! writes for every type with a Fits<Self>. A type that isn't an
+// SqlType may implement it by hand, writing encode. Every carrier is built in, so every
+// parameter goes in binary format, from &[&dyn Param] into query_typed_raw or a prepared
+// statement through an iterator (convert::Free's ToSql calls encode), with nothing boxed
+// or collected
+pub trait Param: Sync {
     fn cast(&self) -> &'static str;
     fn carrier(&self) -> tokio_postgres::types::Type;
     fn is_null(&self) -> bool;
+    fn encode(&self, carrier: &tokio_postgres::types::Type, out: &mut bytes::BytesMut)
+        -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
 }
-impl<T: SqlType + ToSql + Sync + ?Sized> Param for T { .. }
+impl<T: SqlType + Fits<T> + Sync> Param for T { .. }
+impl Param for str { .. }
+impl<T: SqlType + Fits<T> + Sync> Param for [T] { .. }
 // Hidden (S4-1): a numeric literal `default` reaches a field's type through
 // __private::DefaultLiteral { BELOW_ZERO, ABOVE_ZERO, DECIMAL: Digits, ROUNDS: Rounds; int(negative,
 // magnitude), decimal(text) }, checked at compile time against the consts; ROUNDS (Never, or ToF32
@@ -153,6 +170,8 @@ pub trait Fits<T>: Sync {
     fn encode(&self, carrier: &tokio_postgres::types::Type, out: &mut bytes::BytesMut)
         -> std::result::Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>;
     #[doc(hidden)] fn is_list(&self) -> bool { false }  // true only for List: the list cast and carrier
+    // Step 13 (S13-8): a list of u8 on bytea, copied as its bytes in one go; Some only for u8
+    #[doc(hidden)] fn bytes(list: &[Self]) -> Option<&[u8]> where Self: Sized { None }
 }   // an impl that wraps another value (Option's, &V's) forwards is_list()
 // A reference fits wherever its value does, so reads by key and by a column take &v as they
 // take v: step 13's impl, brought forward (owner decision, "Step 03's question 16")
@@ -202,8 +221,9 @@ pub trait Params: Send + Sync {
 }
 // The conversion layer (Defined in step 03, below) encodes a value bound through a field
 // as that column's carrier where the value's own encoder doesn't take it (DG1): a narrower
-// integer as the wider column's, f32 as float8, an instant (DateTime<Utc>, Timestamp) on
-// timestamp as its UTC wall time, a NaiveDateTime on timestamptz as UTC, IpAddr on cidr,
+// integer as the wider column's, f32 as float8, an instant (DateTime<Utc>, OffsetDateTime,
+// Timestamp) on timestamp as its UTC wall time, a naive time (NaiveDateTime,
+// PrimitiveDateTime) on timestamptz as UTC, IpAddr on cidr,
 // String on json or jsonb as a text carrier cast to the column's type, each element alike
 // for a list or an array. Sessions always run with TimeZone = 'UTC', sent through PgBouncer
 // in transaction mode too (DJ2, step 12), and nothing overrides it (DH1, step 10; a
@@ -338,7 +358,8 @@ pub trait Conn: Send + Sync {
 //   step 03: i8 to i128, u8 to u128 and their NonZero forms, f32, f64, bool, char, String, Box<str>,
 //     Cow<str>, Vec<T>, IpAddr, Uuid, Timestamp, Range<T>, OrDefault<T> and WriteOnly<T>
 //   step 13: each type it adds (Decimal, Numeric, DateTime<Utc>, NaiveDateTime, NaiveDate,
-//     NaiveTime, serde_json::Value), tested by T-0334
+//     NaiveTime, OffsetDateTime, PrimitiveDateTime, Date, Time, serde_json::Value), tested
+//     by T-0334
 //   step 56: each derive (TextEnum, PgEnum, PgDomain, PgComposite) registers its type, tested
 //     by T-0335
 //   a hand-written impl morm::SqlType (R-1218) adds the one line beside it, as the README says

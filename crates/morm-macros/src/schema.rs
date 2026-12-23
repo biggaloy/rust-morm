@@ -1293,11 +1293,13 @@ fn taken(def: &ModelDef) -> Vec<Taken> {
         });
     }
     for c in def.cols.iter().filter(|c| c.stored()) {
+        // Bare in any case, or quoted in lower case (S13-24).
         let serial = c.sql.as_deref().is_some_and(|s| {
-            matches!(
-                s.trim().to_lowercase().as_str(),
-                "serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2"
-            )
+            let s = s.trim();
+            match s.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
+                Some(q) => crate::sql_type::quoted_serial(q).is_some(),
+                None => crate::sql_type::quoted_serial(&s.to_lowercase()).is_some(),
+            }
         });
         if c.identity || serial {
             out.push(Taken {

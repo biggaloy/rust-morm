@@ -66,7 +66,9 @@ pub struct Product {
     #[col(sql = "varchar(255)", was = "title")]
     pub name: String,
 
-    #[col(sql = "numeric(12,2)", default = "0")]
+    // Step 13 (R-0425): a float on `numeric` is refused, as a float can't
+    // hold a decimal fraction exactly, so `price` sits on `float8`.
+    #[col(sql = "float8", default = "0")]
     pub price: f64,
 
     #[col(default = "0", help = "units in stock")]
@@ -83,7 +85,7 @@ pub struct Product {
     #[col(not_null, default = "now()")]
     pub seen: Option<i64>,
 
-    #[col(expr = "price * stock", sql = "numeric")]
+    #[col(expr = "price * stock", sql = "float8")]
     pub stock_value: f64,
 
     #[col(generated = "stock * 2")]
@@ -111,7 +113,7 @@ fn the_table_and_columns_are_quoted_and_named() {
     assert_eq!(
         <Product as Model>::SELECT,
         "\"id\", \"sku\", \"name\", \"price\", \"stock\", \"active\", \"label\", \"note\", \
-         \"seen\", (price * stock)::numeric AS \"stock_value\", \"doubled\", \"created_at\", \
+         \"seen\", (price * stock)::float8 AS \"stock_value\", \"doubled\", \"created_at\", \
          \"updated_at\", \"type\", \"mood\"::text"
     );
     assert_eq!(Product::SELECT, <Product as Model>::SELECT);
@@ -130,7 +132,7 @@ fn the_sql_constants_are_written_at_compile_time() {
     assert_eq!(
         Product::INSERT,
         "INSERT INTO \"products\" (\"sku\", \"name\", \"price\", \"stock\", \"active\", \
-         \"label\", \"note\", \"seen\", \"type\", \"mood\") VALUES (($1::text), ($2::text), \
+         \"label\", \"note\", \"seen\", \"type\", \"mood\") VALUES (($1::varchar), ($2::varchar), \
          ($3::float8), ($4::int4), ($5::bool), ($6::text), ($7::text), ($8::int8), \
          ($9::text), ($10::mood))"
     );

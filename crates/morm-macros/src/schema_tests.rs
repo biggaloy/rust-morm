@@ -363,6 +363,7 @@ fn an_explicit_name_postgres_already_holds_is_refused() {
                 index(cols = "y", name = "inv_pkey"),
                 index(cols = "z", name = "inv_id_seq"),
                 index(cols = "w", name = "inv_s_seq"),
+                index(cols = "v", name = "inv_t_seq"),
             )
         ),
         quote!(
@@ -380,6 +381,10 @@ fn an_explicit_name_postgres_already_holds_is_refused() {
                 y: i32,
                 z: i32,
                 w: i32,
+                // S13-24: a quoted `"bigserial"` has a sequence too.
+                #[col(sql = "\"bigserial\"")]
+                t: i64,
+                v: i32,
             }
         ),
     );
@@ -388,6 +393,7 @@ fn an_explicit_name_postgres_already_holds_is_refused() {
         ("inv_pkey", "table `inv`'s primary key"),
         ("inv_id_seq", "`id`'s sequence in table `inv`"),
         ("inv_s_seq", "`s`'s sequence in table `inv`"),
+        ("inv_t_seq", "`t`'s sequence in table `inv`"),
     ] {
         let want = format!("is named `{name}`, which Postgres already gives {held}, so it would");
         assert!(e.iter().any(|m| m.contains(&want)), "{want}: {e:?}");
@@ -404,7 +410,7 @@ fn an_explicit_name_postgres_already_holds_is_refused() {
             .any(|m| m.starts_with("the name `inv_id_seq` is used twice in this model")),
         "{e:?}"
     );
-    assert_eq!(e.len(), 6, "{e:?}");
+    assert_eq!(e.len(), 7, "{e:?}");
 }
 
 // covers: R-0330, T-0030
@@ -603,6 +609,11 @@ fn column_types_are_compared_as_postgres_names_them() {
         ("\"Email_D\"", "\"Email_D\""),
         ("\"integer\"", "\"integer\""),
         ("\"my type\"", "\"my type\""),
+        // S13-24: a quoted `"serial"` and its kin, as Postgres reads them.
+        ("\"serial\"", "int4"),
+        ("\"bigserial\"", "int8"),
+        ("\"serial2\"", "int2"),
+        ("\"SERIAL\"", "\"SERIAL\""),
     ] {
         assert_eq!(c(sql), want, "{sql}");
     }

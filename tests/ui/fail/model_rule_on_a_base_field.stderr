@@ -48,6 +48,7 @@ error[E0277]: `str` takes no `min` or `max`
    = help: the trait `morm::__private::RuleBound` is not implemented for `str`
    = note: `min` and `max` take Rust's integers and floats, also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
    = help: the following other types implement trait `morm::__private::RuleBound`:
+             Numeric
              f32
              f64
              i128
@@ -55,7 +56,6 @@ error[E0277]: `str` takes no `min` or `max`
              i32
              i64
              i8
-             u128
            and $N others
    = note: this error originates in the macro `Mistyped` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -71,6 +71,7 @@ error[E0277]: `str` takes no `min` or `max`
    = help: the trait `morm::__private::RuleBound` is not implemented for `str`
    = note: `min` and `max` take Rust's integers and floats, also inside `Option` or `morm::OrDefault`; for another type, check it in a `clean` function
    = help: the following other types implement trait `morm::__private::RuleBound`:
+             Numeric
              f32
              f64
              i128
@@ -78,7 +79,6 @@ error[E0277]: `str` takes no `min` or `max`
              i32
              i64
              i8
-             u128
            and $N others
 note: required by a bound in `morm::__private::bound_takes_int`
   --> $WORKSPACE/crates/morm/src/rules.rs

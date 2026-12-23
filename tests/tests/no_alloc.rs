@@ -236,3 +236,96 @@ async fn a_borrowed_row_decodes_with_no_allocation() {
     });
     assert!(owned >= 2000, "the owned model allocated {owned} times");
 }
+
+/// R-0423's model: `Decimal` on its own `numeric`, on a bounded one and in
+/// an `Option`.
+#[morm::model(table = "money", no_default)]
+pub struct Money {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "numeric")]
+    pub amount: morm::Decimal,
+    #[col(sql = "numeric(12,2)")]
+    pub price: morm::Decimal,
+    #[col(sql = "numeric")]
+    pub rate: Option<morm::Decimal>,
+}
+
+// Step 13 (S13-7): morm decodes and encodes `Decimal` with no heap use, from
+// a real row through `from_row`, at 28 digits and in range, and refuses a
+// value past them with a zero-sized error, allocating nothing either way.
+// covers: R-0423, R-0420
+#[tokio::test]
+async fn decimal_decodes_and_encodes_with_no_heap_use() {
+    use bytes::BytesMut;
+    use morm::__private::{Read, col};
+    use morm::{Decimal, Fits, Model};
+    use tokio_postgres::types::{FromSql, Type};
+
+    let client = connect().await;
+    for sql in [
+        "DROP SCHEMA IF EXISTS morm_step13_alloc CASCADE",
+        "CREATE SCHEMA morm_step13_alloc",
+        "SET search_path TO morm_step13_alloc",
+        "CREATE TABLE money (id int8 PRIMARY KEY, amount numeric NOT NULL,
+            price numeric(12,2) NOT NULL, rate numeric)",
+        "INSERT INTO money SELECT i, i * 1.5 - 7000.25, i / 7.0, CASE WHEN i % 2 = 0
+            THEN 0.0000000000000000000000000001 * i END FROM generate_series(1, 997) i",
+        "INSERT INTO money VALUES (998, 79228162514264337593543950335, -9999999999.99,
+            -7.922816251426433759354395033), (999, 0, 0, NULL)",
+    ] {
+        client.batch_execute(sql).await.unwrap();
+    }
+    let sql = format!("SELECT {} FROM money ORDER BY id", Money::SELECT);
+    let rows = client.query(&sql, &[]).await.unwrap();
+    assert_eq!(rows.len(), 999);
+    let mut sum = Decimal::ZERO;
+    let n = allocations(|| {
+        for row in &rows {
+            let m = Money::from_row(row).unwrap();
+            sum += m.price;
+        }
+    });
+    assert_eq!(n, 0, "decoding Decimal allocated {n} times");
+    assert_eq!(Money::from_row(&rows[997]).unwrap().amount, Decimal::MAX);
+    // Encoding each, into the caller's buffer.
+    let values: Vec<Decimal> = rows
+        .iter()
+        .map(|r| Money::from_row(r).unwrap().amount)
+        .collect();
+    let mut out = BytesMut::with_capacity(1 << 16);
+    let n = allocations(|| {
+        for v in &values {
+            Fits::<Decimal>::encode(v, &Type::NUMERIC, &mut out).unwrap();
+        }
+    });
+    assert_eq!(n, 0, "encoding Decimal allocated {n} times");
+    // A value past 28 digits: Error::Decimal's cause, with nothing allocated.
+    let row = client
+        .query_one("SELECT 1234567890123456789012345678901::numeric", &[])
+        .await
+        .unwrap();
+    let raw = row.get::<_, Raw>(0).0;
+    let n = allocations(|| {
+        let e = Read::<Decimal, { col::NUMERIC }>::from_sql(&Type::NUMERIC, &raw);
+        assert!(e.is_err_and(|e| e.is::<morm::__private::DecimalError>()));
+    });
+    assert_eq!(n, 0, "refusing a Decimal allocated {n} times");
+    std::hint::black_box(sum);
+}
+
+/// A column's bytes, as the server sent them.
+struct Raw(Vec<u8>);
+
+impl<'a> tokio_postgres::types::FromSql<'a> for Raw {
+    fn from_sql(
+        _: &tokio_postgres::types::Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(Raw(raw.to_vec()))
+    }
+
+    fn accepts(_: &tokio_postgres::types::Type) -> bool {
+        true
+    }
+}

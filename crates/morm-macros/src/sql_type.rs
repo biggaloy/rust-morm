@@ -359,7 +359,9 @@ impl IntCol {
 /// and 18.6 take: the keywords (`smallint`, `integer`, `int`, `bigint`,
 /// `numeric`, `decimal`, `dec`), the names in `pg_catalog` (`int2`, `int4`,
 /// `int8`, `numeric`, `uuid`), quoted or not, with or without
-/// `pg_catalog.`, and comments and spacing between the tokens.
+/// `pg_catalog.`, their arrays' own names (`_int2`, `_int4`, `_int8`,
+/// `_numeric`, `_uuid`) as lists of them, and comments and spacing between
+/// the tokens.
 pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
     let Some(toks) = tokens(sql) else {
         return (IntCol::Other, false);
@@ -373,13 +375,33 @@ pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
         "uuid" => Some(IntCol::Uuid),
         _ => None,
     };
+    // A name in `pg_catalog`, or Postgres's own name for an array of one,
+    // `_` and the element's name (`_int4` is `int4[]`), read through
+    // morm-core's one list of built-ins as step 13's type check reads it
+    // (S13-15, S13-18).
+    let mut underscore = false;
+    let mut named = |n: &str| {
+        catalog(n).or_else(|| {
+            let element = catalog(morm_core::cast::array_element(n)?)?;
+            underscore = true;
+            Some(element)
+        })
+    };
     let (found, mut p) = match (at(0), at(1), at(2)) {
         (
             Some(Tok::Word(s) | Tok::Quoted(s)),
             Some(Tok::Punct('.')),
             Some(Tok::Word(n) | Tok::Quoted(n)),
-        ) if s == "pg_catalog" => (catalog(n), 3),
-        (Some(Tok::Quoted(n)), _, _) => (catalog(n), 1),
+        ) if s == "pg_catalog" => (named(n), 3),
+        (Some(Tok::Quoted(n)), _, _) => (
+            match quoted_serial(n) {
+                Some("int2") => Some(IntCol::Int2),
+                Some("int4") => Some(IntCol::Int4),
+                Some(_) => Some(IntCol::Int8),
+                None => named(n),
+            },
+            1,
+        ),
         (Some(Tok::Word(w)), _, _) => (
             match w.as_str() {
                 "smallint" => Some(IntCol::Int2),
@@ -391,7 +413,7 @@ pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
                 "serial" | "serial4" => Some(IntCol::Int4),
                 "bigserial" | "serial8" => Some(IntCol::Int8),
                 "decimal" | "dec" => Some(IntCol::NumericAny),
-                n => catalog(n),
+                n => named(n),
             },
             1,
         ),
@@ -436,7 +458,7 @@ pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
         };
     }
     // `[]`, `[n]`, each as often as written, or `array` and `array[n]`.
-    let mut list = false;
+    let mut list = underscore;
     loop {
         match (at(p), at(p + 1), at(p + 2)) {
             (Some(Tok::Punct('[')), Some(Tok::Punct(']')), _) => p += 2,
@@ -880,7 +902,11 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
             };
             (name, 3, Vec::new())
         }
-        (Some(Tok::Quoted(n)), _, _) => (n.clone(), 1, Vec::new()),
+        (Some(Tok::Quoted(n)), _, _) => (
+            quoted_serial(n).map_or_else(|| n.clone(), str::to_owned),
+            1,
+            Vec::new(),
+        ),
         (Some(Tok::Word(w)), _, _) => {
             // `char` and its other spellings: `varchar` with `varying`
             // after them, else `bpchar`, which is `bpchar(1)` bare.
@@ -896,6 +922,11 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
                 "smallint" => named("int2"),
                 "integer" | "int" => named("int4"),
                 "bigint" => named("int8"),
+                // The serial pseudo-types, for matching an existing table
+                // (R-0136, R-0137): their columns are int2, int4 and int8.
+                "smallserial" | "serial2" => named("int2"),
+                "serial" | "serial4" => named("int4"),
+                "bigserial" | "serial8" => named("int8"),
                 "decimal" | "dec" => named("numeric"),
                 "real" => named("float4"),
                 "boolean" => named("bool"),
@@ -911,15 +942,15 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
     };
     // Postgres's own name for a list of a built-in type: `_` and the
     // element's `pg_catalog` name (`_text` is `text[]`, `_int4` is `int4[]`,
-    // `_char` a list of the one-byte `"char"`), modifiers after it being the
-    // element's (`_varchar(3)` is `varchar(3)[]`), and `citext`'s `_citext`
-    // in any schema (S9-16). Any other `_` name is a type of its own.
+    // `_char` a list of the one-byte `"char"`, `_tstzrange` `tstzrange[]`,
+    // `_pg_class` `pg_class[]`), modifiers after it being the element's
+    // (`_varchar(3)` is `varchar(3)[]`), and `citext`'s `_citext` in any
+    // schema (S9-16). morm-core's one list of built-ins says which
+    // (`array_element`, S13-15). Any other `_` name is a type of its own.
     let element = match name.rsplit_once('.') {
         Some((_, "_citext")) => Some("citext"),
         Some(_) => None,
-        None => name
-            .strip_prefix('_')
-            .filter(|n| BUILT_IN.contains(n) || *n == "citext"),
+        None => morm_core::cast::array_element(&name),
     };
     let underscore = element.is_some();
     if let Some(element) = element {
@@ -967,42 +998,6 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
     (p == toks.len()).then_some(Canon { name, mods, list })
 }
 
-/// The `pg_catalog` names of the built-in types morm knows, each of which
-/// Postgres also names as a list by `_` and the name (17.11 and 18.6).
-const BUILT_IN: &[&str] = &[
-    "text",
-    "varchar",
-    "bpchar",
-    "char",
-    "name",
-    "int2",
-    "int4",
-    "int8",
-    "numeric",
-    "float4",
-    "float8",
-    "bool",
-    "uuid",
-    "date",
-    "time",
-    "timetz",
-    "timestamp",
-    "timestamptz",
-    "interval",
-    "json",
-    "jsonb",
-    "bytea",
-    "inet",
-    "cidr",
-    "macaddr",
-    "macaddr8",
-    "money",
-    "oid",
-    "bit",
-    "varbit",
-    "xml",
-];
-
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an
 /// integer column and as a text column, whether it's a list, and whether
 /// it's `bytea`.
@@ -1023,6 +1018,154 @@ pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
         list: #list,
         bytea: #bytea,
     })
+}
+
+/// What step 13 reads from a field's explicit `sql` (R-1207, R-1208,
+/// R-1212, R-1302): the cast a parameter bound through the field is written
+/// with, from `morm_core::cast::cast_name`; the column's type as `SqlType`'s
+/// `CARRIES` spells it; and what the decoder and the built-in carrier need.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ColumnType {
+    /// The cast, with no length, precision or scale (`varchar`, `bpchar[]`).
+    pub(crate) cast: String,
+    /// The element's type as `CARRIES` spells it (`int4`, `citext`).
+    pub(crate) element: String,
+    /// The element's type modifiers (`char(3)`'s `3`, `numeric(12,2)`'s
+    /// `12, 2`), as Postgres reads them.
+    pub(crate) mods: Vec<i64>,
+    /// An array of it.
+    pub(crate) list: bool,
+}
+
+impl ColumnType {
+    /// The column's type as `CARRIES` spells it: the element's, with `[]`
+    /// for an array.
+    pub(crate) fn key(&self) -> String {
+        if self.list {
+            format!("{}[]", self.element)
+        } else {
+            self.element.clone()
+        }
+    }
+
+    /// Whether it's a type morm knows, one a `SqlType` of morm's carries,
+    /// which a field's type either carries or refuses; any other, such as
+    /// `ltree` or a domain, is carried only by a type with a text form
+    /// (R-1208).
+    pub(crate) fn known(&self) -> bool {
+        morm_core::cast::is_known(&self.element)
+    }
+
+    /// Whether it's one of Postgres's own types that morm maps nothing to and
+    /// whose text input cuts or rounds some values with no error (or isn't
+    /// proven not to), such as `"char"`, `name`, `money`, `interval` or
+    /// `timetz`: only a type whose `SqlType` lists it sits on it (R-1208,
+    /// S13-4).
+    pub(crate) fn refused_built_in(&self) -> bool {
+        morm_core::cast::is_refused_built_in(&self.element)
+    }
+
+    /// The decoder's column, `morm::__private::col`'s code (R-1302, R-1103).
+    pub(crate) fn read_code(&self) -> proc_macro2::TokenStream {
+        let path = quote::quote!(::morm::__private::col);
+        let name = match self.element.as_str() {
+            "int2" => "INT2",
+            "int4" => "INT4",
+            "int8" => "INT8",
+            "numeric" => "NUMERIC",
+            "uuid" => "UUID",
+            "timestamp" => "TIMESTAMP",
+            "timestamptz" => "TIMESTAMPTZ",
+            "float8" => "FLOAT8",
+            "text" | "varchar" | "citext" => "TEXT",
+            "json" => "JSON",
+            "jsonb" => "JSONB",
+            "cidr" => "CIDR",
+            "bpchar" => {
+                // `char(n)`'s length, which a longer value's trailing spaces
+                // are trimmed back to; a bare `bpchar` has none.
+                let n = self
+                    .mods
+                    .first()
+                    .and_then(|n| u32::try_from(*n).ok())
+                    .unwrap_or(0);
+                return quote::quote!(#path::bpchar(#n));
+            }
+            _ => "OWN",
+        };
+        let name = proc_macro2::Ident::new(name, proc_macro2::Span::call_site());
+        quote::quote!(#path::#name)
+    }
+
+    /// The built-in carrier of the column's type, as a
+    /// `tokio_postgres::types::Type` constant's name, or `None` for a type
+    /// with no fixed OID, whose field's own carrier is used.
+    pub(crate) fn carrier(&self, list: bool) -> Option<String> {
+        let name = match self.element.as_str() {
+            "int2" => "INT2",
+            "int4" => "INT4",
+            "int8" => "INT8",
+            "numeric" => "NUMERIC",
+            "float4" => "FLOAT4",
+            "float8" => "FLOAT8",
+            "bool" => "BOOL",
+            "text" => "TEXT",
+            "varchar" => "VARCHAR",
+            "bpchar" => "BPCHAR",
+            "bytea" => "BYTEA",
+            "uuid" => "UUID",
+            "date" => "DATE",
+            "time" => "TIME",
+            "timetz" => "TIMETZ",
+            "timestamp" => "TIMESTAMP",
+            "timestamptz" => "TIMESTAMPTZ",
+            "interval" => "INTERVAL",
+            "json" => "JSON",
+            "jsonb" => "JSONB",
+            "inet" => "INET",
+            "cidr" => "CIDR",
+            "int4range" => "INT4_RANGE",
+            "int8range" => "INT8_RANGE",
+            "numrange" => "NUM_RANGE",
+            "tsrange" => "TS_RANGE",
+            "tstzrange" => "TSTZ_RANGE",
+            "daterange" => "DATE_RANGE",
+            _ => return None,
+        };
+        Some(if list {
+            format!("{name}_ARRAY")
+        } else {
+            name.to_owned()
+        })
+    }
+}
+
+/// [`ColumnType`] of a field's `sql`.
+pub(crate) fn column_type(sql: &str) -> ColumnType {
+    let cast = morm_core::cast::cast_name(sql).into_owned();
+    if let Some(c) = canonical(sql) {
+        return ColumnType {
+            cast,
+            element: c.name,
+            mods: c.mods,
+            list: c.list,
+        };
+    }
+    // A spelling `canonical` doesn't read, such as `interval day to
+    // second`: the cast's key.
+    let key = morm_core::cast::type_key(&cast).into_owned();
+    let mut element = key.as_str();
+    let mut list = false;
+    while let Some(e) = element.strip_suffix("[]") {
+        element = e;
+        list = true;
+    }
+    ColumnType {
+        cast,
+        element: element.to_owned(),
+        mods: Vec::new(),
+        list,
+    }
 }
 
 /// The type `sql` names, as Postgres's catalog names it, for comparing two
@@ -1049,6 +1192,12 @@ pub(crate) fn canonical_type(sql: &str) -> String {
     let mut quoted = false;
     let mut float_p: Option<i64> = None;
     let mut dims = 0usize;
+    // A quoted `"serial"` or one of its kin (S13-24).
+    if let [Tok::Quoted(n)] = toks.as_slice()
+        && let Some(int) = quoted_serial(n)
+    {
+        return int.to_owned();
+    }
     let mut i = 0;
     // `pg_catalog.` before the name.
     if let (Some(Tok::Word(s) | Tok::Quoted(s)), Some(Tok::Punct('.'))) =
@@ -1169,6 +1318,19 @@ fn plain_identifier(name: &str) -> bool {
         .next()
         .is_some_and(|c| ident_start(c) && !c.is_ascii_uppercase())
         && chars.all(|c| ident_char(c) && !c.is_ascii_uppercase())
+}
+
+/// The integer type a quoted `"serial"` or one of its kin names, without
+/// its quotes: Postgres reads it, in lower case, as the bare name in a
+/// table's column, and has no such type in capitals or after
+/// `pg_catalog.` (S13-24).
+pub(crate) fn quoted_serial(name: &str) -> Option<&'static str> {
+    match name {
+        "smallserial" | "serial2" => Some("int2"),
+        "serial" | "serial4" => Some("int4"),
+        "bigserial" | "serial8" => Some("int8"),
+        _ => None,
+    }
 }
 
 /// A built-in type's catalog name, from any of its spellings.

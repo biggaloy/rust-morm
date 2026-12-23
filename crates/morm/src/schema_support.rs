@@ -21,7 +21,8 @@ pub trait BaseField<const I: usize> {
 
 /// A new UUIDv7, for the key of `base = "common_uuid"` and
 /// `"pk_uuid_only"`: generated in the app, so it works on every Postgres
-/// version morm supports (R-0131, R-0133, R-0021).
+/// version morm supports (R-0131, R-0133, R-0021). With the `uuid` feature.
+#[cfg(feature = "uuid")]
 pub fn uuid_v7() -> crate::Uuid {
     crate::Uuid::now_v7()
 }

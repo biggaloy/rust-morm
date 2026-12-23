@@ -8,13 +8,15 @@
 
 use std::num::{NonZeroI64, NonZeroU32};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use morm::{DecodeSlot, Decoders, Error, Model, Timestamp, Uuid};
 use morm_tests::{connect, simple_rows};
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 use tokio_postgres::Client;
 
 /// Every type R-0186 and R-0190 infer a column for, but those steps 13 and
-/// 56 own, and `u128` on `uuid` and `i32` on `bigint`.
+/// 56 own, and `u128` on `uuid` and `i32` on `bigint`. The timestamps are
+/// the `time` crate's, morm's default; chrono's, behind its opt-in feature,
+/// are in `tests/types.rs`.
 #[morm::model(table = "every", no_default)]
 #[derive(Clone, PartialEq)]
 pub struct Every {
@@ -27,11 +29,11 @@ pub struct Every {
     pub a_bool: bool,
     pub a_text: String,
     pub a_bytes: Vec<u8>,
-    pub a_tstz: DateTime<Utc>,
+    pub a_tstz: OffsetDateTime,
     pub a_stamp: Timestamp,
-    pub a_ts: NaiveDateTime,
-    pub a_date: NaiveDate,
-    pub a_time: NaiveTime,
+    pub a_ts: PrimitiveDateTime,
+    pub a_date: Date,
+    pub a_time: Time,
     pub a_uuid: Uuid,
     pub a_json: serde_json::Value,
     pub a_ints: Vec<i32>,
@@ -134,7 +136,7 @@ const LOW: &str = "2, -32768, -2147483648, 0, 0, false, '', '\\x',
     '00000000-0000-0000-0000-000000000001', -2147483648";
 
 fn high() -> Every {
-    let at = DateTime::from_timestamp_micros(1_777_636_800_250_000).unwrap();
+    let at = OffsetDateTime::from_unix_timestamp_nanos(1_777_636_800_250_000_000).unwrap();
     Every {
         id: 1,
         a_i16: i16::MAX,
@@ -146,9 +148,9 @@ fn high() -> Every {
         a_bytes: vec![0, 255],
         a_tstz: at,
         a_stamp: Timestamp::from_unix_micros(1_777_636_800_250_000),
-        a_ts: at.naive_utc(),
-        a_date: NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
-        a_time: NaiveTime::from_hms_milli_opt(12, 34, 56, 789).unwrap(),
+        a_ts: PrimitiveDateTime::new(at.date(), at.time()),
+        a_date: Date::from_calendar_date(2026, Month::May, 1).unwrap(),
+        a_time: Time::from_hms_milli(12, 34, 56, 789).unwrap(),
         a_uuid: Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef),
         a_json: serde_json::json!({"a": [1, 2]}),
         a_ints: vec![1, -2, 3],
@@ -182,14 +184,14 @@ fn low() -> Every {
         a_bool: false,
         a_text: String::new(),
         a_bytes: Vec::new(),
-        a_tstz: DateTime::UNIX_EPOCH,
+        a_tstz: OffsetDateTime::UNIX_EPOCH,
         a_stamp: Timestamp::default(),
-        a_ts: NaiveDate::from_ymd_opt(2000, 1, 1)
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap(),
-        a_date: NaiveDate::from_ymd_opt(1999, 12, 31).unwrap(),
-        a_time: NaiveTime::MIN,
+        a_ts: PrimitiveDateTime::new(
+            Date::from_calendar_date(2000, Month::January, 1).unwrap(),
+            Time::MIDNIGHT,
+        ),
+        a_date: Date::from_calendar_date(1999, Month::December, 31).unwrap(),
+        a_time: Time::MIDNIGHT,
         a_uuid: Uuid::nil(),
         a_json: serde_json::Value::Null,
         a_ints: Vec::new(),
@@ -926,5 +928,229 @@ async fn a_byte_list_reads_back_on_each_form_it_compiles_on() {
         assert_eq!(r.quoted, &want.quoted[..]);
         assert_eq!(&r.int2s[..], &want.int2s[..]);
         assert_eq!(&r.numeric3s[..], &want.numeric3s[..]);
+    }
+}
+
+/// A `Vec<u8>` on Postgres's own `_` names for the integer arrays, in each
+/// spelling the integer check reads (bare, quoted, after `pg_catalog.`), is
+/// taken exactly as on `int2[]` (step 13's open question 3, R-0201): the same
+/// cast and carrier, the same CHECKs, and the same reads.
+#[morm::model(table = "underscore_bytes", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct UnderscoreBytes {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "_int2")]
+    pub two: Vec<u8>,
+    #[col(sql = "\"_int4\"")]
+    pub four: Option<Vec<u8>>,
+    #[col(sql = "pg_catalog._int8")]
+    pub eight: Vec<u8>,
+    #[col(sql = "int2[]")]
+    pub bracket: Vec<u8>,
+}
+
+/// `UnderscoreBytes`'s table, with the CHECKs morm's DDL writes from its
+/// metadata (pinned word for word in morm's `model_types_tests.rs`, where
+/// each is `int2[]`'s), or with none, as another client might leave it.
+fn underscore_bytes_ddl(table: &str, checks: bool) -> String {
+    let mut parts = vec![
+        "id int8 PRIMARY KEY".to_owned(),
+        "two _int2 NOT NULL".to_owned(),
+        "four \"_int4\"".to_owned(),
+        "eight pg_catalog._int8 NOT NULL".to_owned(),
+        "bracket int2[] NOT NULL".to_owned(),
+    ];
+    if checks {
+        for c in ["two", "four", "eight", "bracket"] {
+            parts.push(format!(
+                "CONSTRAINT \"__CHK_{table}_{c}_range__\" \
+                 CHECK (0 <= ALL (\"{c}\") AND 255 >= ALL (\"{c}\"))"
+            ));
+            parts.push(format!(
+                "CONSTRAINT \"__CHK_{table}_{c}_shape__\" \
+                 CHECK (array_ndims(\"{c}\") = 1 AND array_position(\"{c}\", NULL) IS NULL)"
+            ));
+        }
+    }
+    format!("CREATE TABLE {table} ({})", parts.join(", "))
+}
+
+// covers: R-0201
+#[tokio::test]
+async fn a_byte_list_on_an_underscore_integer_array_round_trips_as_on_int2_brackets() {
+    use morm::convert::{Arg, Field};
+    use tokio_postgres::types::{ToSql, Type};
+
+    let client = connect().await;
+    schema(&client, "morm_step13_underscore_bytes").await;
+    // The carrier of the `[]` spelling of each, and a cast in the column's
+    // own spelling, which Postgres reads as that array.
+    let f = UnderscoreBytes::F;
+    assert_eq!(
+        [f.two.carrier(), f.four.carrier(), f.eight.carrier()],
+        [f.bracket.carrier(), &Type::INT4_ARRAY, &Type::INT8_ARRAY]
+    );
+    assert_eq!(
+        [f.two.cast(), f.four.cast(), f.eight.cast()],
+        ["_int2", "\"_int4\"", "pg_catalog._int8"]
+    );
+
+    simple_rows(&client, &underscore_bytes_ddl("underscore_bytes", true)).await;
+    simple_rows(
+        &client,
+        &underscore_bytes_ddl("loose_underscore_bytes", false),
+    )
+    .await;
+
+    // Written through each field as its column's carrier and cast, at u8's
+    // limits, empty and NULL, through query_typed and a prepared statement,
+    // and read back owned, by name and borrowed.
+    let insert = format!(
+        "INSERT INTO underscore_bytes VALUES ($1, ($2::{}), ($3::{}), ($4::{}), ($5::{}))",
+        f.two.cast(),
+        f.four.cast(),
+        f.eight.cast(),
+        f.bracket.cast()
+    );
+    let values = [
+        UnderscoreBytes {
+            id: 1,
+            two: vec![0, 255],
+            four: Some(vec![255, 0, 1]),
+            eight: vec![255],
+            bracket: vec![0, 255],
+        },
+        UnderscoreBytes {
+            id: 2,
+            two: vec![],
+            four: None,
+            eight: vec![0],
+            bracket: vec![],
+        },
+        UnderscoreBytes {
+            id: 3,
+            two: vec![255; 3],
+            four: Some(vec![]),
+            eight: vec![],
+            bracket: vec![255; 3],
+        },
+    ];
+    for (n, v) in values.iter().enumerate() {
+        let two = Field::<Vec<u8>, Vec<u8>>::new(&v.two, f.two.carrier());
+        let four = Field::<Option<Vec<u8>>, Option<Vec<u8>>>::new(&v.four, f.four.carrier());
+        let eight = Field::<Vec<u8>, Vec<u8>>::new(&v.eight, f.eight.carrier());
+        let bracket = Field::<Vec<u8>, Vec<u8>>::new(&v.bracket, f.bracket.carrier());
+        let params: Vec<(&(dyn ToSql + Sync), Type)> = vec![
+            (&v.id, Type::INT8),
+            two.arg(),
+            four.arg(),
+            eight.arg(),
+            bracket.arg(),
+        ];
+        if n % 2 == 0 {
+            client.query_typed(&insert, &params).await.unwrap();
+        } else {
+            let types: Vec<Type> = params.iter().map(|p| p.1.clone()).collect();
+            let stmt = client.prepare_typed(&insert, &types).await.unwrap();
+            let values: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.0).collect();
+            client.query(&stmt, &values).await.unwrap();
+        }
+    }
+    let text = client
+        .query_one(
+            "SELECT two::text, four::text, eight::text FROM underscore_bytes WHERE id = 1",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (text.get(0), text.get(1), text.get(2)),
+        ("{0,255}", "{255,0,1}", "{255}")
+    );
+    let sql = format!(
+        "SELECT {} FROM underscore_bytes ORDER BY id",
+        UnderscoreBytes::SELECT
+    );
+    let rows = client.query(&sql, &[]).await.unwrap();
+    assert_eq!(rows.len(), values.len());
+    for (row, want) in rows.iter().zip(&values) {
+        assert!(UnderscoreBytes::from_row(row).unwrap() == *want);
+        assert!(UnderscoreBytes::from_row_named(row).unwrap() == *want);
+        let r = UnderscoreBytesRef::from_row(row).unwrap();
+        assert_eq!(&r.two[..], &want.two[..]);
+        assert_eq!(&r.eight[..], &want.eight[..]);
+    }
+
+    // What the CHECKs refuse from another client, and what morm refuses to
+    // read where nothing refused it: a NULL element (the field's elements
+    // aren't `Option`), a second dimension, a value past u8, and each
+    // column's element type at its own limits.
+    let cases: &[(&str, &str, &str, Option<&str>)] = &[
+        ("two", "'{1,NULL}'", "shape", None),
+        ("two", "'{{1,2},{3,4}}'", "shape", None),
+        ("two", "'{256}'", "range", Some("two")),
+        ("two", "'{-1}'", "range", Some("two")),
+        ("two", "'{-32768}'", "range", Some("two")),
+        ("two", "'{32767}'", "range", Some("two")),
+        ("four", "'{NULL}'", "shape", None),
+        ("four", "'{0,256}'", "range", Some("four")),
+        ("four", "'{-2147483648}'", "range", Some("four")),
+        ("four", "'{2147483647}'", "range", Some("four")),
+        ("eight", "'{255,NULL}'", "shape", None),
+        ("eight", "'{-9223372036854775808}'", "range", Some("eight")),
+        ("eight", "'{9223372036854775807}'", "range", Some("eight")),
+    ];
+    for (n, &(column, value, what, out_of_range)) in cases.iter().enumerate() {
+        let id = 100 + n as i64;
+        let mut row = [
+            id.to_string(),
+            "'{1}'".to_owned(),
+            "'{1}'".to_owned(),
+            "'{1}'".to_owned(),
+            "'{1}'".to_owned(),
+        ];
+        let at = ["two", "four", "eight"]
+            .iter()
+            .position(|c| *c == column)
+            .unwrap();
+        row[at + 1] = value.to_owned();
+        let row = row.join(", ");
+        let at = format!("{column} = {value}");
+        let err = client
+            .batch_execute(&format!("INSERT INTO underscore_bytes VALUES ({row})"))
+            .await
+            .unwrap_err();
+        let db = err.as_db_error().unwrap_or_else(|| panic!("{at}: {err}"));
+        assert_eq!(db.code().code(), "23514", "{at}: {db}");
+        assert_eq!(
+            db.constraint(),
+            Some(format!("__CHK_underscore_bytes_{column}_{what}__").as_str()),
+            "{at}"
+        );
+        simple_rows(
+            &client,
+            &format!("INSERT INTO loose_underscore_bytes VALUES ({row})"),
+        )
+        .await;
+        let sql = format!(
+            "SELECT {} FROM loose_underscore_bytes WHERE id = {id}",
+            UnderscoreBytes::SELECT
+        );
+        let read = client.query_one(&sql, &[]).await.unwrap();
+        let owned = UnderscoreBytes::from_row(&read).map(|_| ());
+        let named = UnderscoreBytes::from_row_named(&read).map(|_| ());
+        let borrowed = UnderscoreBytesRef::from_row(&read).map(|_| ());
+        for got in [owned, named, borrowed] {
+            match out_of_range {
+                Some(field) => assert!(
+                    matches!(&got, Err(Error::OutOfRange { field: Some(f) }) if *f == field),
+                    "{at}: {got:?}"
+                ),
+                // A NULL element or a second dimension: never read as a
+                // list it isn't.
+                None => assert!(got.is_err(), "{at}"),
+            }
+        }
     }
 }

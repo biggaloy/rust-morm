@@ -5,14 +5,28 @@ error[E0277]: the trait bound `Vec<i32>: Fits<morm_tests::contracts::Id>` is not
   |                                                         ^^^ the trait `Fits<morm_tests::contracts::Id>` is not implemented for `Vec<i32>`
   |
 help: the following other types implement trait `Fits<T>`
- --> src/contracts.rs
+ --> $WORKSPACE/crates/morm/src/query.rs
   |
-  | impl Fits<Id> for Id {
-  | ^^^^^^^^^^^^^^^^^^^^ `morm_tests::contracts::Id`
+  | /         impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+  | |         where
+  | |             for<'__morm_hr> $ty: $crate::Fits<$ty>,
+  | |___________________________________________________^ `Vec<E>` implements `Fits<&Vec<E>>`
 ...
-  | impl Fits<Id> for i32 {
-  | ^^^^^^^^^^^^^^^^^^^^^ `i32`
+  |   crate::field_value!(impl<E> Vec<E>);
+  |   ----------------------------------- in this macro invocation
+  |
+ ::: $WORKSPACE/crates/morm/src/encode.rs
+  |
+  |           impl<T, V: Fits<T>, $($gen)*> Fits<Vec<T>> for $value {
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<V>` implements `Fits<Vec<T>>`
+...
+  |           impl<T, V: Fits<T>, $($gen)*> Fits<Option<Vec<T>>> for $value {
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<V>` implements `Fits<Option<Vec<T>>>`
+...
+  |   fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
+  |   ------------------------------------------------------ in this macro invocation
   = note: required for the cast from `&Vec<i32>` to `&dyn Fits<morm_tests::contracts::Id>`
+  = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `fits_list` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `Vec<i32>: Fits<morm_tests::contracts::Id>` is not satisfied
   --> ui/fail/a_list_in_a_comp_is_wrapped_in_list.rs:10:68
@@ -21,11 +35,25 @@ error[E0277]: the trait bound `Vec<i32>: Fits<morm_tests::contracts::Id>` is not
    |                                                                    ^^^ the trait `Fits<morm_tests::contracts::Id>` is not implemented for `Vec<i32>`
    |
 help: the following other types implement trait `Fits<T>`
-  --> src/contracts.rs
+  --> $WORKSPACE/crates/morm/src/query.rs
    |
-   | impl Fits<Id> for Id {
-   | ^^^^^^^^^^^^^^^^^^^^ `morm_tests::contracts::Id`
+   | /         impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+   | |         where
+   | |             for<'__morm_hr> $ty: $crate::Fits<$ty>,
+   | |___________________________________________________^ `Vec<E>` implements `Fits<&Vec<E>>`
 ...
-   | impl Fits<Id> for i32 {
-   | ^^^^^^^^^^^^^^^^^^^^^ `i32`
+   |   crate::field_value!(impl<E> Vec<E>);
+   |   ----------------------------------- in this macro invocation
+   |
+  ::: $WORKSPACE/crates/morm/src/encode.rs
+   |
+   |           impl<T, V: Fits<T>, $($gen)*> Fits<Vec<T>> for $value {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<V>` implements `Fits<Vec<T>>`
+...
+   |           impl<T, V: Fits<T>, $($gen)*> Fits<Option<Vec<T>>> for $value {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<V>` implements `Fits<Option<Vec<T>>>`
+...
+   |   fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
+   |   ------------------------------------------------------ in this macro invocation
    = note: required for the cast from `&Vec<i32>` to `&dyn Fits<morm_tests::contracts::Id>`
+   = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `fits_list` (in Nightly builds, run with -Z macro-backtrace for more info)

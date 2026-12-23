@@ -5,11 +5,14 @@
 // point names that step and panics until then.
 
 mod bases;
+#[cfg(feature = "chrono")]
+mod chrono_types;
 mod column;
 mod conn;
 mod connect;
 pub mod convert;
 mod decode;
+mod encode;
 mod error;
 mod groups;
 mod hold;
@@ -17,6 +20,7 @@ mod hooks;
 mod infer;
 mod model;
 mod model_support;
+mod numeric;
 mod param;
 mod pool;
 pub mod query;
@@ -24,6 +28,8 @@ mod rules;
 mod schema_support;
 mod sqltext;
 mod stats;
+#[cfg(feature = "time")]
+mod time_types;
 #[cfg(feature = "tls")]
 mod tls;
 mod types;
@@ -34,12 +40,21 @@ extern crate self as morm;
 
 #[cfg(test)]
 mod model_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "uuid"))]
 mod model_types_tests;
 #[cfg(test)]
 mod rules_tests;
-#[cfg(test)]
+// Its models use the UUID bases, which need the `uuid` feature.
+#[cfg(all(test, feature = "uuid"))]
 mod schema_tests;
+// Its timestamps are chrono's with the `chrono` feature, else `time`'s.
+#[cfg(all(
+    test,
+    feature = "uuid",
+    feature = "decimal",
+    any(feature = "chrono", feature = "time")
+))]
+mod types_tests;
 
 /// Generates everything a model needs at compile time from a plain struct: see
 /// the `morm-macros` crate.
@@ -63,10 +78,17 @@ pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sud
 pub use hold::{Held, HoldOptions, Notification};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
+pub use numeric::{Numeric, ParseNumericError};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
 pub use pool::ConnInfo;
+/// `rust_decimal`'s `Decimal`, for `numeric` columns: up to 28 significant digits,
+/// 16 bytes, no heap, read and written exactly (R-0420, R-0423).
+#[cfg(feature = "decimal")]
+pub use rust_decimal::Decimal;
 pub use stats::{HoldStat, PoolStats};
-pub use types::{Range, Timestamp, Uuid};
+#[cfg(feature = "uuid")]
+pub use types::Uuid;
+pub use types::{Range, Timestamp};
 pub use values::{OrDefault, Patch, WriteOnly};
 
 /// What macro-generated code uses. Not public API: it changes without notice.
@@ -77,27 +99,32 @@ pub mod __private {
     pub use serde;
     pub use tokio_postgres;
 
-    pub use crate::decode::{Decode, Elem, OutOfRange, Probe, Read, ReadFromSql, col, read_error};
+    pub use crate::decode::{
+        Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
+    };
     pub use crate::hooks::overrides;
     pub use crate::infer::{
-        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotNullable, NotRanged, Ranged,
-        SqlColumn, TextColumn, check, check_text, checks, count_checks, fit, identity_column,
-        max_text, min_text, own_column, shape_text,
+        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotNullable,
+        NotRanged, Ranged, SqlColumn, TextColumn, carries, check, check_text, checks, count_checks,
+        fit, identity_column, max_text, min_text, own_column, shape_text,
     };
     pub use crate::model_support::{
         DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
         FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, default_kind_fits,
         int_default_fits, keeps_text, rounds_as_column, same_text, takes_decimal, takes_int,
     };
+    pub use crate::numeric::DecimalError;
     pub use crate::pool::Pooled;
     pub use crate::rules::{
-        BaseClean, CleanNow, Cleaned, FieldRules, RuleBound, RuleLen, RuleText, Ruled, Rules,
-        bound_takes_decimal, bound_takes_int, check as check_rules, check_field, clean_field,
-        put_back,
+        BaseClean, CleanNow, Cleaned, FieldRules, NotScaled, RuleBound, RuleLen, RuleText, Ruled,
+        Rules, bound_takes_decimal, bound_takes_int, check as check_rules, check_field,
+        clean_field, put_back,
     };
+    #[cfg(feature = "uuid")]
+    pub use crate::schema_support::uuid_v7;
     pub use crate::schema_support::{
         BaseField, BaseFk, ColumnSql, Fitted, column_sql, fit_all, fitted, no_shared_name,
-        same_column_type, same_str, uuid_v7,
+        same_column_type, same_str,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
 

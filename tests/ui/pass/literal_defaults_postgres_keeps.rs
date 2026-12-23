@@ -48,8 +48,9 @@ impl morm::SqlType for Meters {
     const CAST_LIST: &'static str = "float8[]";
     const CARRIER: Type = Type::FLOAT8;
     const LIST_CARRIER: Type = Type::FLOAT8_ARRAY;
-    const CARRIES: &'static [&'static str] = &["float8"];
-    const CARRIES_LIST: &'static [&'static str] = &["float8[]"];
+    // A user type lists every column type it sits on (R-1208).
+    const CARRIES: &'static [&'static str] = &["float8", "float4"];
+    const CARRIES_LIST: &'static [&'static str] = &["float8[]", "float4[]"];
     const TEXT_FORM: bool = false;
     const READ_AS: &'static str = "";
     const READ_AS_LIST: &'static str = "";

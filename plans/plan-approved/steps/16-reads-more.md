@@ -87,13 +87,13 @@ page.next;                                       // opaque cursor, None on the l
 
 ```rust
 #[derive(morm::Row)]
-struct Sale { day: NaiveDate, total: Decimal }
+struct Sale { day: Date, total: Decimal }
 
 let q = sql!("SELECT day, sum(total) AS total FROM orders
               WHERE {Order::F.vendor_id} = ${vendor_id: Order::F.vendor_id} GROUP BY day");
 
 let rows: Vec<Sale> = db.sql(&q).limit(30).fetch().await?;                   // named struct
-let rows: Vec<(NaiveDate, Decimal)> = db.sql(&q).limit(30).fetch().await?;   // tuple
+let rows: Vec<(Date, Decimal)> = db.sql(&q).limit(30).fetch().await?;        // tuple
 let body = db.sql(&q).limit(30).fetch_json().await?;                         // JSON bytes
 let rows = db.sql(&q).limit(30).fetch_raw().await?;                          // rows as sent
 let n: i64 = db.sql(sql!("SELECT count(*) FROM orders")).fetch_val().await?; // one value
@@ -111,7 +111,7 @@ let changed = db.sql(sql!("UPDATE orders SET seen = true WHERE {Order::F.id} = $
   | `{Order::F.vendor_id}` | The quoted column name, `"vendor_id"`, from the `F` constant | — |
   | `${vendor_id: Order::F.vendor_id}` | `($n::int8)`, the column's cast | The value fits the field's Rust type without loss |
   | `${ids: Order::F.id[]}` | `($n::int8[])`, the column's list cast | A `Vec`, slice or array whose elements fit |
-  | `${since: NaiveDate}` | `($n::date)`, the type's `SqlType` cast | The value is that type, or a reference to it |
+  | `${since: Date}` | `($n::date)`, the type's `SqlType` cast | The value is that type, or a reference to it |
 
   Each value sits where it's used, so values can't be misnumbered. `[]` binds a list for `= ANY(..)`, `<> ALL(..)` and `unnest(..)`; an array column binds a whole array without `[]`, and `[]` on one is a compile error. An `Option` value fits only a nullable field, and a free `Option<T>` is cast as `T`. A cast of your own after a value is kept, so `${s: String}::citext` is written as `($1::text)::citext`. A free value's type must be concrete, because the query is registered in a static, so `${v: T}` inside a generic `fn` fails with `E0401`. The text is a compile-time constant, built by `const` concatenation of the literal's pieces, the `F` names and the casts. `sql!` returns a `morm::Sql<'a, P>`: the text, its registration, and `P`, the query's own set of values, which the compiler fills in at each `sql!`: a flat tuple of borrows, each tagged with its carrier, with nothing boxed or allocated, of at most 64 values, the sizes `Params` is implemented for. `Params` is `Send` and `Sync`, so a query taken by value or by reference through `&impl Conn` keeps the future `Send`. `sql!` writes it as struct literals, so `let q = sql!(..)` keeps any temporary a value makes alive as long as `q`. A query can be stored in a variable, run several times, passed to a function and run there, and a function returning one writes `-> Sql<'a, impl Params>`. `db.sql()` and `db.raw()` are generic over `P`, so its values are encoded straight from the tuple. Owner decisions DH2, choice A, and DJ3; DK3 and DK6.
 - **R-1224** **What `sql!` refuses.** It runs the scanner and looks at the tokens beside each `${..}`, with no SQL parser, and each refusal is a compile error naming the `${..}` and the fix:

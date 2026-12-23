@@ -30,13 +30,13 @@ error[E0277]: the trait bound `(): SqlType` is not satisfied
   |
   = help: the following other types implement trait `SqlType`:
             &T
+            Box<str>
             Code
+            Cow<'_, str>
             Float4
             Float8
             Int8
-            Moment
-            NonZero<i128>
-            NonZero<i16>
+            IpAddr
           and $N others
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `update`
@@ -56,13 +56,21 @@ error[E0277]: the trait bound `morm_tests::contracts::Id: KeyArg<()>` is not sat
   |                  |
   |                  required by a bound introduced by this call
   |
-help: the trait `Fits<()>` is not implemented for `morm_tests::contracts::Id`
-      but trait `Fits<morm_tests::contracts::Id>` is implemented for it
- --> src/contracts.rs
+help: `morm_tests::contracts::Id` implements trait `Fits<T>`
+ --> $WORKSPACE/crates/morm/src/query.rs
   |
-  | impl Fits<Id> for Id {
-  | ^^^^^^^^^^^^^^^^^^^^
-  = help: for that trait implementation, expected `morm_tests::contracts::Id`, found `()`
+  | /         impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+  | |         where
+  | |             for<'__morm_hr> $ty: $crate::Fits<$ty>,
+  | |___________________________________________________^ `Fits<&morm_tests::contracts::Id>`
+  |
+ ::: src/contracts.rs
+  |
+  |   impl Fits<Id> for Id {
+  |   ^^^^^^^^^^^^^^^^^^^^ `Fits<morm_tests::contracts::Id>`
+...
+  |   morm::field_value!(Id);
+  |   ---------------------- in this macro invocation
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `update`
  --> $WORKSPACE/crates/morm/src/conn.rs
@@ -72,6 +80,7 @@ note: required by a bound in `update`
   |         &self,
   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
   |                  ^^^^^^^^^^^^^ required by this bound in `Conn::update`
+  = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `morm::field_value` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `(): From<morm_tests::contracts::Id>` is not satisfied
  --> ui/fail/entry_point_bounds.rs:8:34
@@ -135,13 +144,13 @@ error[E0277]: the trait bound `(): SqlType` is not satisfied
   |
   = help: the following other types implement trait `SqlType`:
             &T
+            Box<str>
             Code
+            Cow<'_, str>
             Float4
             Float8
             Int8
-            Moment
-            NonZero<i128>
-            NonZero<i16>
+            IpAddr
           and $N others
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `delete`
@@ -161,13 +170,21 @@ error[E0277]: the trait bound `morm_tests::contracts::Id: KeyArg<()>` is not sat
   |                  |
   |                  required by a bound introduced by this call
   |
-help: the trait `Fits<()>` is not implemented for `morm_tests::contracts::Id`
-      but trait `Fits<morm_tests::contracts::Id>` is implemented for it
- --> src/contracts.rs
+help: `morm_tests::contracts::Id` implements trait `Fits<T>`
+ --> $WORKSPACE/crates/morm/src/query.rs
   |
-  | impl Fits<Id> for Id {
-  | ^^^^^^^^^^^^^^^^^^^^
-  = help: for that trait implementation, expected `morm_tests::contracts::Id`, found `()`
+  | /         impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+  | |         where
+  | |             for<'__morm_hr> $ty: $crate::Fits<$ty>,
+  | |___________________________________________________^ `Fits<&morm_tests::contracts::Id>`
+  |
+ ::: src/contracts.rs
+  |
+  |   impl Fits<Id> for Id {
+  |   ^^^^^^^^^^^^^^^^^^^^ `Fits<morm_tests::contracts::Id>`
+...
+  |   morm::field_value!(Id);
+  |   ---------------------- in this macro invocation
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `delete`
  --> $WORKSPACE/crates/morm/src/conn.rs
@@ -177,6 +194,7 @@ note: required by a bound in `delete`
   |         &self,
   |         id: impl KeyArg<M::Pk> + IntoKey<M::Pk>,
   |                  ^^^^^^^^^^^^^ required by this bound in `Conn::delete`
+  = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `morm::field_value` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `(): From<morm_tests::contracts::Id>` is not satisfied
  --> ui/fail/entry_point_bounds.rs:9:34
@@ -296,13 +314,15 @@ error[E0277]: the trait bound `&str: KeyArg<morm_tests::contracts::Id>` is not s
    |                  |
    |                  required by a bound introduced by this call
    |
-help: the trait `Fits<morm_tests::contracts::Id>` is not implemented for `str`
-      but trait `Fits<Code>` is implemented for it
-  --> src/contracts.rs
-   |
-   | impl Fits<Code> for str {
-   | ^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `Code`, found `morm_tests::contracts::Id`
+   = help: `str` implements trait `Fits<T>`:
+             Fits<&str>
+             Fits<Box<str>>
+             Fits<Code>
+             Fits<Cow<'_, str>>
+             Fits<Option<Box<str>>>
+             Fits<Option<Cow<'_, str>>>
+             Fits<Option<String>>
+             Fits<String>
    = note: required for `&str` to implement `Fits<morm_tests::contracts::Id>`
    = note: required for `&str` to implement `KeyArg<morm_tests::contracts::Id>`
 note: required by a bound in `delete`

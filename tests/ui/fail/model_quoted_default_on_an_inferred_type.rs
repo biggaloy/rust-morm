@@ -50,8 +50,8 @@ impl morm::SqlType for Code {
     const CAST_LIST: &'static str = "jsonb[]";
     const CARRIER: Type = Type::JSONB;
     const LIST_CARRIER: Type = Type::JSONB_ARRAY;
-    const CARRIES: &'static [&'static str] = &["jsonb"];
-    const CARRIES_LIST: &'static [&'static str] = &["jsonb[]"];
+    const CARRIES: &'static [&'static str] = &["jsonb", "json"];
+    const CARRIES_LIST: &'static [&'static str] = &["jsonb[]", "json[]"];
     const TEXT_FORM: bool = false;
     const READ_AS: &'static str = "";
     const READ_AS_LIST: &'static str = "";

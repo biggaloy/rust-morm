@@ -1,0 +1,22 @@
+[licenses]
+allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# deny.toml's checks for a build that opts in to morm's `chrono` feature
+# (R-0049), with one advisory ignored and nothing else changed: the nightly
+# deny job runs `cargo deny --locked --features morm/chrono --config
+# deny-chrono.toml check`. The default build is checked with deny.toml, which
+# ignores nothing. repo_policy.rs checks that this file is deny.toml and
+# this section.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is deprecated and unmaintained upstream; morm takes it only behind its opt-in chrono feature, for apps that already use chrono's types, as the README's notice says; the default build uses the time crate and has no chrono in it" },
+]
