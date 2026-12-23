@@ -16,6 +16,27 @@ fn read(path: &str) -> String {
     fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+// covers: R-0265, R-0245
+#[test]
+fn the_readme_says_to_return_views_and_marks_deserialize_unsafe_for_requests() {
+    let readme = read("README.md");
+    // R-0265: plainly, in its own section.
+    assert!(readme.contains("## Views and secrets"));
+    assert!(readme.contains("- **Return a view from public endpoints, never a full model.**"));
+    // R-0245: the loud notice, with its "use this when" line, and the
+    // macro's own docs.
+    assert!(readme.contains(
+        "> **`#[model(deserialize)]` lets JSON set every column of the model, so never parse a \
+         request body into it.**"
+    ));
+    assert!(readme.contains("> Use `#[model(deserialize)]` when"));
+    let docs = read("crates/morm-macros/src/lib.rs");
+    assert!(docs.contains(
+        "/// full model in, **for trusted data only, such as a cache or a file;\n\
+         /// never for a request body**"
+    ));
+}
+
 fn workflow_files() -> Vec<PathBuf> {
     let dir = root().join(".github/workflows");
     fs::read_dir(dir)

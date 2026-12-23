@@ -76,6 +76,28 @@ use morm as _;
 >
 > Use this when an app's code already passes chrono values to and from its models: `morm = { version = "..", features = ["chrono"] }`.
 
+> **`#[model(deserialize)]` lets JSON set every column of the model, so never parse a request body into it.** A model has no `Deserialize` unless it opts in, so parsing a request into a model is a compile error: a client can't set `id`, `is_admin` or `created_at` (mass assignment). `#[model(deserialize)]` turns that off for the whole model: every field can be read from the data, secrets included.
+>
+> - **When it's right:** data your own code wrote, such as a cache or a file, which no client can change.
+> - **What you give up:** the compile-time guard against mass assignment for that model: any code may parse untrusted JSON into it, and every column the JSON names is set.
+> - **How to proceed:** parse request bodies into a view with `input` (a new row) or `patch` (a partial update), which takes only the fields it lists and refuses any other.
+>
+> Use `#[model(deserialize)]` when a model's rows round-trip through storage you control, such as a cache.
+
+## Views and secrets
+
+- **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
+- Public-facing views list what they allow (`fields`, `input`, `patch`): a column added later stays out until it's listed. `read_hide` and `write_hide` fail open, since a new column is exposed until someone hides it; use them for internal views.
+- `#[col(secret)]` keeps a field, such as a password hash, out of every `Serialize` and prints it as `***` in `Debug`, on every model and view. Code can still read it, so a login can check a hash. `#[model]` writes `Debug` and `Serialize` itself, so deriving either on a model is a compile error.
+
+Use this when:
+
+- `#[view(pub V, fields = "..")]`: an endpoint returns some of a model's columns.
+- `#[view(pub V, input = "..")]`: an endpoint takes a request body for a new row.
+- `#[view(pub V, patch = "..")]`: an endpoint takes a partial update, where a missing field must be left as it is and `null` must clear a nullable one.
+- `#[view(pub V, read_hide = "..", write_hide = "..")]`: internal code needs every column but a few, such as a password it may set but never read back.
+- `#[col(secret)]`: a field must never appear in JSON or logs, such as a password hash or an API token.
+
 ## Shutdown and held connections
 
 - After `db.close()`, every checkout and `db.hold()` returns `Error::PoolClosed`, which never clears: end the loop that got it instead of retrying it, as you would `Error::PoolBusy`.
