@@ -176,7 +176,7 @@ Totals: 1302 requirements, 338 test obligations.
 | R-0164 | code | 06 | 393 | \| `unique`, `index`, `index(using = ..., ...)` \| single-column shortcuts; `index = "hash… |
 | R-0165 | code | 06 | 394 | \| `deferrable` \| with `unique` or `fk`, a constraint checked at commit; `deferrable = "i… |
 | R-0166 | code | 04 | 395 | \| `not_null` \| `Option<T>` field that is still NOT NULL in the DB (filled by a default) … |
-| R-0167 | code | 06 | 396 | \| `fk = Type::field`, `on_delete`, `on_update`, `fk_name` \| typed foreign key, checked a… |
+| R-0167 | code | 06 | 396 | \| `fk = Type::field`, `on_delete`, `on_update`, `fk_name`, `sql_base` \| typed foreign key,… |
 | R-0168 | code | 04 | 397 | \| `expr` \| read-only computed column; excluded from writes and migrations \| |
 | R-0169 | code | 04 | 398 | \| `flatten` \| embed a reusable column set: the nested struct is declared with `#[morm::col… |
 | R-0170 | code | 04 | 399 | \| `generated`, `identity` \| generated column, identity column. A generated column is nev… |

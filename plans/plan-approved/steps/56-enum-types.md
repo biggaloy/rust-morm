@@ -56,7 +56,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 **R-0189** Domains and composite types are also supported.
 
-- **R-0961** **Domains and composite types in Rust.** `#[derive(PgDomain)]` goes on a one-field struct, such as `pub struct Email(pub String);`, and `#[derive(PgComposite)]` on a struct with named fields, one field per attribute, in order. Each gives encoding, decoding, `SqlType` and `morm::Param`, and a model column uses the Rust type directly, as it does a `PgEnum`. Each is declared as its carrier, `text` for a composite and the base type's for a domain, and cast to its name, so no OID is looked up or sent. On its own, `PgDomain`, `PgComposite` or `PgEnum` only binds to a type that already exists: morm doesn't create or change that type. Step 35 adds the attributes that make morm manage one.
+- **R-0961** **Domains and composite types in Rust.** `#[derive(PgDomain)]` goes on a one-field struct, such as `pub struct Email(pub String);`, and `#[derive(PgComposite)]` on a struct with named fields, one field per attribute, in order. Each gives encoding, decoding, `SqlType` and `morm::Param`, and a model column uses the Rust type directly, as it does a `PgEnum`. Each is declared as its carrier, `text` for a composite and the base type's for a domain, and cast to its name, so no OID is looked up or sent. On its own, `PgDomain`, `PgComposite` or `PgEnum` only binds to a type that already exists: morm doesn't create or change that type. Step 35 adds the attributes that make morm manage one. A foreign key's type check compares a `PgDomain` column as its base type, so a domain id over `bigint` may point at a `bigint` key, and the reverse.
 
 ### Managed enums
 

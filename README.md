@@ -22,7 +22,7 @@ use morm as _;
 > - **What you give up:** a value you set on the field before `insert` is discarded, with no error, and replaced by Postgres's.
 > - **How to proceed:** for a value you sometimes set and otherwise leave to the default, declare the field `Option<T>` with `not_null`, or `morm::OrDefault<T>`, instead of `db_set`.
 
-> **A foreign key on a column type morm doesn't know isn't type-checked at compile time.** `#[model]` checks that a foreign key's column has its target's SQL type, for the built-in types it knows (`bigint`, `text`, `uuid` and the rest, however they're spelled). When either column's `sql` names another type, such as a domain, an enum or an extension's type, and has no `sql_base`, the check is skipped: the model compiles, and if Postgres refuses the pair, step 30's scratch build reports Postgres's own error, with the model and field, before any migration is written.
+> **A foreign key on a column type morm doesn't know isn't type-checked at compile time.** `#[model]` checks that a foreign key's column has its target's SQL type, for the built-in types it knows (`bigint`, `text`, `uuid` and the rest, however they're spelled). When either column's `sql` names another type, such as a domain, an enum or an extension's type, and has no `sql_base`, the check is skipped: the model compiles, and if Postgres refuses the pair, `makemigrations` reports Postgres's own error when it builds the models on its scratch database, before any migration is written.
 >
 > - **When it's right:** a domain or another type whose base morm can't see, such as a column on an existing table that uses a domain.
 > - **What you give up:** a mismatched pair is caught when the migration is built, not by `cargo build`.
