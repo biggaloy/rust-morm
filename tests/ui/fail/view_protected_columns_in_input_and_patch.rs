@@ -1,7 +1,8 @@
 // covers: T-0019, R-0243
 // `input` and `patch` can't list a primary key, identity, generated, `expr`,
 // `auto_now` or `deprecated` column, or `created_at` and `updated_at`: each
-// is a compile error naming the field and why.
+// is a compile error naming the field and why, also for a flattened set
+// whose column flattens to one of those names.
 use morm::model;
 
 #[model(table = "accounts", base = "common")]
@@ -33,6 +34,21 @@ pub struct Code {
     pub code: String,
     #[col(identity)]
     pub seq: i64,
+}
+
+#[morm::columns]
+pub struct Stamp {
+    pub at: i64,
+}
+
+#[model(table = "events")]
+#[view(pub EventIn, input = "created")]
+#[view(pub EventPatch, patch = "created")]
+pub struct Event {
+    #[col(pk)]
+    pub id: i64,
+    #[col(flatten)]
+    pub created: Stamp,
 }
 
 fn main() {}

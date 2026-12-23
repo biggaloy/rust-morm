@@ -2,7 +2,9 @@
 // Only views with `input` or `patch` have `Deserialize`: parsing a request
 // body into a model, or into a view without either, is a compile error, and
 // so is deriving `Deserialize` on a model, or implementing it by hand on a
-// model or such a view, where `#[model]` can't see it.
+// model or such a view, where `#[model]` can't see it, also one written for
+// `'static` only. A `#[morm::columns]` set of types without `Deserialize`
+// compiles, and only a view that parses it is an error, naming the type.
 use morm::model;
 
 #[model(table = "users")]
@@ -44,6 +46,32 @@ impl<'de> serde::Deserialize<'de> for TagOut {
     fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
         Ok(TagOut::from(Tag::new(1, String::new())))
     }
+}
+
+#[model(table = "memos")]
+pub struct Memo {
+    #[col(pk)]
+    pub id: i64,
+}
+
+impl serde::Deserialize<'static> for Memo {
+    fn deserialize<D: serde::Deserializer<'static>>(_: D) -> Result<Self, D::Error> {
+        Ok(Memo::new(1))
+    }
+}
+
+#[morm::columns]
+pub struct Pair {
+    pub left: morm_tests::models::Int8,
+}
+
+#[model(table = "pairs")]
+#[view(pub PairIn, input = "pair")]
+pub struct PairRow {
+    #[col(pk)]
+    pub id: i64,
+    #[col(flatten)]
+    pub pair: Pair,
 }
 
 fn main() {

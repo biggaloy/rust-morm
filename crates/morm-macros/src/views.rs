@@ -642,11 +642,13 @@ pub(crate) fn seed_for(store: &TokenStream, name: &str, secret: bool) -> TokenSt
 /// The body of a `deserialize` function for `ident`, over `deserializer`
 /// of type `__D: Deserializer<'de>`: only `taken` are read, an unknown or
 /// repeated field is refused (R-0242), and each `fixed` field is set to its
-/// expression.
+/// expression. `bounds` is the `where` clause, if any, that the enclosing
+/// impl has too.
 pub(crate) fn de_body(
     ident: &Ident,
     taken: &[DeField],
     fixed: &[(Ident, TokenStream)],
+    bounds: &TokenStream,
 ) -> TokenStream {
     let rust_name = ident.to_string();
     let de = quote!(::morm::__private::serde::de);
@@ -709,7 +711,7 @@ pub(crate) fn de_body(
     quote!(
         const FIELDS: &[&str] = &[#(#names),*];
         struct __Visitor;
-        impl<'de> #de::Visitor<'de> for __Visitor {
+        impl<'de> #de::Visitor<'de> for __Visitor #bounds {
             type Value = #ident;
 
             fn expecting(
@@ -751,10 +753,15 @@ pub(crate) fn de_body(
     )
 }
 
-/// `impl Deserialize` for `ident`, with `body` from [`de_body`].
-pub(crate) fn deserialize_impl(ident: &Ident, body: &TokenStream) -> TokenStream {
+/// `impl Deserialize` for `ident`, with `body` and `bounds` as given to
+/// [`de_body`].
+pub(crate) fn deserialize_impl(
+    ident: &Ident,
+    body: &TokenStream,
+    bounds: &TokenStream,
+) -> TokenStream {
     quote!(
-        impl<'de> ::morm::__private::serde::Deserialize<'de> for #ident {
+        impl<'de> ::morm::__private::serde::Deserialize<'de> for #ident #bounds {
             fn deserialize<__D: ::morm::__private::serde::Deserializer<'de>>(
                 deserializer: __D,
             ) -> ::core::result::Result<Self, __D::Error> {
@@ -794,7 +801,8 @@ fn deserialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
             },
         });
     }
-    deserialize_impl(ident, &de_body(ident, &taken, &fixed))
+    let none = TokenStream::new();
+    deserialize_impl(ident, &de_body(ident, &taken, &fixed, &none), &none)
 }
 
 /// The model's own `Debug`, `Serialize` and, opted in, `Deserialize`.

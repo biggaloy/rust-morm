@@ -238,3 +238,218 @@ async fn request_bodies_parse_into_views_and_rows_read_back_through_them() {
     assert!(matches!(read.password, Patch::Missing));
     let _: WriteOnly<String> = WriteOnly::new(String::new());
 }
+
+/// A reusable set of columns, flattened below: it parses as a nested
+/// object.
+#[morm::columns]
+pub struct Address {
+    pub city: String,
+    pub zip: Option<String>,
+    #[col(not_null, default = "0")]
+    pub floor: Option<i32>,
+}
+
+/// A model with a flattened set and a `not_null` `Option` field, in an
+/// `input` and a `patch` view and under `#[model(deserialize)]`.
+#[model(table = "orders", deserialize)]
+#[view(pub OrderIn, input = "note, shipping, count")]
+#[view(pub OrderPatch, patch = "note, shipping, count")]
+pub struct Order {
+    #[col(pk, identity)]
+    pub id: i64,
+    pub note: Option<String>,
+    #[col(flatten)]
+    pub shipping: Address,
+    #[col(not_null, default = "0")]
+    pub count: Option<i32>,
+}
+
+fn err<T: serde::de::DeserializeOwned + std::fmt::Debug>(body: &str) -> String {
+    serde_json::from_str::<T>(body).unwrap_err().to_string()
+}
+
+// covers: R-0241, R-0242, R-0247, R-0249, R-0251, R-0157
+#[test]
+fn a_flattened_set_parses_as_a_nested_object() {
+    // Input: the set whole, with unknown fields refused inside it too; a
+    // missing Option is None, as at the top level.
+    let i: OrderIn = serde_json::from_str(
+        r#"{"note": null, "shipping": {"city": "Oslo", "floor": null}, "count": null}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (i.shipping.city.as_str(), &i.shipping.zip, i.shipping.floor),
+        ("Oslo", &None, None)
+    );
+    assert_eq!(i.count, None);
+    let e = err::<OrderIn>(r#"{"shipping": {"city": "Oslo", "street": "x"}}"#);
+    assert!(
+        e.starts_with("unknown field `street`, expected one of `city`, `zip`, `floor`"),
+        "{e}"
+    );
+    let e = err::<OrderIn>(r#"{"shipping": {"zip": "1"}}"#);
+    assert!(e.starts_with("missing field `city`"), "{e}");
+    let e = err::<OrderIn>(r#"{"note": "n"}"#);
+    assert!(e.starts_with("missing field `shipping`"), "{e}");
+    let e = err::<OrderIn>(r#"{"shipping": {"city": "A", "city": "B"}}"#);
+    assert!(e.starts_with("duplicate field `city`"), "{e}");
+    let e = err::<OrderIn>(r#"{"shipping": "Oslo"}"#);
+    assert!(
+        e.starts_with("invalid type: string \"Oslo\", expected struct Address"),
+        "{e}"
+    );
+
+    // Patch: the set is Missing or Set whole, so every key must be sent,
+    // and null is refused on its not_null field.
+    let p: OrderPatch = serde_json::from_str("{}").unwrap();
+    assert!(matches!(p.shipping, Patch::Missing));
+    let p: OrderPatch =
+        serde_json::from_str(r#"{"shipping": {"city": "Oslo", "zip": null, "floor": 3}}"#).unwrap();
+    match &p.shipping {
+        Patch::Set(a) => assert_eq!((a.city.as_str(), &a.zip, a.floor), ("Oslo", &None, Some(3))),
+        Patch::Missing => panic!("shipping was sent"),
+    }
+    let e = err::<OrderPatch>(r#"{"shipping": {"city": "Oslo", "floor": 3}}"#);
+    assert!(e.starts_with("missing field `zip`"), "{e}");
+    let e = err::<OrderPatch>(r#"{"shipping": {"city": "Oslo", "zip": null}}"#);
+    assert!(e.starts_with("missing field `floor`"), "{e}");
+    let e = err::<OrderPatch>(r#"{"shipping": {"city": "Oslo", "zip": null, "floor": null}}"#);
+    assert!(e.starts_with("invalid type: null, expected i32"), "{e}");
+    let e = err::<OrderPatch>(r#"{"shipping": {"city": "Oslo", "zip": null, "floor": 1, "x": 1}}"#);
+    assert!(e.starts_with("unknown field `x`"), "{e}");
+    // The view's own not_null field is a Patch<i32>.
+    let p: OrderPatch = serde_json::from_str(r#"{"count": 2}"#).unwrap();
+    let count: Patch<i32> = p.count;
+    assert_eq!(count, Patch::Set(2));
+    let e = err::<OrderPatch>(r#"{"count": null}"#);
+    assert!(e.starts_with("invalid type: null, expected i32"), "{e}");
+
+    // The model, with `deserialize`, reads back what it writes.
+    let order = Order {
+        id: 1,
+        note: Some("n".into()),
+        shipping: Address::__morm_new("Oslo".into(), Some("0150".into()), Some(4)),
+        count: Some(2),
+    };
+    let json = serde_json::to_value(&order).unwrap();
+    assert_eq!(
+        json["shipping"],
+        serde_json::json!({"city": "Oslo", "zip": "0150", "floor": 4})
+    );
+    let back: Order = serde_json::from_value(json).unwrap();
+    assert_eq!(
+        (
+            back.shipping.zip.as_deref(),
+            back.shipping.floor,
+            back.count
+        ),
+        (Some("0150"), Some(4), Some(2))
+    );
+    // And a patch view serializes the set it holds.
+    let p = OrderPatch::from(back);
+    assert_eq!(
+        serde_json::to_value(&p).unwrap(),
+        serde_json::json!({
+            "note": "n",
+            "shipping": {"city": "Oslo", "zip": "0150", "floor": 4},
+            "count": 2,
+        })
+    );
+}
+
+// covers: R-0251, R-0248, R-0241, R-0247, R-0228
+#[tokio::test]
+async fn a_set_and_a_not_null_option_write_and_read_back_through_views() {
+    let client = connect().await;
+    for sql in [
+        "DROP SCHEMA IF EXISTS morm_step07_fix CASCADE",
+        "CREATE SCHEMA morm_step07_fix",
+        "SET search_path TO morm_step07_fix",
+        "CREATE TABLE orders (
+            id int8 GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            note text,
+            shipping_city text NOT NULL,
+            shipping_zip text,
+            shipping_floor int4 NOT NULL DEFAULT 0,
+            count int4 NOT NULL DEFAULT 0
+        )",
+    ] {
+        simple_rows(&client, sql).await;
+    }
+    // An input body: a missing or null not_null field is None, and the
+    // insert leaves it to the column's default.
+    let body: OrderIn =
+        serde_json::from_str(r#"{"note": "n", "shipping": {"city": "Oslo", "floor": null}}"#)
+            .unwrap();
+    assert_eq!((body.shipping.floor, body.count), (None, None));
+    let row = client
+        .query_one(
+            "INSERT INTO orders (note, shipping_city, shipping_zip) VALUES ($1, $2, $3)
+             RETURNING id",
+            &[&body.note, &body.shipping.city, &body.shipping.zip],
+        )
+        .await
+        .unwrap();
+    let id: i64 = row.get(0);
+
+    // The patch view reads the NOT NULL columns as Set(v), by position and
+    // by name.
+    let row = client
+        .query_one(
+            &format!("SELECT {} FROM orders WHERE id = $1", OrderPatch::SELECT),
+            &[&id],
+        )
+        .await
+        .unwrap();
+    let read = OrderPatch::from_row(&row).unwrap();
+    assert_eq!(read.count, Patch::Set(0));
+    match &read.shipping {
+        Patch::Set(a) => assert_eq!((a.city.as_str(), a.floor), ("Oslo", Some(0))),
+        Patch::Missing => panic!("read back"),
+    }
+    let row = client
+        .query_one("SELECT * FROM orders WHERE id = $1", &[&id])
+        .await
+        .unwrap();
+    assert_eq!(
+        OrderPatch::from_row_named(&row).unwrap().count,
+        Patch::Set(0)
+    );
+
+    // A patch body: the set whole, the count set; null on count is refused
+    // while parsing, so Postgres never sees it.
+    assert!(serde_json::from_str::<OrderPatch>(r#"{"count": null}"#).is_err());
+    let patch: OrderPatch = serde_json::from_str(
+        r#"{"count": 5, "shipping": {"city": "Bergen", "zip": "5003", "floor": 2}}"#,
+    )
+    .unwrap();
+    let (Patch::Set(count), Patch::Set(a)) = (&patch.count, &patch.shipping) else {
+        panic!("both were sent");
+    };
+    let n = client
+        .execute(
+            "UPDATE orders SET count = $2, shipping_city = $3, shipping_zip = $4,
+             shipping_floor = $5 WHERE id = $1",
+            &[&id, count, &a.city, &a.zip, &a.floor],
+        )
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let row = client
+        .query_one(
+            &format!("SELECT {} FROM orders WHERE id = $1", Order::SELECT),
+            &[&id],
+        )
+        .await
+        .unwrap();
+    let order = Order::from_row(&row).unwrap();
+    assert_eq!(
+        (
+            order.count,
+            order.shipping.city.as_str(),
+            order.shipping.zip.as_deref(),
+            order.shipping.floor
+        ),
+        (Some(5), "Bergen", Some("5003"), Some(2))
+    );
+}

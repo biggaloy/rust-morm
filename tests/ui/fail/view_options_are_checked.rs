@@ -3,9 +3,11 @@
 // at its own name: a field the model doesn't have, one listed twice, an
 // allow-list mixed with a hide list or with another allow-list, an option
 // views don't take (`groups` is step 08's), an empty list, a view that
-// hides every field, a name taken by the model or another view, a
-// flattened set in `input` or `patch` or under `#[model(deserialize)]`,
-// and `#[view]` anywhere but below `#[model]`.
+// hides every field, a name taken by the model or another view, and
+// `#[view]` anywhere but below `#[model]`; and a `secret` field in a
+// `#[morm::columns]` set, so every secret is a model's own field, which
+// `input` and `patch` make write-only. A flattened set in `input` or
+// `patch` or under `#[model(deserialize)]` compiles: tests/tests/views.rs.
 use morm::{model, view};
 
 #[morm::columns]
@@ -13,7 +15,13 @@ pub struct Address {
     pub city: String,
 }
 
-#[model(table = "users", deserialize)]
+#[morm::columns]
+pub struct Credentials {
+    #[col(secret)]
+    pub password: String,
+}
+
+#[model(table = "users")]
 #[view(pub Typo, fields = "id, nmae")]
 #[view(pub Twice, fields = "id, name, id")]
 #[view(pub Mixed, fields = "id", read_hide = "name")]
@@ -24,8 +32,6 @@ pub struct Address {
 #[view(pub User)]
 #[view(pub UserAdmin)]
 #[view(pub User)]
-#[view(pub HomeIn, input = "home")]
-#[view(pub HomePatch, patch = "home")]
 #[view(Headless = "x")]
 pub struct UserAdmin {
     #[col(pk)]

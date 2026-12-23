@@ -349,9 +349,9 @@ exact_body!(
 /// `not_null` `Option` field, whose column can't hold NULL, `null` and a
 /// missing key are refused (R-0251, R-0247).
 #[doc(hidden)]
-pub trait SetPatch: Sized {
+pub trait SetPatch<'de>: Sized {
     /// Parses the set for a patch.
-    fn __morm_patch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error>;
+    fn __morm_patch<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error>;
 }
 
 /// Parses a [`SetPatch`].
@@ -363,7 +363,7 @@ impl<T> SetPatchSeed<T> {
     pub const SEED: Self = SetPatchSeed(PhantomData);
 }
 
-impl<'de, T: SetPatch> serde::de::DeserializeSeed<'de> for SetPatchSeed<T> {
+impl<'de, T: SetPatch<'de>> serde::de::DeserializeSeed<'de> for SetPatchSeed<T> {
     type Value = T;
 
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {

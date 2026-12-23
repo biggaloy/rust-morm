@@ -2794,16 +2794,26 @@ pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
             })
             .collect()
     };
+    // Each field's type must implement `Deserialize` only where the set is
+    // parsed: a set of types without it still compiles, and a view or model
+    // that parses it names the field's type.
+    let bounds = |fields: &[crate::views::DeField]| {
+        let tys = fields.iter().map(|f| &f.store);
+        quote!(where #(#tys: ::morm::__private::serde::Deserialize<'de>,)*)
+    };
+    let (whole, patch) = (de_fields(false), de_fields(true));
+    let (whole_bounds, patch_bounds) = (bounds(&whole), bounds(&patch));
     let deserialize = crate::views::deserialize_impl(
         ident,
-        &crate::views::de_body(ident, &de_fields(false), &[]),
+        &crate::views::de_body(ident, &whole, &[], &whole_bounds),
+        &whole_bounds,
     );
-    let patch_body = crate::views::de_body(ident, &de_fields(true), &[]);
+    let patch_body = crate::views::de_body(ident, &patch, &[], &patch_bounds);
     Ok(quote!(
         #deserialize
 
-        impl ::morm::__private::SetPatch for #ident {
-            fn __morm_patch<'de, __D: ::morm::__private::serde::Deserializer<'de>>(
+        impl<'de> ::morm::__private::SetPatch<'de> for #ident #patch_bounds {
+            fn __morm_patch<__D: ::morm::__private::serde::Deserializer<'de>>(
                 deserializer: __D,
             ) -> ::core::result::Result<Self, __D::Error> {
                 #patch_body
