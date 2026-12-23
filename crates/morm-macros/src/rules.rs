@@ -2579,6 +2579,8 @@ mod tests {
             "(5)",
             "5 -- five",
             "( /* five */ 5 )",
+            "CAST /* c */ ('5' AS integer)",
+            "'5' /* c */ :: -- c\n integer",
         ] {
             assert_eq!(
                 refused(
