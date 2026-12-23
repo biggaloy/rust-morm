@@ -851,8 +851,19 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
         "{message}"
     );
     // The app never holds more than the budget: the old pool's one closing
-    // connection and the next pool's one.
-    assert_eq!(backends(&admin, app).await.len(), 2);
+    // connection and the next pool's one. The refused pool's first
+    // connection closes in the background, and its backend leaves
+    // pg_stat_activity only once the server has read the Terminate, so wait
+    // for it (review 2's S12-13).
+    let start = Instant::now();
+    while backends(&admin, app).await.len() != 2 {
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            backends(&admin, app).await
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     // Once the statement can end, the connection closes and the share goes
     // back: a pool opened then gets the whole budget but the next pool's 1.
     simple_rows(&admin, &format!("select pg_advisory_unlock({key})")).await;
