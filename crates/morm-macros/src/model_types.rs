@@ -358,10 +358,9 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
             format!(
                 "`{field}` is a `Vec<u8>`, which sits only on `bytea`, or as a list of numbers \
                  on an integer array such as `int2[]`, but its `sql` is `{sql}`, which is \
-                 neither. Postgres's `_int2` spelling isn't taken for a `Vec<u8>`, and an \
-                 `sql` naming a domain doesn't say what the domain is over, so both are \
-                 refused, as is every other type. Use `int2[]` or `bytea`, or leave `sql` out \
-                 for `bytea`"
+                 neither. An `sql` naming a domain doesn't say what the domain is over, so \
+                 it's refused, as is every other type. Use `int2[]` (or Postgres's `_int2`) \
+                 or `bytea`, or leave `sql` out for `bytea`"
             ),
             format!(
                 "`{field}` holds a `char`, so its column must hold one character: `text` or \

@@ -363,15 +363,8 @@ impl IntCol {
 /// `_numeric`, `_uuid`) as lists of them, and comments and spacing between
 /// the tokens.
 pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
-    let (col, list, _) = int_column_spelled(sql);
-    (col, list)
-}
-
-/// [`int_column`], and whether the array is written by its `_` name, which
-/// a `Vec<u8>` isn't taken on (R-0201, S5-21).
-pub(crate) fn int_column_spelled(sql: &str) -> (IntCol, bool, bool) {
     let Some(toks) = tokens(sql) else {
-        return (IntCol::Other, false, false);
+        return (IntCol::Other, false);
     };
     let at = |i: usize| toks.get(i);
     let catalog = |n: &str| match n {
@@ -419,7 +412,7 @@ pub(crate) fn int_column_spelled(sql: &str) -> (IntCol, bool, bool) {
         _ => (None, 0),
     };
     let Some(mut col) = found else {
-        return (IntCol::Other, false, false);
+        return (IntCol::Other, false);
     };
     // A numeric's precision and scale.
     if col == IntCol::NumericAny && at(p) == Some(&Tok::Punct('(')) {
@@ -437,7 +430,7 @@ pub(crate) fn int_column_spelled(sql: &str) -> (IntCol, bool, bool) {
                 _ => None,
             };
             let Some(value) = value else {
-                return (IntCol::NumericRounds, false, false);
+                return (IntCol::NumericRounds, false);
             };
             mods.push(value);
             p += 1;
@@ -447,7 +440,7 @@ pub(crate) fn int_column_spelled(sql: &str) -> (IntCol, bool, bool) {
                     p += 1;
                     break;
                 }
-                _ => return (IntCol::NumericRounds, false, false),
+                _ => return (IntCol::NumericRounds, false),
             }
         }
         col = match mods.as_slice() {
@@ -468,9 +461,9 @@ pub(crate) fn int_column_spelled(sql: &str) -> (IntCol, bool, bool) {
         list = true;
     }
     if p != toks.len() {
-        return (IntCol::Other, false, false);
+        return (IntCol::Other, false);
     }
-    (col, list, underscore)
+    (col, list)
 }
 
 /// `numeric(precision, scale)` as an integer column: a scale above 0 stores
@@ -994,11 +987,11 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
 }
 
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an
-/// integer column and as a text column, whether it's a list, whether it's
-/// `bytea`, and whether it's an integer array written by its `_` name.
+/// integer column and as a text column, whether it's a list, and whether
+/// it's `bytea`.
 pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
     let bytea = is_bytea(sql);
-    let (int, int_list, underscore) = int_column_spelled(sql);
+    let (int, int_list) = int_column(sql);
     let (text, text_list) = text_column(sql);
     let list = int_list || text_list;
     let int = int.tokens();
@@ -1012,7 +1005,6 @@ pub(crate) fn column_tokens(sql: &str) -> proc_macro2::TokenStream {
         text: ::morm::__private::TextColumn::#text,
         list: #list,
         bytea: #bytea,
-        underscore: #underscore,
     })
 }
 

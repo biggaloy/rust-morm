@@ -382,6 +382,56 @@ fn each_list_gets_its_element_and_shape_checks() {
     assert_eq!(meta.constraints.len(), 6 + 11);
 }
 
+/// A `Vec<u8>` on Postgres's `_` names for the integer arrays (step 13's
+/// open question 3): `tests/tests/model_types.rs` runs it on Postgres.
+#[model(table = "underscore_bytes", no_default)]
+pub struct UnderscoreBytes {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "_int2")]
+    pub two: Vec<u8>,
+    #[col(sql = "\"_int4\"")]
+    pub four: Option<Vec<u8>>,
+    #[col(sql = "pg_catalog._int8")]
+    pub eight: Vec<u8>,
+    #[col(sql = "int2[]")]
+    pub bracket: Vec<u8>,
+}
+
+#[test]
+fn a_byte_list_on_an_underscore_array_gets_int2_brackets_checks() {
+    // covers: R-0201
+    let meta = UnderscoreBytes::__MORM_META;
+    let checks = |name: &str| -> Vec<String> {
+        let mut c: Vec<String> = meta
+            .constraints
+            .iter()
+            .filter(|c| c.name.starts_with(&format!("__CHK_underscore_bytes_{name}_")))
+            .map(|c| format!("{} {}", c.name, c.definition).replace(name, "c"))
+            .collect();
+        c.sort();
+        c
+    };
+    // The texts tests/tests/model_types.rs writes into its table.
+    assert_eq!(
+        checks("bracket"),
+        [
+            "__CHK_underscore_bytes_c_range__ CHECK (0 <= ALL (\"c\") AND 255 >= ALL (\"c\"))",
+            "__CHK_underscore_bytes_c_shape__ CHECK (array_ndims(\"c\") = 1 AND \
+             array_position(\"c\", NULL) IS NULL)",
+        ]
+    );
+    for name in ["two", "four", "eight"] {
+        assert_eq!(checks(name), checks("bracket"), "{name}");
+    }
+    assert_eq!(meta.constraints.len(), 8);
+    let types: Vec<_> = meta.columns.iter().map(|c| c.sql_type).collect();
+    assert_eq!(
+        types,
+        ["int8", "_int2", "\"_int4\"", "pg_catalog._int8", "int2[]"]
+    );
+}
+
 #[test]
 fn a_list_field_column_has_no_list_cast() {
     // covers: R-1298
