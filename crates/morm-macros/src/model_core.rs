@@ -1855,9 +1855,10 @@ fn kind_check(col: &ColDef) -> Option<TokenStream> {
 /// field type's own, which the column's range CHECK holds an integer type
 /// to (`-1` on `Option<u8>`). The column is the `sql`, or the type the field
 /// maps to; on one morm doesn't know, Postgres decides, as for S6-15. A
-/// number with digits after the point is left to Postgres: an integer
-/// column rounds it, and a `numeric` one's range CHECK refuses a fraction
-/// left after its scale.
+/// number with digits after the point is left to Postgres, where an
+/// integer column rounds it; on a `numeric` column with a scale R-0775
+/// refuses it at compile time, and on one with no scale the range CHECK
+/// refuses the row.
 fn int_range_check(col: &ColDef) -> Option<TokenStream> {
     let (Literal::Number(n), span) = col.literal.as_ref()? else {
         return None;
