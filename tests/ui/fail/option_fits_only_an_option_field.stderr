@@ -4,10 +4,5 @@ error[E0599]: the associated function or constant `new` exists for struct `morm:
 8 |     let _ = Field::<Code, Option<Code>>::new(&value, Order::F.code.carrier());
   |                                          ^^^ associated function or constant cannot be called on `morm::convert::Field<'_, Code, Option<Code>>` due to unsatisfied trait bounds
   |
- ::: $RUST/core/src/option.rs
-  |
-  | pub enum Option<T> {
-  | ------------------ doesn't satisfy `Option<Code>: Fits<Code>`
-  |
   = note: the following trait bounds were not satisfied:
           `Option<Code>: Fits<Code>`

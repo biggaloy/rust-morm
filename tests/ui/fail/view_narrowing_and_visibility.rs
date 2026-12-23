@@ -21,7 +21,6 @@ mod auth {
     }
 
     pub fn widen(user: User) {
-        let _ = UserAdmin::from(user);
         let _: UserAdmin = user.into();
     }
 }
