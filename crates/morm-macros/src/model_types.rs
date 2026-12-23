@@ -470,11 +470,43 @@ fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
     let ty = value_ty(col);
     let field = &col.path;
     let written = written(&col.ty);
+    // S13-4: an `sql` is one column type; a constraint, a default or a
+    // collation after it would be written into every cast.
+    if !morm_core::cast::is_one_type(sql) {
+        let message = format!(
+            "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: that isn't one column \
+             type, and morm writes the `sql` into every cast as it is. Write the type alone, such \
+             as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation \
+             isn't part of a column's type"
+        );
+        let error = quote!({ ::core::compile_error!(#message) });
+        return (respan(error, col.ty_span), TokenStream::new());
+    }
     let ct = column_type(sql);
     let key = ct.key();
-    let unknown = !ct.known();
+    // S13-4: one of Postgres's own types that morm maps nothing to, whose
+    // text input cuts or rounds, sits only on a type whose `SqlType` lists
+    // it; any other type morm doesn't know takes a type with a text form.
+    let refused = ct.refused_built_in();
+    let unknown = !ct.known() && !refused;
     let p = quote!(::morm::__private);
-    let why = if unknown {
+    // The one-byte `"char"` keeps its quotes, so it isn't read as `char(1)`.
+    let shown = if ct.element == "char" {
+        key.replacen("char", "\"char\"", 1)
+    } else {
+        key.clone()
+    };
+    let why = if refused {
+        let key = &shown;
+        format!(
+            "`{key}` is a Postgres built-in type morm maps no Rust type to, and its text input \
+             cuts or rounds some values with no error (`'abc'::\"char\"` is `a`, a `name` keeps \
+             63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to \
+             it as for a type morm doesn't know. Use a column type morm maps, such as `text`, \
+             `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists \
+             `{key}` in `CARRIES`"
+        )
+    } else if unknown {
         format!(
             "`{key}` is a type morm doesn't know, which only a type with a text form (`String`, \
              `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to \

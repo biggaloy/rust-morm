@@ -1056,6 +1056,15 @@ impl ColumnType {
         morm_core::cast::is_known(&self.element)
     }
 
+    /// Whether it's one of Postgres's own types that morm maps nothing to and
+    /// whose text input cuts or rounds some values with no error (or isn't
+    /// proven not to), such as `"char"`, `name`, `money`, `interval` or
+    /// `timetz`: only a type whose `SqlType` lists it sits on it (R-1208,
+    /// S13-4).
+    pub(crate) fn refused_built_in(&self) -> bool {
+        morm_core::cast::is_refused_built_in(&self.element)
+    }
+
     /// The decoder's column, `morm::__private::col`'s code (R-1302, R-1103).
     pub(crate) fn read_code(&self) -> proc_macro2::TokenStream {
         let path = quote::quote!(::morm::__private::col);

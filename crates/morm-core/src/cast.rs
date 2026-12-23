@@ -425,6 +425,252 @@ pub fn is_known(key: &str) -> bool {
     KNOWN.contains(&base)
 }
 
+/// Postgres's own types, by [`type_key`]: every base, range, multirange and
+/// pseudo-type in `pg_catalog` on Postgres 15 to 18 (a test on each checks
+/// the server's list against this one). The row types of the system
+/// catalogs aren't column types and aren't listed.
+const BUILT_IN: &[&str] = &[
+    "aclitem",
+    "any",
+    "anyarray",
+    "anycompatible",
+    "anycompatiblearray",
+    "anycompatiblemultirange",
+    "anycompatiblenonarray",
+    "anycompatiblerange",
+    "anyelement",
+    "anyenum",
+    "anymultirange",
+    "anynonarray",
+    "anyrange",
+    "bit",
+    "bool",
+    "box",
+    "bpchar",
+    "bytea",
+    "char",
+    "cid",
+    "cidr",
+    "circle",
+    "cstring",
+    "date",
+    "datemultirange",
+    "daterange",
+    "event_trigger",
+    "fdw_handler",
+    "float4",
+    "float8",
+    "gtsvector",
+    "index_am_handler",
+    "inet",
+    "int2",
+    "int2vector",
+    "int4",
+    "int4multirange",
+    "int4range",
+    "int8",
+    "int8multirange",
+    "int8range",
+    "internal",
+    "interval",
+    "json",
+    "jsonb",
+    "jsonpath",
+    "language_handler",
+    "line",
+    "lseg",
+    "macaddr",
+    "macaddr8",
+    "money",
+    "name",
+    "numeric",
+    "nummultirange",
+    "numrange",
+    "oid",
+    "oidvector",
+    "path",
+    "pg_brin_bloom_summary",
+    "pg_brin_minmax_multi_summary",
+    "pg_ddl_command",
+    "pg_dependencies",
+    "pg_lsn",
+    "pg_mcv_list",
+    "pg_ndistinct",
+    "pg_node_tree",
+    "pg_snapshot",
+    "point",
+    "polygon",
+    "record",
+    "refcursor",
+    "regclass",
+    "regcollation",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regproc",
+    "regprocedure",
+    "regrole",
+    "regtype",
+    "table_am_handler",
+    "text",
+    "tid",
+    "time",
+    "timestamp",
+    "timestamptz",
+    "timetz",
+    "trigger",
+    "tsm_handler",
+    "tsmultirange",
+    "tsquery",
+    "tsrange",
+    "tstzmultirange",
+    "tstzrange",
+    "tsvector",
+    "txid_snapshot",
+    "unknown",
+    "uuid",
+    "varbit",
+    "varchar",
+    "void",
+    "xid",
+    "xid8",
+    "xml",
+];
+
+/// The built-in types morm maps nothing to whose text input is proven, on
+/// Postgres 15 to 18, to refuse a value it can't hold with an error, never
+/// cutting or rounding it, so a type with a text form may sit on them as on
+/// a type morm doesn't know (R-1208, S13-4): `xml` (malformed XML is
+/// `2200N`, and the text is kept as given), `bit` and `varbit` (a bad digit
+/// is `22P02`, a length that doesn't fit `22026`), `macaddr` (too many or too
+/// few digits is `22P02`) and `pg_lsn` (a half past 32 bits is `22P02`).
+const TEXT_INPUT_EXACT: &[&str] = &["xml", "bit", "varbit", "macaddr", "pg_lsn"];
+
+/// The element of `key`, its array suffixes left out.
+fn element(key: &str) -> &str {
+    let mut base = key;
+    while let Some(b) = base.strip_suffix("[]") {
+        base = b;
+    }
+    base
+}
+
+/// Whether `key`, from [`type_key`], is one of Postgres's own types
+/// ([`BUILT_IN`]) or an array of one. A schema-qualified name in another
+/// schema, a quoted name in another case, and an extension's type aren't.
+pub fn is_built_in(key: &str) -> bool {
+    BUILT_IN.contains(&element(key))
+}
+
+/// Whether `key` is a built-in type morm maps nothing to whose text input is
+/// proven to refuse what it can't hold ([`TEXT_INPUT_EXACT`]), or an array of
+/// one.
+pub fn text_input_exact(key: &str) -> bool {
+    TEXT_INPUT_EXACT.contains(&element(key))
+}
+
+/// Whether `key` is a built-in type morm maps nothing to and no type with a
+/// text form may sit on, because its text input cuts or rounds some values
+/// with no error, or isn't proven not to: `"char"`, `name`, `money`,
+/// `interval`, `timetz` and the rest (R-1208, S13-4).
+pub fn is_refused_built_in(key: &str) -> bool {
+    !is_known(key) && is_built_in(key) && !text_input_exact(key)
+}
+
+/// Whether `sql` is one column type and nothing else, as `#[model]` takes a
+/// field's `sql`: a name, schema-qualified or quoted, with an optional
+/// parenthesised modifier, or one of the SQL standard's spellings
+/// (`double precision`, `character varying(n)`, `timestamp(p) with time
+/// zone`, `interval day to second`, ...), then any array suffix. A
+/// constraint, a default or a collation after it (`text not null`, `text
+/// collate "C"`) isn't part of a type, so it isn't one (S13-4).
+pub fn is_one_type(sql: &str) -> bool {
+    let Some(toks) = tokens(sql) else {
+        return false;
+    };
+    let (end, _) = array_suffix(&toks);
+    let b = &toks[..end];
+    if b.is_empty() {
+        return false;
+    }
+    // At `i`: nothing more, or one parenthesised modifier that ends it.
+    let rest_ok =
+        |i: usize| i == b.len() || (b[i].0 == Tok::Punct('(') && skip_parens(b, i) == b.len());
+    // The unquoted keywords from `i`, in lowercase.
+    let word = |i: usize| match b.get(i) {
+        Some((Tok::Word(w), _, _)) => Some(w.to_ascii_lowercase()),
+        _ => None,
+    };
+    let words_at = |i: usize, ws: &[&str]| {
+        ws.iter()
+            .enumerate()
+            .all(|(k, w)| word(i + k).as_deref() == Some(*w))
+    };
+    // The SQL standard's spellings of several words.
+    if words_at(0, &["double", "precision"]) {
+        return b.len() == 2;
+    }
+    for form in [
+        &["national", "character", "varying"][..],
+        &["national", "char", "varying"],
+        &["national", "character"],
+        &["national", "char"],
+        &["character", "varying"],
+        &["char", "varying"],
+        &["nchar", "varying"],
+        &["bit", "varying"],
+    ] {
+        if words_at(0, form) {
+            return rest_ok(form.len());
+        }
+    }
+    if words_at(0, &["timestamp"]) || words_at(0, &["time"]) {
+        let mut i = skip_parens(b, 1);
+        if words_at(i, &["with", "time", "zone"]) || words_at(i, &["without", "time", "zone"]) {
+            i += 3;
+        }
+        return i == b.len();
+    }
+    if words_at(0, &["interval"]) {
+        let mut i = 1;
+        for fields in [
+            &["year", "to", "month"][..],
+            &["day", "to", "hour"],
+            &["day", "to", "minute"],
+            &["day", "to", "second"],
+            &["hour", "to", "minute"],
+            &["hour", "to", "second"],
+            &["minute", "to", "second"],
+            &["year"],
+            &["month"],
+            &["day"],
+            &["hour"],
+            &["minute"],
+            &["second"],
+        ] {
+            if words_at(1, fields) {
+                i += fields.len();
+                break;
+            }
+        }
+        return rest_ok(i);
+    }
+    // A name, with up to two qualifiers before it, then a modifier.
+    let name = |i: usize| matches!(b.get(i), Some((Tok::Word(_) | Tok::Quoted(_), _, _)));
+    if !name(0) {
+        return false;
+    }
+    let mut i = 1;
+    for _ in 0..2 {
+        if b.get(i).map(|t| &t.0) == Some(&Tok::Punct('.')) && name(i + 1) {
+            i += 2;
+        }
+    }
+    rest_ok(i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,6 +749,89 @@ mod tests {
             assert_eq!(got, *want, "{sql}");
             // No cast carries a length, precision or scale.
             assert!(!got.contains('('), "{sql} gave {got}");
+            // And each is one column type (S13-4).
+            assert!(is_one_type(sql), "{sql}");
+        }
+    }
+
+    // covers: R-1208, R-1212
+    #[test]
+    fn an_sql_is_one_type_and_a_built_in_morm_doesnt_map_is_refused() {
+        // S13-4: anything after the type isn't part of it.
+        for sql in [
+            "text not null",
+            "text collate \"C\"",
+            "numeric(12,2) not null",
+            "varchar(5) default 'a'",
+            "int4 primary key",
+            "vector(3) not null",
+            "foo(1) bar",
+            "a.b.c.d",
+            "text,",
+            "",
+            "(3)",
+            "\"unclosed",
+            "timestamp with zone",
+            "interval fortnight",
+            "double precision(3)",
+            "text[] not null",
+        ] {
+            assert!(!is_one_type(sql), "{sql}");
+        }
+        for sql in [
+            "interval minute to second(2)",
+            "TIME(3) WITH TIME ZONE",
+            "db.public.ltree",
+            "national char varying(3)[]",
+            "nchar varying",
+            "\"char\"[]",
+        ] {
+            assert!(is_one_type(sql), "{sql}");
+        }
+        // A built-in morm maps nothing to, whose text input cuts or rounds,
+        // is refused; the proven ones and every non-built-in type aren't.
+        let key = |sql: &str| type_key(&cast_name(sql)).into_owned();
+        for sql in [
+            "\"char\"",
+            "pg_catalog.\"char\"",
+            "name",
+            "money",
+            "interval",
+            "interval day to second",
+            "timetz",
+            "time with time zone",
+            "\"char\"[]",
+            "point",
+            "tsvector",
+            "oid",
+            "macaddr8",
+        ] {
+            assert!(is_refused_built_in(&key(sql)), "{sql}");
+        }
+        for sql in [
+            "xml",
+            "bit(8)",
+            "varbit",
+            "macaddr",
+            "pg_lsn",
+            "xml[]",
+            "ltree",
+            "public.name",
+            "vector(3)",
+            "\"Name\"",
+            "citext",
+            "text",
+            "int4",
+            "my_domain",
+        ] {
+            assert!(!is_refused_built_in(&key(sql)), "{sql}");
+        }
+        // The lists don't overlap: the proven ones are built in and unmapped.
+        for t in TEXT_INPUT_EXACT {
+            assert!(is_built_in(t) && !is_known(t), "{t}");
+        }
+        for t in KNOWN {
+            assert!(is_built_in(t) || *t == "citext", "{t}");
         }
     }
 
