@@ -576,6 +576,7 @@ dependencies = [
  "chrono",
  "deadpool",
  "futures-core",
+ "log",
  "morm-core",
  "morm-macros",
  "rustls",

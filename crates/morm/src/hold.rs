@@ -125,6 +125,9 @@ pub struct Held {
     warning: Option<tokio::task::AbortHandle>,
     /// The notifications its connections receive (R-1303).
     notes: Arc<Notes>,
+    /// Lost connections not yet reported. A plain lock, never held across
+    /// an await, so a loss is recorded in the same poll that finds it.
+    losses: std::sync::Mutex<Losses>,
 }
 
 struct Inner {
@@ -144,9 +147,46 @@ struct Notes {
     /// Each connection the hold takes gets a copy.
     tx: UnboundedSender<Event>,
     rx: Mutex<UnboundedReceiver<Event>>,
-    /// Connections whose loss `notification()` has returned already, so the
-    /// [`Event::Closed`] each sends later isn't returned again.
-    reported: std::sync::Mutex<Vec<u64>>,
+}
+
+/// A hold's lost connections, recorded as soon as a loss is found and
+/// cleared only by returning `ConnectionLost`, so a use cut off between the
+/// two never loses the report (R-0697, R-1303).
+#[derive(Default)]
+struct Losses {
+    /// Not yet returned by any use.
+    uses: Option<Lost>,
+    /// Not yet returned by `notification()`, which learns of every loss
+    /// while the hold listens, even one another use has reported.
+    listener: Option<Lost>,
+    /// Connections whose loss is recorded already, so the [`Event::Closed`]
+    /// each sends later isn't recorded again.
+    recorded: Vec<u64>,
+}
+
+/// One lost connection.
+#[derive(Clone)]
+struct Lost {
+    /// Its [`Watch::id`].
+    id: u64,
+    /// A recovery conflict ended it, by the statement's error or the socket
+    /// task's [`Event::Closed`].
+    conflict: bool,
+    /// Its socket task's, read when the loss is returned, for the error
+    /// that closed it.
+    watch: Option<Arc<Watch>>,
+}
+
+impl Lost {
+    fn error(&self) -> Error {
+        Error::ConnectionLost {
+            recovery_conflict: self.conflict
+                || self
+                    .watch
+                    .as_ref()
+                    .is_some_and(|w| ended_by_conflict(None, w)),
+        }
+    }
 }
 
 /// A notification a held connection received on a channel it listens on,
@@ -204,8 +244,8 @@ impl Held {
             notes: Arc::new(Notes {
                 tx,
                 rx: Mutex::new(rx),
-                reported: std::sync::Mutex::new(Vec::new()),
             }),
+            losses: std::sync::Mutex::default(),
         };
         {
             let mut inner = held.inner.lock().await;
@@ -268,6 +308,7 @@ impl Held {
                 on_connect: None,
                 warning: None,
                 notes: Arc::clone(&self.notes),
+                losses: std::sync::Mutex::default(),
             };
             on_connect(&setup).await?;
             let done = setup.inner.get_mut();
@@ -297,7 +338,8 @@ impl Held {
             });
         }
         inner.channels = channels;
-        inner.in_flight = false;
+        // A statement on_connect cut off may still be running (R-0698).
+        inner.in_flight = taken.in_flight;
         inner.object = taken.object.take();
         Ok(())
     }
@@ -325,24 +367,29 @@ impl Held {
 
     /// Waits for the next notification on a channel this hold listens on
     /// (R-1303). Each one is kept until it's read, so read them as they
-    /// come.
+    /// come; a hold that listens but never reads keeps every one until it
+    /// reads or is released.
     ///
     /// When the connection is lost, it returns `ConnectionLost` once, as
-    /// any use does, since notifications sent meanwhile are lost; the call
-    /// after opens a new connection, set up as the first was, and waits on
-    /// it. If another use has already opened a new one, it still returns
-    /// `ConnectionLost` once, so a listener always learns it may have
-    /// missed some (R-0699).
+    /// any use does, since notifications sent meanwhile are lost; also if
+    /// another use has reported the loss and opened a new connection, and
+    /// also if a call is cut off, as by a `select!` or a timeout, while it
+    /// finds the loss: a listener always learns it may have missed some.
+    /// Then, to miss nothing: first make the hold reconnect with any use of
+    /// it, such as `held.listen(channel)` again (every channel is
+    /// subscribed again), then reload what the listener serves, then call
+    /// this again. What arrives meanwhile is kept, and may repeat what the
+    /// reload read (R-0699).
     pub async fn notification(&self) -> Result<Notification> {
         loop {
             {
                 let mut inner = self.inner.lock().await;
+                if let Some(e) = self.report(&mut inner, true) {
+                    return Err(e);
+                }
                 self.reopen(&mut inner).await?;
-                let object = inner.object.as_ref().expect("open");
-                if object.client().is_closed() {
-                    let id = object.watch.id;
-                    self.notes.reported().push(id);
-                    return Err(self.lost(&mut inner, None).await);
+                if inner.object.as_ref().expect("open").client().is_closed() {
+                    return Err(self.lost(&mut inner, None, true).await);
                 }
             }
             let event = self.notes.rx.lock().await.recv().await;
@@ -352,18 +399,21 @@ impl Held {
                     id,
                     recovery_conflict,
                 } => {
-                    {
-                        let mut reported = self.notes.reported();
-                        if let Some(i) = reported.iter().position(|r| *r == id) {
-                            reported.swap_remove(i);
-                            continue;
-                        }
+                    // Recorded before any await; the loop's start returns
+                    // it, or the next use does if this call is cut off.
+                    let mut losses = self.losses();
+                    if let Some(i) = losses.recorded.iter().position(|r| *r == id) {
+                        losses.recorded.swap_remove(i);
+                    } else {
+                        losses.record(
+                            &Lost {
+                                id,
+                                conflict: recovery_conflict,
+                                watch: None,
+                            },
+                            true,
+                        );
                     }
-                    let mut inner = self.inner.lock().await;
-                    if inner.object.as_ref().is_some_and(|o| o.watch.id == id) {
-                        return Err(self.lost(&mut inner, None).await);
-                    }
-                    return Err(Error::ConnectionLost { recovery_conflict });
                 }
             }
         }
@@ -409,9 +459,12 @@ impl Held {
     /// (R-0697).
     async fn ready(&self) -> Result<tokio::sync::MutexGuard<'_, Inner>> {
         let mut inner = self.inner.lock().await;
+        if let Some(e) = self.report(&mut inner, false) {
+            return Err(e);
+        }
         self.reopen(&mut inner).await?;
         if inner.object.as_ref().expect("open").client().is_closed() {
-            return Err(self.lost(&mut inner, None).await);
+            return Err(self.lost(&mut inner, None, false).await);
         }
         Ok(inner)
     }
@@ -420,7 +473,7 @@ impl Held {
     /// gone, freeing its slot; otherwise the server's error.
     async fn failed(&self, inner: &mut Inner, e: tokio_postgres::Error) -> Error {
         if ends_session(&e) {
-            self.lost(inner, Some(&e)).await
+            self.lost(inner, Some(&e), false).await
         } else {
             Error::Postgres(Box::new(e))
         }
@@ -429,22 +482,75 @@ impl Held {
     /// The connection is gone: its slot is freed, and the next use opens a
     /// new one. `ConnectionLost` names a recovery conflict when one ended it,
     /// read from the statement's error or from the error the socket task kept
-    /// (R-0697, SG).
-    async fn lost(&self, inner: &mut Inner, e: Option<&tokio_postgres::Error>) -> Error {
+    /// (R-0697, SG). The loss is recorded before the wait for the socket
+    /// task, so if this future is dropped there, the next use returns it.
+    /// `listener` for `notification()`, which reports it to the listener too.
+    async fn lost(
+        &self,
+        inner: &mut Inner,
+        e: Option<&tokio_postgres::Error>,
+        listener: bool,
+    ) -> Error {
         let object = inner.object.take().expect("lost only once");
         inner.in_flight = false;
         let mut slot = Object::take(object);
+        let lost = Lost {
+            id: slot.watch.id,
+            conflict: e
+                .and_then(tokio_postgres::Error::as_db_error)
+                .is_some_and(is_recovery_conflict),
+            watch: Some(Arc::clone(&slot.watch)),
+        };
+        {
+            let mut losses = self.losses();
+            losses.recorded.push(lost.id);
+            losses.record(&lost, !inner.channels.is_empty());
+        }
         drop(slot.client.take());
         let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
-        Error::ConnectionLost {
-            recovery_conflict: ended_by_conflict(e, &slot.watch),
+        // Only a use holding the hold's lock, as this one does, clears it.
+        self.report(inner, listener)
+            .unwrap_or_else(|| lost.error())
+    }
+
+    /// A loss not yet returned, cleared here, in the poll that returns it:
+    /// for `notification()` (`listener`), one the listener hasn't had; for
+    /// any other use, one no use has had. A connection still stored whose
+    /// loss it is is taken out, freeing its slot.
+    fn report(&self, inner: &mut Inner, listener: bool) -> Option<Error> {
+        let lost = {
+            let mut losses = self.losses();
+            let uses = losses.uses.take();
+            let heard = if listener {
+                losses.listener.take()
+            } else {
+                None
+            };
+            heard.or(uses)?
+        };
+        if inner.object.as_ref().is_some_and(|o| o.watch.id == lost.id) {
+            let mut slot = Object::take(inner.object.take().expect("checked"));
+            inner.in_flight = false;
+            drop(slot.client.take());
         }
+        Some(lost.error())
+    }
+
+    fn losses(&self) -> std::sync::MutexGuard<'_, Losses> {
+        self.losses.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
-impl Notes {
-    fn reported(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
-        self.reported.lock().unwrap_or_else(|e| e.into_inner())
+impl Losses {
+    /// Records a loss for the next use, and for the listener when it
+    /// listens; one already waiting covers it.
+    fn record(&mut self, lost: &Lost, listener: bool) {
+        if self.uses.is_none() {
+            self.uses = Some(lost.clone());
+        }
+        if listener && self.listener.is_none() {
+            self.listener = Some(lost.clone());
+        }
     }
 }
 

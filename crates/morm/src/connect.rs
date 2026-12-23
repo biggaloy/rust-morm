@@ -314,8 +314,9 @@ impl Drop for Ending {
 /// closed it, if any, where the client's side can read it (R-0697): the
 /// driver reports a `FATAL` sent while no statement was running only here,
 /// and the next statement sees just "connection closed". A notification is
-/// sent to the hold that took the connection, if any (R-1303); a notice is
-/// dropped, as morm reports none before step 47.
+/// sent to the hold that took the connection, if any (R-1303); a notice,
+/// such as a `RAISE WARNING`, is logged through `log` at `info`, as the
+/// driver's own task logs it.
 async fn drive<S, T>(mut connection: tokio_postgres::Connection<S, T>, watch: Arc<Watch>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -333,6 +334,9 @@ where
                         process_id: n.process_id(),
                     }));
                 }
+            }
+            Some(Ok(AsyncMessage::Notice(notice))) => {
+                log::info!("{}: {}", notice.severity(), notice.message());
             }
             Some(Ok(_)) => {}
             Some(Err(e)) => {

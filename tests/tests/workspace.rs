@@ -19,7 +19,8 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // #[model] infers a column for (R-0186), so morm implements SqlType
         // for them (R-1298). Step 10: tokio for each connection's driver
         // task and connect_timeout, rustls and tokio-rustls (tls only) for TLS
-        // on TCP connections.
+        // on TCP connections. Step 12: log, for server notices, logged at
+        // info as tokio-postgres's own connection task does.
         &[
             "morm-core",
             "morm-macros",
@@ -34,6 +35,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "tokio",
             "rustls",
             "tokio-rustls",
+            "log",
         ],
     ),
     // Step 10: toml, to read morm.toml.

@@ -23,6 +23,11 @@ chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
 deadpool = { version = "0.13.1", default-features = false, features = ["managed", "rt_tokio_1"] }
 # Stream, which insert_stream takes; already in Cargo.lock through tokio-postgres.
 futures-core = { version = "0.3.34", default-features = false }
+# A server notice (RAISE NOTICE or WARNING, the server's own warnings) is
+# logged at info, as tokio-postgres's own connection task logs it, since
+# morm's socket task reads each message itself (step 12). Already in
+# Cargo.lock through tokio-postgres.
+log = { version = "0.4.35", default-features = false }
 morm-core.workspace = true
 morm-macros.workspace = true
 # Serialize: every model implements it (R-0218, step 04), and tx.emit's event
