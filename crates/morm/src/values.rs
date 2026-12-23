@@ -149,9 +149,247 @@ pub trait NoDeserialize {
 
 impl<T> NoDeserialize for DeserializeProbe<T> {}
 
-impl<T: for<'de> serde::Deserialize<'de>> DeserializeProbe<T> {
+// `Deserialize<'static>`, not `for<'de> Deserialize<'de>`: every impl
+// general over `'de` meets it, and so does one written for `'static` only,
+// which the higher-ranked bound would miss (S7-5).
+impl<T: serde::Deserialize<'static>> DeserializeProbe<T> {
     /// `T` implements `Deserialize`.
     pub const DESERIALIZE: bool = true;
+}
+
+/// Parses a secret field's value: the error, for any wrong shape, names
+/// the field and never echoes what was sent, so a secret sent in the wrong
+/// shape can't reach a log or a response (R-0175, R-0244).
+#[doc(hidden)]
+pub struct SecretSeed<S>(pub &'static str, pub S);
+
+impl<'de, S: serde::de::DeserializeSeed<'de>> serde::de::DeserializeSeed<'de> for SecretSeed<S> {
+    type Value = S::Value;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<S::Value, D::Error> {
+        let name = self.0;
+        self.1.deserialize(d).map_err(|_| {
+            <D::Error as serde::de::Error>::custom(format_args!(
+                "invalid value for the secret field `{name}`: its value isn't shown"
+            ))
+        })
+    }
+}
+
+/// How `#[model]`'s `Deserialize` parses a field of type `T`:
+/// `Body::<T>::SEED`. A type whose own `Deserialize` would change a value,
+/// `Decimal` and its `Option`, list and range shapes, has an inherent `SEED`
+/// that parses it strictly; any other takes [`PlainBody`]'s, its own
+/// `Deserialize`. The inherent constant wins where it exists, so a type
+/// alias resolves to its real type.
+#[doc(hidden)]
+pub struct Body<T>(PhantomData<T>);
+
+/// Parses `T` through its own `Deserialize`.
+#[doc(hidden)]
+pub struct PlainSeed<T>(PhantomData<T>);
+
+impl<'de, T: serde::Deserialize<'de>> serde::de::DeserializeSeed<'de> for PlainSeed<T> {
+    type Value = T;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
+        T::deserialize(d)
+    }
+}
+
+/// [`Body`]'s `SEED` for a type with nothing to parse strictly.
+#[doc(hidden)]
+pub trait PlainBody<T> {
+    /// Parses `T` through its own `Deserialize`.
+    const SEED: PlainSeed<T> = PlainSeed(PhantomData);
+}
+
+impl<T> PlainBody<T> for Body<T> {}
+
+/// A `Decimal` parsed strictly: from a string, exactly, as `Serialize`
+/// writes it, or from a JSON integer, and never from a JSON float, which
+/// may already have been rounded on the way in, as `Numeric` is.
+#[cfg(feature = "decimal")]
+#[doc(hidden)]
+pub struct ExactDecimal(pub rust_decimal::Decimal);
+
+#[cfg(feature = "decimal")]
+impl<'de> serde::Deserialize<'de> for ExactDecimal {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use rust_decimal::Decimal;
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = ExactDecimal;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a decimal as a string, such as \"12.50\", or an integer")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<ExactDecimal, E> {
+                Decimal::from_str_exact(s)
+                    .map(ExactDecimal)
+                    .map_err(|_| E::invalid_value(serde::de::Unexpected::Str(s), &self))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<ExactDecimal, E> {
+                Ok(ExactDecimal(Decimal::from(v)))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<ExactDecimal, E> {
+                Ok(ExactDecimal(Decimal::from(v)))
+            }
+            fn visit_i128<E: serde::de::Error>(self, v: i128) -> Result<ExactDecimal, E> {
+                Decimal::try_from_i128_with_scale(v, 0)
+                    .map(ExactDecimal)
+                    .map_err(|_| E::custom("an integer past what a Decimal holds"))
+            }
+            fn visit_u128<E: serde::de::Error>(self, v: u128) -> Result<ExactDecimal, E> {
+                i128::try_from(v)
+                    .map_err(|_| E::custom("an integer past what a Decimal holds"))
+                    .and_then(|v| self.visit_i128(v))
+            }
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<ExactDecimal, E> {
+                Err(E::custom(
+                    "a decimal is sent as a string, such as \"12.50\", or an integer: a JSON \
+                     number with a fraction or an exponent may already have been rounded",
+                ))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// A shape of `Decimal` that [`Body`] parses strictly: what it's parsed
+/// as, and back.
+#[cfg(feature = "decimal")]
+#[doc(hidden)]
+pub trait ExactShape: Sized {
+    /// The same shape over [`ExactDecimal`].
+    type Via;
+    /// Back to the field's own type.
+    fn from_via(v: Self::Via) -> Self;
+}
+
+#[cfg(feature = "decimal")]
+impl ExactShape for rust_decimal::Decimal {
+    type Via = ExactDecimal;
+    fn from_via(v: ExactDecimal) -> Self {
+        v.0
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl<T: ExactShape> ExactShape for Option<T> {
+    type Via = Option<T::Via>;
+    fn from_via(v: Self::Via) -> Self {
+        v.map(T::from_via)
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl<T: ExactShape> ExactShape for Vec<T> {
+    type Via = Vec<T::Via>;
+    fn from_via(v: Self::Via) -> Self {
+        v.into_iter().map(T::from_via).collect()
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl ExactShape for crate::types::Range<rust_decimal::Decimal> {
+    type Via = crate::types::Range<ExactDecimal>;
+    fn from_via(v: Self::Via) -> Self {
+        use crate::types::Range;
+        match v {
+            Range::Empty => Range::Empty,
+            Range::Bounds { lower, upper } => Range::Bounds {
+                lower: lower.map(|d| d.0),
+                upper: upper.map(|d| d.0),
+            },
+        }
+    }
+}
+
+/// Parses an [`ExactShape`] strictly.
+#[cfg(feature = "decimal")]
+#[doc(hidden)]
+pub struct ExactSeed<T>(PhantomData<T>);
+
+#[cfg(feature = "decimal")]
+impl<'de, T: ExactShape> serde::de::DeserializeSeed<'de> for ExactSeed<T>
+where
+    T::Via: serde::Deserialize<'de>,
+{
+    type Value = T;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
+        <T::Via as serde::Deserialize<'de>>::deserialize(d).map(T::from_via)
+    }
+}
+
+macro_rules! exact_body {
+    ($($ty:ty),*) => {$(
+        #[cfg(feature = "decimal")]
+        impl Body<$ty> {
+            /// Parses the value strictly: no JSON float.
+            pub const SEED: ExactSeed<$ty> = ExactSeed(PhantomData);
+        }
+    )*};
+}
+
+exact_body!(
+    rust_decimal::Decimal,
+    Option<rust_decimal::Decimal>,
+    Vec<rust_decimal::Decimal>,
+    Vec<Option<rust_decimal::Decimal>>,
+    Option<Vec<rust_decimal::Decimal>>,
+    Option<Vec<Option<rust_decimal::Decimal>>>,
+    crate::types::Range<rust_decimal::Decimal>,
+    Option<crate::types::Range<rust_decimal::Decimal>>,
+    Vec<crate::types::Range<rust_decimal::Decimal>>,
+    Option<Vec<crate::types::Range<rust_decimal::Decimal>>>
+);
+
+/// A `#[morm::columns]` set as a `patch` view parses it: whole, and on a
+/// `not_null` `Option` field, whose column can't hold NULL, `null` and a
+/// missing key are refused (R-0251, R-0247).
+#[doc(hidden)]
+pub trait SetPatch: Sized {
+    /// Parses the set for a patch.
+    fn __morm_patch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error>;
+}
+
+/// Parses a [`SetPatch`].
+#[doc(hidden)]
+pub struct SetPatchSeed<T>(PhantomData<T>);
+
+impl<T> SetPatchSeed<T> {
+    /// The seed.
+    pub const SEED: Self = SetPatchSeed(PhantomData);
+}
+
+impl<'de, T: SetPatch> serde::de::DeserializeSeed<'de> for SetPatchSeed<T> {
+    type Value = T;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
+        T::__morm_patch(d)
+    }
+}
+
+/// A `#[col(not_null)] Option<T>` field: `None` is the column's default,
+/// not yet written, so a `patch` view holds it as `Patch<T>`, with `None` as
+/// `Missing` (R-0251).
+#[doc(hidden)]
+pub trait NotNullOption {
+    /// `T`.
+    type Inner;
+    /// `None` as `Missing`, `Some(v)` as `Set(v)`.
+    fn into_patch(self) -> Patch<Self::Inner>;
+}
+
+impl<T> NotNullOption for Option<T> {
+    type Inner = T;
+    fn into_patch(self) -> Patch<T> {
+        match self {
+            Some(v) => Patch::Set(v),
+            None => Patch::Missing,
+        }
+    }
 }
 
 /// A field missing from the body: `None` for an `Option` field, however its

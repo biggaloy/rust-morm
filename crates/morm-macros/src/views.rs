@@ -22,8 +22,8 @@ use syn::{Attribute, Ident, Meta, Token, Visibility};
 use crate::expand::{Feature, no_constraints};
 use crate::ir::{Kind, StructIr, key};
 use crate::model_core::{
-    ColDef, Errors, ItemDef, ModelDef, Sql, bare, column_list, column_value, default_value, flag,
-    parse, text,
+    ColDef, Errors, ItemDef, ModelDef, Sql, Wrapper, bare, column_list, column_value,
+    default_value, flag, parse, text,
 };
 
 /// The feature's entry in [`crate::expand::FEATURES`].
@@ -369,34 +369,35 @@ fn view(ir: &StructIr, def: &ModelDef, attr: &Attribute, errors: &mut Errors) ->
     })
 }
 
-/// R-0243: `input` and `patch` can't list a column the client mustn't set.
-/// A flattened set has no `Deserialize`, so they can't list one either.
+/// R-0243: `input` and `patch` can't list a column the client mustn't set,
+/// nor a flattened set holding one, such as a set whose column flattens to
+/// `created_at`.
 fn check_input(def: &ModelDef, k: &str, names: &[String], span: Span, errors: &mut Errors) {
     for name in names {
         let Some(item) = def.items.iter().find(|i| item_name(def, **i) == *name) else {
             continue;
         };
-        match *item {
-            ItemDef::Col(i) => {
-                if let Some(why) = protected(&def.cols[i]) {
-                    errors.push(syn::Error::new(
-                        span,
-                        format!(
-                            "`{k}` lists `{name}`, {why}, which a request body must not set: \
-                             `input` and `patch` can't list a primary key, identity, \
-                             generated, `expr`, `version`, `auto_now` or `deprecated` \
-                             column, or `created_at` or `updated_at`"
-                        ),
-                    ));
-                }
+        let cols = match *item {
+            ItemDef::Col(i) => i..i + 1,
+            ItemDef::Flat(j) => def.flats[j].cols.clone(),
+        };
+        for c in &def.cols[cols] {
+            if let Some(why) = protected(c) {
+                let what = if c.flat.is_some() {
+                    format!("whose column `{}` is {why}", c.name)
+                } else {
+                    why.to_owned()
+                };
+                errors.push(syn::Error::new(
+                    span,
+                    format!(
+                        "`{k}` lists `{name}`, {what}, which a request body must not set: \
+                         `input` and `patch` can't list a primary key, identity, \
+                         generated, `expr`, `version`, `auto_now` or `deprecated` \
+                         column, or `created_at` or `updated_at`"
+                    ),
+                ));
             }
-            ItemDef::Flat(_) => errors.push(syn::Error::new(
-                span,
-                format!(
-                    "`{k}` lists `{name}`, a flattened `#[morm::columns]` set, which has no \
-                     `Deserialize`: an `input` or `patch` view can't list one"
-                ),
-            )),
         }
     }
 }
@@ -448,10 +449,58 @@ struct Out<'a> {
     secret: bool,
     deprecated: bool,
     /// The type a body's value is parsed as: the field's own, inside
-    /// `WriteOnly` and `Patch`.
+    /// `WriteOnly` and `Patch`, and a `not_null` `Option`'s inner type in a
+    /// patch.
     value_ty: TokenStream,
     /// What a deprecated field is filled with when parsed: it isn't read.
     default: Option<TokenStream>,
+    /// A flattened set in a `patch` view, parsed through its `SetPatch`.
+    set_patch: bool,
+}
+
+/// A `patch` view's field for a `#[col(not_null)] Option<T>` column holds
+/// `Patch<T>`: `null` is refused while parsing, as on any `NOT NULL` column
+/// (R-0251, R-0248). The inner type, `T`, or `None` when the field isn't
+/// one.
+fn not_null_inner(c: &ColDef) -> Option<TokenStream> {
+    if !(c.not_null && c.option && c.wrapper == Wrapper::None) {
+        return None;
+    }
+    let ty = &c.emit_ty;
+    if let syn::Type::Path(p) = ty
+        && p.qself.is_none()
+        && let Some(last) = p.path.segments.last()
+        && last.ident == "Option"
+        && let syn::PathArguments::AngleBracketed(args) = &last.arguments
+        && let [syn::GenericArgument::Type(inner)] = args.args.iter().collect::<Vec<_>>()[..]
+    {
+        return Some(inner.to_token_stream());
+    }
+    Some(quote!(<#ty as ::morm::__private::NotNullOption>::Inner))
+}
+
+/// Whether a view field's slot is a patch.
+fn is_patch(slot: Slot) -> bool {
+    matches!(slot, Slot::Patch | Slot::PatchWriteOnly)
+}
+
+/// A view field's type inside its `Patch` or `WriteOnly`.
+fn inner_ty(def: &ModelDef, f: &ViewField) -> TokenStream {
+    match f.item {
+        ItemDef::Col(i) => {
+            let c = &def.cols[i];
+            match not_null_inner(c) {
+                Some(inner) if is_patch(f.slot) => inner,
+                _ => c.emit_ty.to_token_stream(),
+            }
+        }
+        ItemDef::Flat(j) => def.flats[j].path.to_token_stream(),
+    }
+}
+
+/// Whether a view field is a `not_null` `Option` held as `Patch<T>`.
+fn strips(def: &ModelDef, f: &ViewField) -> bool {
+    is_patch(f.slot) && matches!(f.item, ItemDef::Col(i) if not_null_inner(&def.cols[i]).is_some())
 }
 
 fn outs<'a>(def: &'a ModelDef, fields: &[ViewField]) -> Vec<Out<'a>> {
@@ -465,8 +514,9 @@ fn outs<'a>(def: &'a ModelDef, fields: &[ViewField]) -> Vec<Out<'a>> {
                     slot: f.slot,
                     secret: secret(c),
                     deprecated: c.deprecated,
-                    value_ty: c.emit_ty.to_token_stream(),
+                    value_ty: inner_ty(def, f),
                     default: c.deprecated.then(|| default_value(c)),
+                    set_patch: false,
                 }
             }
             ItemDef::Flat(j) => {
@@ -478,6 +528,7 @@ fn outs<'a>(def: &'a ModelDef, fields: &[ViewField]) -> Vec<Out<'a>> {
                     deprecated: false,
                     value_ty: flat.path.to_token_stream(),
                     default: None,
+                    set_patch: is_patch(f.slot),
                 }
             }
         })
@@ -546,20 +597,66 @@ fn debug_and_serialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
     )
 }
 
-/// `Deserialize` for `ident`: only its non-deprecated fields are taken, an
-/// unknown or repeated one is refused (R-0242), a missing `Option` is
-/// `None` and a missing `Patch` is `Missing` (R-0249).
-fn deserialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
+/// What a parsed field's value becomes in the struct.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Finish {
+    /// The value; a missing key is `None` for an `Option`, else an error.
+    Required,
+    /// The value, with a missing key an error even for an `Option`: a
+    /// set's field in a patch, which takes the set whole.
+    Present,
+    /// `Some(value)`, with a missing key an error: a set's `not_null`
+    /// `Option` field in a patch (R-0251).
+    SomeRequired,
+    /// `WriteOnly::new(value)`.
+    WriteOnly,
+    /// `Set(value)`, or `Missing` for a missing key.
+    Patch,
+    /// `Set(WriteOnly::new(value))`, or `Missing`.
+    PatchWriteOnly,
+}
+
+/// One field a generated `Deserialize` takes.
+pub(crate) struct DeField {
+    /// The struct's field.
+    pub(crate) ident: Ident,
+    /// The type its value parses as, inside `Patch`, `WriteOnly` or `Some`.
+    pub(crate) store: TokenStream,
+    /// Parses `store`.
+    pub(crate) seed: TokenStream,
+    pub(crate) finish: Finish,
+}
+
+/// How a field's value of type `store` is parsed: strictly where its own
+/// `Deserialize` would change a value (`Decimal`, S7-4), and for a `secret`
+/// field with an error that never echoes the value (R-0175, S7-1).
+pub(crate) fn seed_for(store: &TokenStream, name: &str, secret: bool) -> TokenStream {
+    let seed = quote!(::morm::__private::Body::<#store>::SEED);
+    if secret {
+        quote!(::morm::__private::SecretSeed(#name, #seed))
+    } else {
+        seed
+    }
+}
+
+/// The body of a `deserialize` function for `ident`, over `deserializer`
+/// of type `__D: Deserializer<'de>`: only `taken` are read, an unknown or
+/// repeated field is refused (R-0242), and each `fixed` field is set to its
+/// expression.
+pub(crate) fn de_body(
+    ident: &Ident,
+    taken: &[DeField],
+    fixed: &[(Ident, TokenStream)],
+) -> TokenStream {
     let rust_name = ident.to_string();
     let de = quote!(::morm::__private::serde::de);
-    let taken: Vec<&Out<'_>> = fields.iter().filter(|o| !o.deprecated).collect();
-    let names: Vec<String> = taken.iter().map(|o| bare(o.ident)).collect();
+    let names: Vec<String> = taken.iter().map(|o| bare(&o.ident)).collect();
     let vars: Vec<Ident> = (0..taken.len())
         .map(|i| format_ident!("__f{}", i))
         .collect();
-    let tys: Vec<&TokenStream> = taken.iter().map(|o| &o.value_ty).collect();
+    let tys = taken.iter().map(|o| &o.store);
     let arms = taken.iter().enumerate().map(|(i, o)| {
-        let (var, ty, name) = (&vars[i], &o.value_ty, bare(o.ident));
+        let (var, seed, name) = (&vars[i], &o.seed, &names[i]);
         quote!(
             #i => {
                 if #var.is_some() {
@@ -567,86 +664,137 @@ fn deserialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
                         <__A::Error as #de::Error>::duplicate_field(#name),
                     );
                 }
-                #var = ::core::option::Option::Some(#de::MapAccess::next_value::<#ty>(&mut map)?);
+                #var = ::core::option::Option::Some(
+                    #de::MapAccess::next_value_seed(&mut map, #seed)?,
+                );
             }
         )
     });
-    let mut k = 0;
-    let values = fields.iter().map(|o| {
-        let f = o.ident;
-        if let Some(default) = &o.default {
-            return quote!(#f: #default);
-        }
-        let (var, ty, name) = (&vars[k], &o.value_ty, bare(o.ident));
-        k += 1;
+    let values = taken.iter().enumerate().map(|(i, o)| {
+        let (f, var, ty, name) = (&o.ident, &vars[i], &o.store, &names[i]);
         let required = quote!(match #var {
             ::core::option::Option::Some(v) => v,
             ::core::option::Option::None => {
                 ::morm::__private::missing_field::<#ty, __A::Error>(#name)?
             }
         });
-        let value = match o.slot {
-            Slot::Plain => required,
-            Slot::WriteOnly => quote!(::morm::WriteOnly::new(#required)),
-            Slot::Patch => quote!(match #var {
+        let absent = quote!(
+            return ::core::result::Result::Err(
+                <__A::Error as #de::Error>::missing_field(#name),
+            )
+        );
+        let value = match o.finish {
+            Finish::Required => required,
+            Finish::Present => quote!(match #var {
+                ::core::option::Option::Some(v) => v,
+                ::core::option::Option::None => #absent,
+            }),
+            Finish::SomeRequired => quote!(match #var {
+                ::core::option::Option::Some(v) => ::core::option::Option::Some(v),
+                ::core::option::Option::None => #absent,
+            }),
+            Finish::WriteOnly => quote!(::morm::WriteOnly::new(#required)),
+            Finish::Patch => quote!(match #var {
                 ::core::option::Option::Some(v) => ::morm::Patch::Set(v),
                 ::core::option::Option::None => ::morm::Patch::Missing,
             }),
-            Slot::PatchWriteOnly => quote!(match #var {
+            Finish::PatchWriteOnly => quote!(match #var {
                 ::core::option::Option::Some(v) => ::morm::Patch::Set(::morm::WriteOnly::new(v)),
                 ::core::option::Option::None => ::morm::Patch::Missing,
             }),
         };
         quote!(#f: #value)
     });
-    let values: Vec<TokenStream> = values.collect();
+    let fixed = fixed.iter().map(|(f, v)| quote!(#f: #v));
+    quote!(
+        const FIELDS: &[&str] = &[#(#names),*];
+        struct __Visitor;
+        impl<'de> #de::Visitor<'de> for __Visitor {
+            type Value = #ident;
+
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(::core::concat!("struct ", #rust_name))
+            }
+
+            fn visit_map<__A: #de::MapAccess<'de>>(
+                self,
+                mut map: __A,
+            ) -> ::core::result::Result<#ident, __A::Error> {
+                #[allow(unused_imports)]
+                use ::morm::__private::PlainBody as _;
+                #(let mut #vars: ::core::option::Option<#tys> = ::core::option::Option::None;)*
+                while let ::core::option::Option::Some(i) =
+                    #de::MapAccess::next_key_seed(
+                        &mut map,
+                        ::morm::__private::FieldSeed(FIELDS),
+                    )?
+                {
+                    match i {
+                        #(#arms)*
+                        _ => {
+                            #de::MapAccess::next_value::<#de::IgnoredAny>(&mut map)?;
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(#ident { #(#values,)* #(#fixed,)* })
+            }
+        }
+        ::morm::__private::serde::Deserializer::deserialize_struct(
+            deserializer,
+            #rust_name,
+            FIELDS,
+            __Visitor,
+        )
+    )
+}
+
+/// `impl Deserialize` for `ident`, with `body` from [`de_body`].
+pub(crate) fn deserialize_impl(ident: &Ident, body: &TokenStream) -> TokenStream {
     quote!(
         impl<'de> ::morm::__private::serde::Deserialize<'de> for #ident {
             fn deserialize<__D: ::morm::__private::serde::Deserializer<'de>>(
                 deserializer: __D,
             ) -> ::core::result::Result<Self, __D::Error> {
-                const FIELDS: &[&str] = &[#(#names),*];
-                struct __Visitor;
-                impl<'de> #de::Visitor<'de> for __Visitor {
-                    type Value = #ident;
-
-                    fn expecting(
-                        &self,
-                        f: &mut ::core::fmt::Formatter<'_>,
-                    ) -> ::core::fmt::Result {
-                        f.write_str(::core::concat!("struct ", #rust_name))
-                    }
-
-                    fn visit_map<__A: #de::MapAccess<'de>>(
-                        self,
-                        mut map: __A,
-                    ) -> ::core::result::Result<#ident, __A::Error> {
-                        #(let mut #vars: ::core::option::Option<#tys> = ::core::option::Option::None;)*
-                        while let ::core::option::Option::Some(i) =
-                            #de::MapAccess::next_key_seed(
-                                &mut map,
-                                ::morm::__private::FieldSeed(FIELDS),
-                            )?
-                        {
-                            match i {
-                                #(#arms)*
-                                _ => {
-                                    #de::MapAccess::next_value::<#de::IgnoredAny>(&mut map)?;
-                                }
-                            }
-                        }
-                        ::core::result::Result::Ok(#ident { #(#values,)* })
-                    }
-                }
-                ::morm::__private::serde::Deserializer::deserialize_struct(
-                    deserializer,
-                    #rust_name,
-                    FIELDS,
-                    __Visitor,
-                )
+                #body
             }
         }
     )
+}
+
+/// `Deserialize` for a model or view `ident`: only its non-deprecated
+/// fields are taken, a missing `Option` is `None` and a missing `Patch` is
+/// `Missing` (R-0249); a deprecated one is filled as `Default` does.
+fn deserialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
+    let mut taken = Vec::new();
+    let mut fixed = Vec::new();
+    for o in fields {
+        if let Some(default) = &o.default {
+            fixed.push((o.ident.clone(), default.clone()));
+            continue;
+        }
+        let name = bare(o.ident);
+        let seed = if o.set_patch {
+            let ty = &o.value_ty;
+            quote!(::morm::__private::SetPatchSeed::<#ty>::SEED)
+        } else {
+            seed_for(&o.value_ty, &name, o.secret)
+        };
+        taken.push(DeField {
+            ident: o.ident.clone(),
+            store: o.value_ty.clone(),
+            seed,
+            finish: match o.slot {
+                Slot::Plain => Finish::Required,
+                Slot::WriteOnly => Finish::WriteOnly,
+                Slot::Patch => Finish::Patch,
+                Slot::PatchWriteOnly => Finish::PatchWriteOnly,
+            },
+        });
+    }
+    deserialize_impl(ident, &de_body(ident, &taken, &fixed))
 }
 
 /// The model's own `Debug`, `Serialize` and, opted in, `Deserialize`.
@@ -664,13 +812,8 @@ fn model_items(ir: &StructIr, def: &ModelDef, errors: &mut Errors) -> TokenStrea
     let mut out = debug_and_serialize(&ir.ident, &fields);
     // R-0157, R-0245.
     if errors.check(flag(&ir.args, "deserialize")).unwrap_or(false) {
-        for flat in &def.flats {
-            errors.push(syn::Error::new_spanned(
-                &flat.field,
-                "`#[model(deserialize)]` can't take a flattened `#[morm::columns]` set, which \
-                 has no `Deserialize`",
-            ));
-        }
+        // A flattened set parses as a nested object, through the set's own
+        // `Deserialize`.
         out.extend(deserialize(&ir.ident, &fields));
     } else {
         out.extend(no_deserialize(
@@ -722,10 +865,7 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
         let field = field_of(f.item);
         let (fvis, fid) = (&field.vis, &field.ident);
         let docs = field.attrs.iter().filter(|a| a.path().is_ident("doc"));
-        let ty = match f.item {
-            ItemDef::Col(i) => def.cols[i].emit_ty.to_token_stream(),
-            ItemDef::Flat(j) => def.flats[j].path.to_token_stream(),
-        };
+        let ty = inner_ty(def, f);
         let ty = match f.slot {
             Slot::Plain => ty,
             Slot::WriteOnly => quote!(::morm::WriteOnly<#ty>),
@@ -855,6 +995,11 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
                     (Slot::WriteOnly, _) => quote!(::morm::WriteOnly::__unread()),
                     (Slot::PatchWriteOnly, _) => quote!(::morm::Patch::Missing),
                     (Slot::Plain, ItemDef::Col(i)) => read(i),
+                    // A NOT NULL column always holds a value: `Set(v)`.
+                    (Slot::Patch, ItemDef::Col(i)) if strips(def, f) => {
+                        let r = read(i);
+                        quote!(::morm::__private::NotNullOption::into_patch(#r))
+                    }
                     (Slot::Patch, ItemDef::Col(i)) => {
                         let r = read(i);
                         quote!(::morm::Patch::Set(#r))
@@ -902,10 +1047,20 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     // R-0233: From<Model> for the view, and nothing the other way.
     let from_fields = v.fields.iter().map(|f| {
         let name = item_ident(def, f.item);
+        // A `not_null` `Option` that's `None` is the column's default, not
+        // yet written: `Missing`.
+        let strip = strips(def, f);
         let value = match f.slot {
             Slot::Plain => quote!(m.#name),
             Slot::WriteOnly => quote!(::morm::WriteOnly::new(m.#name)),
+            Slot::Patch if strip => quote!(::morm::__private::NotNullOption::into_patch(m.#name)),
             Slot::Patch => quote!(::morm::Patch::Set(m.#name)),
+            Slot::PatchWriteOnly if strip => quote!(
+                match ::morm::__private::NotNullOption::into_patch(m.#name) {
+                    ::morm::Patch::Set(v) => ::morm::Patch::Set(::morm::WriteOnly::new(v)),
+                    ::morm::Patch::Missing => ::morm::Patch::Missing,
+                }
+            ),
             Slot::PatchWriteOnly => quote!(::morm::Patch::Set(::morm::WriteOnly::new(m.#name))),
         };
         quote!(#name: #value)

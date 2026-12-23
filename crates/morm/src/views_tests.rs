@@ -369,3 +369,308 @@ impl Event {
         }
     }
 }
+
+/// Secrets of several types, in an `input` view, a `patch` view and a
+/// model with `deserialize`.
+#[model(table = "logins", deserialize, no_default)]
+#[view(pub LoginIn, input = "password, pin, since, window")]
+#[view(pub LoginPatch, patch = "password, pin, since, window")]
+pub struct Login {
+    #[col(pk)]
+    pub id: i64,
+    #[col(secret)]
+    pub password: String,
+    #[col(secret)]
+    pub pin: i32,
+    #[col(secret)]
+    pub since: Timestamp,
+    #[col(secret)]
+    pub window: crate::Range<i64>,
+}
+
+// covers: R-0175, R-0244, R-0758, R-0157
+#[test]
+fn a_secret_sent_in_the_wrong_shape_is_named_but_never_echoed() {
+    let good = json!({
+        "password": "pw",
+        "pin": 1,
+        "since": "2026-05-01T12:00:00Z",
+        "window": "empty",
+    });
+    // Each wrong shape, with a value that must not come back.
+    let wrong: &[(&str, serde_json::Value, &str)] = &[
+        ("password", json!(12345678), "12345678"),
+        ("password", json!(true), "true"),
+        ("password", json!(["hunter2"]), "hunter2"),
+        ("password", json!({"hunter2": 1}), "hunter2"),
+        ("password", json!(1.5), "1.5"),
+        ("pin", json!("hunter2"), "hunter2"),
+        ("pin", json!(99999999999_i64), "99999999999"),
+        ("pin", json!(-99999999999_i64), "99999999999"),
+        ("pin", json!(1.5), "1.5"),
+        ("pin", json!(null), "null"),
+        ("since", json!("hunter2"), "hunter2"),
+        ("since", json!(4242), "4242"),
+        ("window", json!("hunter2"), "hunter2"),
+        ("window", json!({"lower": 4242}), "4242"),
+        ("window", json!(4242), "4242"),
+    ];
+    for (field, value, shown) in wrong {
+        let mut body = good.clone();
+        body[*field] = value.clone();
+        let text = body.to_string();
+        let mut model_body = body.clone();
+        model_body["id"] = json!(1);
+        let model_text = model_body.to_string();
+        let errors = [
+            serde_json::from_str::<LoginIn>(&text).map(|_| ()),
+            serde_json::from_str::<LoginPatch>(&text).map(|_| ()),
+            serde_json::from_str::<Login>(&model_text).map(|_| ()),
+        ];
+        for e in errors {
+            let e = e.expect_err(&text).to_string();
+            assert!(
+                e.starts_with(&format!(
+                    "invalid value for the secret field `{field}`: its value isn't shown"
+                )),
+                "{text}: {e}"
+            );
+            assert!(!e.contains(shown), "{text}: {e}");
+        }
+    }
+    // The right shapes parse.
+    let i: LoginIn = serde_json::from_value(good.clone()).unwrap();
+    assert_eq!(i.pin.for_write(), Some(&1));
+    let p: LoginPatch = serde_json::from_value(json!({"pin": 2})).unwrap();
+    assert!(matches!(p.pin, Patch::Set(_)) && matches!(p.password, Patch::Missing));
+    let mut model_body = good;
+    model_body["id"] = json!(1);
+    let m: Login = serde_json::from_value(model_body).unwrap();
+    assert_eq!((m.pin, m.window), (1, crate::Range::Empty));
+}
+
+// covers: R-0241
+#[test]
+fn a_timestamp_with_a_multi_byte_character_is_an_error_never_a_panic() {
+    let at = |s: &str| serde_json::from_value::<Timestamp>(json!(s));
+    // The review's input: byte 14 after the year starts a two-byte `é`.
+    assert!(at("2026-05-01T12:00:0\u{e9}Z").is_err());
+    // A multi-byte character at each byte of a valid timestamp, and in
+    // place of each character.
+    let valid = "2026-05-01T12:00:00.250000+02:00";
+    assert!(at(valid).is_ok());
+    for odd in ['\u{e9}', '\u{65e5}', '\u{1f600}'] {
+        for i in 0..=valid.len() {
+            let mut s = valid.to_owned();
+            s.insert(i, odd);
+            assert!(at(&s).is_err(), "{s}");
+            if i < valid.len() {
+                let mut s = valid.to_owned();
+                s.replace_range(i..=i, &odd.to_string());
+                assert!(at(&s).is_err(), "{s}");
+            }
+        }
+    }
+    // A fuzz-style sweep: every string of up to 4 characters from a small
+    // alphabet, and 200 000 pseudo-random ones of up to 40, near a valid
+    // timestamp, each an error or a timestamp, never a panic.
+    let alphabet: Vec<char> = "0129-:T.Z+ \u{e9}\u{65e5}\u{1f600}".chars().collect();
+    let mut short = vec![String::new()];
+    for _ in 0..4 {
+        let next: Vec<String> = short
+            .iter()
+            .flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}")))
+            .collect();
+        for s in &next {
+            let _ = at(s);
+        }
+        short = next;
+    }
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut rand = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let base: Vec<char> = valid.chars().collect();
+    for _ in 0..200_000 {
+        let len = (rand() % 41) as usize;
+        let s: String = (0..len)
+            .map(|i| {
+                if rand() % 4 == 0 {
+                    alphabet[(rand() % alphabet.len() as u64) as usize]
+                } else {
+                    base.get(i).copied().unwrap_or('0')
+                }
+            })
+            .collect();
+        let _ = at(&s);
+    }
+}
+
+/// A `not_null` `Option` field, filled by its default on insert, in an
+/// `input` and a `patch` view.
+#[model(table = "stock")]
+#[view(pub StockIn, input = "n, note")]
+#[view(pub StockPatch, patch = "n, note, code")]
+pub struct Stock {
+    #[col(pk)]
+    pub id: i64,
+    #[col(not_null, default = "0")]
+    pub n: Option<i32>,
+    pub note: Option<String>,
+    #[col(not_null, default = "'x'", secret)]
+    pub code: Option<String>,
+}
+
+// covers: R-0251, R-0248, R-0247
+#[test]
+fn a_not_null_option_is_a_plain_patch_so_null_is_refused() {
+    // The field's type is Patch<i32>, not Patch<Option<i32>>.
+    let p: StockPatch = serde_json::from_str(r#"{"n": 5}"#).unwrap();
+    let n: Patch<i32> = p.n;
+    assert_eq!(n, Patch::Set(5));
+    let missing: StockPatch = serde_json::from_str("{}").unwrap();
+    assert_eq!(missing.n, Patch::Missing);
+    assert!(matches!(missing.code, Patch::Missing));
+    let e = serde_json::from_str::<StockPatch>(r#"{"n": null}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("invalid type: null, expected i32"), "{e}");
+    // A secret one is refused too, without the value.
+    let e = serde_json::from_str::<StockPatch>(r#"{"code": null}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.starts_with("invalid value for the secret field `code`"),
+        "{e}"
+    );
+    let p: StockPatch = serde_json::from_str(r#"{"code": "c"}"#).unwrap();
+    let code: Patch<WriteOnly<String>> = p.code;
+    assert!(matches!(code, Patch::Set(w) if w.for_write().map(String::as_str) == Some("c")));
+    // A nullable column next to it still takes null.
+    let p: StockPatch = serde_json::from_str(r#"{"note": null}"#).unwrap();
+    assert_eq!(p.note, Patch::Set(None));
+    // From the model: None is the default, not yet written, so Missing.
+    let stock = |n, code: Option<&str>| Stock {
+        id: 1,
+        n,
+        note: None,
+        code: code.map(str::to_owned),
+    };
+    let p = StockPatch::from(stock(None, None));
+    assert_eq!(p.n, Patch::Missing);
+    assert!(matches!(p.code, Patch::Missing));
+    let p = StockPatch::from(stock(Some(3), Some("c")));
+    assert_eq!(p.n, Patch::Set(3));
+    assert!(matches!(p.code, Patch::Set(_)));
+    assert_eq!(
+        serde_json::to_value(&p).unwrap(),
+        json!({"n": 3, "note": null})
+    );
+    // An input view keeps Option<T>: missing or null is the default.
+    let i: StockIn = serde_json::from_str("{}").unwrap();
+    let n: Option<i32> = i.n;
+    assert_eq!(n, None);
+    let i: StockIn = serde_json::from_str(r#"{"n": null, "note": null}"#).unwrap();
+    assert_eq!(i.n, None);
+    let i: StockIn = serde_json::from_str(r#"{"n": 7}"#).unwrap();
+    assert_eq!(i.n, Some(7));
+}
+
+/// `Decimal` fields of each shape, in an `input` view, a `patch` view and a
+/// model with `deserialize`.
+#[cfg(feature = "decimal")]
+#[model(table = "amounts", deserialize)]
+#[view(pub AmountIn, input = "total, tip, parts, band")]
+#[view(pub AmountPatch, patch = "total, tip, parts, band")]
+pub struct Amount {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "numeric(28, 2)")]
+    pub total: crate::Decimal,
+    #[col(sql = "numeric(28, 2)")]
+    pub tip: Option<crate::Decimal>,
+    #[col(sql = "numeric(28, 2)[]")]
+    pub parts: Vec<crate::Decimal>,
+    pub band: Option<crate::Range<crate::Decimal>>,
+}
+
+// covers: R-0241, R-0157
+#[cfg(feature = "decimal")]
+#[test]
+fn a_decimal_takes_a_string_or_an_integer_and_refuses_a_float() {
+    use std::str::FromStr;
+    let d = |s: &str| crate::Decimal::from_str(s).unwrap();
+    let long = "12345678901234567.89";
+    let body = |total: serde_json::Value| {
+        json!({
+            "id": 1,
+            "total": total,
+            "tip": "0.10",
+            "parts": ["1.5", 2],
+            "band": {"lower": "1.25", "upper": 3, "lower_inclusive": true, "upper_inclusive": false},
+        })
+    };
+    let strip_id = |mut v: serde_json::Value| {
+        v.as_object_mut().unwrap().remove("id");
+        v
+    };
+    // A string is read exactly, and an integer as it is.
+    for (total, want) in [(json!(long), long), (json!(7), "7"), (json!(-3), "-3")] {
+        let m: Amount = serde_json::from_value(body(total.clone())).unwrap();
+        assert_eq!(m.total.to_string(), want);
+        assert_eq!(m.tip, Some(d("0.10")));
+        assert_eq!(m.parts, vec![d("1.5"), d("2")]);
+        assert_eq!(
+            m.band,
+            Some(crate::Range::Bounds {
+                lower: std::ops::Bound::Included(d("1.25")),
+                upper: std::ops::Bound::Excluded(d("3")),
+            })
+        );
+        let i: AmountIn = serde_json::from_value(strip_id(body(total.clone()))).unwrap();
+        assert_eq!(i.total.to_string(), want);
+        let p: AmountPatch = serde_json::from_value(strip_id(body(total))).unwrap();
+        assert_eq!(p.total, Patch::Set(d(want)));
+        // The model reads back what it writes.
+        let back: Amount = serde_json::from_value(serde_json::to_value(&m).unwrap()).unwrap();
+        assert_eq!((back.total, back.parts), (m.total, m.parts));
+    }
+    // A float is refused in every shape, in every place, even one that
+    // would read back unchanged.
+    let float = |path: &str, v: f64| {
+        let mut b = body(json!("1"));
+        match path {
+            "total" | "tip" => b[path] = json!(v),
+            "parts" => b["parts"] = json!(["1", v]),
+            _ => b["band"]["lower"] = json!(v),
+        }
+        b
+    };
+    for path in ["total", "tip", "parts", "band"] {
+        for v in [12_345_678_901_234_567.89, 0.1, 1.0, 1e3] {
+            let b = float(path, v);
+            let errors = [
+                serde_json::from_value::<Amount>(b.clone()).map(|_| ()),
+                serde_json::from_value::<AmountIn>(strip_id(b.clone())).map(|_| ()),
+                serde_json::from_value::<AmountPatch>(strip_id(b.clone())).map(|_| ()),
+            ];
+            for e in errors {
+                let e = e.expect_err(&b.to_string()).to_string();
+                assert!(
+                    e.starts_with(
+                        "a decimal is sent as a string, such as \"12.50\", or an integer"
+                    ),
+                    "{b}: {e}"
+                );
+            }
+        }
+    }
+    // A string past what a Decimal holds is refused, never rounded.
+    let e = serde_json::from_value::<Amount>(body(json!("1.00000000000000000000000000001")))
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("invalid value: string"), "{e}");
+}

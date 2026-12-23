@@ -134,8 +134,11 @@ pub mod __private {
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
     pub use crate::values::{
-        DeserializeProbe, FieldSeed, NoDeserialize, Redacted, RedactedPatch, missing_field,
+        Body, DeserializeProbe, FieldSeed, NoDeserialize, NotNullOption, PlainBody, PlainSeed,
+        Redacted, RedactedPatch, SecretSeed, SetPatch, SetPatchSeed, missing_field,
     };
+    #[cfg(feature = "decimal")]
+    pub use crate::values::{ExactDecimal, ExactSeed, ExactShape};
 
     /// The built-in bases, by the names `base = ".."` takes.
     pub mod bases {

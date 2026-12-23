@@ -177,6 +177,11 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 /// fraction past the microsecond is refused, never rounded.
 fn parse_rfc3339(s: &str) -> Result<Timestamp, &'static str> {
     const BAD: &str = "an RFC 3339 timestamp, such as 2026-05-01T12:00:00Z";
+    // RFC 3339 is ASCII, and the slices below index bytes: a multi-byte
+    // character would put one off a char boundary and panic (S7-2).
+    if !s.is_ascii() {
+        return Err(BAD);
+    }
     fn num(s: &str) -> Result<i64, &'static str> {
         if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
             return Err(BAD);

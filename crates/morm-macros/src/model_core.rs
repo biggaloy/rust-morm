@@ -2716,8 +2716,11 @@ pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
         ));
     }
     let mut names: Vec<(String, Span)> = Vec::new();
+    // Each field's `not_null` `Option`, whose column can't hold NULL.
+    let mut not_null_options: Vec<bool> = Vec::new();
     for field in &ir.fields {
         if let Some(col) = parse_col(field, &Site::Set, false, &mut errors) {
+            not_null_options.push(col.not_null && col.option && col.wrapper == Wrapper::None);
             if names.iter().any(|(n, _)| *n == col.name) {
                 errors.push(syn::Error::new(
                     field.ident.span(),
@@ -2759,7 +2762,54 @@ pub(crate) fn columns(ir: &StructIr, salt: &str) -> syn::Result<TokenStream> {
         quote!(#(#attrs)* #col #name: #ty,)
     });
     let macro_name = format_ident!("__morm_columns_{}_{}", ident, salt);
+    // A set parses as a nested object, refusing unknown fields: whole in an
+    // `input` view and under `#[model(deserialize)]`, and in a `patch` view
+    // through `SetPatch`, which takes it whole: every key must be sent, and
+    // `null` is refused on a `not_null` `Option` field (step 07, question 1
+    // (b)). A set can't hold a
+    // `secret` field (`SET_KEYS`), so no value here is secret.
+    let de_fields = |patch: bool| -> Vec<crate::views::DeField> {
+        ir.fields
+            .iter()
+            .zip(&not_null_options)
+            .map(|(f, &strip)| {
+                let name = bare(&f.ident);
+                let ty = &f.ty;
+                let (store, finish) = if patch && strip {
+                    (
+                        quote!(<#ty as ::morm::__private::NotNullOption>::Inner),
+                        crate::views::Finish::SomeRequired,
+                    )
+                } else if patch {
+                    (ty.to_token_stream(), crate::views::Finish::Present)
+                } else {
+                    (ty.to_token_stream(), crate::views::Finish::Required)
+                };
+                crate::views::DeField {
+                    ident: f.ident.clone(),
+                    seed: crate::views::seed_for(&store, &name, false),
+                    store,
+                    finish,
+                }
+            })
+            .collect()
+    };
+    let deserialize = crate::views::deserialize_impl(
+        ident,
+        &crate::views::de_body(ident, &de_fields(false), &[]),
+    );
+    let patch_body = crate::views::de_body(ident, &de_fields(true), &[]);
     Ok(quote!(
+        #deserialize
+
+        impl ::morm::__private::SetPatch for #ident {
+            fn __morm_patch<'de, __D: ::morm::__private::serde::Deserializer<'de>>(
+                deserializer: __D,
+            ) -> ::core::result::Result<Self, __D::Error> {
+                #patch_body
+            }
+        }
+
         #(#flat_types)*
 
         impl #ident {
