@@ -387,6 +387,47 @@ fn an_explicit_name_postgres_already_holds_is_refused() {
     assert_eq!(e.len(), 6, "{e:?}");
 }
 
+// covers: R-0330, T-0030
+#[test]
+fn postgres_18_not_null_names_are_refused_for_constraints() {
+    let e = errors(
+        quote!(
+            table = "nn",
+            checks(constraint = "nn_a_not_null", sql = "a > 0"),
+            indexes(index(cols = "d", unique, name = "nn_id_not_null"),)
+        ),
+        quote!(
+            struct P {
+                #[col(pk)]
+                id: i64,
+                #[col(not_null, default = "1")]
+                a: Option<i32>,
+                // A nullable column has no NOT NULL constraint, and an
+                // index isn't a constraint.
+                #[col(check = "b > 0", check_name = "nn_b_not_null")]
+                b: Option<i32>,
+                #[col(index(name = "nn_c_not_null"))]
+                c: Option<i32>,
+                d: Option<i32>,
+            }
+        ),
+    );
+    for (name, held) in [
+        (
+            "nn_a_not_null",
+            "`a`'s NOT NULL constraint in table `nn` (on Postgres 18)",
+        ),
+        (
+            "nn_id_not_null",
+            "`id`'s NOT NULL constraint in table `nn` (on Postgres 18)",
+        ),
+    ] {
+        let want = format!("is named `{name}`, which Postgres already gives {held}, so it would");
+        assert!(e.iter().any(|m| m.contains(&want)), "{want}: {e:?}");
+    }
+    assert_eq!(e.len(), 2, "{e:?}");
+}
+
 // covers: R-0137, R-0158, R-0167, R-1297, R-0330
 #[test]
 fn foreign_keys_and_checks_take_explicit_names() {

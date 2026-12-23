@@ -1,0 +1,11 @@
+error: `#[col(check)]` on `c` is named `nn2_c_not_null`, which Postgres already gives `c`'s NOT NULL constraint in table `nn2` (on Postgres 18), so it would refuse the table: give it another name
+  --> ui/fail/model_not_null_constraint_names.rs:26:44
+   |
+26 |     #[col(not_null, default = "1", check = "c > 0", check_name = "nn2_c_not_null")]
+   |                                            ^^^^^^^
+
+error[E0080]: evaluation panicked: the foreign key on `a` is named `nn_a_not_null`, which Postgres already gives `a`'s NOT NULL constraint in table `nn` (on Postgres 18), so it would refuse the table: give it another name
+  --> ui/fail/model_not_null_constraint_names.rs:16:11
+   |
+16 |     #[col(fk = Nn::id, fk_name = "nn_a_not_null")]
+   |           ^^ evaluation of `_` failed here

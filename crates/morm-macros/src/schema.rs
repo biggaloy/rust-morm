@@ -1256,22 +1256,41 @@ pub(crate) fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> S
     out
 }
 
+/// A name Postgres already holds for the table ([`taken`]).
+struct Taken {
+    name: String,
+    /// What holds it, for the error.
+    what: String,
+    /// A relation in the table's schema: no index or unique constraint may
+    /// take its name.
+    relation: bool,
+    /// One of the table's constraints: no constraint may take its name.
+    constraint: bool,
+}
+
 /// The names Postgres already holds for the table, in its schema, before
-/// any of the model's own (R-0327, R-0330): `(name, what, relation)`. The
-/// table itself, its primary key's `{table}_pkey` (a constraint and its
-/// index), and each identity or `serial` column's sequence
-/// `{table}_{column}_seq`, as Postgres names them. A relation's name can't
-/// be an index's or a unique constraint's; the key's can't be any
-/// constraint's either.
-fn taken(def: &ModelDef) -> Vec<(String, String, bool)> {
+/// any of the model's own (R-0327, R-0330), as Postgres names them: the
+/// table itself and each identity or `serial` column's sequence
+/// `{table}_{column}_seq` (relations), its primary key's `{table}_pkey` (a
+/// constraint and its index), and on Postgres 18 each NOT NULL column's
+/// `{table}_{column}_not_null` (constraints, S6-13). A column whose type
+/// isn't written as `Option` may still be one behind an alias, so its NOT
+/// NULL name is checked in a const assertion instead ([`not_null_names`]).
+fn taken(def: &ModelDef) -> Vec<Taken> {
     let table = &def.table;
-    let mut out = vec![(table.clone(), format!("the table `{table}` itself"), true)];
+    let mut out = vec![Taken {
+        name: table.clone(),
+        what: format!("the table `{table}` itself"),
+        relation: true,
+        constraint: false,
+    }];
     if def.cols.iter().any(|c| c.pk) {
-        out.push((
-            pg_object_name(table, None, "pkey"),
-            format!("table `{table}`'s primary key"),
-            false,
-        ));
+        out.push(Taken {
+            name: pg_object_name(table, None, "pkey"),
+            what: format!("table `{table}`'s primary key"),
+            relation: true,
+            constraint: true,
+        });
     }
     for c in def.cols.iter().filter(|c| c.stored()) {
         let serial = c.sql.as_deref().is_some_and(|s| {
@@ -1281,10 +1300,75 @@ fn taken(def: &ModelDef) -> Vec<(String, String, bool)> {
             )
         });
         if c.identity || serial {
-            out.push((
-                pg_object_name(table, Some(&c.name), "seq"),
-                format!("`{}`'s sequence in table `{table}`", c.path),
-                true,
+            out.push(Taken {
+                name: pg_object_name(table, Some(&c.name), "seq"),
+                what: format!("`{}`'s sequence in table `{table}`", c.path),
+                relation: true,
+                constraint: false,
+            });
+        }
+        if c.pk || c.identity || (c.option && c.not_null) {
+            out.push(Taken {
+                name: pg_object_name(table, Some(&c.name), "not_null"),
+                what: not_null_what(def, c),
+                relation: false,
+                constraint: true,
+            });
+        }
+    }
+    out
+}
+
+/// What holds a NOT NULL column's constraint name, for the error.
+fn not_null_what(def: &ModelDef, c: &ColDef) -> String {
+    format!(
+        "`{}`'s NOT NULL constraint in table `{}` (on Postgres 18)",
+        c.path, def.table
+    )
+}
+
+/// For each column whose type isn't written as `Option`, so whose
+/// nullability is known only to the compiler (S5-23), a const assertion
+/// that no constraint takes its Postgres 18 NOT NULL name,
+/// `{table}_{column}_not_null`, unless the column is nullable (S6-13).
+fn not_null_names(def: &ModelDef, sd: &SchemaDef) -> TokenStream {
+    let mut named: Vec<(&str, &str, Span)> = Vec::new();
+    named.extend(
+        sd.indexes
+            .iter()
+            .filter(|ix| ix.is_constraint())
+            .map(|ix| (ix.name.as_str(), ix.what.as_str(), ix.span)),
+    );
+    named.extend(
+        sd.fks
+            .iter()
+            .map(|f| (f.name.as_str(), f.what.as_str(), f.span)),
+    );
+    named.extend(
+        sd.checks
+            .iter()
+            .map(|c| (c.name.as_str(), c.what.as_str(), c.span)),
+    );
+    let mut out = TokenStream::new();
+    for c in def
+        .cols
+        .iter()
+        .filter(|c| c.stored() && !c.option && !c.pk && !c.identity)
+    {
+        let reserved = pg_object_name(&def.table, Some(&c.name), "not_null");
+        for (name, what, span) in named.iter().filter(|(n, _, _)| *n == reserved) {
+            let message = format!(
+                "{what} is named `{name}`, which Postgres already gives {}, so it would refuse \
+                 the table: give it another name",
+                not_null_what(def, c)
+            );
+            let nullable = nullable_tokens(c);
+            out.extend(crate::model_core::respan(
+                quote!(
+                    #[allow(clippy::assertions_on_constants)]
+                    const _: () = ::core::assert!(#nullable, #message);
+                ),
+                *span,
             ));
         }
     }
@@ -1300,6 +1384,8 @@ struct Named<'a> {
     /// An index, or a unique constraint and its index: a relation in the
     /// table's schema.
     relation: bool,
+    /// A constraint: a foreign key, a CHECK or a unique constraint.
+    constraint: bool,
 }
 
 /// R-0329, R-0330: a name two of the model's objects share, or one of them
@@ -1320,6 +1406,7 @@ fn names(
             what: ix.what.clone(),
             span: ix.span,
             relation: true,
+            constraint: ix.is_constraint(),
         });
     }
     for fk in fks {
@@ -1329,6 +1416,7 @@ fn names(
             what: fk.what.clone(),
             span: fk.span,
             relation: false,
+            constraint: true,
         });
     }
     for c in checks {
@@ -1338,15 +1426,15 @@ fn names(
             what: c.what.clone(),
             span: c.span,
             relation: false,
+            constraint: true,
         });
     }
     let taken = taken(def);
     for (i, n) in all.iter().enumerate() {
         let name = n.name;
-        if let Some((_, held, _)) = taken
-            .iter()
-            .find(|(t, _, relation)| t == name && (n.relation || !relation))
-        {
+        if let Some(Taken { what: held, .. }) = taken.iter().find(|t| {
+            t.name == name && ((n.relation && t.relation) || (n.constraint && t.constraint))
+        }) {
             errors.push(syn::Error::new(
                 n.span,
                 format!(
@@ -1561,6 +1649,9 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let sd = parse(ir, &def)?;
     let ident = &ir.ident;
     let vis = &ir.vis;
+
+    // Postgres 18's NOT NULL names, where nullability is the compiler's.
+    out.extend(not_null_names(&def, &sd));
 
     // Each read column's SQL type, on its marker, for foreign keys that
     // point to it (R-0167, R-0224).
