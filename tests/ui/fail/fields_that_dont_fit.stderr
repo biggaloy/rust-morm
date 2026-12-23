@@ -1,0 +1,235 @@
+error[E0277]: the trait bound `Point: SqlType` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:38:13
+   |
+38 |     pub at: Point,
+   |             ^^^^^ unsatisfied trait bound
+   |
+help: the trait `SqlType` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `SqlType`:
+             &T
+             Box<str>
+             Cow<'_, str>
+             IpAddr
+             NonZero<i128>
+             NonZero<i16>
+             NonZero<i32>
+             NonZero<i64>
+           and $N others
+
+error[E0599]: the associated function or constant `LIST_CAST` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+15 | pub struct Point {
+   | ---------------- doesn't satisfy `Point: SqlType`
+...
+25 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<Point>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: ListOf`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Point: SqlType`
+           which is required by `morm::__private::Probe<Point>: morm::__private::ListOf`
+note: the trait `SqlType` must be implemented
+  --> $WORKSPACE/crates/morm/src/param.rs
+   |
+   | pub trait SqlType {
+   | ^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the associated function or constant `LIST_CARRIER` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+15 | pub struct Point {
+   | ---------------- doesn't satisfy `Point: SqlType`
+...
+25 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<Point>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: ListOf`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Point: SqlType`
+           which is required by `morm::__private::Probe<Point>: morm::__private::ListOf`
+note: the trait `SqlType` must be implemented
+  --> $WORKSPACE/crates/morm/src/param.rs
+   |
+   | pub trait SqlType {
+   | ^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+25 | #[model]
+   | ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             &'a [u8]
+             &'a str
+             Box<T>
+             Box<[T]>
+             Box<str>
+             Cow<'a, str>
+             HashMap<String, std::option::Option<String>, S>
+             IpAddr
+           and $N others
+note: required by a bound in `morm::__private::ReadFromSql::read`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ---- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+25 | #[model]
+   | ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             &'a [u8]
+             &'a str
+             Box<T>
+             Box<[T]>
+             Box<str>
+             Cow<'a, str>
+             HashMap<String, std::option::Option<String>, S>
+             IpAddr
+           and $N others
+note: required by a bound in `morm::__private::ReadFromSql::read_as`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ------- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `on_text` of type `i32` is an integer type, so its column must be an integer column that holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` is `text`. Write `sql` as one of those, or leave it out for the smallest column that holds the type
+  --> ui/fail/fields_that_dont_fit.rs:31:18
+   |
+31 |     pub on_text: i32,
+   |                  ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `embedding`'s type `Vec<f32>` can't sit on its `sql` `vector(3)`: `vector` is a type morm doesn't know, which only a type with a text form (`String`, `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to it; morm's enum, domain and composite types sit only on their own type. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/fields_that_dont_fit.rs:33:20
+   |
+33 |     pub embedding: Vec<f32>,
+   |                    ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `on_domain` of type `i32` is an integer type, so its column must be an integer column that holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` is `my_positive_int`. Write `sql` as one of those, or leave it out for the smallest column that holds the type
+  --> ui/fail/fields_that_dont_fit.rs:35:20
+   |
+35 |     pub on_domain: i32,
+   |                    ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `aliased` of type `Small` is an integer type, so its column must be an integer column that holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` is `text`. Write `sql` as one of those, or leave it out for the smallest column that holds the type
+  --> ui/fail/fields_that_dont_fit.rs:37:18
+   |
+37 |     pub aliased: Small,
+   |                  ^^^^^ evaluation of `_` failed here
+
+error[E0277]: `at`'s type `Point` isn't a type morm can store in a column: it doesn't implement `morm::SqlType`
+  --> ui/fail/fields_that_dont_fit.rs:38:13
+   |
+38 |     pub at: Point,
+   |             ^^^^^ this field's type has no `SqlType`
+   |
+help: the trait `SqlType` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = note: morm maps Rust's integers and floats, `bool`, `char`, the string types, `Vec<u8>`, `Decimal`, `morm::Numeric`, the timestamp types, `Uuid`, `serde_json::Value`, `IpAddr`, `morm::Range<T>` and lists of them; a type of your own implements `morm::SqlType` to declare its cast, its carrier and the column types it carries
+   = help: the following other types implement trait `SqlType`:
+             &T
+             Box<str>
+             Cow<'_, str>
+             IpAddr
+             NonZero<i128>
+             NonZero<i16>
+             NonZero<i32>
+             NonZero<i64>
+           and $N others
+note: required for `Point` to implement `_::MormField`
+  --> ui/fail/fields_that_dont_fit.rs:38:13
+   |
+38 |     pub at: Point,
+   |             ^^^^^
+note: required by a bound in `_::field`
+  --> ui/fail/fields_that_dont_fit.rs:38:13
+   |
+38 |     pub at: Point,
+   |             ^^^^^ required by this bound in `field`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:43:58
+   |
+43 |     let _ = Condition::<Shape>::new().by(Shape::F.small, 1_i64);
+   |                                       --                 ^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |                                       |
+   |                                       required by a bound introduced by this call
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<i128>
+             Fits<i64>
+             Fits<std::option::Option<i128>>
+             Fits<std::option::Option<i64>>
+note: required by a bound in `Condition::<M>::by`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn by<T, C, V>(mut self, column: Column<M, T, C>, value: V) -> Self
+   |            -- required by a bound in this associated function
+...
+   |         V: Fits<T> + Send + 'static,
+   |            ^^^^^^^ required by this bound in `Condition::<M>::by`
+
+error[E0277]: the trait bound `std::option::Option<i32>: Fits<i32>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:45:58
+   |
+45 |     let _ = Condition::<Shape>::new().by(Shape::F.small, Some(1_i32));
+   |                                       --                 ^^^^^^^^^^^ the trait `Fits<i32>` is not implemented for `std::option::Option<i32>`
+   |                                       |
+   |                                       required by a bound introduced by this call
+   |
+help: the trait `Fits<i32>` is not implemented for `std::option::Option<i32>`
+      but trait `Fits<std::option::Option<_>>` is implemented for it
+  --> $WORKSPACE/crates/morm/src/convert.rs
+   |
+   | impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `std::option::Option<_>`, found `i32`
+note: required by a bound in `Condition::<M>::by`
+  --> $WORKSPACE/crates/morm/src/hooks.rs
+   |
+   |     pub fn by<T, C, V>(mut self, column: Column<M, T, C>, value: V) -> Self
+   |            -- required by a bound in this associated function
+...
+   |         V: Fits<T> + Send + 'static,
+   |            ^^^^^^^ required by this bound in `Condition::<M>::by`

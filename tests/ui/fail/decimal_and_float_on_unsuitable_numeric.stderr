@@ -1,0 +1,23 @@
+error[E0080]: evaluation panicked: `total` is a `Decimal` on `numeric(40,2)`, whose values may have more than the 28 significant digits `Decimal` holds exactly, so a value read back could only be refused. Use `morm::Numeric`, which holds every `numeric` value, or a `numeric` with a precision and scale of 28 or less
+  --> ui/fail/decimal_and_float_on_unsuitable_numeric.rs:12:16
+   |
+12 |     pub total: Decimal,
+   |                ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `rate` is a `Decimal` on `numeric(30,29)`, whose values may have more than the 28 significant digits `Decimal` holds exactly, so a value read back could only be refused. Use `morm::Numeric`, which holds every `numeric` value, or a `numeric` with a precision and scale of 28 or less
+  --> ui/fail/decimal_and_float_on_unsuitable_numeric.rs:15:15
+   |
+15 |     pub rate: Option<Decimal>,
+   |               ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `price`'s type `f64` can't sit on its `sql` `numeric(12,2)`: a float can't hold a decimal fraction exactly, so `f32` and `f64` are refused on `numeric`; use `Decimal`, or `morm::Numeric` for a value past its 28 digits. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/decimal_and_float_on_unsuitable_numeric.rs:18:16
+   |
+18 |     pub price: f64,
+   |                ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `weight`'s type `f32` can't sit on its `sql` `numeric`: a float can't hold a decimal fraction exactly, so `f32` and `f64` are refused on `numeric`; use `Decimal`, or `morm::Numeric` for a value past its 28 digits. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/decimal_and_float_on_unsuitable_numeric.rs:20:17
+   |
+20 |     pub weight: f32,
+   |                 ^^^ evaluation of `_` failed here
