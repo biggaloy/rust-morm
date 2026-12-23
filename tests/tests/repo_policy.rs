@@ -1242,7 +1242,11 @@ fn every_test_run_against_a_service_container_can_restart_it() {
     checked.sort();
     assert_eq!(
         checked,
-        ["ci.yml integration", "nightly.yml property", "release.yml test"],
+        [
+            "ci.yml integration",
+            "nightly.yml property",
+            "release.yml test"
+        ],
         "the jobs that run the restart tests against a service container"
     );
 }
