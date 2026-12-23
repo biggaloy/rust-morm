@@ -53,6 +53,18 @@ pub(crate) fn date_of(days: i32) -> Result<NaiveDate, BoxError> {
         .ok_or_else(out_of_range)
 }
 
+/// The time of day `m` microseconds after midnight: `24:00:00`, which
+/// Postgres's `time` holds, and anything outside a day are out of range,
+/// never wrapped (S13-1).
+pub(crate) fn time_of(m: i64) -> Result<NaiveTime, BoxError> {
+    if !(0..86_400_000_000).contains(&m) {
+        return Err(out_of_range());
+    }
+    let secs = u32::try_from(m / 1_000_000).map_err(|_| out_of_range())?;
+    let nanos = u32::try_from(m % 1_000_000).map_err(|_| out_of_range())? * 1000;
+    NaiveTime::from_num_seconds_from_midnight_opt(secs, nanos).ok_or_else(out_of_range)
+}
+
 /// Microseconds since midnight of `t`, its nanoseconds past the microsecond
 /// dropped.
 pub(crate) fn time_micros(t: &NaiveTime) -> i64 {
@@ -145,5 +157,17 @@ mod tests {
         assert!(date_of(i32::MAX).is_err());
         let t = NaiveTime::from_hms_nano_opt(1, 0, 0, 1_999).unwrap();
         assert_eq!(time_micros(&t), 3_600_000_001);
+        // S13-1: 24:00:00 is out of range, never midnight.
+        assert_eq!(
+            time_of(86_399_999_999).unwrap(),
+            NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).unwrap()
+        );
+        assert!(
+            time_of(86_400_000_000)
+                .unwrap_err()
+                .is::<crate::decode::OutOfRange>()
+        );
+        assert!(time_of(-1).is_err());
+        assert_eq!(time_of(0).unwrap(), NaiveTime::MIN);
     }
 }

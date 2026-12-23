@@ -1121,6 +1121,109 @@ async fn a_value_the_field_cant_hold_is_out_of_range_naming_the_column() {
     ));
 }
 
+/// The values at the edge of what chrono, `Decimal` and ranges of them hold
+/// (S13-1, S13-2).
+#[morm::model(table = "edges", no_default)]
+pub struct Edges {
+    pub t: Option<NaiveTime>,
+    pub d: Option<NaiveDate>,
+    pub ts: Option<Vec<NaiveTime>>,
+    pub dr: Option<Range<NaiveDate>>,
+    pub tr: Option<Range<DateTime<Utc>>>,
+    pub mr: Option<Range<Timestamp>>,
+    #[col(sql = "numrange")]
+    pub nr: Option<Range<Decimal>>,
+}
+
+// covers: T-0075, R-1103, R-0423, R-0202, R-1213
+#[tokio::test]
+async fn values_past_what_a_field_holds_are_its_own_error_naming_it() {
+    let client = &session("morm_step13_edges").await;
+    simple_rows(
+        client,
+        "CREATE TABLE edges (t time, d date, ts time[], dr daterange, tr tstzrange, \
+         mr tstzrange, nr numrange)",
+    )
+    .await;
+    let read = async |set: &str| {
+        simple_rows(
+            client,
+            &format!("DELETE FROM edges; INSERT INTO edges ({set})"),
+        )
+        .await;
+        let q = format!("SELECT {} FROM edges", Edges::SELECT);
+        let row = client.query_one(&q, &[]).await.unwrap();
+        (Edges::from_row(&row), Edges::from_row_named(&row))
+    };
+    // The limits each type does hold read exactly, and NULL as None.
+    let (e, n) = read(
+        "t, d, ts, dr, tr, mr, nr) VALUES ('23:59:59.999999', '262142-12-31', \
+         '{00:00:00,23:59:59.999999}', '[4713-01-01 BC,262142-12-30]', \
+         '[2000-01-01 00:00:00+00,)', '(,2000-01-01 00:00:00+00]', \
+         '[-79228162514264337593543950335,79228162514264337593543950335]'",
+    )
+    .await;
+    let e = e.unwrap();
+    assert!(n.is_ok());
+    assert_eq!(e.t, NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999));
+    assert_eq!(e.d, NaiveDate::from_ymd_opt(262_142, 12, 31));
+    assert_eq!(
+        e.dr,
+        Some(Range::Bounds {
+            lower: Bound::Included(NaiveDate::from_ymd_opt(-4712, 1, 1).unwrap()),
+            upper: Bound::Excluded(NaiveDate::from_ymd_opt(262_142, 12, 31).unwrap()),
+        })
+    );
+    assert_eq!(
+        e.nr,
+        Some(Range::Bounds {
+            lower: Bound::Included(Decimal::MIN),
+            upper: Bound::Included(Decimal::MAX),
+        })
+    );
+    let (e, _) = read("t) VALUES (NULL").await;
+    let e = e.unwrap();
+    assert_eq!((e.t, e.d, e.dr, e.nr), (None, None, None, None));
+    // Each value its field can't hold, by position and by name.
+    for (set, field, decimal) in [
+        ("t) VALUES ('24:00:00'", "t", false),
+        ("ts) VALUES ('{01:00:00,24:00:00}'", "ts", false),
+        ("d) VALUES ('infinity'", "d", false),
+        ("d) VALUES ('-infinity'", "d", false),
+        ("d) VALUES ('262143-01-01'", "d", false),
+        ("dr) VALUES ('[2000-01-01,infinity)'", "dr", false),
+        (
+            "tr) VALUES ('[-infinity,2000-01-01 00:00:00+00)'",
+            "tr",
+            false,
+        ),
+        (
+            "mr) VALUES ('[2000-01-01 00:00:00+00,infinity]'",
+            "mr",
+            false,
+        ),
+        (
+            "nr) VALUES ('[1,123456789012345678901234567890]'",
+            "nr",
+            true,
+        ),
+        (
+            "nr) VALUES ('[0.1234567890123456789012345678901,1]'",
+            "nr",
+            true,
+        ),
+    ] {
+        let (by_position, by_name) = read(set).await;
+        for r in [by_position, by_name] {
+            match r {
+                Err(Error::Decimal { field: Some(f) }) if decimal && f == field => {}
+                Err(Error::OutOfRange { field: Some(f) }) if !decimal && f == field => {}
+                other => panic!("{set}: {other:?}"),
+            }
+        }
+    }
+}
+
 /// R-1299's model, with `db_check`; its CHECKs are pinned word for word in
 /// morm's `types_tests.rs`.
 #[morm::model(table = "priced", no_default)]

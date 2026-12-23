@@ -377,7 +377,7 @@ range_elem!(
         Ok(())
     },
     |raw: &[u8]| Timestamp::from_postgres_micros(micros_of(raw)?)
-        .ok_or_else(|| BoxError::from("the timestamp is past the range of morm::Timestamp"))
+        .ok_or_else(crate::decode::out_of_range)
 );
 range_elem!(
     crate::numeric::Numeric,

@@ -9,7 +9,8 @@
 //!   own column). These are the types tokio-postgres has no decoder for, none
 //!   that checks a range or none that reads exactly: every integer type,
 //!   `NonZero*` and `char`; `Decimal` and `morm::Numeric`, read with no
-//!   rounding (R-0423); the string types, `f32`, the instants and naive times,
+//!   rounding (R-0423); the string types, `f32`, the instants, naive times,
+//!   dates, times of day and `Range<T>`,
 //!   and `IpAddr`, each with a decoder for every column an explicit `sql` may
 //!   give it (R-1302); and `Option` and `Vec` of them. A value the field can't
 //!   hold is [`Error::OutOfRange`] naming the column, never a wrapped or
@@ -813,6 +814,48 @@ impl Elem for chrono::NaiveDateTime {}
 #[cfg(feature = "chrono")]
 impl Decodes for chrono::NaiveDateTime {}
 
+// S13-2: a `date` read by morm, so `infinity`, `-infinity` and a date past
+// chrono's range are `Error::OutOfRange` naming the column, never the
+// driver's error naming none.
+#[cfg(feature = "chrono")]
+impl Decode<'_> for chrono::NaiveDate {
+    #[inline]
+    fn accepts(_: u32, ty: &Type) -> bool {
+        *ty == Type::DATE
+    }
+
+    #[inline]
+    fn decode(_: u32, _: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
+        crate::chrono_types::date_of(i32::from_be_bytes(fixed(raw)?))
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl Elem for chrono::NaiveDate {}
+#[cfg(feature = "chrono")]
+impl Decodes for chrono::NaiveDate {}
+
+// S13-1: a `time` read by morm, so `24:00:00`, which Postgres holds and
+// chrono's `NaiveTime` doesn't, is `Error::OutOfRange` naming the column,
+// never wrapped to midnight.
+#[cfg(feature = "chrono")]
+impl Decode<'_> for chrono::NaiveTime {
+    #[inline]
+    fn accepts(_: u32, ty: &Type) -> bool {
+        *ty == Type::TIME
+    }
+
+    #[inline]
+    fn decode(_: u32, _: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
+        crate::chrono_types::time_of(i64::from_be_bytes(fixed(raw)?))
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl Elem for chrono::NaiveTime {}
+#[cfg(feature = "chrono")]
+impl Decodes for chrono::NaiveTime {}
+
 // An address from `inet`, or from `cidr` on an explicit `sql`: a value with
 // a netmask shorter than the whole address holds more than an `IpAddr`, so
 // it's out of range, never read as its address alone.
@@ -917,6 +960,25 @@ impl Decode<'_> for Numeric {
 
 impl Elem for Numeric {}
 impl Decodes for Numeric {}
+
+// S13-2: a range read by morm, so a bound its `T` can't hold keeps its own
+// error, `Error::Decimal` for a `numrange` bound past `Decimal`'s 28 digits
+// (R-0423) and `Error::OutOfRange` for an `infinity` bound or one past
+// chrono's range, each naming the column.
+impl<T: crate::types::RangeElem> Decode<'_> for crate::types::Range<T> {
+    #[inline]
+    fn accepts(_: u32, ty: &Type) -> bool {
+        *ty == T::RANGE_TYPE
+    }
+
+    #[inline]
+    fn decode(_: u32, _: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
+        crate::types::Range::take(raw)
+    }
+}
+
+impl<T: crate::types::RangeElem> Elem for crate::types::Range<T> {}
+impl<T: crate::types::RangeElem> Decodes for crate::types::Range<T> {}
 
 impl<'a, T: Decode<'a>> Decode<'a> for Option<T> {
     #[inline]
