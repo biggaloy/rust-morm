@@ -774,23 +774,76 @@ async fn every_type_morm_maps_is_a_free_param_encoded_as_its_own_type() {
 #[tokio::test]
 async fn built_ins_a_string_may_sit_on_refuse_what_they_cant_hold() {
     // S13-4: a type morm doesn't know is one that isn't a Postgres built-in.
-    // morm's list of built-ins is the server's, on each version CI runs.
+    // morm's list of built-ins is the server's, on each version CI runs:
+    // every type in `pg_catalog`, the system catalogs' and views' row types
+    // included, and each array by its `_` name read as its element's array
+    // (S13-15).
     let client = &session("morm_step13_builtins").await;
     let rows = client
         .query(
-            "SELECT typname::text FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace \
-             AND typtype <> 'c' AND typname !~ '^_'",
+            "SELECT t.typname::text, e.typname::text FROM pg_type t \
+             LEFT JOIN pg_type e ON e.typarray = t.oid \
+             WHERE t.typnamespace = 'pg_catalog'::regnamespace",
             &[],
         )
         .await
         .unwrap();
-    assert!(rows.len() > 100);
+    let (mut rows_seen, mut arrays) = (0, 0);
     for row in &rows {
         let name: &str = row.get(0);
         assert!(
             morm_core::cast::is_built_in(name),
             "{name} isn't in morm's list"
         );
+        if let Some(element) = row.get::<_, Option<&str>>(1) {
+            arrays += 1;
+            assert_eq!(
+                morm_core::cast::type_key(name),
+                format!("{element}[]"),
+                "{name}"
+            );
+            assert_eq!(morm_core::cast::array_element(name), Some(element));
+            assert_eq!(
+                morm_core::cast::is_refused_built_in(name),
+                morm_core::cast::is_refused_built_in(&format!("{element}[]")),
+                "{name}"
+            );
+        }
+        if name.starts_with("pg_") && morm_core::cast::is_refused_built_in(name) {
+            rows_seen += 1;
+        }
+    }
+    assert!(rows.len() > 300 && arrays > 150, "{} {arrays}", rows.len());
+    assert!(rows_seen > 100, "{rows_seen}");
+    let catalog_rows = client
+        .query(
+            "SELECT typname::text FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace \
+             AND typtype = 'c'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(catalog_rows.len() > 100);
+    for row in &catalog_rows {
+        let name: &str = row.get(0);
+        assert!(morm_core::cast::is_refused_built_in(name), "{name}");
+    }
+    // Arrays by their `_` names keep what the server does to the element,
+    // and a catalog row's `name` attribute keeps 63 bytes, so each is
+    // refused as its element is.
+    for (sql, stored) in [
+        ("(('{\"-1\"}'::text)::_cid)::text", "{4294967295}"),
+        (
+            "(('{\"[2020-01-01 00:00:00.0000005+00,)\"}'::text)::_tstzrange)::text",
+            "{\"[\\\"2020-01-01 00:00:00+00\\\",)\"}",
+        ),
+        (
+            "length(((('(1,' || repeat('x', 70) || ',10,)')::text)::pg_namespace).nspname::text)::text",
+            "63",
+        ),
+    ] {
+        let rows = simple_rows(client, &format!("SET timezone = 'UTC'; SELECT {sql}")).await;
+        assert_eq!(rows[0].get(0), Some(stored), "{sql}");
     }
     // The built-ins a string may sit on, sent as text cast to them, refuse a
     // value they can't hold, and keep the rest as given or in their own
