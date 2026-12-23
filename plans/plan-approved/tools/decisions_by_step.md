@@ -355,7 +355,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-39 Decisions; 0 read, 39 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -396,6 +396,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's review 3 (2026-12-23) (names the step)
 - in text: Step 13's review 3 choice (2026-12-23) (names the step)
 - in text: chrono unmaintained (2026-12-23) (names the step)
+- in text: Dependency PRs merged (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 
@@ -1210,6 +1211,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Managed enums take new steps: steps 51 to 60's text; `Error::SchemaChanged` in `contracts.md`
 - Fallback variants have no label: step 56's text ("This variant has no label")
 - Dependabot PRs merged (2026-12-16): a record of dependency bumps merged into main; the lock file holds them
+- Dependency PRs merged (2026-12-23): a record of dependency bumps merged into main; the lock file holds them
+- serde minimum (2026-12-23): a dependency floor in Cargo.toml set by a deps PR; no step text holds it
 - serde_json minimum (2026-12-23): a dependency floor in Cargo.toml set by a deps PR; no step text holds it
 - `import` never writes `TextEnum`: step 44's text
 - Changing a domain or composite: step 57's text

@@ -1,6 +1,6 @@
 # Brief: dependency fixes after the second Dependabot batch
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its PRs aren't open after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: #25 and #26 merged, #19 and #22 closed, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its PRs aren't open after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
