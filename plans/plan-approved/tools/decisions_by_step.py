@@ -121,6 +121,7 @@ UNNAMED = {   # Decisions naming no step and no ID: where each is held
     "Managed enums take new steps": "steps 51 to 60's text; `Error::SchemaChanged` in `contracts.md`",
     "Fallback variants have no label": "step 56's text (\"This variant has no label\")",
     "Dependabot PRs merged (2026-12-16)": "a record of dependency bumps merged into main; the lock file holds them",
+    "serde_json minimum (2026-12-23)": "a dependency floor in Cargo.toml set by a deps PR; no step text holds it",
     "`import` never writes `TextEnum`": "step 44's text",
     "Changing a domain or composite": "step 57's text",
     "Reviews trace plan changes": "`rules.md`'s review rule",

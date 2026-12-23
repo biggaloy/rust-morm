@@ -310,7 +310,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-38 Decisions; 0 read, 38 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -350,10 +350,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's check 4 choice (2026-12-23) (names the step)
 - in text: Step 12's fix 4 (2026-12-23) (IDs here: R-1303)
 - in text: Step 12's focused check 5 and merge (2026-12-23) (names the step)
+- in text: Dependabot second batch reviewed (2026-12-23) (names the step)
+- in text: Nightly watched (2026-12-23) (names the step)
 
 ## Step 13: Numbers and special types
 
-38 Decisions; 0 read, 38 in text.
+39 Decisions; 0 read, 39 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -393,6 +395,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's fix round 2 (2026-12-23) (names the step)
 - in text: Step 13's review 3 (2026-12-23) (names the step)
 - in text: Step 13's review 3 choice (2026-12-23) (names the step)
+- in text: chrono unmaintained (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 
@@ -1207,6 +1210,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - Managed enums take new steps: steps 51 to 60's text; `Error::SchemaChanged` in `contracts.md`
 - Fallback variants have no label: step 56's text ("This variant has no label")
 - Dependabot PRs merged (2026-12-16): a record of dependency bumps merged into main; the lock file holds them
+- serde_json minimum (2026-12-23): a dependency floor in Cargo.toml set by a deps PR; no step text holds it
 - `import` never writes `TextEnum`: step 44's text
 - Changing a domain or composite: step 57's text
 - Reviews trace plan changes: `rules.md`'s review rule
