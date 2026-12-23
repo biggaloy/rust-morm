@@ -140,3 +140,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 09's focused check 5 (`reviews/step-09-check-5.md`, 2026-12-23), nit
 
 - **S9-19** (PR #16's body, choice 28): says `-5::integer` stores -5 for every type; Postgres reads it as `-(5::T)`, so `-32768::smallint` fails every insert with "smallint out of range" (loud, no wrong value). Fix: correct the note.
+
+### From step 12's review 3 (`reviews/step-12-review-3.md`, 2026-12-23), nit
+
+- **S12-15** (README): says notices are logged "as tokio-postgres logs them", but the log target is now `morm::connect`, so `RUST_LOG=tokio_postgres=info` no longer shows them. Fix: name the target in the README.
