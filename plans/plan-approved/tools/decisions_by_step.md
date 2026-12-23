@@ -194,7 +194,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-30 Decisions; 0 read, 30 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -226,6 +226,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's main taken in (2026-12-23) (names the step)
 - in text: Step 13's fix round 1 (2026-12-23) (names the step)
 - in text: Step 13's fix 1 choice (2026-12-23) (names the step)
+- in text: Step 13's review 2 (2026-12-23) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -350,7 +351,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-32 Decisions; 0 read, 32 in text.
+34 Decisions; 0 read, 34 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -384,6 +385,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's review 1 choices (2026-12-23) (IDs here: R-1214)
 - in text: Step 13's fix round 1 (2026-12-23) (IDs here: R-0425, R-1208, R-1213, R-1214)
 - in text: Step 13's fix 1 choice (2026-12-23) (names the step)
+- in text: Step 13's review 2 (2026-12-23) (names the step)
+- in text: Step 13's review 2 choice (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 

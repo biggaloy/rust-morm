@@ -170,3 +170,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S13-13** (`contracts.md`, `Param` (b)): `str` and `[T]` have no `Fits<Self>`; every user `SqlType` will need one, which `contracts.md` should say; `Own` can fold into `Free`. For the fix round writing in (b).
 - **S13-14** (two test types): `float4` listed in `CARRIES` for an `f64` is a deliberate lossy declaration for the S4-17 tests, but the comment reads as advice to copy it.
 
+### From step 13's review 2 (`reviews/step-13-review-2.md`, 2026-12-23), nits
+
+- **S13-16** (`SqlType` rustdoc; step 50's R-1296): the rustdoc doesn't say a user type needs `Fits<Self>` to be a free parameter, and R-1296's line doesn't say a free `&v` needs `morm::field_value!`.
+- **S13-17** (PR #24's body): open question 2 (collation) isn't marked answered (a).
+
