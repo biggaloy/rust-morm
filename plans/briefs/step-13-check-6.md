@@ -1,6 +1,6 @@
 # Brief: step 13, focused check 6 (fix 5)
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-13-check-6.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-13-check-6.md` at `b59572d`, nothing blocks, S13-25 and S13-26 nits, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-13-check-6.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 

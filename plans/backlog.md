@@ -185,3 +185,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **Deps-1** (`tests/Cargo.toml` line 47): `tokio = { version = "1", ... }` names the yanked 1.0.0 as its minimum. The crate is `publish = false` and the lock file has 1.54.2, so no user is affected; raise it to `1.54.1` to match `crates/morm`, so no `Cargo.toml` names a yanked minimum.
 
+### From step 13's focused check 6 (`reviews/step-13-check-6.md`, 2026-12-23), nits
+
+- **S13-25** (cast and type check): `serial[]` and `"serial"[]` are taken as `int4[]`, so a `Vec<i32>` on either compiles, but Postgres refuses them ("array of serial is not implemented") when the table is created. Refuse them at compile time.
+- **S13-26** (`canonical_type`): `canonical_type("pg_catalog.serial")` gives `int4` while `canonical` gives `serial`; the cast and integer check refuse it, and Postgres refuses the column. Make the two agree (no type) and PR #24's "stay no type" literally true.
+
