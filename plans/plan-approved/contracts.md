@@ -221,8 +221,9 @@ pub trait Params: Send + Sync {
 }
 // The conversion layer (Defined in step 03, below) encodes a value bound through a field
 // as that column's carrier where the value's own encoder doesn't take it (DG1): a narrower
-// integer as the wider column's, f32 as float8, an instant (DateTime<Utc>, Timestamp) on
-// timestamp as its UTC wall time, a NaiveDateTime on timestamptz as UTC, IpAddr on cidr,
+// integer as the wider column's, f32 as float8, an instant (DateTime<Utc>, OffsetDateTime,
+// Timestamp) on timestamp as its UTC wall time, a naive time (NaiveDateTime,
+// PrimitiveDateTime) on timestamptz as UTC, IpAddr on cidr,
 // String on json or jsonb as a text carrier cast to the column's type, each element alike
 // for a list or an array. Sessions always run with TimeZone = 'UTC', sent through PgBouncer
 // in transaction mode too (DJ2, step 12), and nothing overrides it (DH1, step 10; a
@@ -357,7 +358,8 @@ pub trait Conn: Send + Sync {
 //   step 03: i8 to i128, u8 to u128 and their NonZero forms, f32, f64, bool, char, String, Box<str>,
 //     Cow<str>, Vec<T>, IpAddr, Uuid, Timestamp, Range<T>, OrDefault<T> and WriteOnly<T>
 //   step 13: each type it adds (Decimal, Numeric, DateTime<Utc>, NaiveDateTime, NaiveDate,
-//     NaiveTime, serde_json::Value), tested by T-0334
+//     NaiveTime, OffsetDateTime, PrimitiveDateTime, Date, Time, serde_json::Value), tested
+//     by T-0334
 //   step 56: each derive (TextEnum, PgEnum, PgDomain, PgComposite) registers its type, tested
 //     by T-0335
 //   a hand-written impl morm::SqlType (R-1218) adds the one line beside it, as the README says

@@ -749,7 +749,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Releases
 
-**R-1306** **A new Postgres major is supported only once CI runs it.** Before a release, its README or its crate metadata says morm supports a new Postgres major, that major joins every Postgres matrix in `ci.yml` and `nightly.yml`, and morm-core's lists of Postgres's own types, its built-ins and the system catalogs' row types, take every type that version's `pg_catalog` adds, which the type tests on that version name when they fail. The README's requirements name the newest major CI runs, as `PostgreSQL 15 to 18`, and say that on a later one the startup check refuses a column whose type is Postgres's own but not in morm's lists. Owner decision on S13-19, both options.
+**R-1306** **A new Postgres major is supported only once CI runs it.** Before a release, its README or its crate metadata says morm supports a new Postgres major, that major joins every Postgres matrix in the workflows (`ci.yml`, `nightly.yml` and `release.yml`), and morm-core's lists of Postgres's own types, its built-ins and the system catalogs' row types, take every type that version's `pg_catalog` adds, which the type tests on that version name when they fail. The README's requirements name the newest major CI runs, as `PostgreSQL 15 to 18`, and say that on a later one the startup check refuses a column whose type is Postgres's own but not in morm's lists. Owner decision on S13-19, both options.
 
 ## Test obligations
 
@@ -757,4 +757,4 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 |---|---|---|
 | T-0115 | suite | **Doc tests:** every README and doc example compiles and runs. |
 | T-0321 | suite | **The README and the shipped `morm.toml` agree:** a check in `ci` reads the README's `morm.toml` settings and `crates/morm-core/morm.toml`: every table and key the README lists is in the file with the same default and environment variable, and every key in the file is in the README; every setting a loud README notice names as turning a check or protection off has a `# WARNING:` line in the file naming that notice, `sslmode`'s naming the notice on `sslmode`; and the README links to the file and says to copy it next to the app. A key in one and not the other, or a different default, fails it, naming the key |
-| T-0340 | suite | **Supported Postgres majors match CI:** a check in `ci` reads the README's requirements and every Postgres matrix in `ci.yml` and `nightly.yml`: the oldest and newest majors the README names are the oldest and newest each matrix runs |
+| T-0340 | suite | **Supported Postgres majors match CI:** a check in `ci` reads the README's requirements and every Postgres matrix in the workflows (`ci.yml`, `nightly.yml` and `release.yml`): the oldest and newest majors the README names are the oldest and newest each matrix runs |
