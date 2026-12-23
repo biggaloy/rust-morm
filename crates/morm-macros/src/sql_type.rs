@@ -904,6 +904,22 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
         }
         _ => return None,
     };
+    // Postgres's own name for a list of a built-in type: `_` and the
+    // element's `pg_catalog` name (`_text` is `text[]`, `_int4` is `int4[]`,
+    // `_char` a list of the one-byte `"char"`), modifiers after it being the
+    // element's (`_varchar(3)` is `varchar(3)[]`), and `citext`'s `_citext`
+    // in any schema (S9-16). Any other `_` name is a type of its own.
+    let element = match name.rsplit_once('.') {
+        Some((_, "_citext")) => Some("citext"),
+        Some(_) => None,
+        None => name
+            .strip_prefix('_')
+            .filter(|n| BUILT_IN.contains(n) || *n == "citext"),
+    };
+    let underscore = element.is_some();
+    if let Some(element) = element {
+        name = element.to_owned();
+    }
     let mut mods = modifiers(toks, &mut p)?;
     if mods.is_empty() {
         mods = bare;
@@ -926,6 +942,7 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
     }
     // `time` and `timestamp` `with` or `without time zone`.
     if matches!(name.as_str(), "time" | "timestamp")
+        && !underscore
         && matches!(at(0), Some(Tok::Word(_)))
         && word(p + 1) == Some("time")
         && word(p + 2) == Some("zone")
@@ -937,9 +954,49 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
         }
         p += 3;
     }
-    let list = array_suffix(toks, &mut p);
+    // Postgres has no list of `_text`: `_text[]` is no type.
+    let list = match (array_suffix(toks, &mut p), underscore) {
+        (true, true) => return None,
+        (list, _) => list || underscore,
+    };
     (p == toks.len()).then_some(Canon { name, mods, list })
 }
+
+/// The `pg_catalog` names of the built-in types morm knows, each of which
+/// Postgres also names as a list by `_` and the name (17.11 and 18.6).
+const BUILT_IN: &[&str] = &[
+    "text",
+    "varchar",
+    "bpchar",
+    "char",
+    "name",
+    "int2",
+    "int4",
+    "int8",
+    "numeric",
+    "float4",
+    "float8",
+    "bool",
+    "uuid",
+    "date",
+    "time",
+    "timetz",
+    "timestamp",
+    "timestamptz",
+    "interval",
+    "json",
+    "jsonb",
+    "bytea",
+    "inet",
+    "cidr",
+    "macaddr",
+    "macaddr8",
+    "money",
+    "oid",
+    "bit",
+    "varbit",
+    "xml",
+];
 
 /// The column `sql` names, as `morm::__private::SqlColumn`'s tokens: as an
 /// integer column and as a text column, whether it's a list, and whether

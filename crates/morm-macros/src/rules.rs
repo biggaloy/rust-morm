@@ -709,42 +709,98 @@ fn word_at(masked: &[char], at: usize, w: &str) -> bool {
 
 /// A `default` as a cast of a literal: `'x'::T`, `CAST('x' AS T)` or
 /// `T 'x'`, the three ways Postgres writes a constant of a type (S9-12).
+/// Only a cast that is the whole expression counts (S9-15): one that sits
+/// inside a call or beside an operator, as in `nextval('s'::regclass)` or
+/// `'a'::text || 'b'`, makes no cast of the default, which stays unchecked
+/// as `now()` does.
 fn split_cast(sql: &str) -> Cast {
     let s: Vec<char> = sql.trim().chars().collect();
     let (masked, strings) = mask(&s);
     let text = |from: usize, to: usize| s[from..to].iter().collect::<String>();
     let n = s.len();
-    // `::`, outside strings, names and comments.
-    let colons: Vec<usize> = (0..n.saturating_sub(1))
-        .filter(|&i| masked[i] == ':' && masked[i + 1] == ':')
-        .collect();
-    if let Some(&at) = colons.first() {
+    // Each `(` or `[` and the `)` or `]` closing it, outside strings, names
+    // and comments; `None` if one is never closed.
+    let close = |open: usize| {
+        let mut depth = 0i32;
+        for (i, c) in masked.iter().enumerate().skip(open) {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        None
+    };
+    // `::` outside parentheses, strings, names and comments.
+    let mut colons = Vec::new();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < n {
+        match masked[i] {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ':' if depth == 0 && masked.get(i + 1) == Some(&':') => {
+                colons.push(i);
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if let Some(&first) = colons.first() {
+        // A cast is the whole expression only when a type name follows
+        // each `::` to the next one or the end, and one operand comes
+        // before the first: else an operator joins the cast to more, as in
+        // `'a'::text || 'b'`.
+        let ends: Vec<usize> = colons.iter().skip(1).copied().chain([n]).collect();
+        let types = colons
+            .iter()
+            .zip(&ends)
+            .all(|(&at, &end)| type_like(&text(at + 2, end), &masked[at + 2..end]));
+        let inner = text(0, first);
+        if !types {
+            return Cast::None;
+        }
+        // A cast of a cast, such as `integer '0'::text`, is a chain.
+        if split_cast(&inner) != Cast::None {
+            return Cast::Unread;
+        }
+        if !one_operand(&inner, &masked[..first], &strings, &close) {
+            return Cast::None;
+        }
         return if colons.len() == 1 {
             Cast::Of {
-                inner: text(0, at).trim().to_owned(),
-                ty: text(at + 2, n).trim().to_owned(),
+                inner: inner.trim().to_owned(),
+                ty: text(first + 2, n).trim().to_owned(),
             }
         } else {
             Cast::Unread
         };
     }
-    // `CAST ( ... AS ... )`.
+    // `CAST ( ... AS ... )`, its `)` closing the whole expression.
     if word_at(&masked, 0, "cast") {
-        let open = (4..n).find(|&i| !masked[i].is_whitespace());
-        let Some(open) = open.filter(|&i| masked[i] == '(' && masked[n - 1] == ')') else {
-            return Cast::Unread;
+        let Some(open) = (4..n).find(|&i| !masked[i].is_whitespace()) else {
+            return Cast::None;
         };
+        if masked[open] != '(' {
+            return Cast::None;
+        }
+        match close(open) {
+            None => return Cast::Unread,
+            Some(end) if end != n - 1 => return Cast::None,
+            Some(_) => {}
+        }
         let mut depth = 0i32;
         let mut as_at = Vec::new();
         for i in open + 1..n - 1 {
             match masked[i] {
-                '(' => depth += 1,
-                ')' => depth -= 1,
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
                 _ if depth == 0 && word_at(&masked, i, "as") => as_at.push(i),
                 _ => {}
-            }
-            if depth < 0 {
-                return Cast::Unread;
             }
         }
         return match as_at.as_slice() {
@@ -774,6 +830,92 @@ fn split_cast(sql: &str) -> Cast {
         }
     }
     Cast::None
+}
+
+/// Whether `ty`, the text after a `::` (`masked` the same with strings,
+/// names and comments blanked), is a type name, one morm reads or not:
+/// outside parentheses, only names, quoted names, dots and brackets, and no
+/// word that is an operator. An operator, a string or such a word after the
+/// type, as in `'a'::text || 'b'` or `'1'::int4 is null`, makes the cast
+/// only part of the expression.
+fn type_like(ty: &str, masked: &[char]) -> bool {
+    if canonical(ty).is_some() {
+        return true;
+    }
+    let mut depth = 0i32;
+    for (i, c) in masked.iter().enumerate() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ if depth > 0 => {}
+            c if c.is_alphanumeric() || matches!(c, '_' | '$' | '"' | '.' | '\0') => {
+                let operator = [
+                    "and", "or", "not", "is", "isnull", "notnull", "between", "in", "like",
+                    "ilike", "similar", "at", "overlaps", "escape",
+                ]
+                .iter()
+                .any(|w| word_at(masked, i, w));
+                if operator {
+                    return false;
+                }
+            }
+            c if c.is_whitespace() => {}
+            _ => return false,
+        }
+    }
+    depth == 0
+}
+
+/// Whether `inner`, the text before a `::` (`masked` the same with strings,
+/// names and comments blanked, `strings` where its string constants are),
+/// is one operand, which the cast binds to whole: a literal, a string of any
+/// form, a name, a call or a subscript (`f(..)`, `ARRAY[..]`), or an
+/// expression in parentheses. A sign or an operator before the operand, as
+/// in `1 + '2'::integer`, makes the cast only part of the expression.
+fn one_operand(
+    inner: &str,
+    masked: &[char],
+    strings: &[(usize, usize)],
+    close: &dyn Fn(usize) -> Option<usize>,
+) -> bool {
+    if literal(inner).is_some() {
+        return true;
+    }
+    // A comment is blanked whole, as space.
+    let space = |c: &char| c.is_whitespace() || *c == '\0';
+    let Some(start) = masked.iter().position(|c| !space(c)) else {
+        return false;
+    };
+    let end = masked.iter().rposition(|c| !space(c)).map_or(0, |e| e + 1);
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | '"' | '&');
+    // A string of any form (`E'..'`, `U&'..'`, `$$..$$`): its prefix right
+    // before it.
+    if let Some(&(at, _)) = strings.iter().find(|&&(at, to)| to == end && at >= start)
+        && masked[start..at].iter().all(|&c| name(c))
+    {
+        return true;
+    }
+    // A name or a quoted name, and the brackets after it.
+    let mut i = start;
+    while i < end && name(masked[i]) {
+        // A quoted name's inside is blanked: skip to its closing quote.
+        if masked[i] == '"' {
+            i += 1;
+            while i < end && masked[i] != '"' {
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    let named = i > start;
+    while named && i < end && space(&masked[i]) {
+        i += 1;
+    }
+    match masked.get(i) {
+        _ if i == end => named,
+        Some('(' | '[') => close(i).is_some_and(|c| c + 1 == end),
+        _ => false,
+    }
 }
 
 /// The field's `default` as the rules check it, and where it's written
@@ -2437,6 +2579,13 @@ mod tests {
             ),
             ("text collate \"C\"", "'a'::text", quote!(choices = "a")),
             ("text", "E'a'", quote!(choices = "b")),
+            // S9-16: `_text` is `text[]`.
+            ("text[]", "'{a}'::_text", quote!(len = "1..")),
+            ("text[]", "'{a}'::pg_catalog._text", quote!(len = "1..")),
+            // S9-15: a default that only contains a cast isn't one, and
+            // stays unchecked.
+            ("text", "'a'::text || 'b'", quote!(len = "..=1")),
+            ("text", "upper('a'::text)", quote!(choices = "b")),
         ] {
             assert!(
                 errors(quote!(
@@ -2453,6 +2602,9 @@ mod tests {
             ("'5'::integer", quote!(min = 1)),
             ("CAST('5' AS integer)", quote!(min = 1)),
             ("'0'::text::integer", quote!()),
+            ("nextval('p1_seq'::regclass)", quote!(min = 1)),
+            ("coalesce('0'::integer, 0)", quote!(min = 1)),
+            ("1 - '5'::integer", quote!(min = 1)),
         ] {
             assert!(
                 errors(quote!(
@@ -2499,6 +2651,24 @@ mod tests {
             ("'a'::text /* :: */", cast("'a'", "text /* :: */")),
             ("'a'::text::int", Cast::Unread),
             ("CAST('a' AS text", Cast::Unread),
+            // S9-15: a cast that is the whole expression, of anything.
+            ("now()::date", cast("now()", "date")),
+            ("(1 + 2)::int", cast("(1 + 2)", "int")),
+            ("ARRAY['a']::text[]", cast("ARRAY['a']", "text[]")),
+            ("E'a'::text", cast("E'a'", "text")),
+            ("-5::integer", cast("-5", "integer")),
+            ("integer '0'::text", Cast::Unread),
+            ("CAST('0' AS text)::integer", Cast::Unread),
+            // ... and a default that only contains one.
+            ("nextval('s'::regclass)", Cast::None),
+            ("coalesce('1'::int, 0)", Cast::None),
+            ("'a'::text || 'b'", Cast::None),
+            ("'a'::text || 'b'::text", Cast::None),
+            ("1 + '2'::integer", Cast::None),
+            ("- '5'::integer", Cast::None),
+            ("CAST('a' AS text) || 'b'", Cast::None),
+            ("CAST('a' AS text) || upper('b')", Cast::None),
+            ("text 'a' || 'b'", Cast::None),
             ("'a'", Cast::None),
             ("E'a'", Cast::None),
             ("x'1F'", Cast::None),
@@ -2542,6 +2712,15 @@ mod tests {
             ],
             &["boolean", "bool"],
             &["citext", "public.citext", "ext.citext"],
+            // S9-16: Postgres's own name for a list of a built-in type.
+            &["text[]", "_text", "pg_catalog._text", "\"_text\"", "_TEXT"],
+            &["int4[]", "integer[]", "_int4"],
+            &["varchar(3)[]", "_varchar(3)", "_varchar(3) collate \"C\""],
+            &["numeric(5,0)[]", "_numeric(5)"],
+            &["\"char\"[]", "_char"],
+            &["bpchar[]", "_bpchar"],
+            &["timestamptz[]", "_timestamptz", "timestamp with time zone[]"],
+            &["citext[]", "_citext", "ext._citext"],
         ] {
             for sql in group {
                 assert_eq!(canonical(sql), canonical(group[0]), "{sql}");
@@ -2557,6 +2736,11 @@ mod tests {
             ("integer", "\"integer\""),
             ("timestamp", "timestamptz"),
             ("my.domain", "domain"),
+            ("_text", "text"),
+            ("_char", "char[]"),
+            ("_int", "int4[]"),
+            ("my._text", "text[]"),
+            ("\"_Text\"", "text[]"),
         ] {
             assert_ne!(canonical(a), canonical(b), "{a} vs {b}");
         }
