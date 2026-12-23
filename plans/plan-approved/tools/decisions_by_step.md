@@ -108,7 +108,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-27 Decisions; 0 read, 27 in text.
+29 Decisions; 0 read, 29 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -136,11 +136,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's review 1 choices (2026-12-23) (IDs here: R-0186)
 - in text: Step 13's fix round 1 (2026-12-23) (IDs here: R-0186)
 - in text: Step 13's review 3 (2026-12-23) (names the step)
+- in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-0186)
+- in text: Step 13's fix 3 choices (2026-12-23) (IDs here: R-0201)
 - in text: Step 11's review 3 (2026-12-17) (names the step)
 
 ## Step 06: Bases, indexes and constraint names
 
-40 Decisions; 0 read, 40 in text.
+41 Decisions; 0 read, 41 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -182,6 +184,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's focused check 8 (2026-12-23) (names the step)
 - in text: Step 06 merged (2026-12-23) (names the step)
 - in text: Step 13's review 1 (2026-12-23) (names the step)
+- in text: Step 13's fix round 3 (2026-12-23) (names the step)
 
 ## Step 07: Views, input, patch and secret
 
@@ -360,7 +363,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-41 Decisions; 0 read, 41 in text.
+43 Decisions; 0 read, 43 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -403,6 +406,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: chrono unmaintained (2026-12-23) (names the step)
 - in text: Dependency PRs merged (2026-12-23) (names the step)
 - in text: Step 12's nightly fix merged (2026-12-23) (names the step)
+- in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-0049, R-0207, R-1212, T-0334)
+- in text: Step 13's fix 3 choices (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 
@@ -510,7 +515,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
-7 Decisions; 0 read, 7 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
@@ -519,6 +524,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's question 15 (2026-12-09) (names the step; spans: 6 here)
 - in text: Step 03's fix round 6 landed (2026-12-09) (IDs here: T-0331; spans: 1 here)
 - in text: Step 13 built (2026-12-23) (names the step)
+- in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-0412, R-1223)
 
 ## Step 17: Inserts
 
@@ -818,7 +824,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-47 Decisions; 0 read, 47 in text.
+48 Decisions; 0 read, 48 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -867,6 +873,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's fix round 1 (2026-12-18) (names the step)
 - in text: Step 09's fix round 1 (2026-12-17) (names the step; spans: 1 here)
 - in text: Step 13's review 3 choice (2026-12-23) (names the step)
+- in text: Step 13's fix round 3 (2026-12-23) (names the step)
 
 ## Step 42: `morm-admin init` and project setup
 
@@ -934,7 +941,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-103 Decisions; 3 read, 100 in text.
+104 Decisions; 3 read, 101 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -1038,6 +1045,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's fix round 4 landed (2026-12-16) (IDs here: R-1237; spans: 3 here; `parse_ident` in 14, 41)
 - in text: Step 05's fix round 1 (2026-12-17) (names the step; spans: 5 here)
 - in text: Step 09's fix 2 (2026-12-18) (names the step)
+- in text: Step 13's fix round 3 (2026-12-23) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
