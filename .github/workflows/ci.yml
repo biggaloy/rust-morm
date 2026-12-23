@@ -51,6 +51,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - run: cargo test --locked --workspace --exclude morm-tests --all-targets
+      # morm's features (step 13): chrono, uuid and decimal on by default, and
+      # each build with them off, and with time, compiles and passes.
+      # covers: R-0049, R-0050, R-0052
+      - name: morm's type features
+        run: |
+          cargo test --locked -p morm --lib --no-default-features
+          cargo test --locked -p morm --lib --no-default-features --features time
+          cargo test --locked -p morm --lib --features time
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata; ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
       # build has none. The test file is empty without the flag, so the step

@@ -61,6 +61,20 @@ use morm as _;
 - It returns `Error::ConnectionLost` once when the connection was lost, even when the call was cut off (a `select!`, a timeout) while it found the loss, since notifications sent meanwhile are lost. The hold's statements are told separately: whichever runs next also returns `ConnectionLost` once, so a task sharing the hold with the listener learns its advisory locks, temp tables and `SET`s went with the session, even when the listener heard first. To miss nothing after that, in this order: reconnect first with `held.listen(channel)` again, which subscribes every channel again and never takes the other tasks' `ConnectionLost` from them (it returns `ConnectionLost` only if the new connection is lost too: call it again); then reload what the listener serves; then call `held.notification()` again. Notifications that arrive between are kept and may repeat what the reload read. Reloading first loses whatever is sent before the hold listens again.
 - Server notices (`RAISE NOTICE`, `RAISE WARNING`, the server's own warnings) go to the `log` crate at `info`, from every connection, as tokio-postgres logs them.
 
+## Numbers and times
+
+- `numeric` maps to `Decimal` (the `decimal` feature, on by default) where every value fits its 28 significant digits, and to `morm::Numeric`, which holds every `numeric` value, `NaN` and `Infinity` included, otherwise. Neither is ever rounded: a value `Decimal` can't hold exactly is `Error::Decimal` on read, and a value with more digits after the point than a `numeric(p, s)` column's scale is a validation error on write, where Postgres would round it with no error. Use `clean` when rounding is what you want.
+- `numeric` decoding is slower than integer decoding. When a column holds a fixed number of decimal places and speed matters most, store `bigint` minor units, such as cents, the fastest choice.
+- Postgres stores microseconds and chrono nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
+- Timestamps are chrono's (the `chrono` feature, on by default) or the `time` crate's (the `time` feature); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default.
+
+## Numbers and times
+
+- `numeric` maps to `Decimal` (the `decimal` feature, on by default) where every value fits its 28 significant digits, and to `morm::Numeric`, which holds every `numeric` value, `NaN` and `Infinity` included, otherwise. Neither is ever rounded: a value `Decimal` can't hold exactly is `Error::Decimal` on read, and a value with more digits after the point than a `numeric(p, s)` column's scale is a validation error on write, where Postgres would round it with no error. Use `clean` when rounding is what you want.
+- `numeric` decoding is slower than integer decoding. When a column holds a fixed number of decimal places and speed matters most, store `bigint` minor units, such as cents, the fastest choice.
+- Postgres stores microseconds and chrono nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
+- Timestamps are chrono's (the `chrono` feature, on by default) or the `time` crate's (the `time` feature); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default.
+
 ## Requirements
 
 - Rust 1.99.1 or later

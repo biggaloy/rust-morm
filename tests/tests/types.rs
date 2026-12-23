@@ -1099,3 +1099,58 @@ async fn decimal_and_numeric_bounds_agree_in_the_app_and_on_postgres() {
     assert_eq!(code(&e), "22003");
     let _ = <Priced as Model>::SELECT;
 }
+
+// covers: R-0430, R-0207
+#[test]
+fn the_readme_says_numeric_is_slower_and_how_to_compare_times() {
+    let readme = include_str!("../../README.md");
+    assert!(readme.contains(
+        "`numeric` decoding is slower than integer decoding. When a column holds a fixed \
+         number of decimal places and speed matters most, store `bigint` minor units, such as \
+         cents, the fastest choice."
+    ));
+    assert!(readme.contains("compare stored values, not values read from the clock"));
+}
+
+// covers: R-0419, R-0421, R-0420
+#[tokio::test]
+async fn numeric_holds_what_no_fixed_size_type_does_and_numeric_reads_it_whole() {
+    let client = &session("morm_step13_numeric").await;
+    // 131,072 digits before the point, Postgres's limit, and NaN and the
+    // infinities: Numeric reads each whole, Decimal refuses each.
+    let huge = format!("{}.5", "9".repeat(131_072));
+    for v in [huge.as_str(), "NaN", "Infinity", "-Infinity"] {
+        let row = client
+            .query_one(&format!("SELECT '{v}'::numeric"), &[])
+            .await
+            .unwrap();
+        let n = Probe::<Numeric>::read::<_, { col::NUMERIC }>(&row, 0, "c").unwrap();
+        assert_eq!(n.to_string(), v);
+        let d = Probe::<Decimal>::read::<_, { col::NUMERIC }>(&row, 0, "c");
+        assert!(matches!(d, Err(Error::Decimal { field: Some("c") })));
+        // And back, bound through a numeric column.
+        let f = Field::<Numeric, Numeric>::new(&n, &Type::NUMERIC);
+        let back = exec(client, "SELECT ($1::numeric)::text", &[f.arg()], false)
+            .await
+            .unwrap();
+        assert_eq!(back[0].get::<_, String>(0), v);
+    }
+    // Decimal at its limits.
+    for v in [
+        "79228162514264337593543950335",
+        "-79228162514264337593543950335",
+        "0.0000000000000000000000000001",
+    ] {
+        let row = client
+            .query_one(&format!("SELECT '{v}'::numeric"), &[])
+            .await
+            .unwrap();
+        let d = Probe::<Decimal>::read::<_, { col::NUMERIC }>(&row, 0, "c").unwrap();
+        assert_eq!(d.to_string(), v);
+        let f = Field::<Decimal, Decimal>::new(&d, &Type::NUMERIC);
+        let back = exec(client, "SELECT ($1::numeric)::text", &[f.arg()], true)
+            .await
+            .unwrap();
+        assert_eq!(back[0].get::<_, String>(0), v);
+    }
+}
