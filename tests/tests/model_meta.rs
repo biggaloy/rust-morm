@@ -65,7 +65,8 @@ pub struct Ticket {
 // covers: R-0046
 #[test]
 fn every_model_registers_itself_with_its_enum_labels() {
-    let manifest = morm::__private::manifest();
+    let manifest = morm::__private::manifest(env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(manifest.mgr_dir, env!("CARGO_MANIFEST_DIR"));
     let tables: Vec<_> = manifest
         .models
         .iter()

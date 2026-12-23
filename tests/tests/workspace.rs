@@ -191,22 +191,23 @@ fn the_layout_matches_the_plan() {
         assert_eq!(package["edition"], "2024", "{name}");
         assert_eq!(package["rust_version"], "1.99.1", "{name}");
     }
-    // Step 28's fixture, tests/mgr: an app, models in three crates and a
-    // minimal morm-mgr, none published.
-    for name in [
-        "morm-example-app",
-        "morm-tests",
-        "morm-mgr",
-        "morm-mgr-app",
-        "morm-mgr-audit",
-        "morm-mgr-billing",
-        "morm-mgr-shop",
-    ] {
+    for name in ["morm-example-app", "morm-tests"] {
         let package = package(&meta, name);
         assert_eq!(package["edition"], "2024", "{name}");
         assert_eq!(
             package["publish"],
             serde_json::json!([]),
+            "{name} isn't published"
+        );
+    }
+    // Step 28's fixture, tests/mgr, a project of its own outside this
+    // workspace: an app, models in three crates and a minimal morm-mgr,
+    // none published.
+    for name in ["app", "audit", "billing", "morm-mgr", "shop"] {
+        let toml =
+            std::fs::read_to_string(root.join("tests/mgr").join(name).join("Cargo.toml")).unwrap();
+        assert!(
+            toml.contains("\npublish = false\n"),
             "{name} isn't published"
         );
     }

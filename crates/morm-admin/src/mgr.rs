@@ -377,7 +377,11 @@ fn relative(from: &Path, to: &Path) -> Result<String, MgrError> {
             .collect()
     };
     let (from, to_parts) = (parts(from), parts(to));
-    let same = from.iter().zip(&to_parts).take_while(|(a, b)| a == b).count();
+    let same = from
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
     let mut out: Vec<String> = vec!["..".into(); from.len() - same];
     for part in &to_parts[same..] {
         out.push(
@@ -517,7 +521,11 @@ pub fn build(
     env: &Env,
 ) -> Result<PathBuf, MgrError> {
     let mut cmd = env.cargo();
-    cmd.args(["build", "--message-format=json-render-diagnostics", "--bins"]);
+    cmd.args([
+        "build",
+        "--message-format=json-render-diagnostics",
+        "--bins",
+    ]);
     for p in packages {
         cmd.arg("-p").arg(p);
     }
@@ -547,7 +555,11 @@ pub fn build(
             exe = Some(PathBuf::from(path));
         }
     }
-    exe.ok_or_else(|| err(format!("building {PACKAGE}: it has no binary named {PACKAGE}")))
+    exe.ok_or_else(|| {
+        err(format!(
+            "building {PACKAGE}: it has no binary named {PACKAGE}"
+        ))
+    })
 }
 
 /// Why running `morm-mgr` gave no manifest.
@@ -613,7 +625,10 @@ pub fn run(exe: &Path, mgr_dir: &Path, env: &Env) -> Result<Manifest, RunError> 
 /// The manifest of `project`'s models, with morm-admin's own environment.
 #[cfg_attr(
     test,
-    expect(dead_code, reason = "tests call manifest_with, each with its own environment")
+    expect(
+        dead_code,
+        reason = "tests call manifest_with, each with its own environment"
+    )
 )]
 pub fn manifest(project: &Path) -> Result<Manifest, MgrError> {
     manifest_with(project, &Env::default())
@@ -630,8 +645,7 @@ pub fn manifest_with(project: &Path, env: &Env) -> Result<Manifest, MgrError> {
         .join(workspace_key(&plan.root));
     let mut packages = vec![PACKAGE];
     packages.extend(plan.bins.iter().map(String::as_str));
-    let flags_set =
-        env.get("CARGO_ENCODED_RUSTFLAGS").is_some() || env.get("RUSTFLAGS").is_some();
+    let flags_set = env.get("CARGO_ENCODED_RUSTFLAGS").is_some() || env.get("RUSTFLAGS").is_some();
     let forms: &[Form] = if flags_set {
         &[Form::Build]
     } else {

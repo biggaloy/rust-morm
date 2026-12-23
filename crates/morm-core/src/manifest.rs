@@ -1001,7 +1001,11 @@ mod tests {
             "manifest.format: written twice"
         );
         assert_eq!(
-            err(&json.replacen("\"nullable\":false", "\"nullable\":false,\"nullable\":true", 1)),
+            err(&json.replacen(
+                "\"nullable\":false",
+                "\"nullable\":false,\"nullable\":true",
+                1
+            )),
             "manifest.models[0].columns[0].nullable: written twice"
         );
         assert_eq!(

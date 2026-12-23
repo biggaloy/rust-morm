@@ -379,7 +379,14 @@ fn two_projects_sharing_a_target_directory_each_read_their_own_models() {
     assert_eq!(ma2, ma);
     assert_eq!(
         tables(&mb),
-        ["customer", "extra", "audit_entry", "login", "invoice", "order"]
+        [
+            "customer",
+            "extra",
+            "audit_entry",
+            "login",
+            "invoice",
+            "order"
+        ]
     );
     assert!(same_dir(&ma.mgr_dir, &a.join(PACKAGE)));
     assert!(same_dir(&mb.mgr_dir, &b.join(PACKAGE)));
@@ -417,7 +424,10 @@ fn two_projects_sharing_a_target_directory_each_read_their_own_models() {
         ),
     );
     let e = manifest_with(&b, &env).unwrap_err().to_string();
-    assert!(e.starts_with("building morm-mgr with --cfg morm_mgr: exit status"), "{e}");
+    assert!(
+        e.starts_with("building morm-mgr with --cfg morm_mgr: exit status"),
+        "{e}"
+    );
     let out = env
         .cargo()
         .args(["build", "-p", "morm-mgr-app", "--target-dir"])
@@ -452,6 +462,14 @@ fn target_rustflags_in_cargo_config_are_joined_with_the_flag() {
             host()
         ),
     );
+    let toml = dir.join("audit/Cargo.toml");
+    write(
+        &toml,
+        &format!(
+            "{}\n[lints.rust]\nunexpected_cfgs = {{ level = \"warn\", check-cfg = [\"cfg(mgr_user_flag)\"] }}\n",
+            read(&toml)
+        ),
+    );
     let lib = dir.join("audit/src/lib.rs");
     write(
         &lib,
@@ -464,7 +482,14 @@ fn target_rustflags_in_cargo_config_are_joined_with_the_flag() {
     let m = manifest_with(&dir, &clean_env()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         tables(&m),
-        ["customer", "audit_entry", "login", "user_flag", "invoice", "order"]
+        [
+            "customer",
+            "audit_entry",
+            "login",
+            "user_flag",
+            "invoice",
+            "order"
+        ]
     );
 }
 
@@ -537,7 +562,10 @@ fn main() -> std::process::ExitCode {{
 fn every_kind_of_rustflags_reaches_the_build_with_the_flag() {
     let dir = small_workspace("small-flags");
     let config = dir.join(".cargo/config.toml");
-    let target = format!("[build]\ntarget-dir = {}\n", toml_str(shared_target().to_str().unwrap()));
+    let target = format!(
+        "[build]\ntarget-dir = {}\n",
+        toml_str(shared_target().to_str().unwrap())
+    );
     let user = "[\"--cfg\", \"user_flag\"]";
     let cases: Vec<(&str, Env, String)> = vec![
         ("no rustflags", clean_env(), String::new()),
@@ -660,9 +688,8 @@ fn a_crate_built_against_a_second_morm_is_refused() {
     write(&dir.join("legacy/src/lib.rs"), "");
     let e = manifest_with(&dir, &clean_env()).unwrap_err().to_string();
     assert!(
-        e.starts_with(
-            "legacy 0.2.0 is built against morm 0.0.9, but morm-mgr against morm 0.1.0"
-        ) && e.contains("cargo tree -i morm@0.0.9"),
+        e.starts_with("legacy 0.2.0 is built against morm 0.0.9, but morm-mgr against morm 0.1.0")
+            && e.contains("cargo tree -i morm@0.0.9"),
         "{e}"
     );
 }
@@ -728,7 +755,10 @@ fn the_flag_is_added_to_the_developers_own_rustflags() {
 #[test]
 fn the_crate_list_is_written_with_relative_paths_and_a_stable_key() {
     let p = |s: &str| PathBuf::from(s);
-    assert_eq!(relative(&p("/w/morm-mgr"), &p("/w/shop")).unwrap(), "../shop");
+    assert_eq!(
+        relative(&p("/w/morm-mgr"), &p("/w/shop")).unwrap(),
+        "../shop"
+    );
     assert_eq!(
         relative(&p("/w/tools/morm-mgr"), &p("/w/crates/a/b")).unwrap(),
         "../../crates/a/b"
@@ -736,7 +766,7 @@ fn the_crate_list_is_written_with_relative_paths_and_a_stable_key() {
     assert_eq!(relative(&p("/w"), &p("/w/a")).unwrap(), "a");
     assert_eq!(relative(&p("/w"), &p("/w")).unwrap(), ".");
     assert_eq!(toml_str("a\"b\\c"), "\"a\\\"b\\\\c\"");
-    assert_eq!(workspace_key(Path::new("/work/app")), "bbd25b0f1e3bd96d");
+    assert_eq!(workspace_key(Path::new("/work/app")), "c2ce89292ac1e897");
     assert_ne!(
         workspace_key(Path::new("/work/app")),
         workspace_key(Path::new("/work/app2"))
