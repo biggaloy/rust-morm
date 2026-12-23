@@ -26,6 +26,8 @@ pub mod query;
 mod rules;
 mod sqltext;
 mod stats;
+#[cfg(feature = "time")]
+mod time_types;
 #[cfg(feature = "tls")]
 mod tls;
 mod types;
@@ -36,7 +38,7 @@ extern crate self as morm;
 
 #[cfg(test)]
 mod model_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "chrono", feature = "uuid"))]
 mod model_types_tests;
 #[cfg(test)]
 mod rules_tests;

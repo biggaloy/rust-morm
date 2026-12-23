@@ -50,6 +50,7 @@ impl fmt::Display for DecimalError {
 
 impl StdError for DecimalError {}
 
+#[cfg(feature = "decimal")]
 pub(crate) fn decimal_error() -> BoxError {
     // Zero-sized: boxing it allocates nothing.
     Box::new(DecimalError)

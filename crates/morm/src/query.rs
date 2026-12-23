@@ -389,11 +389,26 @@ crate::field_value!(Box<str>);
 crate::field_value!(impl<'a> std::borrow::Cow<'a, str>);
 crate::field_value!(impl<E> Vec<E>);
 crate::field_value!(std::net::IpAddr);
+#[cfg(feature = "uuid")]
 crate::field_value!(crate::types::Uuid);
 crate::field_value!(crate::types::Timestamp);
 crate::field_value!(impl<E> crate::types::Range<E>);
 crate::field_value!(impl<V> crate::values::OrDefault<V>);
 crate::field_value!(impl<V> crate::values::WriteOnly<V>);
+
+// Step 13: each type it adds (contracts.md, T-0334).
+crate::field_value!(crate::numeric::Numeric);
+crate::field_value!(serde_json::Value);
+#[cfg(feature = "decimal")]
+crate::field_value!(rust_decimal::Decimal);
+#[cfg(feature = "chrono")]
+crate::field_value!(chrono::DateTime<chrono::Utc>);
+#[cfg(feature = "chrono")]
+crate::field_value!(chrono::NaiveDateTime);
+#[cfg(feature = "chrono")]
+crate::field_value!(chrono::NaiveDate);
+#[cfg(feature = "chrono")]
+crate::field_value!(chrono::NaiveTime);
 
 /// Refuses a [`List`](crate::List) where one value is bound: every such call
 /// checks the value's `is_list()` first and returns

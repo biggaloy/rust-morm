@@ -322,6 +322,10 @@ macro_rules! fits {
 }
 
 // R-1214: each integer type fits every integer field that holds all of it.
+#[allow(
+    unused_imports,
+    reason = "used by the chrono and time features' modules"
+)]
 pub(crate) use fits;
 
 fits!(i8: i8, i16, i32, i64, i128);

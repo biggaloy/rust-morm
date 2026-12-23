@@ -20,7 +20,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // for them (R-1298). Step 10: tokio for each connection's driver
         // task and connect_timeout, rustls and tokio-rustls (tls only) for TLS
         // on TCP connections. Step 12: log, for server notices, logged at
-        // info as tokio-postgres's own connection task does.
+        // info as tokio-postgres's own connection task does. Step 13: rust_decimal
+        // for Decimal (the decimal feature, R-0052), time for the time feature
+        // (R-0049).
         &[
             "morm-core",
             "morm-macros",
@@ -36,6 +38,8 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "rustls",
             "tokio-rustls",
             "log",
+            "rust_decimal",
+            "time",
         ],
     ),
     // Step 10: toml, to read morm.toml.
