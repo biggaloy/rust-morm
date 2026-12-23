@@ -192,9 +192,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-1 Decisions; 0 read, 1 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
+- in text: Step 07 built (2026-12-24) (IDs here: R-0243)
+- in text: Step 07's questions (2026-12-24) (IDs here: R-0175, R-0243)
 
 ## Step 08: Group declarations and masks
 
@@ -537,7 +539,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -553,6 +555,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Steps 04 and 10, review 3 choices (2026-12-10) (IDs here: R-1301, T-0337; spans: 12 here; `SQL_ASCII` in 04, 41; `nightly.yml` in 10, 41; `release.yml` in 10, 41; `varchar(n)` in 04, 41)
 - in text: Step 04's fix round 4 landed (2026-12-10) (IDs here: R-1301, T-0337; spans: 4 here)
 - in text: Step 09's fix round 1 (2026-12-17) (IDs here: T-0337; spans: 1 here)
+- in text: Step 07 built (2026-12-24) (names the step)
 
 ## Step 18: Updates and deletes
 
