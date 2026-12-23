@@ -181,7 +181,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -206,6 +206,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's fix 6 (2026-12-23) (names the step)
 - in text: Step 09's focused check 7 (2026-12-23) (names the step)
 - in text: Step 09's check 7 choices (2026-12-23) (names the step)
+- in text: Step 09's focused fix 7 (2026-12-23) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -633,7 +634,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-7 Decisions; 0 read, 7 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -642,6 +643,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's fix 6 (2026-12-23) (IDs here: R-0545)
 - in text: Step 09's focused check 7 (2026-12-23) (IDs here: R-0545)
 - in text: Step 09's check 7 choices (2026-12-23) (IDs here: R-0545)
+- in text: Step 09's focused fix 7 (2026-12-23) (IDs here: R-0545)
 
 ## Step 30: Diff and typed ops
 
