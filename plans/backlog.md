@@ -128,3 +128,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S12-7** (`tests/tests/hold.rs`): the `db.close()` test doesn't check that idle and checked-out connections are closed.
 - **S12-8** (PR #23's body): "about a minute" for keepalives is untrue until S12-3's fix; extra tags on context/info IDs.
 - **Test leftovers** (`tests/tests/pooler.rs`, `pooler_old.rs`, `pooler_timezone.rs`, `standby.rs`): each writes a `morm.toml` into a per-process temp dir and never deletes it (`hold.rs` and `pool.rs` do).
+
+### From step 12's review 2 (`reviews/step-12-review-2.md`, 2026-12-23), nit
+
+- **S12-13** (step 11's test `a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_until_it_ends`): an earlier race; a refused `connect()` has already opened its first connection, which closes in the background, so counting backends at once can still see it. Fix: poll the count until it reaches 2, with a deadline. Can go into step 12's next fix round.
