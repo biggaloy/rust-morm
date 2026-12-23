@@ -228,7 +228,11 @@ fn parse_rfc3339(s: &str) -> Result<Timestamp, &'static str> {
         if digits.len() > 6 && digits[6..].bytes().any(|b| b != b'0') {
             return Err("a timestamp to the microsecond: Postgres keeps no finer one");
         }
-        let six: String = digits.chars().chain(std::iter::repeat('0')).take(6).collect();
+        let six: String = digits
+            .chars()
+            .chain(std::iter::repeat('0'))
+            .take(6)
+            .collect();
         micros = num(&six)?;
         tail = more;
     }
@@ -442,7 +446,9 @@ impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Range<T> {
         impl<'de, T: serde::Deserialize<'de>> Visitor<'de> for V<T> {
             type Value = Range<T>;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("\"empty\", or a range's lower, upper, lower_inclusive and upper_inclusive")
+                f.write_str(
+                    "\"empty\", or a range's lower, upper, lower_inclusive and upper_inclusive",
+                )
             }
             fn visit_str<E: Error>(self, s: &str) -> Result<Range<T>, E> {
                 if s == "empty" {

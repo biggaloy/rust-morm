@@ -203,7 +203,13 @@ mod tests {
         let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
         assert_eq!(
             names,
-            ["model core", "model types", "bases and indexes", "rules", "views"]
+            [
+                "model core",
+                "model types",
+                "bases and indexes",
+                "rules",
+                "views"
+            ]
         );
         // S5-7: one feature owns the reader; constraints come from each.
         let readers: Vec<_> = FEATURES

@@ -106,9 +106,11 @@ async fn request_bodies_parse_into_views_and_rows_read_back_through_them() {
         e.starts_with("unknown field `is_admin`, expected one of `name`, `email`, `password`"),
         "{e}"
     );
-    let e = serde_json::from_str::<UserIn>(r#"{"name": "Ann", "email": "a", "password": "h", "id": 7}"#)
-        .unwrap_err()
-        .to_string();
+    let e = serde_json::from_str::<UserIn>(
+        r#"{"name": "Ann", "email": "a", "password": "h", "id": 7}"#,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(e.starts_with("unknown field `id`"), "{e}");
     let body: UserIn =
         serde_json::from_str(r#"{"name": "Ann", "email": "ann@example.org", "password": "h1"}"#)
@@ -117,18 +119,30 @@ async fn request_bodies_parse_into_views_and_rows_read_back_through_them() {
 
     // Each view reads its own columns, through its own SELECT.
     let row = client
-        .query_one(&format!("SELECT {} FROM users WHERE id = $1", User::SELECT), &[&id])
+        .query_one(
+            &format!("SELECT {} FROM users WHERE id = $1", User::SELECT),
+            &[&id],
+        )
         .await
         .unwrap();
     let user = User::from_row(&row).unwrap();
-    assert_eq!((user.id, user.name.as_str(), user.is_admin), (id, "Ann", false));
+    assert_eq!(
+        (user.id, user.name.as_str(), user.is_admin),
+        (id, "Ann", false)
+    );
     // The write-only password isn't read: there's nothing in it.
     assert_eq!(user.password.for_write(), None);
     let json = serde_json::to_value(&user).unwrap();
-    assert!(json.get("password").is_none() && json.get("expires").is_none(), "{json}");
+    assert!(
+        json.get("password").is_none() && json.get("expires").is_none(),
+        "{json}"
+    );
 
     let row = client
-        .query_one(&format!("SELECT {} FROM users WHERE id = $1", UserOut::SELECT), &[&id])
+        .query_one(
+            &format!("SELECT {} FROM users WHERE id = $1", UserOut::SELECT),
+            &[&id],
+        )
         .await
         .unwrap();
     assert_eq!(row.len(), 3);
@@ -149,25 +163,40 @@ async fn request_bodies_parse_into_views_and_rows_read_back_through_them() {
     let user = User::from_row_named(&row).unwrap();
     assert_eq!(user.email, "ann@example.org");
     let row = client
-        .query_one("SELECT email, password, id, name FROM users WHERE id = $1", &[&id])
+        .query_one(
+            "SELECT email, password, id, name FROM users WHERE id = $1",
+            &[&id],
+        )
         .await
         .unwrap();
-    assert_eq!(UserOut::from_row_named(&row).unwrap().email, "ann@example.org");
+    assert_eq!(
+        UserOut::from_row_named(&row).unwrap().email,
+        "ann@example.org"
+    );
 
     // A patch body: a missing field isn't touched, a value is set, null on
     // a nullable column is stored as NULL, and null on a NOT NULL column is
     // refused while parsing.
-    let patch: UserPatch =
-        serde_json::from_str(r#"{"bio": "hello", "password": "h2"}"#).unwrap();
-    assert_eq!((&patch.name, &patch.email), (&Patch::Missing, &Patch::Missing));
+    let patch: UserPatch = serde_json::from_str(r#"{"bio": "hello", "password": "h2"}"#).unwrap();
+    assert_eq!(
+        (&patch.name, &patch.email),
+        (&Patch::Missing, &Patch::Missing)
+    );
     assert_eq!(patch.bio, Patch::Set(Some("hello".to_owned())));
     assert_eq!(apply(&client, id, &patch).await, 1);
     let row = client
-        .query_one("SELECT name, bio, password FROM users WHERE id = $1", &[&id])
+        .query_one(
+            "SELECT name, bio, password FROM users WHERE id = $1",
+            &[&id],
+        )
         .await
         .unwrap();
-    let (name, bio, password): (String, Option<String>, String) = (row.get(0), row.get(1), row.get(2));
-    assert_eq!((name.as_str(), bio.as_deref(), password.as_str()), ("Ann", Some("hello"), "h2"));
+    let (name, bio, password): (String, Option<String>, String) =
+        (row.get(0), row.get(1), row.get(2));
+    assert_eq!(
+        (name.as_str(), bio.as_deref(), password.as_str()),
+        ("Ann", Some("hello"), "h2")
+    );
 
     let patch: UserPatch = serde_json::from_str(r#"{"name": "Bo", "bio": null}"#).unwrap();
     assert_eq!(patch.name, Patch::Set("Bo".to_owned()));
@@ -178,12 +207,18 @@ async fn request_bodies_parse_into_views_and_rows_read_back_through_them() {
         .query_one("SELECT name, bio IS NULL FROM users WHERE id = $1", &[&id])
         .await
         .unwrap();
-    assert_eq!((row.get::<_, String>(0), row.get::<_, bool>(1)), ("Bo".to_owned(), true));
+    assert_eq!(
+        (row.get::<_, String>(0), row.get::<_, bool>(1)),
+        ("Bo".to_owned(), true)
+    );
 
     let e = serde_json::from_str::<UserPatch>(r#"{"email": null}"#)
         .unwrap_err()
         .to_string();
-    assert!(e.starts_with("invalid type: null, expected a string"), "{e}");
+    assert!(
+        e.starts_with("invalid type: null, expected a string"),
+        "{e}"
+    );
     let e = serde_json::from_str::<UserPatch>(r#"{"is_super_user": true}"#)
         .unwrap_err()
         .to_string();
@@ -191,7 +226,10 @@ async fn request_bodies_parse_into_views_and_rows_read_back_through_them() {
 
     // A patch view reads back too: each field Set, the secret Missing.
     let row = client
-        .query_one(&format!("SELECT {} FROM users WHERE id = $1", UserPatch::SELECT), &[&id])
+        .query_one(
+            &format!("SELECT {} FROM users WHERE id = $1", UserPatch::SELECT),
+            &[&id],
+        )
         .await
         .unwrap();
     let read = UserPatch::from_row(&row).unwrap();

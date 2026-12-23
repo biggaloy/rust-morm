@@ -158,10 +158,7 @@ fn list(
             return None;
         }
         if names.iter().any(|n| n == name) {
-            errors.push(syn::Error::new(
-                span,
-                format!("`{k}` lists `{name}` twice"),
-            ));
+            errors.push(syn::Error::new(span, format!("`{k}` lists `{name}` twice")));
             continue;
         }
         if !def.items.iter().any(|i| item_name(def, *i) == name) {
@@ -194,7 +191,11 @@ fn protected(c: &ColDef) -> Option<&'static str> {
         Some("a generated column")
     } else if c.expr.is_some() {
         Some("an `expr` column")
-    } else if c.metas.iter().any(|m| key(m).is_some_and(|k| k == "version")) {
+    } else if c
+        .metas
+        .iter()
+        .any(|m| key(m).is_some_and(|k| k == "version"))
+    {
         Some("the `version` column")
     } else if c.auto_now {
         Some("an `auto_now` column")
@@ -283,8 +284,7 @@ fn view(ir: &StructIr, def: &ModelDef, attr: &Attribute, errors: &mut Errors) ->
         }
     };
     let find = |name: &str| {
-        *def
-            .items
+        *def.items
             .iter()
             .find(|i| item_name(def, **i) == name)
             .expect("checked by list")
@@ -425,8 +425,7 @@ fn check_derives(ir: &StructIr, errors: &mut Errors) {
         if !attr.path().is_ident("derive") {
             continue;
         }
-        let Ok(paths) =
-            attr.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+        let Ok(paths) = attr.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
         else {
             continue;
         };
@@ -555,7 +554,9 @@ fn deserialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
     let de = quote!(::morm::__private::serde::de);
     let taken: Vec<&Out<'_>> = fields.iter().filter(|o| !o.deprecated).collect();
     let names: Vec<String> = taken.iter().map(|o| bare(o.ident)).collect();
-    let vars: Vec<Ident> = (0..taken.len()).map(|i| format_ident!("__f{}", i)).collect();
+    let vars: Vec<Ident> = (0..taken.len())
+        .map(|i| format_ident!("__f{}", i))
+        .collect();
     let tys: Vec<&TokenStream> = taken.iter().map(|o| &o.value_ty).collect();
     let arms = taken.iter().enumerate().map(|(i, o)| {
         let (var, ty, name) = (&vars[i], &o.value_ty, bare(o.ident));
@@ -708,9 +709,7 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
         };
         quote!(#(#docs)* #fvis #fid: #ty)
     });
-    let doc = format!(
-        "A view of [`{model_ident}`]: the same table, with only this view's fields."
-    );
+    let doc = format!("A view of [`{model_ident}`]: the same table, with only this view's fields.");
 
     // The columns the view reads, in its field order: F and SELECT.
     let mut read_cols: Vec<usize> = Vec::new();

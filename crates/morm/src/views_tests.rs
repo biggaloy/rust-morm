@@ -57,10 +57,7 @@ fn each_view_is_its_own_struct_with_its_own_f_select_and_decoder() {
     // Same table, its own columns.
     assert_eq!(<User as Model>::TABLE, <UserAdmin as Model>::TABLE);
     assert_eq!(<UserOut as Model>::TABLE, "\"users\"");
-    assert_eq!(
-        UserOut::SELECT,
-        "\"id\", \"name\", \"email\""
-    );
+    assert_eq!(UserOut::SELECT, "\"id\", \"name\", \"email\"");
     assert_eq!(<UserOut as Model>::SELECT, UserOut::SELECT);
     // The hide view reads every column but the hidden ones.
     assert_eq!(
@@ -85,10 +82,23 @@ fn hidden_fields_are_absent_and_a_write_only_one_is_set_but_never_shown() {
     // `password` is write-only: it holds what to write, with no reader.
     assert_eq!(u.password.for_write().map(String::as_str), Some("hash"));
     let json = serde_json::to_value(&u).unwrap();
-    let keys: Vec<&str> = json.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    let keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
     assert_eq!(
         keys,
-        ["bio", "created_at", "email", "id", "is_admin", "name", "updated_at"]
+        [
+            "bio",
+            "created_at",
+            "email",
+            "id",
+            "is_admin",
+            "name",
+            "updated_at"
+        ]
     );
     assert!(!format!("{u:?}").contains("hash"));
     assert!(format!("{u:?}").contains("password: ***"));
@@ -110,7 +120,10 @@ fn hidden_fields_are_absent_and_a_write_only_one_is_set_but_never_shown() {
 #[test]
 fn a_model_narrows_into_each_view() {
     let out = UserOut::from(admin());
-    assert_eq!((out.name.as_str(), out.email.as_str()), ("Ann", "ann@example.org"));
+    assert_eq!(
+        (out.name.as_str(), out.email.as_str()),
+        ("Ann", "ann@example.org")
+    );
     let patch = UserPatch::from(admin());
     assert_eq!(patch.name, Patch::Set("Ann".to_owned()));
     assert_eq!(patch.bio, Patch::Set(None));
@@ -123,7 +136,10 @@ fn a_model_narrows_into_each_view() {
 #[test]
 fn fields_is_an_allow_list_for_reads() {
     let json = serde_json::to_value(UserOut::from(admin())).unwrap();
-    assert_eq!(json, json!({"id": 0, "name": "Ann", "email": "ann@example.org"}));
+    assert_eq!(
+        json,
+        json!({"id": 0, "name": "Ann", "email": "ann@example.org"})
+    );
 }
 
 // covers: R-0241, R-0242, R-0244, R-0754, T-0068
@@ -141,7 +157,9 @@ fn input_takes_only_its_fields_and_refuses_any_other() {
     );
     // A client sending is_admin gets a clear error.
     let body = r#"{"name": "Ann", "email": "a@b.c", "password": "pw", "is_admin": true}"#;
-    let e = serde_json::from_str::<UserIn>(body).unwrap_err().to_string();
+    let e = serde_json::from_str::<UserIn>(body)
+        .unwrap_err()
+        .to_string();
     assert!(
         e.starts_with("unknown field `is_admin`, expected one of `name`, `email`, `password`"),
         "{e}"
@@ -155,8 +173,13 @@ fn input_takes_only_its_fields_and_refuses_any_other() {
         .unwrap_err()
         .to_string();
     assert!(e.starts_with("duplicate field `name`"), "{e}");
-    let e = serde_json::from_str::<UserIn>("[1]").unwrap_err().to_string();
-    assert!(e.starts_with("invalid type: sequence, expected struct UserIn"), "{e}");
+    let e = serde_json::from_str::<UserIn>("[1]")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.starts_with("invalid type: sequence, expected struct UserIn"),
+        "{e}"
+    );
 }
 
 // covers: R-0247, R-0249, R-0250, R-0251
@@ -164,7 +187,10 @@ fn input_takes_only_its_fields_and_refuses_any_other() {
 fn a_patch_keeps_missing_null_and_a_value_apart() {
     // Missing: not touched.
     let p: UserPatch = serde_json::from_str("{}").unwrap();
-    assert_eq!((p.name, p.email, p.bio), (Patch::Missing, Patch::Missing, Patch::Missing));
+    assert_eq!(
+        (p.name, p.email, p.bio),
+        (Patch::Missing, Patch::Missing, Patch::Missing)
+    );
     assert!(matches!(p.password, Patch::Missing));
     // A value: Set(v) on a NOT NULL column, Set(Some(v)) on a nullable one.
     let p: UserPatch =
@@ -181,7 +207,10 @@ fn a_patch_keeps_missing_null_and_a_value_apart() {
     let e = serde_json::from_str::<UserPatch>(r#"{"name": null}"#)
         .unwrap_err()
         .to_string();
-    assert!(e.starts_with("invalid type: null, expected a string"), "{e}");
+    assert!(
+        e.starts_with("invalid type: null, expected a string"),
+        "{e}"
+    );
     // Unknown fields are refused here too.
     let e = serde_json::from_str::<UserPatch>(r#"{"is_admin": true}"#)
         .unwrap_err()
@@ -192,7 +221,10 @@ fn a_patch_keeps_missing_null_and_a_value_apart() {
     let p: UserPatch = serde_json::from_str(r#"{"bio": null, "password": "pw"}"#).unwrap();
     assert_eq!(serde_json::to_value(&p).unwrap(), json!({"bio": null}));
     let debug = format!("{p:?}");
-    assert!(debug.contains("password: Set(***)") && !debug.contains("pw"), "{debug}");
+    assert!(
+        debug.contains("password: Set(***)") && !debug.contains("pw"),
+        "{debug}"
+    );
 }
 
 // covers: R-0258, R-0260, R-0261, R-0175, R-0758
@@ -202,7 +234,10 @@ fn a_secret_is_readable_but_never_printed_or_serialized() {
     // Code can still read it, as a login must.
     assert_eq!(a.password, "hash");
     let debug = format!("{a:?}");
-    assert!(debug.contains("password: ***") && !debug.contains("hash"), "{debug}");
+    assert!(
+        debug.contains("password: ***") && !debug.contains("hash"),
+        "{debug}"
+    );
     let json = serde_json::to_value(&a).unwrap();
     assert!(json.get("password").is_none(), "{json}");
     assert_eq!(json["name"], "Ann");
@@ -210,7 +245,12 @@ fn a_secret_is_readable_but_never_printed_or_serialized() {
     let all = UserAll::from(admin());
     assert_eq!(all.password, "hash");
     assert!(!format!("{all:?}").contains("hash"));
-    assert!(serde_json::to_value(&all).unwrap().get("password").is_none());
+    assert!(
+        serde_json::to_value(&all)
+            .unwrap()
+            .get("password")
+            .is_none()
+    );
 }
 
 /// A model with no views: the secret is protected all the same (R-0258).
@@ -257,9 +297,9 @@ fn morms_own_types_parse_as_they_serialize() {
         0,
         1_777_636_800_250_000,
         -1,
-        -62_167_219_200_000_000,     // 0000-01-01
-        -62_198_755_200_000_001,     // in year -1
-        253_402_300_800_000_000,     // 10000-01-01
+        -62_167_219_200_000_000, // 0000-01-01
+        -62_198_755_200_000_001, // in year -1
+        253_402_300_800_000_000, // 10000-01-01
         1_777_636_800_123_456,
     ] {
         let t = Timestamp::from_unix_micros(micros);
@@ -312,7 +352,9 @@ fn morms_own_types_parse_as_they_serialize() {
     assert!(serde_json::from_value::<crate::Range<i64>>(json!({"lower": 1})).is_err());
     assert!(serde_json::from_value::<crate::Numeric>(json!(1.5)).is_err());
     assert_eq!(
-        serde_json::from_value::<crate::Numeric>(json!(7)).unwrap().to_string(),
+        serde_json::from_value::<crate::Numeric>(json!(7))
+            .unwrap()
+            .to_string(),
         "7"
     );
 }
