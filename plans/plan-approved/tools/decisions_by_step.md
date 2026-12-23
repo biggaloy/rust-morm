@@ -133,7 +133,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-25 Decisions; 0 read, 25 in text.
+26 Decisions; 0 read, 26 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -158,6 +158,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's review 3 choice (2026-12-23) (names the step; spans: 1 here)
 - in text: Step 06's fix 3 (2026-12-23) (names the step; spans: 1 here)
 - in text: Step 06's focused check 4 (2026-12-23) (names the step)
+- in text: Step 06's check 4 choice (2026-12-23) (names the step)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 
@@ -174,7 +175,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-19 Decisions; 0 read, 19 in text.
+20 Decisions; 0 read, 20 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -195,6 +196,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's check 5 choices (2026-12-23) (names the step)
 - in text: Step 09's fix 5 (2026-12-23) (names the step)
 - in text: Step 09's focused check 6 (2026-12-23) (names the step)
+- in text: Step 09's check 6 choices (2026-12-23) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -276,7 +278,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-35 Decisions; 0 read, 35 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -313,6 +315,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's review 3 choice (2026-12-23) (names the step)
 - in text: Step 12's fix 3 (2026-12-23) (names the step)
 - in text: Step 12's focused check 4 (2026-12-23) (names the step)
+- in text: Step 12's check 4 choice (2026-12-23) (names the step)
 
 ## Step 13: Numbers and special types
 
@@ -619,11 +622,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-3 Decisions; 0 read, 3 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
 - in text: Step 09's focused check 6 (2026-12-23) (names the step)
+- in text: Step 09's check 6 choices (2026-12-23) (names the step)
 
 ## Step 30: Diff and typed ops
 
