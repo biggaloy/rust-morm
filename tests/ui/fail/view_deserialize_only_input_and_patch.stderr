@@ -1,13 +1,13 @@
 error: a model has no `Deserialize`, so a request body can't set every column (mass assignment): parse a request into a view with `input` or `patch`, or, for trusted data such as a cache or a file, write `#[model(deserialize)]`
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:22:10
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:23:10
    |
-22 | #[derive(serde::Deserialize)]
+23 | #[derive(serde::Deserialize)]
    |          ^^^^^^^^^^^^^^^^^^
 
 error[E0433]: cannot find `Deserialize` in `serde`
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:22:17
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:23:17
    |
-22 | #[derive(serde::Deserialize)]
+23 | #[derive(serde::Deserialize)]
    |                 ^^^^^^^^^^^ could not find `Deserialize` in `serde`
    |
 note: found an item that was configured out
@@ -19,16 +19,28 @@ note: found an item that was configured out
    | pub use serde_derive::{Deserialize, Serialize};
    |                        ^^^^^^^^^^^
 
-error[E0277]: the trait bound `UserAdmin: serde::Deserialize<'de>` is not satisfied
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:31:24
+error[E0080]: evaluation panicked: `Tag`: a model has no `Deserialize`, so a request body can't set every column (mass assignment): parse a request into a view with `input` or `patch`, or, for trusted data such as a cache or a file, write `#[model(deserialize)]` instead of deriving or implementing it
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:29:1
    |
-31 |     let _: UserAdmin = serde_json::from_str(body).unwrap();
+29 | #[model(table = "tags")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `TagOut`: only a view with `input` or `patch` has `Deserialize`, which takes only the fields it lists: parse a request body into one of those
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:29:1
+   |
+29 | #[model(table = "tags")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0277]: the trait bound `UserAdmin: serde::Deserialize<'de>` is not satisfied
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:52:24
+   |
+52 |     let _: UserAdmin = serde_json::from_str(body).unwrap();
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
 help: the trait `Deserialize<'_>` is not implemented for `UserAdmin`
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:7:1
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:8:1
    |
- 7 | #[model(table = "users")]
+ 8 | #[model(table = "users")]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: for local types consider adding `#[derive(serde::Deserialize)]` to your `UserAdmin` type
    = note: for types from other crates check whether the crate offers a `serde` feature flag
@@ -53,15 +65,15 @@ note: required by a bound in `serde_json::from_str`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `User: serde::Deserialize<'de>` is not satisfied
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:32:19
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:53:19
    |
-32 |     let _: User = serde_json::from_str(body).unwrap();
+53 |     let _: User = serde_json::from_str(body).unwrap();
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
 help: the trait `Deserialize<'_>` is not implemented for `User`
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:7:1
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:8:1
    |
- 7 | #[model(table = "users")]
+ 8 | #[model(table = "users")]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: for local types consider adding `#[derive(serde::Deserialize)]` to your `User` type
    = note: for types from other crates check whether the crate offers a `serde` feature flag
@@ -86,15 +98,15 @@ note: required by a bound in `serde_json::from_str`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `UserOut: serde::Deserialize<'de>` is not satisfied
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:33:22
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:54:22
    |
-33 |     let _: UserOut = serde_json::from_str(body).unwrap();
+54 |     let _: UserOut = serde_json::from_str(body).unwrap();
    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
 help: the trait `Deserialize<'_>` is not implemented for `UserOut`
-  --> ui/fail/view_deserialize_only_input_and_patch.rs:7:1
+  --> ui/fail/view_deserialize_only_input_and_patch.rs:8:1
    |
- 7 | #[model(table = "users")]
+ 8 | #[model(table = "users")]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: for local types consider adding `#[derive(serde::Deserialize)]` to your `UserOut` type
    = note: for types from other crates check whether the crate offers a `serde` feature flag

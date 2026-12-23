@@ -131,6 +131,29 @@ impl serde::de::Visitor<'_> for FieldSeed {
     }
 }
 
+/// Whether `T` implements `Deserialize`, as a constant: `#[model]` asserts
+/// a model without `deserialize`, and a view without `input` or `patch`,
+/// has none, so a derive written above `#[model]`, where the macro can't
+/// see it, or a hand-written impl is a compile error too (R-0754). The
+/// inherent constant applies when the bound holds, and the trait's default
+/// otherwise.
+#[doc(hidden)]
+pub struct DeserializeProbe<T>(PhantomData<T>);
+
+/// [`DeserializeProbe`]'s answer when `T` has no `Deserialize`.
+#[doc(hidden)]
+pub trait NoDeserialize {
+    /// `T` implements `Deserialize`.
+    const DESERIALIZE: bool = false;
+}
+
+impl<T> NoDeserialize for DeserializeProbe<T> {}
+
+impl<T: for<'de> serde::Deserialize<'de>> DeserializeProbe<T> {
+    /// `T` implements `Deserialize`.
+    pub const DESERIALIZE: bool = true;
+}
+
 /// A field missing from the body: `None` for an `Option` field, however its
 /// type is spelled, and an error naming the field for any other, as serde's
 /// own derive does.

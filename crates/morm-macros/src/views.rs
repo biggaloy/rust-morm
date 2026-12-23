@@ -672,8 +672,33 @@ fn model_items(ir: &StructIr, def: &ModelDef, errors: &mut Errors) -> TokenStrea
             ));
         }
         out.extend(deserialize(&ir.ident, &fields));
+    } else {
+        out.extend(no_deserialize(
+            &ir.ident,
+            "a model has no `Deserialize`, so a request body can't set every column (mass \
+             assignment): parse a request into a view with `input` or `patch`, or, for \
+             trusted data such as a cache or a file, write `#[model(deserialize)]` instead \
+             of deriving or implementing it",
+        ));
     }
     out
+}
+
+/// R-0241, R-0754: a const assertion that `ident` has no `Deserialize`, so
+/// one derived above `#[model]`, where the macro can't see it, or written by
+/// hand, is a compile error with `why`.
+fn no_deserialize(ident: &Ident, why: &str) -> TokenStream {
+    let message = format!("`{ident}`: {why}");
+    quote!(
+        const _: () = {
+            #[allow(unused_imports)]
+            use ::morm::__private::NoDeserialize as _;
+            ::core::assert!(
+                !::morm::__private::DeserializeProbe::<#ident>::DESERIALIZE,
+                #message
+            );
+        };
+    )
 }
 
 /// One view's items.
@@ -888,7 +913,15 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
 
     let fields = outs(def, &v.fields);
     let debug_serialize = debug_and_serialize(ident, &fields);
-    let deserialize = v.parses.then(|| deserialize(ident, &fields));
+    let deserialize = if v.parses {
+        deserialize(ident, &fields)
+    } else {
+        no_deserialize(
+            ident,
+            "only a view with `input` or `patch` has `Deserialize`, which takes only the \
+             fields it lists: parse a request body into one of those",
+        )
+    };
 
     quote!(
         #[doc = #doc]
