@@ -85,7 +85,7 @@ pub mod __private {
     pub use tokio_postgres;
 
     pub use crate::decode::{
-        Decode, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
+        Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
     pub use crate::hooks::overrides;
     pub use crate::infer::{
