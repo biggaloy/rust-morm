@@ -63,29 +63,3 @@ error[E0080]: evaluation panicked: `other`'s type `String` can't sit on its `sql
    |
 32 |     pub other: String,
    |                ^^^^^^ evaluation of `_` failed here
-
-error[E0521]: borrowed data escapes outside of associated function
-  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:10:1
-   |
-10 | #[model]
-   | -^^^^^^^
-   | |
-   | `row` is a reference that is only valid in the associated function body
-   | `row` escapes the associated function body here
-   | let's call the lifetime of this reference `'1`
-   | argument requires that `'1` must outlive `'static`
-   |
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0521]: borrowed data escapes outside of associated function
-  --> ui/fail/built_ins_that_cut_and_sql_that_isnt_a_type.rs:10:1
-   |
-10 | #[model]
-   | ^^^^^^^^
-   | |
-   | `row` is a reference that is only valid in the associated function body
-   | `row` escapes the associated function body here
-   | lifetime `'r` defined here
-   | argument requires that `'r` must outlive `'static`
-   |
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)

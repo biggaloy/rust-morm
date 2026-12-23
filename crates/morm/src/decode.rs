@@ -715,6 +715,24 @@ impl Decode<'_> for String {
 
 impl Elem for String {}
 impl Decodes for String {}
+
+// S13-5: a `Cow<'static, str>` field, which a row can't lend to, reads as
+// `Cow::Owned`, as `String` reads. A `Cow<'r, str>` borrowed from the row
+// reads through the driver's own decoder.
+impl Decode<'_> for std::borrow::Cow<'static, str> {
+    #[inline]
+    fn accepts(col: u32, ty: &Type) -> bool {
+        text_accepts(col, ty)
+    }
+
+    #[inline]
+    fn decode(col: u32, ty: &Type, raw: &[u8]) -> std::result::Result<Self, BoxError> {
+        text(col, ty, raw).map(|s| std::borrow::Cow::Owned(s.to_owned()))
+    }
+}
+
+impl Elem for std::borrow::Cow<'static, str> {}
+impl Decodes for std::borrow::Cow<'static, str> {}
 impl Elem for &str {}
 impl Decodes for &str {}
 

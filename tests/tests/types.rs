@@ -1324,6 +1324,44 @@ async fn values_past_what_a_field_holds_are_its_own_error_naming_it() {
     }
 }
 
+/// S13-5: string fields of each owned type, on their own column and on
+/// `char(3)`, which a field built against it trims back to 3.
+#[morm::model(table = "strs", no_default)]
+pub struct Strs {
+    pub c: std::borrow::Cow<'static, str>,
+    pub b: Box<str>,
+    #[col(sql = "char(3)")]
+    pub p: Option<std::borrow::Cow<'static, str>>,
+    pub l: Vec<std::borrow::Cow<'static, str>>,
+}
+
+// covers: R-1213, R-0186, R-1103
+#[tokio::test]
+async fn a_cow_field_reads_owned_and_box_str_takes_text() {
+    let client = &session("morm_step13_strs").await;
+    // Their default columns, `text` (R-0186), as a field's cast names them.
+    assert_eq!((Strs::F.c.cast(), Strs::F.b.cast()), ("text", "text"));
+    simple_rows(
+        client,
+        "CREATE TABLE strs (c text, b text, p char(4), l text[]); \
+         INSERT INTO strs VALUES ('hé', 'box', 'ab  ', '{x,y}')",
+    )
+    .await;
+    let row = client
+        .query_one(&format!("SELECT {} FROM strs", Strs::SELECT), &[])
+        .await
+        .unwrap();
+    for s in [
+        Strs::from_row(&row).unwrap(),
+        Strs::from_row_named(&row).unwrap(),
+    ] {
+        assert!(matches!(&s.c, std::borrow::Cow::Owned(v) if v == "hé"));
+        assert_eq!(&*s.b, "box");
+        assert!(matches!(&s.p, Some(std::borrow::Cow::Owned(v)) if v == "ab "));
+        assert_eq!(s.l, ["x", "y"]);
+    }
+}
+
 /// R-1299's model, with `db_check`; its CHECKs are pinned word for word in
 /// morm's `types_tests.rs`.
 #[morm::model(table = "priced", no_default)]
