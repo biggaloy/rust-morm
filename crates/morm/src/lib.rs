@@ -44,6 +44,8 @@ mod model_tests;
 mod model_types_tests;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(test)]
+mod views_tests;
 // Its models use the UUID bases, which need the `uuid` feature.
 #[cfg(all(test, feature = "uuid"))]
 mod schema_tests;
