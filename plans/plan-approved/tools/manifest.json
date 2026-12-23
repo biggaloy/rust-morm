@@ -3398,8 +3398,8 @@
 "kind": "code",
 "step": "types",
 "line": 926,
-"text": "- **Types are checked at compile time.** `Decimal` on `numeric(p,s)` with `p` or `s` above 28 is a compile error. `f32` or `f64` on `numeric` is a compile error, because floats can't hold decimal fractions exactly.",
-"block": "- **R-0425** **Types are checked at compile time.** `Decimal` on `numeric(p,s)` with `p` or `s` above 28 is a compile error. `f32` or `f64` on `numeric` is a compile error, because floats can't hold decimal fractions exactly."
+"text": "- **Types are checked at compile time.** `Decimal` on `numeric(p,s)` with `p` or `s` above 28 is a compile error, and so is one with a negative `s` whose `p \u2212 s` digits before the point are above 28, such as `numeric(28,-5)`, which holds 33. `f32` or `f64` on `numeric` is a compile error, because floats can't hold decimal fractions exactly.",
+"block": "- **R-0425** **Types are checked at compile time.** `Decimal` on `numeric(p,s)` with `p` or `s` above 28 is a compile error, and so is one with a negative `s` whose `p \u2212 s` digits before the point are above 28, such as `numeric(28,-5)`, which holds 33. `f32` or `f64` on `numeric` is a compile error, because floats can't hold decimal fractions exactly."
 },
 {
 "id": "R-0426",

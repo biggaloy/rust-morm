@@ -465,7 +465,7 @@ fn sql_type_check(col: &ColDef) -> TokenStream {
 /// assertion: the field's type carries the column's type without loss, by
 /// `SqlType::CARRIES`, or, on a type morm doesn't know, has a text form.
 /// And R-0425's: `Decimal` on a `numeric` whose precision or scale is past
-/// its 28 digits.
+/// its 28 digits, a negative scale's digits counted with the precision's.
 fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
     let ty = value_ty(col);
     let field = &col.path;
@@ -514,14 +514,18 @@ fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
     );
     let mut decimal = TokenStream::new();
     if ct.element == "numeric"
-        && let [precision, scale] = ct.mods.as_slice()
-        && (*precision > 28 || *scale > 28)
+        && let Some(&precision) = ct.mods.first()
+        && let scale = ct.mods.get(1).copied().unwrap_or(0)
+        // S13-3: a negative scale holds whole numbers of `precision - scale`
+        // digits, so `numeric(28,-5)` holds 33.
+        && (precision - scale.min(0) > 28 || scale > 28)
     {
         let message = format!(
             "`{field}` is a `Decimal` on `{sql}`, whose values may have more than the 28 \
-             significant digits `Decimal` holds exactly, so a value read back could only be \
-             refused. Use `morm::Numeric`, which holds every `numeric` value, or a `numeric` \
-             with a precision and scale of 28 or less"
+             significant digits `Decimal` holds exactly (a negative scale adds its digits \
+             before the point), so a value read back could only be refused. Use \
+             `morm::Numeric`, which holds every `numeric` value, or a `numeric` whose \
+             precision, less a negative scale, and scale are 28 or less"
         )
         .replace('{', "{{")
         .replace('}', "}}");

@@ -28,6 +28,9 @@ pub struct Invoice {
     /// Exactly 28 digits.
     #[col(sql = "numeric(28,28)")]
     pub fraction: Decimal,
+    /// A negative scale: 23 + 5 = 28 digits, all before the point.
+    #[col(sql = "numeric(23,-5)")]
+    pub rounded: Decimal,
     /// A list of them.
     #[col(sql = "numeric(10,4)[]")]
     pub rates: Vec<Decimal>,
