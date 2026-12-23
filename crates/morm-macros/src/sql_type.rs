@@ -393,7 +393,15 @@ pub(crate) fn int_column(sql: &str) -> (IntCol, bool) {
             Some(Tok::Punct('.')),
             Some(Tok::Word(n) | Tok::Quoted(n)),
         ) if s == "pg_catalog" => (named(n), 3),
-        (Some(Tok::Quoted(n)), _, _) => (named(n), 1),
+        (Some(Tok::Quoted(n)), _, _) => (
+            match quoted_serial(n) {
+                Some("int2") => Some(IntCol::Int2),
+                Some("int4") => Some(IntCol::Int4),
+                Some(_) => Some(IntCol::Int8),
+                None => named(n),
+            },
+            1,
+        ),
         (Some(Tok::Word(w)), _, _) => (
             match w.as_str() {
                 "smallint" => Some(IntCol::Int2),
@@ -894,7 +902,11 @@ pub(crate) fn canonical(sql: &str) -> Option<Canon> {
             };
             (name, 3, Vec::new())
         }
-        (Some(Tok::Quoted(n)), _, _) => (n.clone(), 1, Vec::new()),
+        (Some(Tok::Quoted(n)), _, _) => (
+            quoted_serial(n).map_or_else(|| n.clone(), str::to_owned),
+            1,
+            Vec::new(),
+        ),
         (Some(Tok::Word(w)), _, _) => {
             // `char` and its other spellings: `varchar` with `varying`
             // after them, else `bpchar`, which is `bpchar(1)` bare.
@@ -1180,6 +1192,12 @@ pub(crate) fn canonical_type(sql: &str) -> String {
     let mut quoted = false;
     let mut float_p: Option<i64> = None;
     let mut dims = 0usize;
+    // A quoted `"serial"` or one of its kin (S13-24).
+    if let [Tok::Quoted(n)] = toks.as_slice()
+        && let Some(int) = quoted_serial(n)
+    {
+        return int.to_owned();
+    }
     let mut i = 0;
     // `pg_catalog.` before the name.
     if let (Some(Tok::Word(s) | Tok::Quoted(s)), Some(Tok::Punct('.'))) =
@@ -1300,6 +1318,19 @@ fn plain_identifier(name: &str) -> bool {
         .next()
         .is_some_and(|c| ident_start(c) && !c.is_ascii_uppercase())
         && chars.all(|c| ident_char(c) && !c.is_ascii_uppercase())
+}
+
+/// The integer type a quoted `"serial"` or one of its kin names, without
+/// its quotes: Postgres reads it, in lower case, as the bare name in a
+/// table's column, and has no such type in capitals or after
+/// `pg_catalog.` (S13-24).
+pub(crate) fn quoted_serial(name: &str) -> Option<&'static str> {
+    match name {
+        "smallserial" | "serial2" => Some("int2"),
+        "serial" | "serial4" => Some("int4"),
+        "bigserial" | "serial8" => Some("int8"),
+        _ => None,
+    }
 }
 
 /// A built-in type's catalog name, from any of its spellings.

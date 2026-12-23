@@ -2112,6 +2112,20 @@ fn an_integer_column_is_read_in_every_spelling() {
         ("myschema._int4", IntCol::Other, false),
         ("_integer", IntCol::Other, false),
         ("_text", IntCol::Other, false),
+        // S13-24: `serial` and its kin, bare or quoted in lower case, as
+        // Postgres reads them; in capitals or after `pg_catalog.` they're
+        // no type.
+        ("serial", IntCol::Int4, false),
+        ("SERIAL4", IntCol::Int4, false),
+        ("\"serial\"", IntCol::Int4, false),
+        ("\"serial4\"", IntCol::Int4, false),
+        ("\"bigserial\"", IntCol::Int8, false),
+        ("\"serial8\"", IntCol::Int8, false),
+        ("\"smallserial\"", IntCol::Int2, false),
+        ("\"serial2\"", IntCol::Int2, false),
+        ("\"SERIAL\"", IntCol::Other, false),
+        ("pg_catalog.serial", IntCol::Other, false),
+        ("pg_catalog.\"serial\"", IntCol::Other, false),
     ] {
         assert_eq!(int_column(sql), (col, list), "{sql}");
     }

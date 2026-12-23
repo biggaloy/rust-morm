@@ -179,7 +179,8 @@ fn array_suffix(toks: &[(Tok<'_>, usize, usize)]) -> (usize, usize) {
 /// zone` to `timestamptz`; `time(p)` and `timetz(p)` to `time` and `timetz`;
 /// any `interval ...` to `interval`; `float(1..24)` to `float4`, and other
 /// `float(p)` to `float8`; `serial` and `serial4`, `bigserial` and `serial8`,
-/// and `smallserial` and `serial2` to `int4`, `int8` and `int2`. Any other
+/// and `smallserial` and `serial2`, bare or quoted in lower case, to `int4`,
+/// `int8` and `int2`. Any other
 /// name keeps its spelling, quoted parts and
 /// a schema included, with a parenthesised modifier dropped, so `vector(3)`
 /// casts to `vector`.
@@ -251,14 +252,16 @@ fn base_cast<'a>(sql: &'a str, toks: &[(Tok<'a>, usize, usize)]) -> Cow<'a, str>
             Some("timetz")
         } else if (at == 0 && w(0, "interval")) || named(0, "interval") {
             Some("interval")
-        } else if at == 0 && rest.len() == 1 && (w(0, "serial") || w(0, "serial4")) {
+        } else if at == 0 && rest.len() == 1 && (named(0, "serial") || named(0, "serial4")) {
             // `serial` and its kin name an integer type with a sequence, in
             // a table's column only; no cast can name them (step 06's
             // R-0137 writes `sql = "serial"` to match an existing table).
+            // Quoted in lower case they're the same, as Postgres reads
+            // them (S13-24); after `pg_catalog.` they're no type.
             Some("int4")
-        } else if at == 0 && rest.len() == 1 && (w(0, "bigserial") || w(0, "serial8")) {
+        } else if at == 0 && rest.len() == 1 && (named(0, "bigserial") || named(0, "serial8")) {
             Some("int8")
-        } else if at == 0 && rest.len() == 1 && (w(0, "smallserial") || w(0, "serial2")) {
+        } else if at == 0 && rest.len() == 1 && (named(0, "smallserial") || named(0, "serial2")) {
             Some("int2")
         } else if at == 0 && w(0, "float") {
             match paren_int(rest, 1) {
@@ -927,7 +930,16 @@ mod tests {
             ("serial8", "int8"),
             ("smallserial", "int2"),
             ("serial2", "int2"),
-            ("\"serial\"", "\"serial\""),
+            // S13-24: quoted in lower case, as Postgres reads them; in
+            // capitals or after a schema they're no serial.
+            ("\"serial\"", "int4"),
+            ("\"serial4\"", "int4"),
+            ("\"bigserial\"", "int8"),
+            ("\"serial8\"", "int8"),
+            ("\"smallserial\"", "int2"),
+            ("\"serial2\"", "int2"),
+            ("\"SERIAL\"", "\"SERIAL\""),
+            ("pg_catalog.serial", "pg_catalog.serial"),
             ("public.serial", "public.serial"),
             ("pg_catalog.varchar(5)", "varchar"),
             ("\"pg_catalog\".\"numeric\"(10,2)", "numeric"),
