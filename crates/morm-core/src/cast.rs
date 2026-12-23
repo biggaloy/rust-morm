@@ -10,8 +10,8 @@
 //! check still applies when the value is stored (R-1212).
 //!
 //! Beside it, [`type_key`] spells a cast the one way morm compares column types
-//! in (`integer` and `int4` alike are `int4`), and [`is_builtin`] says whether
-//! a type is one of Postgres's own, which every field type's `SqlType` either
+//! in (`integer` and `int4` alike are `int4`), and [`is_known`] says whether
+//! a type is one morm maps a Rust type to, which every field type's `SqlType` either
 //! carries or refuses; a type that isn't, such as `ltree` or a domain, is
 //! carried only by a type with a text form (R-1208).
 
@@ -378,97 +378,51 @@ fn finish(key: Option<String>, dims: usize, trimmed: &str) -> Cow<'_, str> {
     }
 }
 
-/// Postgres's own types, by [`type_key`]: the base, range and multirange
-/// types in `pg_catalog`, each with a fixed OID. A field type's `SqlType`
-/// lists which of them it carries; any other type, such as `citext`, `ltree`,
-/// pgvector's `vector` or a domain, is one morm doesn't know.
-const BUILTIN: &[&str] = &[
+/// The column types morm knows, by [`type_key`]: those its own `SqlType`
+/// impls list in `CARRIES`. A field type's `SqlType` either carries one of
+/// them or refuses it; any other type, such as `ltree`, `hstore`, pgvector's
+/// `vector`, `xml`, `name`, the one-byte `"char"` or a domain, is one morm
+/// doesn't know, which only a type with a text form sits on, sent as `text`
+/// cast to it (R-1208). `citext` is known: the string types carry it, and
+/// nothing else does.
+const KNOWN: &[&str] = &[
     "bool",
-    "bytea",
-    "char",
-    "name",
-    "int8",
     "int2",
-    "int2vector",
     "int4",
-    "regproc",
-    "text",
-    "oid",
-    "tid",
-    "xid",
-    "xid8",
-    "cid",
-    "oidvector",
-    "json",
-    "xml",
-    "jsonb",
-    "jsonpath",
-    "point",
-    "lseg",
-    "path",
-    "box",
-    "polygon",
-    "line",
+    "int8",
+    "numeric",
     "float4",
     "float8",
-    "circle",
-    "money",
-    "macaddr",
-    "macaddr8",
-    "inet",
-    "cidr",
-    "aclitem",
-    "bpchar",
+    "text",
     "varchar",
+    "bpchar",
+    "citext",
+    "json",
+    "jsonb",
+    "bytea",
+    "uuid",
     "date",
     "time",
     "timestamp",
     "timestamptz",
-    "interval",
-    "timetz",
-    "bit",
-    "varbit",
-    "numeric",
-    "refcursor",
-    "regprocedure",
-    "regoper",
-    "regoperator",
-    "regclass",
-    "regcollation",
-    "regtype",
-    "regrole",
-    "regnamespace",
-    "regconfig",
-    "regdictionary",
-    "uuid",
-    "pg_lsn",
-    "tsvector",
-    "gtsvector",
-    "tsquery",
-    "txid_snapshot",
-    "pg_snapshot",
+    "inet",
+    "cidr",
     "int4range",
+    "int8range",
     "numrange",
     "tsrange",
     "tstzrange",
     "daterange",
-    "int8range",
-    "int4multirange",
-    "nummultirange",
-    "tsmultirange",
-    "tstzmultirange",
-    "datemultirange",
-    "int8multirange",
 ];
 
-/// Whether `key`, from [`type_key`], is one of Postgres's own types or an
-/// array of one.
-pub fn is_builtin(key: &str) -> bool {
+/// Whether `key`, from [`type_key`], is a column type morm knows ([`KNOWN`])
+/// or an array of one.
+pub fn is_known(key: &str) -> bool {
     let mut base = key;
     while let Some(b) = base.strip_suffix("[]") {
         base = b;
     }
-    BUILTIN.contains(&base)
+    KNOWN.contains(&base)
 }
 
 #[cfg(test)]
@@ -575,12 +529,15 @@ mod tests {
         ] {
             assert_eq!(type_key(cast), key, "{cast}");
         }
-        assert!(is_builtin("int4[]"));
-        assert!(is_builtin("jsonb"));
-        assert!(is_builtin("xml"));
-        assert!(!is_builtin("citext"));
-        assert!(!is_builtin("ltree[]"));
-        assert!(!is_builtin("vector"));
-        assert!(!is_builtin("public.int4"));
+        assert!(is_known("int4[]"));
+        assert!(is_known("jsonb"));
+        assert!(is_known("citext"));
+        assert!(!is_known("xml"));
+        assert!(!is_known("name"));
+        assert!(!is_known("char"));
+
+        assert!(!is_known("ltree[]"));
+        assert!(!is_known("vector"));
+        assert!(!is_known("public.int4"));
     }
 }

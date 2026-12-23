@@ -29,13 +29,13 @@ error[E0277]: the trait bound `(): SqlType` is not satisfied
   |
   = help: the following other types implement trait `SqlType`:
             &T
+            Box<str>
             Code
+            Cow<'_, str>
             Float4
             Float8
             Int8
-            Moment
-            NonZero<i128>
-            NonZero<i16>
+            IpAddr
           and $N others
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `update`
@@ -133,13 +133,13 @@ error[E0277]: the trait bound `(): SqlType` is not satisfied
   |
   = help: the following other types implement trait `SqlType`:
             &T
+            Box<str>
             Code
+            Cow<'_, str>
             Float4
             Float8
             Int8
-            Moment
-            NonZero<i128>
-            NonZero<i16>
+            IpAddr
           and $N others
   = note: required for `morm_tests::contracts::Id` to implement `KeyArg<()>`
 note: required by a bound in `delete`
@@ -293,13 +293,15 @@ error[E0277]: the trait bound `&str: KeyArg<morm_tests::contracts::Id>` is not s
    |                  |
    |                  required by a bound introduced by this call
    |
-help: the trait `Fits<morm_tests::contracts::Id>` is not implemented for `str`
-      but trait `Fits<Code>` is implemented for it
-  --> src/contracts.rs
-   |
-   | impl Fits<Code> for str {
-   | ^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `Code`, found `morm_tests::contracts::Id`
+   = help: `str` implements trait `Fits<T>`:
+             Fits<&str>
+             Fits<Box<str>>
+             Fits<Code>
+             Fits<Cow<'_, str>>
+             Fits<Option<Box<str>>>
+             Fits<Option<Cow<'_, str>>>
+             Fits<Option<String>>
+             Fits<String>
    = note: required for `&str` to implement `Fits<morm_tests::contracts::Id>`
    = note: required for `&str` to implement `KeyArg<morm_tests::contracts::Id>`
 note: required by a bound in `delete`

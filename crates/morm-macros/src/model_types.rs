@@ -445,7 +445,7 @@ fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
     let written = written(&col.ty);
     let ct = column_type(sql);
     let key = ct.key();
-    let unknown = !ct.builtin();
+    let unknown = !ct.known();
     let p = quote!(::morm::__private);
     let why = if unknown {
         format!(
@@ -453,25 +453,36 @@ fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
              `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to \
              it; morm's enum, domain and composite types sit only on their own type"
         )
-    } else if ct.element == "numeric" {
-        "a `numeric` column takes an integer type, `Decimal` or `morm::Numeric`: a float can't \
-         hold a decimal fraction exactly, so `f32` and `f64` are refused there"
-            .to_owned()
     } else {
         format!(
             "its `morm::SqlType` lists the column types it carries without loss, and `{key}` \
              isn't one of them"
         )
     };
-    let message = format!(
-        "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: {why}. Write a column type \
-         the field's type carries, or change the field's type"
-    )
-    .replace('{', "{{")
-    .replace('}', "}}");
+    let message = |why: &str| {
+        format!(
+            "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: {why}. Write a column \
+             type the field's type carries, or change the field's type"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}")
+    };
+    let general = message(&why);
+    // R-0425: a float on `numeric` says why.
+    let float = message(
+        "a float can't hold a decimal fraction exactly, so `f32` and `f64` are refused on \
+         `numeric`; use `Decimal`, or `morm::Numeric` for a value past its 28 digits",
+    );
+    let numeric = ct.element == "numeric";
     let carries = quote!(
         if !#p::carries::<#ty>(#key, #unknown) {
-            ::core::panic!(#message)
+            if #numeric
+                && (#p::same_text(<#ty as ::morm::SqlType>::CAST, "float4")
+                    || #p::same_text(<#ty as ::morm::SqlType>::CAST, "float8"))
+            {
+                ::core::panic!(#float)
+            }
+            ::core::panic!(#general)
         }
     );
     let mut decimal = TokenStream::new();

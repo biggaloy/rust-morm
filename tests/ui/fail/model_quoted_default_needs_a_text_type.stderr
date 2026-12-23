@@ -45,8 +45,8 @@ help: the trait `morm::__private::DefaultText` is not implemented for `Json`
 24 |         pub struct $ty(pub $inner);
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-75 | stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY);
-   | --------------------------------------------------------------- in this macro invocation
+75 | stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY, "json");
+   | ----------------------------------------------------------------------- in this macro invocation
    = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
    = help: the following other types implement trait `morm::__private::DefaultText`:
              &'static str
@@ -68,8 +68,8 @@ help: the trait `morm::__private::DefaultText` is not implemented for `Json`
 24 |         pub struct $ty(pub $inner);
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-75 | stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY);
-   | --------------------------------------------------------------- in this macro invocation
+75 | stand_in!(Json(serde_json::Value), "jsonb", JSONB, JSONB_ARRAY, "json");
+   | ----------------------------------------------------------------------- in this macro invocation
    = note: a quoted default is text the field holds exactly as written, which only `String`, `&str`, `Box<str>` and `Cow<str>` do; a type such as `serde_json::Value` or `Vec<u8>` reads text as something else, so it wouldn't hold what the column does. Write the field as `Option<T>` with `not_null` or as `morm::OrDefault<T>`, so the database fills it, or mark it `db_set` if Postgres always sets it
    = help: the following other types implement trait `morm::__private::DefaultText`:
              &'static str

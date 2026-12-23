@@ -78,9 +78,11 @@ macro_rules! newtype {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment(pub i64);
 
-newtype!(Int8, i64, "int8", INT8, INT8_ARRAY);
+newtype!(Int8, i64, "int8", INT8, INT8_ARRAY, "numeric");
 // A hand-written SqlType lists every column type it sits on (R-1208).
-newtype!(Text, String, "text", TEXT, TEXT_ARRAY, "varchar", "bpchar");
+newtype!(
+    Text, String, "text", TEXT, TEXT_ARRAY, "varchar", "bpchar", "json", "jsonb"
+);
 newtype!(Moment, i64, "int8", INT8, INT8_ARRAY);
 
 /// A table named with a reserved word, a column too, and one of each kind
@@ -202,7 +204,7 @@ pub struct Float4(pub f32);
 pub struct Float8(pub f64);
 
 newtype!(Float4, f32, "float4", FLOAT4, FLOAT4_ARRAY, "float8");
-newtype!(Float8, f64, "float8", FLOAT8, FLOAT8_ARRAY);
+newtype!(Float8, f64, "float8", FLOAT8, FLOAT8_ARRAY, "float4");
 
 // A float type morm doesn't own rounds a literal as its float does, so the
 // check is by value (S4-11).

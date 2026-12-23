@@ -1048,11 +1048,12 @@ impl ColumnType {
         }
     }
 
-    /// Whether it's one of Postgres's own types, which a field's type either
-    /// carries or refuses; any other, such as `ltree` or a domain, is carried
-    /// only by a type with a text form (R-1208).
-    pub(crate) fn builtin(&self) -> bool {
-        morm_core::cast::is_builtin(&self.element)
+    /// Whether it's a type morm knows, one a `SqlType` of morm's carries,
+    /// which a field's type either carries or refuses; any other, such as
+    /// `ltree` or a domain, is carried only by a type with a text form
+    /// (R-1208).
+    pub(crate) fn known(&self) -> bool {
+        morm_core::cast::is_known(&self.element)
     }
 
     /// The decoder's column, `morm::__private::col`'s code (R-1302, R-1103).

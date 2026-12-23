@@ -2062,7 +2062,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
                 let name = format_ident!("{name}");
                 quote!(&#ty::#name)
             }
-            None if list => quote!(&#t::LIST_CARRIER),
+            None if list => quote!(#probe::LIST_CARRIER),
             None => quote!(&#t::CARRIER),
         };
         let (column_carrier, column_list_carrier) = (builtin(ct.list), builtin(true));
