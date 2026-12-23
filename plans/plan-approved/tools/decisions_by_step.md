@@ -132,7 +132,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-22 Decisions; 0 read, 22 in text.
+23 Decisions; 0 read, 23 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -154,6 +154,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's review 2 choices (2026-12-23) (IDs here: R-0330; spans: 1 here)
 - in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0167, R-0330; spans: 1 here)
 - in text: Step 06's review 3 (2026-12-23) (names the step)
+- in text: Step 06's review 3 choice (2026-12-23) (names the step; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 
@@ -170,7 +171,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-16 Decisions; 0 read, 16 in text.
+17 Decisions; 0 read, 17 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -188,6 +189,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's check 4 choices (2026-12-23) (names the step)
 - in text: Step 09's fix 4 (2026-12-23) (names the step)
 - in text: Step 09's focused check 5 (2026-12-23) (names the step)
+- in text: Step 09's check 5 choices (2026-12-23) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -269,7 +271,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-32 Decisions; 0 read, 32 in text.
+33 Decisions; 0 read, 33 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -303,6 +305,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's review 2 choices (2026-12-23) (names the step)
 - in text: Step 12's fix 2 (2026-12-23) (names the step)
 - in text: Step 12's review 3 (2026-12-23) (names the step)
+- in text: Step 12's review 3 choice (2026-12-23) (names the step)
 
 ## Step 13: Numbers and special types
 
