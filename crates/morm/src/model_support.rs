@@ -341,6 +341,88 @@ pub const fn keeps_text(cast: &str) -> bool {
     false
 }
 
+/// Whether a literal default of `kind` (0 a bare number, 1 `true` or
+/// `false`, 2 quoted text) is of the kind of `column`, a column type as
+/// Postgres's catalog names it (`int2`, `numeric(20,0)`, `bool`, `text[]`),
+/// for a field `Default` and `new` don't write it into (S6-15): a number
+/// on a numeric column, a boolean on a `boolean` one, text on neither. A
+/// type it doesn't know takes any literal.
+pub const fn default_kind_fits(column: &str, kind: u8) -> bool {
+    const NUMERIC: [&str; 6] = ["int2", "int4", "int8", "numeric", "float4", "float8"];
+    const OTHER: [&str; 20] = [
+        "bool",
+        "text",
+        "varchar",
+        "bpchar",
+        "\"char\"",
+        "uuid",
+        "bytea",
+        "date",
+        "timestamp",
+        "timestamptz",
+        "time",
+        "timetz",
+        "interval",
+        "json",
+        "jsonb",
+        "bit",
+        "varbit",
+        "inet",
+        "cidr",
+        "macaddr",
+    ];
+    // The name before any `(..)` or `[]`.
+    let bytes = column.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && bytes[end] != b'(' && bytes[end] != b'[' {
+        end += 1;
+    }
+    let mut array = false;
+    let mut i = end;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            array = true;
+        }
+        i += 1;
+    }
+    let (base, _) = bytes.split_at(end);
+    let numeric = among(base, &NUMERIC);
+    let known = numeric || among(base, &OTHER);
+    let boolean = eq(base, b"bool");
+    match kind {
+        0 => !array && (numeric || !known),
+        1 => !array && (boolean || !known),
+        _ => array || !(numeric || boolean),
+    }
+}
+
+/// Whether `name` is one of `names`.
+const fn among(name: &[u8], names: &[&str]) -> bool {
+    let mut i = 0;
+    while i < names.len() {
+        if eq(name, names[i].as_bytes()) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether `a` and `b` are the same bytes.
+const fn eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// The type's `Default`, for a field `#[model]` fills itself: one `new`
 /// doesn't take, or a `deprecated` one it never reads.
 #[diagnostic::on_unimplemented(
@@ -563,5 +645,29 @@ mod tests {
         assert!(cast_rounds_as_column("float8", Rounds::ToF64, false));
         assert!(cast_rounds_as_column("float4", Rounds::ToF32, false));
         assert!(cast_rounds_as_column("int8", Rounds::ToF32, false));
+    }
+
+    // covers: R-0367
+    #[test]
+    fn a_literal_default_is_of_its_columns_kind() {
+        const { assert!(!default_kind_fits("bool", 0)) };
+        for (column, number, boolean, text) in [
+            ("int2", true, false, false),
+            ("numeric(20,0)", true, false, false),
+            ("float8", true, false, false),
+            ("bool", false, true, false),
+            ("text", false, false, true),
+            ("varchar", false, false, true),
+            ("jsonb", false, false, true),
+            ("uuid", false, false, true),
+            ("timestamptz", false, false, true),
+            ("int4[]", false, false, true),
+            ("email_d", true, true, true),
+            ("hstore", true, true, true),
+        ] {
+            assert_eq!(default_kind_fits(column, 0), number, "{column} number");
+            assert_eq!(default_kind_fits(column, 1), boolean, "{column} bool");
+            assert_eq!(default_kind_fits(column, 2), text, "{column} text");
+        }
     }
 }

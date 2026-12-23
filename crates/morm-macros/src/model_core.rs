@@ -1769,6 +1769,49 @@ fn literal_tokens(col: &ColDef) -> Option<TokenStream> {
     Some(respan(tokens, *span))
 }
 
+/// S6-15: a literal default `Default` and `new` don't hold (on an `Option`
+/// field, however it's spelled, an `OrDefault` one or a `db_set` one) is
+/// still checked to be of its column's kind, as the field written without
+/// `Option` is: a bare number on a numeric column, `true` or `false` on a
+/// `boolean` one, quoted text on neither. The column is the `sql`, or the
+/// type the field maps to; one morm doesn't know takes any literal, and
+/// Postgres decides.
+fn kind_check(col: &ColDef) -> Option<TokenStream> {
+    let (lit, span) = col.literal.as_ref()?;
+    let written = col.default.as_deref().unwrap_or_default().trim();
+    let field = &col.path;
+    let (kind, what) = match lit {
+        Literal::Number(_) => (0u8, "a bare number, and its column isn't numeric"),
+        Literal::Bool(_) => (1u8, "`true` or `false`, and its column isn't `boolean`"),
+        Literal::Str(_) => (2u8, "quoted text, and its column is numeric or `boolean`"),
+    };
+    let message = format!(
+        "`default = \"{written}\"` on `{field}` is {what}, so Postgres would refuse the table or \
+         read the default by rules of its own. Write a default of the column's kind: a bare \
+         number on a numeric column, `true` or `false` on a `boolean` one, and quoted text on \
+         any other"
+    );
+    let column = match &col.sql {
+        Some(sql) => {
+            let canonical = crate::sql_type::canonical_type(sql);
+            quote!(#canonical)
+        }
+        None => inferred_column(col),
+    };
+    let fills_now = fills_tokens(col);
+    // The default's text may hold braces, so it isn't the format string.
+    Some(respan(
+        quote!(
+            const _: () = ::core::assert!(
+                #fills_now || ::morm::__private::default_kind_fits(#column, #kind),
+                "{}",
+                #message
+            );
+        ),
+        *span,
+    ))
+}
+
 /// The compile-time checks on a literal default (R-0367, R-0775): for a
 /// quoted one with no `sql` that `Default` and `new` hold, that the column
 /// the field's type maps to keeps text as written (question 7); for a
@@ -2320,7 +2363,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let literal_checks = def
         .cols
         .iter()
-        .filter_map(literal_check)
+        .flat_map(|c| [literal_check(c), kind_check(c)])
+        .flatten()
         .chain(def.cols.iter().filter_map(nullability_checks));
     let defaults = fields_of(&def, &|_, c| default_value(c));
     let default_impl = (!def.no_default).then(|| {
