@@ -26,7 +26,7 @@ pub struct CastsPostgresReads {
     #[col(sql = "text", default = "'a'::text || 'b'", len = "1..")]
     pub joined: Option<String>,
     /// A cast inside a call, with `db_check`.
-    #[col(sql = "integer", default = "coalesce('0'::integer, 1)", min = 1, db_check)]
+    #[col(sql = "integer", default = "coalesce('5'::integer, 1)", min = 1, db_check)]
     pub in_a_call: Option<i32>,
     /// `_text` on a `Vec<String>` with no `sql`.
     #[col(default = "'{}'::_text", len = "..=3")]

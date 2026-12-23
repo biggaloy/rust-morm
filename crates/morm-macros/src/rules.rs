@@ -53,12 +53,15 @@
 //! `byteain` does. One beside a rule that the macro can't read as such, or
 //! a list or `bytea` it can't count for certain, is refused, saying why. A
 //! literal cast to the column's own type (`'{}'::text[]`, `CAST('0' AS
-//! integer)`, `integer '0'`, any spelling of the type) is checked as the
-//! literal inside, a cast to `varchar(n)` cut to `n` as Postgres cuts it;
-//! beside a rule, any other cast is refused, saying why, and so is a number
-//! cast to a `numeric(p, s)` that rounds it (S9-12). With no `sql`, the
-//! cast must name the column the field's type maps to, a const assertion.
-//! A default that is neither, such as `now()`, isn't checked.
+//! integer)`, `integer '0'`, any spelling of the type, `_text` as `text[]`)
+//! is checked as the literal inside, a cast to `varchar(n)` cut to `n` as
+//! Postgres cuts it; beside a rule, any other cast is refused, saying why,
+//! and so is a number cast to a `numeric(p, s)` that rounds it (S9-12,
+//! S9-16). With no `sql`, the cast must name the column the field's type
+//! maps to, a const assertion. A default is a cast only when the cast is
+//! the whole expression (S9-15). A default that is neither, such as `now()`,
+//! or one that only contains a cast, such as `nextval('seq'::regclass)` or
+//! `'a'::text || 'b'`, isn't checked.
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -2719,7 +2722,11 @@ mod tests {
             &["numeric(5,0)[]", "_numeric(5)"],
             &["\"char\"[]", "_char"],
             &["bpchar[]", "_bpchar"],
-            &["timestamptz[]", "_timestamptz", "timestamp with time zone[]"],
+            &[
+                "timestamptz[]",
+                "_timestamptz",
+                "timestamp with time zone[]",
+            ],
             &["citext[]", "_citext", "ext._citext"],
         ] {
             for sql in group {
