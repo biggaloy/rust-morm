@@ -289,6 +289,10 @@ pub struct SqlColumn {
     /// `pg_catalog.`, quoted or not. A domain over `bytea` isn't, since its
     /// `sql` text doesn't say what it's over (S5-20).
     pub bytea: bool,
+    /// An integer array written by Postgres's own `_` name, such as `_int2`:
+    /// an integer list sits on it as on `int2[]` (S13-18), and a `Vec<u8>`
+    /// doesn't (R-0201, S5-21).
+    pub underscore: bool,
 }
 
 /// What an integer type holds.
@@ -589,6 +593,7 @@ pub const fn fit(kind: Kind, column: SqlColumn) -> Fit {
             // (the owner's answer to step 05's check 4).
             IntColumn::Other if column.bytea => return Fit::Ok,
             IntColumn::Other => return Fit::BytesNotBytea,
+            _ if column.underscore => return Fit::BytesNotBytea,
             _ if !column.list => return Fit::BytesOnScalar,
             _ => match U8 {
                 Kind::Int(info) => (info, true),
@@ -645,6 +650,7 @@ pub const fn own_column(kind: Kind) -> SqlColumn {
         text,
         list,
         bytea: matches!(kind, Kind::Bytes),
+        underscore: false,
     }
 }
 
@@ -1266,6 +1272,7 @@ mod tests {
             text: TextColumn::Other,
             list: false,
             bytea: false,
+            underscore: false,
         }
     }
 
@@ -1284,6 +1291,7 @@ mod tests {
             text,
             list,
             bytea: false,
+            underscore: false,
         }
     }
 
@@ -1420,6 +1428,12 @@ mod tests {
             texts(TextColumn::Text, false),
             texts(TextColumn::Text, true),
             ints(IntColumn::Other),
+            // `_int2`: an integer list sits on it (S13-18), a `Vec<u8>`
+            // doesn't (R-0201).
+            SqlColumn {
+                underscore: true,
+                ..ints(IntColumn::Int2)
+            },
         ] {
             assert_eq!(fit(Probe::<Vec<u8>>::KIND, other), Fit::BytesNotBytea);
             assert_eq!(
@@ -1427,6 +1441,13 @@ mod tests {
                 Fit::BytesNotBytea
             );
         }
+        let underscore = SqlColumn {
+            underscore: true,
+            ..ints(IntColumn::Int4)
+        };
+        assert_eq!(fit(Probe::<Vec<i32>>::KIND, underscore), Fit::Ok);
+        assert_eq!(fit(Probe::<Vec<i16>>::KIND, underscore), Fit::Ok);
+        assert_eq!(fit(Probe::<i32>::KIND, underscore), Fit::ScalarOnList);
         assert_eq!(
             fit(Probe::<Vec<u8>>::KIND, own_column(Probe::<Vec<u8>>::KIND)),
             Fit::Ok

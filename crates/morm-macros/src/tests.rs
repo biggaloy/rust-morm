@@ -2063,7 +2063,7 @@ fn a_column_set_writes_its_macro_and_constructor() {
     assert_eq!(crate::salt("a.rs:1:1").len(), 16);
 }
 
-// covers: R-0201, R-0203, R-1131
+// covers: R-0201, R-0203, R-1131, R-1208
 #[test]
 fn an_integer_column_is_read_in_every_spelling() {
     use crate::sql_type::{IntCol, int_column};
@@ -2097,6 +2097,21 @@ fn an_integer_column_is_read_in_every_spelling() {
         ("int16", IntCol::Other, false),
         ("bigint not null", IntCol::Other, false),
         ("myschema.int8", IntCol::Other, false),
+        // S13-18: an array's own `_` name is a list of its element, as
+        // step 13's type check reads it.
+        ("_int2", IntCol::Int2, true),
+        ("_INT4", IntCol::Int4, true),
+        ("pg_catalog._int4", IntCol::Int4, true),
+        ("\"_int4\"", IntCol::Int4, true),
+        ("_int8", IntCol::Int8, true),
+        ("_numeric", IntCol::NumericAny, true),
+        ("_numeric(20,0)", IntCol::Numeric { whole: 20 }, true),
+        ("_numeric(12,2)", IntCol::NumericScaled, true),
+        ("_uuid", IntCol::Uuid, true),
+        ("\"_INT4\"", IntCol::Other, false),
+        ("myschema._int4", IntCol::Other, false),
+        ("_integer", IntCol::Other, false),
+        ("_text", IntCol::Other, false),
     ] {
         assert_eq!(int_column(sql), (col, list), "{sql}");
     }
