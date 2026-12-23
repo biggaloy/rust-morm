@@ -22,7 +22,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // on TCP connections. Step 12: log, for server notices, logged at
         // info as tokio-postgres's own connection task does. Step 13: rust_decimal
         // for Decimal (the decimal feature, R-0052), time for the time feature
-        // (R-0049).
+        // (R-0049). Step 28: inventory, morm-mgr's distributed list of
+        // models and sql! queries (R-0046, proof 10), a dependency only
+        // under --cfg morm_mgr, with none of its own.
         &[
             "morm-core",
             "morm-macros",
@@ -40,6 +42,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "log",
             "rust_decimal",
             "time",
+            "inventory",
         ],
     ),
     // Step 10: toml, to read morm.toml.
@@ -188,7 +191,17 @@ fn the_layout_matches_the_plan() {
         assert_eq!(package["edition"], "2024", "{name}");
         assert_eq!(package["rust_version"], "1.99.1", "{name}");
     }
-    for name in ["morm-example-app", "morm-tests"] {
+    // Step 28's fixture, tests/mgr: an app, models in three crates and a
+    // minimal morm-mgr, none published.
+    for name in [
+        "morm-example-app",
+        "morm-tests",
+        "morm-mgr",
+        "morm-mgr-app",
+        "morm-mgr-audit",
+        "morm-mgr-billing",
+        "morm-mgr-shop",
+    ] {
         let package = package(&meta, name);
         assert_eq!(package["edition"], "2024", "{name}");
         assert_eq!(

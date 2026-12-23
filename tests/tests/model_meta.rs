@@ -50,3 +50,38 @@ fn morm_mgr_reads_the_metadata_of_a_model_in_another_crate() {
         ["dest_postcode", "shipping_postcode", "shipping_zip"]
     );
 }
+
+/// A model with an enum field, whose type gives its labels.
+#[morm::model(table = "ticket")]
+pub struct Ticket {
+    pub state: morm_tests::contracts::State,
+    pub states: Vec<morm_tests::contracts::State>,
+    pub note: Option<String>,
+}
+
+// Every model registers itself, in any crate, with no list to maintain:
+// this test crate's own and those of the library it uses. An enum column
+// carries its labels into the manifest.
+// covers: R-0046
+#[test]
+fn every_model_registers_itself_with_its_enum_labels() {
+    let manifest = morm::__private::manifest();
+    let tables: Vec<_> = manifest
+        .models
+        .iter()
+        .map(|m| m.rust_name.as_str())
+        .collect();
+    for name in ["Ticket", "Purchase", "Parcel", "Shipment"] {
+        assert!(tables.contains(&name), "{name} isn't in {tables:?}");
+    }
+    let ticket = manifest
+        .models
+        .iter()
+        .find(|m| m.table == "ticket")
+        .unwrap();
+    let labels = |n: &str| &ticket.columns.iter().find(|c| c.name == n).unwrap().labels;
+    assert_eq!(labels("state"), &["new", "paid"]);
+    assert_eq!(labels("states"), &["new", "paid"]);
+    assert!(labels("note").is_empty());
+    assert_eq!(Ticket::__MORM_META.columns[0].labels, ["new", "paid"]);
+}
