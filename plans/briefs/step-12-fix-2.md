@@ -1,6 +1,6 @@
 # Brief: step 12, focused fix 2 (review 2, the owner's answers)
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-12-hold-pooler` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: S12-9 to S12-13 and the queue answer fixed, head `2e69808`, CI green, R-1303 changed, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-12-hold-pooler` after a restart: in the same session, resume it with `SendMessage`; otherwise check the `autosave/` branch and the old worktree under `.claude/worktrees/`, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
