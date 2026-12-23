@@ -151,7 +151,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 ### From step 12's focused check 4 (`reviews/step-12-check-4.md`, 2026-12-23), nit
 
-- **S12-17** (PR #23's body, choice 22): leaves out that `notification()` finding the loss itself on a hold that wasn't listening does return `ConnectionLost` (other uses are still told). Fix: complete the record.
+- **S12-17** (fixed in step 12 fix 4, 2026-12-23) (PR #23's body, choice 22): leaves out that `notification()` finding the loss itself on a hold that wasn't listening does return `ConnectionLost` (other uses are still told). Fix: complete the record.
 
 ### From step 06's focused check 4 (`reviews/step-06-check-4.md`, 2026-12-23), nit
 
