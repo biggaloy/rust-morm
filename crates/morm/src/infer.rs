@@ -1004,10 +1004,14 @@ pub const fn carries<T: SqlType + ?Sized>(key: &str, unknown: bool) -> bool {
 }
 
 /// [`Probe`]'s `DECIMAL` for a type that isn't `Decimal` or a list or
-/// `Option` of one: R-0425's precision check reads it.
+/// `Option` of one: R-0425's precision check reads it; and its
+/// `NEEDS_SQL`, for a type that isn't `Decimal` or `morm::Numeric`, which
+/// need their precision stated in an explicit `sql` (R-0186).
 pub trait NotDecimal {
     /// Not `Decimal`.
     const DECIMAL: bool = false;
+    /// Not an exact number that needs its precision stated.
+    const NEEDS_SQL: bool = false;
 }
 
 impl<T: ?Sized> NotDecimal for Probe<T> {}
@@ -1018,9 +1022,29 @@ macro_rules! decimal_probe {
         impl Probe<$ty> {
             /// `Decimal`, which holds 28 significant digits (R-0425).
             pub const DECIMAL: bool = true;
+            /// Its precision is stated in an explicit `sql` (R-0186).
+            pub const NEEDS_SQL: bool = true;
         }
     )*};
 }
+
+macro_rules! numeric_probe {
+    ($($ty:ty),*) => {$(
+        impl Probe<$ty> {
+            /// Its precision is stated in an explicit `sql` (R-0186).
+            pub const NEEDS_SQL: bool = true;
+        }
+    )*};
+}
+
+numeric_probe!(
+    Numeric,
+    Option<Numeric>,
+    Vec<Numeric>,
+    Vec<Option<Numeric>>,
+    Option<Vec<Numeric>>,
+    Option<Vec<Option<Numeric>>>
+);
 
 decimal_probe!(
     rust_decimal::Decimal,

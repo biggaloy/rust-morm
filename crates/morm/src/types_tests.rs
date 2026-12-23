@@ -342,16 +342,16 @@ fn every_type_morm_maps_converts_into_a_field_and_is_a_set_value() {
 
 /// A model keyed by `$ty` alone, and one keyed by it beside an `i64`.
 macro_rules! keyed {
-    ($($one:ident, $two:ident: $ty:ty;)*) => {$(
+    ($($one:ident, $two:ident: $ty:ty $(= $sql:literal)?;)*) => {$(
         #[model(no_default)]
         pub struct $one {
-            #[col(pk)]
+            #[col(pk $(, sql = $sql)?)]
             pub id: $ty,
         }
 
         #[model(no_default)]
         pub struct $two {
-            #[col(pk)]
+            #[col(pk $(, sql = $sql)?)]
             pub id: $ty,
             #[col(pk)]
             pub n: i64,
@@ -376,8 +376,8 @@ keyed!(
     KeyChar, PairChar: char;
     KeyText, PairText: String;
     KeyBytes, PairBytes: Vec<u8>;
-    KeyDecimal, PairDecimal: Decimal;
-    KeyNumeric, PairNumeric: Numeric;
+    KeyDecimal, PairDecimal: Decimal = "numeric(12,2)";
+    KeyNumeric, PairNumeric: Numeric = "numeric";
     KeyUuid, PairUuid: Uuid;
     KeyTstz, PairTstz: DateTime<Utc>;
     KeyStamp, PairStamp: Timestamp;

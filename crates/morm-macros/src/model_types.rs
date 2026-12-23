@@ -276,6 +276,30 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
     // R-1208: a field's type is one morm can store, an `SqlType`, through a
     // type alias too, or the error names the field.
     out.extend(sql_type_check(col));
+    // R-0186: `Decimal` and `morm::Numeric` need their precision stated.
+    if col.sql.is_none() && col.expr.is_none() {
+        let ty = value_ty(col);
+        let written = written(&col.ty);
+        let message = format!(
+            "`{field}` is a `{written}`, whose `numeric` column needs its precision stated: write \
+             an explicit `sql`, such as `#[col(sql = \"numeric(12, 2)\")]`, or \
+             `sql = \"numeric\"` for any precision"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}");
+        out.extend(respan(
+            quote!(
+                const _: () = {
+                    #[allow(unused_imports)]
+                    use ::morm::__private::NotDecimal as _;
+                    if ::morm::__private::Probe::<#ty>::NEEDS_SQL {
+                        ::core::panic!(#message)
+                    }
+                };
+            ),
+            col.ty_span,
+        ));
+    }
     // R-0201, R-0763, R-0199, S5-1 to S5-3, S5-6: the field's `sql` holds
     // its whole type, in the same shape; and then, R-1208, the type carries
     // the `sql`'s type without loss.
