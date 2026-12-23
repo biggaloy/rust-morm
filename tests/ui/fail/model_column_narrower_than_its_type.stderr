@@ -1,124 +1,124 @@
-error[E0080]: evaluation panicked: `huge` of type `u64`'s column `bigint` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `huge: u64`'s column `bigint` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:19:15
    |
 19 |     pub huge: u64,
    |               ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `wide` of type `i64`'s column `integer` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `wide: i64`'s column `integer` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:21:15
    |
 21 |     pub wide: i64,
    |               ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `port` of type `u16`'s column `smallint` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `port: u16`'s column `smallint` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:23:15
    |
 23 |     pub port: u16,
    |               ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `count` of type `u32`'s column `int4` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `count: u32`'s column `int4` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:25:16
    |
 25 |     pub count: u32,
    |                ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `almost` of type `u64`'s column `numeric(19, 0)` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `almost: u64`'s column `numeric(19, 0)` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:27:17
    |
 27 |     pub almost: u64,
    |                 ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `scaled` of type `i128`'s column `numeric(39, 2)` has a scale above 0, so it stores fractions, such as `1.5`, that its integer Rust type can't hold. Write `numeric(p)` or `numeric(p, 0)` with enough digits, or leave `sql` out for the smallest column that holds the type
+error[E0080]: evaluation panicked: `scaled: i128`'s column `numeric(39, 2)` has a scale above 0, so it stores fractions, such as `1.5`, that its integer Rust type can't hold. Write `numeric(p)` or `numeric(p, 0)` with enough digits, or leave `sql` out for the smallest column that holds the type
   --> ui/fail/model_column_narrower_than_its_type.rs:29:17
    |
 29 |     pub scaled: i128,
    |                 ^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `scaled_list` of type `Vec<u8>`'s column `decimal(5, 1)[]` has a scale above 0, so it stores fractions, such as `1.5`, that its integer Rust type can't hold. Write `numeric(p)` or `numeric(p, 0)` with enough digits, or leave `sql` out for the smallest column that holds the type
+error[E0080]: evaluation panicked: `scaled_list: Vec<u8>`'s column `decimal(5, 1)[]` has a scale above 0, so it stores fractions, such as `1.5`, that its integer Rust type can't hold. Write `numeric(p)` or `numeric(p, 0)` with enough digits, or leave `sql` out for the smallest column that holds the type
   --> ui/fail/model_column_narrower_than_its_type.rs:31:22
    |
 31 |     pub scaled_list: Vec<u8>,
    |                      ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `rounded` of type `i32`'s column `numeric(10, -2)` doesn't hold every value of its Rust type: a negative scale rounds an integer, a scale past the precision holds none, and morm can't read modifiers that aren't integers. Write `numeric(p)` with enough digits, or leave `sql` out
+error[E0080]: evaluation panicked: `rounded: i32`'s column `numeric(10, -2)` doesn't hold every value of its Rust type: a negative scale rounds an integer, a scale past the precision holds none, and morm can't read modifiers that aren't integers. Write `numeric(p)` with enough digits, or leave `sql` out
   --> ui/fail/model_column_narrower_than_its_type.rs:33:18
    |
 33 |     pub rounded: i32,
    |                  ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `aliased` of type `Big`'s column `int8` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `aliased: Big`'s column `int8` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:35:18
    |
 35 |     pub aliased: Big,
    |                  ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `list` of type `Vec<i32>`'s column `smallint[]` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+error[E0080]: evaluation panicked: `list: Vec<i32>`'s column `smallint[]` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
   --> ui/fail/model_column_narrower_than_its_type.rs:37:15
    |
 37 |     pub list: Vec<i32>,
    |               ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `not_u128` of type `u64` sits on `uuid`, which only `u128` and `NonZeroU128` may: a `uuid` is 16 bytes, which they fill exactly, with no arithmetic in SQL. Use `u128`, or an integer column, or `numeric`
+error[E0080]: evaluation panicked: `not_u128: u64` sits on `uuid`, which only `u128` and `NonZeroU128` may: a `uuid` is 16 bytes, which they fill exactly, with no arithmetic in SQL. Use `u128`, or an integer column, or `numeric`
   --> ui/fail/model_column_narrower_than_its_type.rs:39:19
    |
 39 |     pub not_u128: u64,
    |                   ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `not_int` of type `i32` is an integer type, so its column must be an integer column that holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` is `text`. Write `sql` as one of those, or leave it out for the smallest column that holds the type
+error[E0080]: evaluation panicked: `not_int: i32` is an integer type, so its column must be an integer column that holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` is `text`. Write `sql` as one of those, or leave it out for the smallest column that holds the type
   --> ui/fail/model_column_narrower_than_its_type.rs:41:18
    |
 41 |     pub not_int: i32,
    |                  ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `scalar_on_list` of type `u16` holds a single value, but its `sql` `int4[]` is an array. Write the column's own type, or make the field a `Vec`
+error[E0080]: evaluation panicked: `scalar_on_list: u16` holds a single value, but its `sql` `int4[]` is an array. Write the column's own type, or make the field a `Vec`
   --> ui/fail/model_column_narrower_than_its_type.rs:43:25
    |
 43 |     pub scalar_on_list: u16,
    |                         ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `list_on_scalar` of type `Vec<u16>` is a list, but its `sql` `int4` isn't an array. Write an array type, such as `int4[]`, or make the field a single value
+error[E0080]: evaluation panicked: `list_on_scalar: Vec<u16>` is a list, but its `sql` `int4` isn't an array. Write an array type, such as `int4[]`, or make the field a single value
   --> ui/fail/model_column_narrower_than_its_type.rs:45:25
    |
 45 |     pub list_on_scalar: Vec<u16>,
    |                         ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `bytes_on_a_number` of type `Vec<u8>` is a `Vec<u8>`, which sits on `bytea`, or as a list of numbers on an integer array, but its `sql` `int2` is a single number. Write `bytea`, or an array such as `int2[]`
+error[E0080]: evaluation panicked: `bytes_on_a_number: Vec<u8>` is a `Vec<u8>`, which sits on `bytea`, or as a list of numbers on an integer array, but its `sql` `int2` is a single number. Write `bytea`, or an array such as `int2[]`
   --> ui/fail/model_column_narrower_than_its_type.rs:47:28
    |
 47 |     pub bytes_on_a_number: Vec<u8>,
    |                            ^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `letter_on_int` of type `char` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `int4`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
+error[E0080]: evaluation panicked: `letter_on_int: char` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `int4`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
   --> ui/fail/model_column_narrower_than_its_type.rs:49:24
    |
 49 |     pub letter_on_int: char,
    |                        ^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `letter_padded` of type `char` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `char(2)`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
+error[E0080]: evaluation panicked: `letter_padded: char` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `char(2)`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
   --> ui/fail/model_column_narrower_than_its_type.rs:51:24
    |
 51 |     pub letter_padded: char,
    |                        ^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `letter_unbounded` of type `char` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `bpchar`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
+error[E0080]: evaluation panicked: `letter_unbounded: char` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `bpchar`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
   --> ui/fail/model_column_narrower_than_its_type.rs:53:27
    |
 53 |     pub letter_unbounded: char,
    |                           ^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `letter_citext` of type `Option<char>` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `citext`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
+error[E0080]: evaluation panicked: `letter_citext: Option<char>` holds a `char`, so its column must hold one character: `text` or `varchar` (morm adds a CHECK that it holds one), or `char(1)`, which holds exactly one, but its `sql` is `citext`. A longer `char(n)` pads a `char` with spaces, and no other type holds text as it's written. Write one of those, or leave `sql` out for `text`
   --> ui/fail/model_column_narrower_than_its_type.rs:55:24
    |
 55 |     pub letter_citext: Option<char>,
    |                        ^^^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `letter_on_list` of type `char` holds a single value, but its `sql` `text[]` is an array. Write the column's own type, or make the field a `Vec`
+error[E0080]: evaluation panicked: `letter_on_list: char` holds a single value, but its `sql` `text[]` is an array. Write the column's own type, or make the field a `Vec`
   --> ui/fail/model_column_narrower_than_its_type.rs:57:25
    |
 57 |     pub letter_on_list: char,
    |                         ^^^^ evaluation of `_` failed here
 
-error[E0080]: evaluation panicked: `letters_on_text` of type `Vec<char>` is a list, but its `sql` `text` isn't an array. Write an array type, such as `text[]`, or make the field a single value
+error[E0080]: evaluation panicked: `letters_on_text: Vec<char>` is a list, but its `sql` `text` isn't an array. Write an array type, such as `text[]`, or make the field a single value
   --> ui/fail/model_column_narrower_than_its_type.rs:59:26
    |
 59 |     pub letters_on_text: Vec<char>,

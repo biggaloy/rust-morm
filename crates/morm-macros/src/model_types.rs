@@ -285,7 +285,7 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
         let (carries, decimal) = carries_check(col, sql);
         // R-1208: each message names the field, its Rust type as written and
         // the `sql`.
-        let field = format!("{field}` of type `{}", written(&col.ty));
+        let field = format!("{field}: {}", written(&col.ty));
         // A literal format string: braces in the `sql` are doubled.
         let messages = [
             format!(

@@ -309,6 +309,10 @@ fn ci_runs_every_check_the_plan_names() {
             "unit",
             &[
                 "cargo test --locked --workspace --exclude morm-tests --all-targets",
+                // Step 13: morm's type features off, and time on (R-0049).
+                "cargo test --locked -p morm --lib --no-default-features",
+                "cargo test --locked -p morm --lib --no-default-features --features time",
+                "cargo test --locked -p morm --lib --features time",
                 "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
                 "grep -q \"test result: ok. 1 passed\" model_meta.out",
                 "cargo install --locked --path crates/morm-admin --root \"$RUNNER_TEMP/install\"",

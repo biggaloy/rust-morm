@@ -1041,16 +1041,14 @@ async fn decimal_and_numeric_bounds_agree_in_the_app_and_on_postgres() {
     let new = Priced::new(0);
     assert_eq!((stored.price, &stored.total), (new.price, &new.total));
     // Each bound at its boundary.
-    let mut id = 0;
-    for (price, total, app_ok) in [
+    for (id, (price, total, app_ok)) in (1..).zip([
         ("0", "-1.25", true),
         ("100.50", "9999", true),
         ("-0.01", "0", false),
         ("100.51", "0", false),
         ("1", "-1.26", false),
         ("1", "NaN", false),
-    ] {
-        id += 1;
+    ]) {
         let row = Priced {
             id,
             price: price.parse().unwrap(),

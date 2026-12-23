@@ -2264,7 +2264,7 @@ fn step_05_writes_its_checks_readers_and_product_ref() {
     has(":: morm :: __private :: TextColumn :: Other");
     has("list : false");
     has("bytea : false");
-    has("`n`'s column `bigint` is narrower than its Rust type");
+    has("`n: i32`'s column `bigint` is narrower than its Rust type");
     // The decoder is built against the column `sql` names.
     has(
         "Probe :: < i32 > :: read :: < _ , { :: morm :: __private :: col :: INT8 } > (row , \
