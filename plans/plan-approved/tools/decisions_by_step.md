@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-33 Decisions; 0 read, 33 in text.
+34 Decisions; 0 read, 34 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -99,6 +99,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's focused check 6 and merge (2026-12-17) (names the step; spans: 2 here; 1 explained below)
 - in text: Step 06 built (2026-12-17) (IDs here: R-0163, R-0166, R-0170; spans: 1 here)
 - in text: Step 06's review 2 (2026-12-23) (names the step; spans: 1 here)
+- in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0367; spans: 1 here)
 
 ## Step 05: Type inference and decoding
 
@@ -130,7 +131,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-20 Decisions; 0 read, 20 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -150,6 +151,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's fix round 1 (2026-12-23) (IDs here: R-0137, R-0158, R-0167, R-0221, R-0317, R-0328, R-0329, R-0330, R-1297)
 - in text: Step 06's review 2 (2026-12-23) (IDs here: R-0330; spans: 1 here)
 - in text: Step 06's review 2 choices (2026-12-23) (IDs here: R-0330; spans: 1 here)
+- in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0167, R-0330; spans: 1 here)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 
@@ -1023,7 +1025,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 56: Enums, domains and composite types in Rust
 
-12 Decisions; 0 read, 12 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: Third review corrections (IDs here: R-0961, R-0979, R-0980, R-1055, R-1056, T-0150, T-0180, T-0182; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (IDs here: R-1055; spans: 1 here; `down_map` in 51, 58)
@@ -1037,6 +1039,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 7 landed (2026-12-09) (IDs here: T-0335; spans: 4 here)
 - in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-1055; spans: 7 here; `__CHK_{table}_{name}__` in 06)
 - in text: Step 06's review 2 choices (2026-12-23) (names the step; spans: 1 here)
+- in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0961; spans: 1 here)
 
 ## Step 57: Managed objects: enums, domains, composite types and sequences
 
