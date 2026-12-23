@@ -59,9 +59,13 @@
 //! and so is a number cast to a `numeric(p, s)` that rounds it (S9-12,
 //! S9-16). With no `sql`, the cast must name the column the field's type
 //! maps to, a const assertion. A default is a cast only when the cast is
-//! the whole expression (S9-15). A default that is neither, such as `now()`,
-//! or one that only contains a cast, such as `nextval('seq'::regclass)` or
-//! `'a'::text || 'b'`, isn't checked.
+//! the whole expression (S9-15). A default is read as Postgres reads it:
+//! its comments as space and parentheses around the whole of it peeled, so
+//! `('5'::integer)`, `CAST('5' AS integer) -- five` and `(5)` are checked
+//! as the bare cast or literal (S9-18). A default that is neither, such as
+//! `now()`, or one that only contains a cast, such as
+//! `nextval('seq'::regclass)`, `'a'::text || 'b'` or `'1'::int4
+//! OPERATOR(pg_catalog.+) 2` (S9-17), isn't checked.
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -2687,7 +2691,10 @@ mod tests {
             ("1 - '5'::integer", quote!(min = 1)),
             // S9-17: `OPERATOR(..)` is an operator.
             ("'1'::int4 OPERATOR(pg_catalog.+) 2", quote!(min = 10)),
-            ("'1'::int4 operator ( pg_catalog.- ) abs(2)", quote!(min = 10)),
+            (
+                "'1'::int4 operator ( pg_catalog.- ) abs(2)",
+                quote!(min = 10),
+            ),
             // Parentheses that don't enclose the whole default stay.
             ("('5'::integer) + 0", quote!(min = 10)),
             ("(5) + (0)", quote!(min = 10)),
