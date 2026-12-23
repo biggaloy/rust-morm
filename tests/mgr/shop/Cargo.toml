@@ -1,0 +1,12 @@
+[package]
+name = "morm-mgr-shop"
+description = "Step 28's fixture: models the app uses, and an sql! query's registration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+morm.workspace = true

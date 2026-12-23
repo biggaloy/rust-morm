@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/app", "tests"]
+members = ["crates/*", "examples/app", "tests", "tests/mgr/*"]
 exclude = ["fuzz"]
 
 [workspace.package]

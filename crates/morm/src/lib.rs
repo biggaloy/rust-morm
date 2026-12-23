@@ -107,14 +107,14 @@ pub mod __private {
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
     pub use crate::hooks::overrides;
-    pub use crate::mgr::mgr_main;
-    #[cfg(morm_mgr)]
-    pub use crate::mgr::{Registered, manifest};
     pub use crate::infer::{
         Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotNullable,
         NotRanged, Ranged, SqlColumn, TextColumn, carries, check, check_text, checks, count_checks,
         fit, identity_column, max_text, min_text, own_column, shape_text,
     };
+    pub use crate::mgr::mgr_main;
+    #[cfg(morm_mgr)]
+    pub use crate::mgr::{Registered, manifest};
     pub use crate::model_support::{
         DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
         FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, default_kind_fits,

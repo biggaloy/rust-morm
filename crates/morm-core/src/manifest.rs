@@ -668,7 +668,11 @@ impl<'v> Obj<'v> {
             .map(|(n, v)| {
                 let obj = Obj::new(v, &format!("{}.{key}[{n}]", self.path))?;
                 let out = item(&obj)?;
-                obj.done(KEYS.iter().find(|(k, _)| *k == key).map_or(&[], |(_, v)| *v))?;
+                obj.done(
+                    KEYS.iter()
+                        .find(|(k, _)| *k == key)
+                        .map_or(&[], |(_, v)| *v),
+                )?;
                 Ok(out)
             })
             .collect()
@@ -676,7 +680,11 @@ impl<'v> Obj<'v> {
 
     /// Refuses a key that isn't one of `known`.
     fn done(&self, known: &[&str]) -> Result<(), ManifestError> {
-        match self.fields.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        match self
+            .fields
+            .iter()
+            .find(|(k, _)| !known.contains(&k.as_str()))
+        {
             Some((k, _)) => Err(ManifestError::new(format!(
                 "{}.{k}: not a key of manifest format {FORMAT}",
                 self.path

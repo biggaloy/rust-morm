@@ -1,0 +1,12 @@
+[package]
+name = "morm-mgr-audit"
+description = "Step 28's fixture: models no code references; only morm-mgr names the crate."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+morm.workspace = true

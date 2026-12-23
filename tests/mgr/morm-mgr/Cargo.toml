@@ -1,0 +1,15 @@
+[package]
+name = "morm-mgr"
+description = "Step 28's minimal morm-mgr: prints the JSON manifest of the fixture's models."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+morm.workspace = true
+morm-mgr-audit = { path = "../audit" }
+morm-mgr-billing = { path = "../billing" }
+morm-mgr-shop = { path = "../shop" }
