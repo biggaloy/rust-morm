@@ -312,8 +312,10 @@ fn zone(
 /// A cast, from [`cast_name`], spelled the one way morm compares column types
 /// in: `pg_catalog.` left out, a built-in type's other names as its own
 /// (`integer` and `int` as `int4`, `double precision` as `float8`, `boolean`
-/// as `bool`), `citext` in any schema as `citext`, and an unquoted name in
-/// lowercase, so `Vec<i16>` carrying `int4[]` sits on `integer[]`.
+/// as `bool`), `citext` in any schema as `citext`, a built-in's array by
+/// its `_` name as the element's (`_int4` as `int4[]`, [`array_element`]),
+/// and an unquoted name in lowercase, so `Vec<i16>` carrying `int4[]` sits
+/// on `integer[]`.
 pub fn type_key(cast: &str) -> Cow<'_, str> {
     let trimmed = cast.trim();
     let mut dims = 0;
@@ -358,6 +360,11 @@ pub fn type_key(cast: &str) -> Cow<'_, str> {
         && name_of(&rest[2].0).as_deref() == Some("citext")
     {
         Some("citext".to_owned())
+    } else if rest.len() == 3
+        && rest[1].0 == Tok::Punct('.')
+        && name_of(&rest[2].0).as_deref() == Some("_citext")
+    {
+        Some("_citext".to_owned())
     } else {
         None
     };
@@ -367,6 +374,14 @@ pub fn type_key(cast: &str) -> Cow<'_, str> {
 fn finish(key: Option<String>, dims: usize, trimmed: &str) -> Cow<'_, str> {
     match key {
         Some(mut k) => {
+            // A built-in's array by its `_` name is the element's array
+            // (`_int4` is `int4[]`); Postgres has no array of one (`_int4[]`
+            // is no type), so that is left as written.
+            if dims == 0
+                && let Some(e) = array_element(&k)
+            {
+                k = format!("{e}[]");
+            }
             for _ in 0..dims {
                 k.push_str("[]");
             }
@@ -422,17 +437,14 @@ const KNOWN: &[&str] = &[
 /// Whether `key`, from [`type_key`], is a column type morm knows ([`KNOWN`])
 /// or an array of one.
 pub fn is_known(key: &str) -> bool {
-    let mut base = key;
-    while let Some(b) = base.strip_suffix("[]") {
-        base = b;
-    }
-    KNOWN.contains(&base)
+    KNOWN.contains(&element(key))
 }
 
 /// Postgres's own types, by [`type_key`]: every base, range, multirange and
 /// pseudo-type in `pg_catalog` on Postgres 15 to 18 (a test on each checks
-/// the server's list against this one). The row types of the system
-/// catalogs aren't column types and aren't listed.
+/// the server's list against this one, with [`CATALOG_ROW`]). Each one's
+/// array, by Postgres's own name `_` and the element (`_tstzrange`), is
+/// read as the element's array (S13-15).
 const BUILT_IN: &[&str] = &[
     "aclitem",
     "any",
@@ -543,6 +555,159 @@ const BUILT_IN: &[&str] = &[
     "xml",
 ];
 
+/// The row types in `pg_catalog`, by [`type_key`]: one per system catalog
+/// and system view on Postgres 15 to 18, such as `pg_class` and
+/// `pg_roles`. Each is a column type (`CREATE TABLE t (c pg_namespace)`
+/// works) whose text input coerces each attribute, cutting a `name` to 63
+/// bytes with no error, so each is a built-in morm maps nothing to, refused
+/// as the rest are (R-1208, S13-15).
+const CATALOG_ROW: &[&str] = &[
+    "pg_aggregate",
+    "pg_aios",
+    "pg_am",
+    "pg_amop",
+    "pg_amproc",
+    "pg_attrdef",
+    "pg_attribute",
+    "pg_auth_members",
+    "pg_authid",
+    "pg_available_extension_versions",
+    "pg_available_extensions",
+    "pg_backend_memory_contexts",
+    "pg_cast",
+    "pg_class",
+    "pg_collation",
+    "pg_config",
+    "pg_constraint",
+    "pg_conversion",
+    "pg_cursors",
+    "pg_database",
+    "pg_db_role_setting",
+    "pg_default_acl",
+    "pg_depend",
+    "pg_description",
+    "pg_enum",
+    "pg_event_trigger",
+    "pg_extension",
+    "pg_file_settings",
+    "pg_foreign_data_wrapper",
+    "pg_foreign_server",
+    "pg_foreign_table",
+    "pg_group",
+    "pg_hba_file_rules",
+    "pg_ident_file_mappings",
+    "pg_index",
+    "pg_indexes",
+    "pg_inherits",
+    "pg_init_privs",
+    "pg_language",
+    "pg_largeobject",
+    "pg_largeobject_metadata",
+    "pg_locks",
+    "pg_matviews",
+    "pg_namespace",
+    "pg_opclass",
+    "pg_operator",
+    "pg_opfamily",
+    "pg_parameter_acl",
+    "pg_partitioned_table",
+    "pg_policies",
+    "pg_policy",
+    "pg_prepared_statements",
+    "pg_prepared_xacts",
+    "pg_proc",
+    "pg_publication",
+    "pg_publication_namespace",
+    "pg_publication_rel",
+    "pg_publication_tables",
+    "pg_range",
+    "pg_replication_origin",
+    "pg_replication_origin_status",
+    "pg_replication_slots",
+    "pg_rewrite",
+    "pg_roles",
+    "pg_rules",
+    "pg_seclabel",
+    "pg_seclabels",
+    "pg_sequence",
+    "pg_sequences",
+    "pg_settings",
+    "pg_shadow",
+    "pg_shdepend",
+    "pg_shdescription",
+    "pg_shmem_allocations",
+    "pg_shmem_allocations_numa",
+    "pg_shseclabel",
+    "pg_stat_activity",
+    "pg_stat_all_indexes",
+    "pg_stat_all_tables",
+    "pg_stat_archiver",
+    "pg_stat_bgwriter",
+    "pg_stat_checkpointer",
+    "pg_stat_database",
+    "pg_stat_database_conflicts",
+    "pg_stat_gssapi",
+    "pg_stat_io",
+    "pg_stat_progress_analyze",
+    "pg_stat_progress_basebackup",
+    "pg_stat_progress_cluster",
+    "pg_stat_progress_copy",
+    "pg_stat_progress_create_index",
+    "pg_stat_progress_vacuum",
+    "pg_stat_recovery_prefetch",
+    "pg_stat_replication",
+    "pg_stat_replication_slots",
+    "pg_stat_slru",
+    "pg_stat_ssl",
+    "pg_stat_subscription",
+    "pg_stat_subscription_stats",
+    "pg_stat_sys_indexes",
+    "pg_stat_sys_tables",
+    "pg_stat_user_functions",
+    "pg_stat_user_indexes",
+    "pg_stat_user_tables",
+    "pg_stat_wal",
+    "pg_stat_wal_receiver",
+    "pg_stat_xact_all_tables",
+    "pg_stat_xact_sys_tables",
+    "pg_stat_xact_user_functions",
+    "pg_stat_xact_user_tables",
+    "pg_statio_all_indexes",
+    "pg_statio_all_sequences",
+    "pg_statio_all_tables",
+    "pg_statio_sys_indexes",
+    "pg_statio_sys_sequences",
+    "pg_statio_sys_tables",
+    "pg_statio_user_indexes",
+    "pg_statio_user_sequences",
+    "pg_statio_user_tables",
+    "pg_statistic",
+    "pg_statistic_ext",
+    "pg_statistic_ext_data",
+    "pg_stats",
+    "pg_stats_ext",
+    "pg_stats_ext_exprs",
+    "pg_subscription",
+    "pg_subscription_rel",
+    "pg_tables",
+    "pg_tablespace",
+    "pg_timezone_abbrevs",
+    "pg_timezone_names",
+    "pg_transform",
+    "pg_trigger",
+    "pg_ts_config",
+    "pg_ts_config_map",
+    "pg_ts_dict",
+    "pg_ts_parser",
+    "pg_ts_template",
+    "pg_type",
+    "pg_user",
+    "pg_user_mapping",
+    "pg_user_mappings",
+    "pg_views",
+    "pg_wait_events",
+];
+
 /// The built-in types morm maps nothing to whose text input is proven, on
 /// Postgres 15 to 18, to refuse a value it can't hold with an error, never
 /// cutting or rounding it, so a type with a text form may sit on them as on
@@ -552,20 +717,40 @@ const BUILT_IN: &[&str] = &[
 /// few digits is `22P02`) and `pg_lsn` (a half past 32 bits is `22P02`).
 const TEXT_INPUT_EXACT: &[&str] = &["xml", "bit", "varbit", "macaddr", "pg_lsn"];
 
-/// The element of `key`, its array suffixes left out.
+/// Whether `name`, a bare type name, is one of Postgres's own types
+/// (`BUILT_IN` or `CATALOG_ROW`).
+fn built_in_name(name: &str) -> bool {
+    BUILT_IN.contains(&name) || CATALOG_ROW.contains(&name)
+}
+
+/// The element of the array Postgres names `name`, `_` and the element's
+/// `pg_catalog` name, for any of its own types (`_tstzrange` is
+/// `tstzrange`'s, `_pg_class` `pg_class`'s) and for `citext` (`_citext`);
+/// `None` for any other name, which is a type of its own (S9-16, S13-15).
+/// `#[model]` reads a field's `sql` through it, so both places use one
+/// list.
+pub fn array_element(name: &str) -> Option<&str> {
+    name.strip_prefix('_')
+        .filter(|n| built_in_name(n) || *n == "citext")
+}
+
+/// The element of `key`, its array suffixes left out, with a built-in's
+/// array by its `_` name read as that element ([`array_element`]).
 fn element(key: &str) -> &str {
     let mut base = key;
     while let Some(b) = base.strip_suffix("[]") {
         base = b;
     }
-    base
+    array_element(base).unwrap_or(base)
 }
 
 /// Whether `key`, from [`type_key`], is one of Postgres's own types
-/// (`BUILT_IN`) or an array of one. A schema-qualified name in another
-/// schema, a quoted name in another case, and an extension's type aren't.
+/// (`BUILT_IN`, or a system catalog's or view's row type, `CATALOG_ROW`) or
+/// an array of one, by `[]` or by its `_` name. A schema-qualified name in
+/// another schema, a quoted name in another case, and an extension's type
+/// aren't.
 pub fn is_built_in(key: &str) -> bool {
-    BUILT_IN.contains(&element(key))
+    built_in_name(element(key))
 }
 
 /// Whether `key` is a built-in type morm maps nothing to whose text input is
@@ -809,6 +994,23 @@ mod tests {
             "tsvector",
             "oid",
             "macaddr8",
+            // S13-15: a built-in's array by its `_` name, and a system
+            // catalog's or view's row type. (`_tstzrange` is `tstzrange[]`,
+            // a type morm knows, which a field carries or refuses.)
+            "_cid",
+            "_xid",
+            "_xid8",
+            "_tsvector",
+            "_point",
+            "pg_catalog._money",
+            "\"_name\"",
+            "_record",
+            "pg_class",
+            "pg_namespace",
+            "pg_roles",
+            "pg_catalog.pg_class",
+            "_pg_class",
+            "pg_class[]",
         ] {
             assert!(is_refused_built_in(&key(sql)), "{sql}");
         }
@@ -827,6 +1029,13 @@ mod tests {
             "text",
             "int4",
             "my_domain",
+            "_xml",
+            "_text",
+            "_tstzrange_x",
+            "_my_type",
+            "public._cid",
+            "\"_CID\"",
+            "public.pg_class",
         ] {
             assert!(!is_refused_built_in(&key(sql)), "{sql}");
         }
@@ -859,6 +1068,14 @@ mod tests {
             ("\"char\"", "char"),
             ("ltree", "ltree"),
             ("\"Sch\".\"T\"", "\"Sch\".\"T\""),
+            ("_int4", "int4[]"),
+            ("pg_catalog._tstzrange", "tstzrange[]"),
+            ("\"_cid\"", "cid[]"),
+            ("_pg_class", "pg_class[]"),
+            ("public._citext", "citext[]"),
+            ("_my_type", "_my_type"),
+            ("public._cid", "public._cid"),
+            ("_int4[]", "_int4[]"),
         ] {
             assert_eq!(type_key(cast), key, "{cast}");
         }
@@ -868,6 +1085,8 @@ mod tests {
         assert!(!is_known("xml"));
         assert!(!is_known("name"));
         assert!(!is_known("char"));
+        assert!(is_known("_tstzrange"));
+        assert!(!is_known("_cid"));
 
         assert!(!is_known("ltree[]"));
         assert!(!is_known("vector"));

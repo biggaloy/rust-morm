@@ -2893,6 +2893,14 @@ mod tests {
                 "timestamp with time zone[]",
             ],
             &["citext[]", "_citext", "ext._citext"],
+            // S13-15: any built-in's, from morm-core's one list.
+            &["tstzrange[]", "_tstzrange", "pg_catalog._tstzrange"],
+            &["cid[]", "_cid", "\"_cid\""],
+            &["xid8[]", "_xid8"],
+            &["tsvector[]", "_tsvector"],
+            &["point[]", "_point"],
+            &["pg_class[]", "_pg_class", "pg_catalog.pg_class[]"],
+            &["record[]", "_record"],
         ] {
             for sql in group {
                 assert_eq!(canonical(sql), canonical(group[0]), "{sql}");
@@ -2913,6 +2921,9 @@ mod tests {
             ("_int", "int4[]"),
             ("my._text", "text[]"),
             ("\"_Text\"", "text[]"),
+            ("my._cid", "cid[]"),
+            ("_my_type", "my_type[]"),
+            ("_tstzrange", "tstzrange"),
         ] {
             assert_ne!(canonical(a), canonical(b), "{a} vs {b}");
         }
