@@ -108,7 +108,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -132,11 +132,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 05's focused check 6 and merge (2026-12-17) (IDs here: R-0186; spans: 2 here; 1 explained below)
 - in text: S5-23 choice (2026-12-17) (IDs here: R-0186; spans: 1 here)
 - in text: Step 06 built (2026-12-17) (IDs here: R-0186; spans: 1 here)
+- in text: Step 13's review 1 (2026-12-23) (IDs here: R-0186)
 - in text: Step 11's review 3 (2026-12-17) (names the step)
 
 ## Step 06: Bases, indexes and constraint names
 
-36 Decisions; 0 read, 36 in text.
+37 Decisions; 0 read, 37 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -174,6 +175,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's main taken in (2026-12-23) (names the step)
 - in text: Step 06's focused check 7 (2026-12-23) (names the step)
 - in text: Step 06's check 7 choice (2026-12-23) (names the step)
+- in text: Step 13's review 1 (2026-12-23) (names the step)
 
 ## Step 07: Views, input, patch and secret
 
@@ -342,7 +344,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-28 Decisions; 0 read, 28 in text.
+29 Decisions; 0 read, 29 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -372,6 +374,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's focused check 8 and merge (2026-12-23) (names the step)
 - in text: Step 13 built (2026-12-23) (names the step)
 - in text: Step 13's question (2026-12-23) (names the step)
+- in text: Step 13's review 1 (2026-12-23) (IDs here: R-0423, R-1214)
 
 ## Step 14: Statement caches and fragments
 

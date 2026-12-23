@@ -162,3 +162,10 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 09's focused check 6 (`reviews/step-09-check-6.md`, 2026-12-23), nit
 
 - **S9-22** (rules): Postgres joins two string literals separated by a newline (`'0' -- c` newline `'5'`), but morm leaves that default unchecked. Predates fix 5; also happens with no comment.
+
+### From step 13's review 1 (`reviews/step-13-review-1.md`, 2026-12-23), nits
+
+- **S13-12** (PR #24's body): choice 5 is inaccurate (see S13-2), and choice 2 is superseded by the owner's answer (b) on `Param`.
+- **S13-13** (`contracts.md`, `Param` (b)): `str` and `[T]` have no `Fits<Self>`; every user `SqlType` will need one, which `contracts.md` should say; `Own` can fold into `Free`. For the fix round writing in (b).
+- **S13-14** (two test types): `float4` listed in `CARRIES` for an `f64` is a deliberate lossy declaration for the S4-17 tests, but the comment reads as advice to copy it.
+
