@@ -35,7 +35,7 @@ morm-macros.workspace = true
 serde = { version = "1.0.229", default-features = false, features = ["std"] }
 # serde_json::Value is the type #[model] infers jsonb for (R-0186), so morm
 # implements SqlType for it (R-1298); already in Cargo.lock.
-serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 # runtime: Config::connect, which opens a socket or TCP connection itself, and
 # checks target_session_attrs on each host as the driver does (R-1277).
 # Step 05 turns on the decoders of the types #[model] infers a column for:
