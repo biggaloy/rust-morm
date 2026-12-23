@@ -3,7 +3,8 @@
 //! A value bound through a field is encoded as that column's carrier by the
 //! value's [`Fits`] impl, where the value's own encoder wouldn't take it (DG1):
 //! a narrower integer as the wider column's, `f32` as `float8`, an instant on
-//! `timestamp` as its UTC wall time, a `NaiveDateTime` on `timestamptz` as UTC,
+//! `timestamp` as its UTC wall time, a naive time (`NaiveDateTime`,
+//! `PrimitiveDateTime`) on `timestamptz` as UTC,
 //! `IpAddr` on `cidr`, `String` on `json` or `jsonb` as a text carrier cast to
 //! the column's type, and each element alike for a list. Sessions always run
 //! with `TimeZone = 'UTC'`. A free value is encoded the same way, as its own

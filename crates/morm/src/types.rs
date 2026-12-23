@@ -175,9 +175,10 @@ pub enum Range<T> {
 }
 
 /// A type a [`Range`] holds: `i32` (`int4range`), `i64` (`int8range`),
-/// `Decimal` and `morm::Numeric` (`numrange`), `NaiveDateTime` (`tsrange`),
-/// `DateTime<Utc>` and `Timestamp` (`tstzrange`) and `NaiveDate`
-/// (`daterange`). Not public API.
+/// `Decimal` and `morm::Numeric` (`numrange`), `NaiveDateTime` and
+/// `PrimitiveDateTime` (`tsrange`), `DateTime<Utc>`, `OffsetDateTime` and
+/// `Timestamp` (`tstzrange`) and `NaiveDate` and `Date` (`daterange`). Not
+/// public API.
 #[doc(hidden)]
 pub trait RangeElem: Sized {
     /// The range type's cast.
