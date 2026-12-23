@@ -1,7 +1,9 @@
 //! Step 04, `#[model]`'s core: table and column names, the struct and field
 //! options this step assigns, `F`, the SQL constants, `Default`, `new`,
-//! `Debug`, `Serialize`, `Model`, `HasPk` and the schema metadata; and
-//! `#[morm::columns]`, the reusable column sets `#[col(flatten)]` embeds.
+//! `Model`, `HasPk` and the schema metadata; and `#[morm::columns]`, the
+//! reusable column sets `#[col(flatten)]` embeds. A model's `Debug` and
+//! `Serialize` are step 07's, in [`crate::views`], since `secret` changes
+//! them.
 //!
 //! [`parse`] reads the options into a [`ModelDef`], refusing what can't work
 //! at compile time; [`expand`] writes the items. Later model steps read the
@@ -1554,7 +1556,7 @@ enum Part {
 /// Builds SQL text from pieces, joined at compile time when any is a
 /// constant.
 #[derive(Default)]
-struct Sql(Vec<Part>);
+pub(crate) struct Sql(Vec<Part>);
 
 impl Sql {
     fn text(&mut self, s: &str) -> &mut Self {
@@ -1581,7 +1583,7 @@ impl Sql {
     }
 
     /// A `&'static str` expression.
-    fn tokens(&self) -> TokenStream {
+    pub(crate) fn tokens(&self) -> TokenStream {
         if self.0.iter().all(|p| matches!(p, Part::Text(_))) {
             let s: String = self
                 .0
@@ -1606,13 +1608,13 @@ impl Sql {
     }
 }
 
-fn sql_type(col: &ColDef) -> TokenStream {
+pub(crate) fn sql_type(col: &ColDef) -> TokenStream {
     let ty = &col.emit_ty;
     quote!(<#ty as ::morm::SqlType>)
 }
 
 /// The type a field's value has inside its wrapper.
-fn value_ty(col: &ColDef) -> TokenStream {
+pub(crate) fn value_ty(col: &ColDef) -> TokenStream {
     let ty = &col.emit_ty;
     match col.wrapper {
         Wrapper::None => ty.to_token_stream(),
@@ -1654,7 +1656,7 @@ fn result_column(sql: &mut Sql, col: &ColDef) {
     }
 }
 
-fn column_list<'a>(sql: &mut Sql, cols: impl Iterator<Item = &'a ColDef>) {
+pub(crate) fn column_list<'a>(sql: &mut Sql, cols: impl Iterator<Item = &'a ColDef>) {
     for (i, col) in cols.enumerate() {
         if i > 0 {
             sql.text(", ");
@@ -2344,6 +2346,62 @@ pub(crate) fn marker(ident: &Ident, def: &ModelDef, c: &ColDef) -> TokenStream {
     }
 }
 
+/// `c`'s `Column` value in `F`: its name, casts and carriers (R-1207,
+/// R-0186). A view's `F` builds its columns the same way.
+pub(crate) fn column_value(c: &ColDef) -> TokenStream {
+    let name = &c.name;
+    let t = sql_type(c);
+    let ty = quote!(::morm::__private::tokio_postgres::types::Type);
+    // A const's own `&` lives for 'static; one in a call's argument
+    // wouldn't, since a Type has a destructor.
+    // A list field's column has list cast "" and list carrier
+    // `unknown`, where its type's would refuse a list of lists
+    // (`contracts.md`'s `Column`, R-0186).
+    let field_ty = &c.emit_ty;
+    let probe = quote!(::morm::__private::Probe::<#field_ty>);
+    let Some(sql) = &c.sql else {
+        return quote!({
+            #[allow(unused_imports)]
+            use ::morm::__private::ListOf as _;
+            const CARRIER: &#ty = &#t::CARRIER;
+            const LIST_CARRIER: &#ty = #probe::LIST_CARRIER;
+            ::morm::Column::new(#name, #t::CAST, #probe::LIST_CAST, CARRIER, LIST_CARRIER)
+        });
+    };
+    // R-1207: an explicit `sql`'s cast, and its type's built-in carrier;
+    // a type with a text form goes as its own text carrier, cast to the
+    // column's type, and so does any type on a type with no fixed OID.
+    let ct = column_type(sql);
+    let cast = &ct.cast;
+    let list_cast = format!("{cast}[]");
+    let builtin = |list: bool| match ct.carrier(list) {
+        Some(name) => {
+            let name = format_ident!("{name}");
+            quote!(&#ty::#name)
+        }
+        None if list => quote!(#probe::LIST_CARRIER),
+        None => quote!(&#t::CARRIER),
+    };
+    let (column_carrier, column_list_carrier) = (builtin(ct.list), builtin(true));
+    quote!({
+        #[allow(unused_imports)]
+        use ::morm::__private::ListOf as _;
+        const OWN: &#ty = &#t::CARRIER;
+        const COLUMN: &#ty = #column_carrier;
+        const CARRIER: &#ty = if #t::TEXT_FORM { OWN } else { COLUMN };
+        const LIST_COLUMN: &#ty = #column_list_carrier;
+        const LIST_CARRIER: &#ty = if #probe::IS_LIST {
+            #probe::LIST_CARRIER
+        } else if #t::TEXT_FORM {
+            &::morm::__private::tokio_postgres::types::Type::TEXT_ARRAY
+        } else {
+            LIST_COLUMN
+        };
+        const LIST_CAST: &str = if #probe::IS_LIST { "" } else { #list_cast };
+        ::morm::Column::new(#name, #cast, LIST_CAST, CARRIER, LIST_CARRIER)
+    })
+}
+
 /// Appends the core items for `ir`.
 fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let def = parse(ir)?;
@@ -2385,59 +2443,6 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         });
         quote!(#by #set)
     });
-    let column_value = |c: &ColDef| {
-        let name = &c.name;
-        let t = sql_type(c);
-        let ty = quote!(::morm::__private::tokio_postgres::types::Type);
-        // A const's own `&` lives for 'static; one in a call's argument
-        // wouldn't, since a Type has a destructor.
-        // A list field's column has list cast "" and list carrier
-        // `unknown`, where its type's would refuse a list of lists
-        // (`contracts.md`'s `Column`, R-0186).
-        let field_ty = &c.emit_ty;
-        let probe = quote!(::morm::__private::Probe::<#field_ty>);
-        let Some(sql) = &c.sql else {
-            return quote!({
-                #[allow(unused_imports)]
-                use ::morm::__private::ListOf as _;
-                const CARRIER: &#ty = &#t::CARRIER;
-                const LIST_CARRIER: &#ty = #probe::LIST_CARRIER;
-                ::morm::Column::new(#name, #t::CAST, #probe::LIST_CAST, CARRIER, LIST_CARRIER)
-            });
-        };
-        // R-1207: an explicit `sql`'s cast, and its type's built-in carrier;
-        // a type with a text form goes as its own text carrier, cast to the
-        // column's type, and so does any type on a type with no fixed OID.
-        let ct = column_type(sql);
-        let cast = &ct.cast;
-        let list_cast = format!("{cast}[]");
-        let builtin = |list: bool| match ct.carrier(list) {
-            Some(name) => {
-                let name = format_ident!("{name}");
-                quote!(&#ty::#name)
-            }
-            None if list => quote!(#probe::LIST_CARRIER),
-            None => quote!(&#t::CARRIER),
-        };
-        let (column_carrier, column_list_carrier) = (builtin(ct.list), builtin(true));
-        quote!({
-            #[allow(unused_imports)]
-            use ::morm::__private::ListOf as _;
-            const OWN: &#ty = &#t::CARRIER;
-            const COLUMN: &#ty = #column_carrier;
-            const CARRIER: &#ty = if #t::TEXT_FORM { OWN } else { COLUMN };
-            const LIST_COLUMN: &#ty = #column_list_carrier;
-            const LIST_CARRIER: &#ty = if #probe::IS_LIST {
-                #probe::LIST_CARRIER
-            } else if #t::TEXT_FORM {
-                &::morm::__private::tokio_postgres::types::Type::TEXT_ARRAY
-            } else {
-                LIST_COLUMN
-            };
-            const LIST_CAST: &str = if #probe::IS_LIST { "" } else { #list_cast };
-            ::morm::Column::new(#name, #cast, LIST_CAST, CARRIER, LIST_CARRIER)
-        })
-    };
     let column_type = |c: &ColDef| {
         let ty = &c.emit_ty;
         let m = marker(c);
@@ -2551,30 +2556,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         }
     }
 
-    // Debug and Serialize, by the struct's fields.
-    let field_names: Vec<(Ident, bool)> = def
-        .items
-        .iter()
-        .map(|item| match *item {
-            ItemDef::Col(i) => (def.cols[i].field.clone(), def.cols[i].deprecated),
-            ItemDef::Flat(j) => (def.flats[j].field.clone(), false),
-        })
-        .collect();
-    let debug_fields = field_names.iter().map(|(f, _)| {
-        let name = bare(f);
-        quote!(.field(#name, &self.#f))
-    });
-    let rust_name = ident.to_string();
-    let serialized: Vec<&Ident> = field_names
-        .iter()
-        .filter(|(_, deprecated)| !deprecated)
-        .map(|(f, _)| f)
-        .collect();
-    let n_serialized = serialized.len();
-    let serialize_fields = serialized.iter().map(|f| {
-        let name = bare(f);
-        quote!(::morm::__private::serde::ser::SerializeStruct::serialize_field(&mut s, #name, &self.#f)?;)
-    });
+    // Debug, Serialize and Deserialize are the views feature's (step 07),
+    // since `secret` changes them.
 
     // Model and HasPk.
     let pk: Vec<&ColDef> = def.cols.iter().filter(|c| c.pk).collect();
@@ -2674,29 +2657,6 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         }
 
         #default_impl
-
-        impl ::core::fmt::Debug for #ident {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.debug_struct(#rust_name)
-                    #(#debug_fields)*
-                    .finish()
-            }
-        }
-
-        impl ::morm::__private::serde::Serialize for #ident {
-            fn serialize<S: ::morm::__private::serde::Serializer>(
-                &self,
-                serializer: S,
-            ) -> ::core::result::Result<S::Ok, S::Error> {
-                let mut s = ::morm::__private::serde::Serializer::serialize_struct(
-                    serializer,
-                    #rust_name,
-                    #n_serialized,
-                )?;
-                #(#serialize_fields)*
-                ::morm::__private::serde::ser::SerializeStruct::end(s)
-            }
-        }
 
         impl ::morm::Model for #ident {
             type Pk = #pk_ty;

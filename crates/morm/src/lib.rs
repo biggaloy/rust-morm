@@ -68,6 +68,10 @@ pub use morm_macros::columns;
 /// take as their own with `#[model(base = ..)]`: see the `morm-macros` crate.
 pub use morm_macros::base;
 
+/// Declares a view of a model, below `#[model]` on the model's struct: see
+/// the `morm-macros` crate.
+pub use morm_macros::view;
+
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
     Cache, Conn, ConnectOptions, Db, ExtraConn, Groups, Isolation, Once, Query, Retry, RowSink, Tx,
