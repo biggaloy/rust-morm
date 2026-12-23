@@ -181,3 +181,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S12-19** (`tests/src/lib.rs:132`, `ci.yml`'s integration job comment): both still name only step 11 as needing the restart command.
 - **S12-20** (INDEX "Step 12's nightly fix", PR #27's body): the panic comes halfway through the test, so its termination half ran and passed and only the restart half went untested. INDEX corrected 2026-12-23; the PR body still overstates it.
 
+### From the serde-minimum PR (#28, 2026-12-23), nit
+
+- **Deps-1** (`tests/Cargo.toml` line 47): `tokio = { version = "1", ... }` names the yanked 1.0.0 as its minimum. The crate is `publish = false` and the lock file has 1.54.2, so no user is affected; raise it to `1.54.1` to match `crates/morm`, so no `Cargo.toml` names a yanked minimum.
+
