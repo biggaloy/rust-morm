@@ -19,8 +19,10 @@
 //!   `search_path` test. With no `MORM_TEST_DSN`, that test builds one and
 //!   starts a server that finds it.
 //! - `MORM_TEST_RESTART`: with `MORM_TEST_DSN`, a shell command that restarts
-//!   the target server, for step 11's end-to-end check. With no
-//!   `MORM_TEST_DSN`, that test restarts the local server with `pg_ctl`.
+//!   the target server, for step 11's end-to-end check and step 12's lost
+//!   hold check. With no `MORM_TEST_DSN`, those tests restart the local
+//!   server with `pg_ctl`. Every workflow that runs these tests against a
+//!   service container sets it (ci.yml, nightly.yml, release.yml).
 //!
 //! A server that can't be reached fails the test. Nothing is skipped.
 
@@ -138,8 +140,8 @@ pub fn restart_server() {
         Err(_) => {
             assert!(
                 env::var("MORM_TEST_DSN").is_err(),
-                "with MORM_TEST_DSN, step 11's tests need MORM_TEST_RESTART: a shell command \
-                 that restarts the server"
+                "with MORM_TEST_DSN, steps 11's and 12's restart tests need MORM_TEST_RESTART: \
+                 a shell command that restarts the server"
             );
             target();
             let (dir, _) = FIRST.get().expect("the first server is local");

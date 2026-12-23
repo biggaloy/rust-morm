@@ -1173,6 +1173,101 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
     }
 }
 
+/// How a workflow restarts its target server for the restart tests.
+const RESTART: &str = "MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}";
+
+/// Whether a `cargo test` command runs `hold.rs` or `pool.rs`, whose restart
+/// checks need `MORM_TEST_RESTART` when the target is a service container.
+fn runs_restart_tests(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    if !command.starts_with("cargo test ") || words.contains(&"--doc") {
+        return false;
+    }
+    if words.contains(&"--workspace") {
+        return !words.windows(2).any(|w| w == ["--exclude", "morm-tests"]);
+    }
+    if words.windows(2).any(|w| w == ["-p", "morm-tests"]) {
+        let targets: Vec<&str> = words
+            .windows(2)
+            .filter(|w| w[0] == "--test")
+            .map(|w| w[1])
+            .collect();
+        return targets.is_empty() || targets.iter().any(|t| *t == "hold" || *t == "pool");
+    }
+    false
+}
+
+/// The trimmed lines of a job's own `env:` block.
+fn job_env<'a>(job: &[&'a str]) -> Vec<&'a str> {
+    let Some(start) = job.iter().position(|l| *l == "    env:") else {
+        return Vec::new();
+    };
+    job[start + 1..]
+        .iter()
+        .take_while(|l| l.starts_with("      ") || l.is_empty())
+        .copied()
+        .collect()
+}
+
+// Steps 11's and 12's restart checks (the pool's and a lost hold's) restart
+// the server; against a service container that is MORM_TEST_RESTART, so every
+// step that runs them there sets it. nightly.yml and release.yml once lacked
+// it, and their test runs failed.
+// covers: R-0697, R-0792, R-0793, R-0795
+#[test]
+fn every_test_run_against_a_service_container_can_restart_it() {
+    let mut checked = Vec::new();
+    for path in workflow_files() {
+        let workflow = fs::read_to_string(&path).unwrap();
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        for name in job_names(&workflow) {
+            let lines = job(&workflow, &name);
+            let env = job_env(&lines);
+            if !env.iter().any(|l| l.trim().starts_with("MORM_TEST_DSN:")) {
+                continue;
+            }
+            let text = lines.join("\n");
+            for step in steps(&text) {
+                if !commands(&step).iter().any(|c| runs_restart_tests(c)) {
+                    continue;
+                }
+                assert!(
+                    has_line(&step, RESTART) || has_line(&env, RESTART),
+                    "{file} job {name} runs the restart tests without {RESTART}"
+                );
+                checked.push(format!("{file} {name}"));
+            }
+        }
+    }
+    checked.sort();
+    assert_eq!(
+        checked,
+        ["ci.yml integration", "nightly.yml property", "release.yml test"],
+        "the jobs that run the restart tests against a service container"
+    );
+}
+
+#[test]
+fn runs_restart_tests_knows_which_commands_reach_hold_and_pool() {
+    for command in [
+        "cargo test --locked --workspace",
+        "cargo test --locked -p morm-tests",
+        "cargo test --locked -p morm-tests --test hold",
+        "cargo test --locked -p morm-tests --test smoke --test pool",
+    ] {
+        assert!(runs_restart_tests(command), "{command}");
+    }
+    for command in [
+        "cargo test --locked --workspace --exclude morm-tests --all-targets",
+        "cargo test --locked --workspace --doc",
+        "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler",
+        "cargo test --locked -p morm-migrate --all-features",
+        "cargo install --locked cargo-audit",
+    ] {
+        assert!(!runs_restart_tests(command), "{command}");
+    }
+}
+
 // The job's own script, run the way Actions runs a step with no `shell:`.
 // covers: R-0793
 #[test]
