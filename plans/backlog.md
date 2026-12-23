@@ -156,6 +156,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 06's focused check 4 (`reviews/step-06-check-4.md`, 2026-12-23), nit
 
 - **S6-18** (fixed in step 06 fix 4, 2026-12-23) (R-0367, PR #17's body): "a fraction is left to Postgres, which rounds it" is wrong for an integer field over a `numeric` column with no scale: Postgres keeps `1.5` and the whole-number range check refuses the insert. Behaviour follows the owner's decision; fix the wording.
+- **S6-20** (R-0367, the doc comment on `int_range_check`, manifest): "one with digits after the point" read literally covers `1.0` and `1.5e1`, which the code counts by value as integers and accepts. Reword to "one whose value has a fraction (`1.5`, not `1.0` or `1.5e1`)" in the same places. From step 06 check 6.
 
 ### From step 09's focused check 6 (`reviews/step-09-check-6.md`, 2026-12-23), nit
 
