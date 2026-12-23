@@ -25,6 +25,9 @@ tls = ["morm/tls"]
 # Reads models' schema metadata, which needs RUSTFLAGS="--cfg morm_mgr" as
 # morm-mgr's build has; ci.yml runs it so (R-0223).
 mgr = []
+# morm's time feature, off by default (S13-6): ci.yml runs tests/time_types.rs
+# with it, so the time crate's types round-trip through Postgres.
+time = ["morm/time", "dep:time"]
 
 [dependencies]
 # Step 03's hand-written encoders take BytesMut, and its hand-written Conn
@@ -47,6 +50,9 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-postgres = "0.7"
 trybuild = { version = "1", optional = true }
+# The time crate's types, for the time feature's tests; already in Cargo.lock
+# through morm's time feature.
+time = { version = "0.3.55", default-features = false, features = ["std"], optional = true }
 
 [[test]]
 name = "pooler"
@@ -77,6 +83,10 @@ required-features = ["ui"]
 [[test]]
 name = "model_meta"
 required-features = ["mgr"]
+
+[[test]]
+name = "time_types"
+required-features = ["time"]
 
 # Step 05 (R-0925): #[model]'s decoding against hand-written tokio-postgres
 # decoding, on rows from the test server: `cargo bench -p morm-tests --bench

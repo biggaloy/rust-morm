@@ -52,12 +52,16 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - run: cargo test --locked --workspace --exclude morm-tests --all-targets
       # morm's features (step 13): chrono, uuid and decimal on by default, and
-      # each build with them off, and with time, compiles and passes.
+      # time off. Their code is gated on each alone (only tests gate on
+      # several, all of them default ones), so none, each alone and all of
+      # them cover every path; the features job builds every combination.
       # covers: R-0049, R-0050, R-0052
       - name: morm's type features
         run: |
           cargo test --locked -p morm --lib --no-default-features
-          cargo test --locked -p morm --lib --no-default-features --features time
+          for f in chrono uuid decimal time; do
+            cargo test --locked -p morm --lib --no-default-features --features "$f"
+          done
           cargo test --locked -p morm --lib --features time
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata; ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
@@ -169,6 +173,10 @@ jobs:
       # covers: T-0323, R-0048
       - name: Config tests with the tls feature
         run: cargo test --locked -p morm-tests --features tls --test config
+      # Step 13 (S13-6): the time feature's types round-trip through Postgres.
+      # covers: R-0049
+      - name: The time feature's types on Postgres
+        run: cargo test --locked -p morm-tests --features time --test time_types
       - name: Migration suite
         run: cargo test --locked -p morm-migrate --all-features
 
