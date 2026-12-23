@@ -715,19 +715,47 @@ mod tests {
     fn an_integer_default_is_within_its_columns_range() {
         use crate::infer::{Kind, Ranged};
         use std::num::NonZeroI32;
-        const { assert!(!int_default_fits("int2", Kind::Other, false, 100_000, false)) };
+        const {
+            assert!(!int_default_fits(
+                "int2",
+                Kind::Other,
+                false,
+                100_000,
+                false
+            ))
+        };
         let fits = |column, kind, value: i128| {
             int_default_fits(column, kind, value < 0, value.unsigned_abs(), false)
         };
         for (column, kind, low, high) in [
             ("int2", <i16 as Ranged>::KIND, -32_768, 32_767),
-            ("int4", <i32 as Ranged>::KIND, i128::from(i32::MIN), i128::from(i32::MAX)),
-            ("int8", <i64 as Ranged>::KIND, i128::from(i64::MIN), i128::from(i64::MAX)),
+            (
+                "int4",
+                <i32 as Ranged>::KIND,
+                i128::from(i32::MIN),
+                i128::from(i32::MAX),
+            ),
+            (
+                "int8",
+                <i64 as Ranged>::KIND,
+                i128::from(i64::MIN),
+                i128::from(i64::MAX),
+            ),
             ("int2", <u8 as Ranged>::KIND, 0, 255),
             ("int4", <i16 as Ranged>::KIND, -32_768, 32_767),
-            ("int4", Kind::Other, i128::from(i32::MIN), i128::from(i32::MAX)),
+            (
+                "int4",
+                Kind::Other,
+                i128::from(i32::MIN),
+                i128::from(i32::MAX),
+            ),
             ("int8", <u32 as Ranged>::KIND, 0, i128::from(u32::MAX)),
-            ("numeric(20,0)", <u64 as Ranged>::KIND, 0, i128::from(u64::MAX)),
+            (
+                "numeric(20,0)",
+                <u64 as Ranged>::KIND,
+                0,
+                i128::from(u64::MAX),
+            ),
         ] {
             assert!(fits(column, kind, low), "{column} {low}");
             assert!(fits(column, kind, high), "{column} {high}");
@@ -738,11 +766,26 @@ mod tests {
         assert!(!fits("int4", <NonZeroI32 as Ranged>::KIND, 0));
         assert!(fits("int4", <NonZeroI32 as Ranged>::KIND, 1));
         // Past a `u128`, on a column or type with a range.
-        assert!(!int_default_fits("int8", Kind::Other, false, u128::MAX, true));
-        assert!(!int_default_fits("float8", <u128 as Ranged>::KIND, false, u128::MAX, true));
+        assert!(!int_default_fits(
+            "int8",
+            Kind::Other,
+            false,
+            u128::MAX,
+            true
+        ));
+        assert!(!int_default_fits(
+            "float8",
+            <u128 as Ranged>::KIND,
+            false,
+            u128::MAX,
+            true
+        ));
         // No range: another column type, and a field of another kind.
         for column in ["float8", "numeric", "text", "email_d"] {
-            assert!(int_default_fits(column, Kind::Other, true, u128::MAX, true), "{column}");
+            assert!(
+                int_default_fits(column, Kind::Other, true, u128::MAX, true),
+                "{column}"
+            );
         }
     }
 }
