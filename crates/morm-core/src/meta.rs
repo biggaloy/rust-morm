@@ -82,7 +82,7 @@ pub struct IndexMeta {
 }
 
 /// What kind of constraint a [`ConstraintMeta`] is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum ConstraintKind {
     /// `UNIQUE`.
@@ -141,7 +141,7 @@ pub struct ParamMeta {
 }
 
 /// How a [`ParamMeta`] is bound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ParamKind {
     /// Through a field, `${v: M::F.field}`.
     Field,

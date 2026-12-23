@@ -8,8 +8,8 @@
 //! [`Manifest::from_json`]. The JSON is versioned by its `format`; a reader
 //! refuses any format but [`FORMAT`].
 //!
-//! The JSON is one object: `format`, then `models`, `extensions` and
-//! `queries`, each field named as in these types. A missing value is `null`,
+//! The JSON is one object: `format`, `mgr_dir`, then `models`, `extensions`
+//! and `queries`, each field named as in these types. A missing value is `null`,
 //! a list is an array, and a constraint's kind and a parameter's kind are
 //! the snake_case names of their variants.
 
@@ -24,11 +24,20 @@ use crate::meta::{
 /// The manifest format this morm writes and reads.
 pub const FORMAT: u32 = 1;
 
+/// The exit code of a `morm-mgr` built without `--cfg morm_mgr`, which has
+/// no manifest to print. `morm-admin` reads it as "the flag didn't reach the
+/// build".
+pub const NO_CFG_EXIT: u8 = 3;
+
 /// Everything `morm-mgr` found registered in its build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     /// The format, [`FORMAT`].
     pub format: u32,
+    /// The directory of the `morm-mgr` package that printed it, as cargo
+    /// gave it when building: `morm-admin` refuses a manifest from any other
+    /// package's `morm-mgr`.
+    pub mgr_dir: String,
     /// The models, by schema, then table, then Rust name.
     pub models: Vec<Model>,
     /// Every extension a model needs, sorted, each once.
@@ -38,7 +47,7 @@ pub struct Manifest {
 }
 
 /// One model: [`ModelMeta`], owned.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Model {
     /// The Rust type's name.
     pub rust_name: String,
@@ -65,7 +74,7 @@ pub struct Model {
 }
 
 /// One column: [`ColumnMeta`], owned.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Column {
     /// The column's name.
     pub name: String,
@@ -90,7 +99,7 @@ pub struct Column {
 }
 
 /// One index: [`IndexMeta`], owned.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Index {
     /// Its name.
     pub name: String,
@@ -109,7 +118,7 @@ pub struct Index {
 }
 
 /// One constraint: [`ConstraintMeta`], owned.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Constraint {
     /// Its name.
     pub name: String,
@@ -120,7 +129,7 @@ pub struct Constraint {
 }
 
 /// One `sql!` query: [`QueryMeta`], owned.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Query {
     /// Its text, every cast written in.
     pub text: String,
@@ -135,7 +144,7 @@ pub struct Query {
 }
 
 /// One parameter of a [`Query`]: [`ParamMeta`], owned.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Param {
     /// Its number.
     pub number: u32,
@@ -283,16 +292,24 @@ fn param_kind_name(kind: ParamKind) -> &'static str {
 }
 
 impl Manifest {
-    /// The manifest of what registered itself: models sorted by schema,
-    /// table and Rust name, queries by file, line and column, so the output
-    /// doesn't depend on link order, and the extensions every model needs.
-    pub fn new(models: &[&ModelMeta], queries: &[&QueryMeta]) -> Manifest {
+    /// The manifest of what registered itself in the `morm-mgr` package at
+    /// `mgr_dir`: models sorted by schema, table and Rust name, queries by
+    /// file, line and column, each tie broken by every other field, so the
+    /// output never depends on link order; and the extensions every model
+    /// needs.
+    pub fn new(mgr_dir: &str, models: &[&ModelMeta], queries: &[&QueryMeta]) -> Manifest {
         let mut models: Vec<Model> = models.iter().map(|m| Model::from(*m)).collect();
         models.sort_by(|a, b| {
-            (&a.schema, &a.table, &a.rust_name).cmp(&(&b.schema, &b.table, &b.rust_name))
+            (&a.schema, &a.table, &a.rust_name)
+                .cmp(&(&b.schema, &b.table, &b.rust_name))
+                .then_with(|| a.cmp(b))
         });
         let mut queries: Vec<Query> = queries.iter().map(|q| Query::from(*q)).collect();
-        queries.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
+        queries.sort_by(|a, b| {
+            (&a.file, a.line, a.column)
+                .cmp(&(&b.file, b.line, b.column))
+                .then_with(|| a.cmp(b))
+        });
         let mut extensions: Vec<String> = models
             .iter()
             .flat_map(|m| m.extensions.iter().cloned())
@@ -301,6 +318,7 @@ impl Manifest {
         extensions.dedup();
         Manifest {
             format: FORMAT,
+            mgr_dir: mgr_dir.to_owned(),
             models,
             extensions,
             queries,
@@ -313,6 +331,8 @@ impl Manifest {
         w.open('{');
         w.key("format");
         w.0.push_str(&self.format.to_string());
+        w.key("mgr_dir");
+        w.str(&self.mgr_dir);
         w.key("models");
         w.list(&self.models, |w, m| {
             w.open('{');
@@ -439,6 +459,7 @@ impl Manifest {
                  build morm-mgr against the morm version morm-admin comes with"
             )));
         }
+        let mgr_dir = root.str("mgr_dir")?;
         let models = root.list("models", |m| {
             Ok(Model {
                 rust_name: m.str("rust_name")?,
@@ -517,9 +538,10 @@ impl Manifest {
                 })?,
             })
         })?;
-        root.done(&["format", "models", "extensions", "queries"])?;
+        root.done(&["format", "mgr_dir", "models", "extensions", "queries"])?;
         Ok(Manifest {
             format,
+            mgr_dir,
             models,
             extensions,
             queries,
@@ -581,8 +603,9 @@ impl Writer {
 }
 
 /// One JSON object being read, with its path for error messages. Every key
-/// must be read exactly as the format names it; [`Obj::done`] refuses any
-/// other.
+/// must be read exactly as the format names it, and once: [`Obj::new`]
+/// refuses a key written twice, whose meaning JSON leaves open, and
+/// [`Obj::done`] any key the format doesn't name.
 struct Obj<'v> {
     fields: &'v [(String, Value)],
     path: String,
@@ -591,10 +614,17 @@ struct Obj<'v> {
 impl<'v> Obj<'v> {
     fn new(value: &'v Value, path: &str) -> Result<Self, ManifestError> {
         match value {
-            Value::Object(fields) => Ok(Obj {
-                fields,
-                path: path.to_owned(),
-            }),
+            Value::Object(fields) => {
+                for (n, (k, _)) in fields.iter().enumerate() {
+                    if fields[..n].iter().any(|(earlier, _)| earlier == k) {
+                        return Err(ManifestError::new(format!("{path}.{k}: written twice")));
+                    }
+                }
+                Ok(Obj {
+                    fields,
+                    path: path.to_owned(),
+                })
+            }
             _ => Err(ManifestError::new(format!("{path}: not an object"))),
         }
     }
@@ -850,33 +880,39 @@ mod tests {
         params: &[],
     };
 
+    const DIR: &str = "/work/app/morm-mgr";
+
     // A manifest is sorted however its parts registered, keeps every
     // field, and reads back as it was written.
     #[test]
     fn a_manifest_round_trips_through_json() {
-        let m = Manifest::new(&[&USER, &TEAM], &[&QUERY, &EARLIER]);
-        assert_eq!(m, Manifest::new(&[&TEAM, &USER], &[&EARLIER, &QUERY]));
+        let m = Manifest::new(DIR, &[&USER, &TEAM], &[&QUERY, &EARLIER]);
+        assert_eq!(m, Manifest::new(DIR, &[&TEAM, &USER], &[&EARLIER, &QUERY]));
         assert_eq!(m.format, FORMAT);
+        assert_eq!(m.mgr_dir, DIR);
         // No schema sorts first.
         assert_eq!(m.models[0].table, "team");
         assert_eq!(m.models[1].columns[1].labels, ["calm", "cross"]);
         assert_eq!(m.extensions, ["citext", "pg_trgm"]);
         assert_eq!(m.queries[0].line, 3);
         let json = m.to_json();
-        assert!(json.starts_with("{\"format\":1,\"models\":[{"), "{json}");
+        assert!(
+            json.starts_with("{\"format\":1,\"mgr_dir\":\"/work/app/morm-mgr\",\"models\":[{"),
+            "{json}"
+        );
         assert!(!json.contains('\n'));
         assert_eq!(Manifest::from_json(&json).unwrap(), m);
-        let empty = Manifest::new(&[], &[]);
+        let empty = Manifest::new(DIR, &[], &[]);
         assert_eq!(
             empty.to_json(),
-            r#"{"format":1,"models":[],"extensions":[],"queries":[]}"#
+            r#"{"format":1,"mgr_dir":"/work/app/morm-mgr","models":[],"extensions":[],"queries":[]}"#
         );
         assert_eq!(Manifest::from_json(&empty.to_json()).unwrap(), empty);
     }
 
     #[test]
     fn a_manifest_of_another_format_or_shape_is_refused() {
-        let json = Manifest::new(&[&USER], &[&QUERY]).to_json();
+        let json = Manifest::new(DIR, &[&USER], &[&QUERY]).to_json();
         let err = |s: &str| Manifest::from_json(s).unwrap_err().to_string();
         assert!(
             err(&json.replacen("\"format\":1", "\"format\":2", 1))
@@ -902,7 +938,75 @@ mod tests {
             err(&json.replacen("{", "{\"more\":[],", 1)),
             "manifest.more: not a key of manifest format 1"
         );
+        assert_eq!(
+            err(&json.replacen("\"mgr_dir\":", "\"dir\":", 1)),
+            "manifest.mgr_dir: missing"
+        );
         assert!(err("[]").contains("manifest: not an object"));
         assert!(err("{").starts_with("manifest: invalid JSON"));
+    }
+
+    // Two queries from one macro invocation share a file, line and column,
+    // and two models of one name on one table share the sort key; every
+    // other field breaks the tie, so registration order never shows.
+    // covers: R-0046
+    #[test]
+    fn ties_are_broken_by_every_field_so_link_order_never_shows() {
+        const A: QueryMeta = QueryMeta {
+            text: "SELECT 1",
+            ..EARLIER
+        };
+        const B: QueryMeta = QueryMeta {
+            text: "SELECT 0",
+            ..EARLIER
+        };
+        const C: QueryMeta = QueryMeta {
+            params: &[ParamMeta {
+                number: 1,
+                kind: ParamKind::Free,
+                cast: "int4",
+                model: None,
+                column: None,
+                source: "${n}",
+            }],
+            ..B
+        };
+        const T1: ModelMeta = ModelMeta {
+            comment: Some("one crate's"),
+            ..TEAM
+        };
+        const T2: ModelMeta = ModelMeta {
+            comment: Some("another's"),
+            ..TEAM
+        };
+        let one = Manifest::new(DIR, &[&T1, &T2, &TEAM], &[&A, &B, &C]);
+        let other = Manifest::new(DIR, &[&TEAM, &T2, &T1], &[&C, &B, &A]);
+        assert_eq!(one.to_json(), other.to_json());
+        let texts: Vec<_> = one.queries.iter().map(|q| q.text.as_str()).collect();
+        assert_eq!(texts, ["SELECT 0", "SELECT 0", "SELECT 1"]);
+        assert!(one.queries[0].params.is_empty());
+        let comments: Vec<_> = one.models.iter().map(|m| m.comment.as_deref()).collect();
+        assert_eq!(comments, [None, Some("another's"), Some("one crate's")]);
+    }
+
+    // A key written twice is refused, naming its path, at every level: the
+    // writer never repeats one, and JSON leaves its meaning open.
+    // covers: R-0046
+    #[test]
+    fn a_key_written_twice_is_refused() {
+        let json = Manifest::new(DIR, &[&USER], &[&QUERY]).to_json();
+        let err = |s: &str| Manifest::from_json(s).unwrap_err().to_string();
+        assert_eq!(
+            err(&json.replacen("\"format\":1", "\"format\":1,\"format\":2", 1)),
+            "manifest.format: written twice"
+        );
+        assert_eq!(
+            err(&json.replacen("\"nullable\":false", "\"nullable\":false,\"nullable\":true", 1)),
+            "manifest.models[0].columns[0].nullable: written twice"
+        );
+        assert_eq!(
+            err(&json.replacen("\"source\"", "\"cast\":\"int8\",\"source\"", 1)),
+            "manifest.queries[0].params[0].cast: written twice"
+        );
     }
 }

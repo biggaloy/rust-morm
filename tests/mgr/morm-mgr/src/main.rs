@@ -9,5 +9,5 @@ use morm_mgr_billing as _;
 use morm_mgr_shop as _;
 
 fn main() -> std::process::ExitCode {
-    morm::__private::mgr_main()
+    morm::__private::mgr_main(env!("CARGO_MANIFEST_DIR"))
 }
