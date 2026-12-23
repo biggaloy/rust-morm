@@ -1,6 +1,6 @@
 # Brief: step 13, focused fix 4 (fix 3's open questions; nightly runs chrono's tests)
 
-Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-13-types` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `4d6c47b`, CI green, R-0201 and R-0050 changed, 2026-12-23. Started 2026-12-23 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-13-types` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

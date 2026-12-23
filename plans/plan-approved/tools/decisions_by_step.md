@@ -108,7 +108,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-29 Decisions; 0 read, 29 in text.
+30 Decisions; 0 read, 30 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -138,6 +138,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's review 3 (2026-12-23) (names the step)
 - in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-0186)
 - in text: Step 13's fix 3 choices (2026-12-23) (IDs here: R-0201)
+- in text: Step 13's focused fix 4 (2026-12-23) (IDs here: R-0201)
 - in text: Step 11's review 3 (2026-12-17) (names the step)
 
 ## Step 06: Bases, indexes and constraint names
@@ -363,7 +364,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-43 Decisions; 0 read, 43 in text.
+44 Decisions; 0 read, 44 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -408,6 +409,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's nightly fix merged (2026-12-23) (names the step)
 - in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-0049, R-0207, R-1212, T-0334)
 - in text: Step 13's fix 3 choices (2026-12-23) (names the step)
+- in text: Step 13's focused fix 4 (2026-12-23) (IDs here: R-0050)
 
 ## Step 14: Statement caches and fragments
 
