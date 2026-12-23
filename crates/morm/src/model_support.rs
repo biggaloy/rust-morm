@@ -423,6 +423,45 @@ const fn eq(a: &[u8], b: &[u8]) -> bool {
     true
 }
 
+/// Whether an integer literal default, `-magnitude` or `magnitude` (`huge`
+/// when it's past even a `u128`), is one Postgres stores on a field of
+/// `kind` whose column is `column`, as Postgres's catalog names it, for a
+/// field `Default` and `new` don't write it into (step 06's open question
+/// (a)): within `int2`'s, `int4`'s or `int8`'s range on such a column, and
+/// within an integer type's own range and off zero for a `NonZero*` type,
+/// as the column's range CHECK holds it (R-0190, R-0198). A column of any
+/// other type, or a field of another kind, sets no range here.
+pub const fn int_default_fits(
+    column: &str,
+    kind: crate::infer::Kind,
+    negative: bool,
+    magnitude: u128,
+    huge: bool,
+) -> bool {
+    /// Whether the literal is within `-below..=above`.
+    const fn within(negative: bool, magnitude: u128, huge: bool, below: u128, above: u128) -> bool {
+        !huge && magnitude <= if negative { below } else { above }
+    }
+    let bytes = column.as_bytes();
+    let column_fits = if eq(bytes, b"int2") {
+        within(negative, magnitude, huge, 1 << 15, (1 << 15) - 1)
+    } else if eq(bytes, b"int4") {
+        within(negative, magnitude, huge, 1 << 31, (1 << 31) - 1)
+    } else if eq(bytes, b"int8") {
+        within(negative, magnitude, huge, 1 << 63, (1 << 63) - 1)
+    } else {
+        true
+    };
+    let kind_fits = match kind {
+        crate::infer::Kind::Int(info) => {
+            within(negative, magnitude, huge, info.min.unsigned_abs(), info.max)
+                && !(info.nonzero && magnitude == 0)
+        }
+        _ => true,
+    };
+    column_fits && kind_fits
+}
+
 /// The type's `Default`, for a field `#[model]` fills itself: one `new`
 /// doesn't take, or a `deprecated` one it never reads.
 #[diagnostic::on_unimplemented(

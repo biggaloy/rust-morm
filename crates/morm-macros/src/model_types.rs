@@ -64,7 +64,7 @@ fn value_ty(col: &ColDef) -> TokenStream {
 
 /// `Probe::<T>::<item>` for the field's value type, with the fallback trait
 /// in scope, as a block.
-fn probe(col: &ColDef, item: &str) -> TokenStream {
+pub(crate) fn probe(col: &ColDef, item: &str) -> TokenStream {
     let ty = value_ty(col);
     let item = format_ident!("{item}");
     quote!({

@@ -1812,6 +1812,64 @@ fn kind_check(col: &ColDef) -> Option<TokenStream> {
     ))
 }
 
+/// Step 06's open question (a): an integer literal default `Default` and
+/// `new` don't hold (on an `Option` field, however it's spelled, an
+/// `OrDefault` one or a `db_set` one) is still checked against the range
+/// Postgres stores, in every form Postgres reads as an integer (`100000`,
+/// `-1`, `1e10`): its column's, for `int2`, `int4` and `int8`, and its
+/// field type's own, which the column's range CHECK holds an integer type
+/// to (`-1` on `Option<u8>`). The column is the `sql`, its `sql_base` for a
+/// type morm doesn't know, or the type the field maps to. A number with
+/// digits after the point is left to Postgres, which rounds it.
+fn int_range_check(col: &ColDef) -> Option<TokenStream> {
+    let (Literal::Number(n), span) = col.literal.as_ref()? else {
+        return None;
+    };
+    if !n.fraction.is_empty() {
+        return None;
+    }
+    let written = col.default.as_deref().unwrap_or_default().trim();
+    let field = &col.path;
+    let (magnitude, huge) = match n.magnitude() {
+        Some(m) => (m, false),
+        None => (u128::MAX, true),
+    };
+    let negative = n.negative;
+    let column = match &col.sql {
+        Some(sql) => {
+            use crate::sql_type::{canonical_type, is_known_type};
+            let canonical = canonical_type(sql);
+            let compared = match &col.sql_base {
+                Some(base) if !is_known_type(&canonical) => canonical_type(base),
+                _ => canonical,
+            };
+            quote!(#compared)
+        }
+        None => inferred_column(col),
+    };
+    let kind = crate::model_types::probe(col, "KIND");
+    let fills_now = fills_tokens(col);
+    let message = format!(
+        "`default = \"{written}\"` on `{field}` is past the range Postgres stores in its column: \
+         its column type's, or the range CHECK that holds the column to the field type's \
+         range, so the first insert that uses the default fails. Write a default within the \
+         field type's range"
+    );
+    Some(respan(
+        quote!(
+            const _: () = ::core::assert!(
+                #fills_now
+                    || ::morm::__private::int_default_fits(
+                        #column, #kind, #negative, #magnitude, #huge
+                    ),
+                "{}",
+                #message
+            );
+        ),
+        *span,
+    ))
+}
+
 /// The compile-time checks on a literal default (R-0367, R-0775): for a
 /// quoted one with no `sql` that `Default` and `new` hold, that the column
 /// the field's type maps to keeps text as written (question 7); for a
@@ -2363,7 +2421,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let literal_checks = def
         .cols
         .iter()
-        .flat_map(|c| [literal_check(c), kind_check(c)])
+        .flat_map(|c| [literal_check(c), kind_check(c), int_range_check(c)])
         .flatten()
         .chain(def.cols.iter().filter_map(nullability_checks));
     let defaults = fields_of(&def, &|_, c| default_value(c));

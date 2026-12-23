@@ -82,7 +82,7 @@ pub mod __private {
     pub use crate::model_support::{
         DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
         FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, default_kind_fits,
-        keeps_text, rounds_as_column, takes_decimal, takes_int,
+        int_default_fits, keeps_text, rounds_as_column, takes_decimal, takes_int,
     };
     pub use crate::pool::Pooled;
     pub use crate::schema_support::{
