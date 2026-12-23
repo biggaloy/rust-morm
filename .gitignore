@@ -1,6 +1,8 @@
 /target/
 /.claude/
 /fuzz/target/
+/tests/mgr/Cargo.lock
+/tests/mgr/target/
 /fuzz/corpus/
 /fuzz/artifacts/
 __pycache__/

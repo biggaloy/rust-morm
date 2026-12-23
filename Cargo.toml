@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/app", "tests", "tests/mgr/*"]
-exclude = ["fuzz"]
+members = ["crates/*", "examples/app", "tests"]
+# tests/mgr is step 28's fixture, a project of its own that morm-admin's
+# tests copy and build.
+exclude = ["fuzz", "tests/mgr"]
 
 [workspace.package]
 version = "0.1.0-alpha"

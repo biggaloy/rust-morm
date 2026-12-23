@@ -684,46 +684,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "morm-mgr"
-version = "0.1.0-alpha"
-dependencies = [
- "morm",
- "morm-mgr-audit",
- "morm-mgr-billing",
- "morm-mgr-shop",
-]
-
-[[package]]
-name = "morm-mgr-app"
-version = "0.1.0-alpha"
-dependencies = [
- "morm",
- "morm-mgr-billing",
- "morm-mgr-shop",
-]
-
-[[package]]
-name = "morm-mgr-audit"
-version = "0.1.0-alpha"
-dependencies = [
- "morm",
-]
-
-[[package]]
-name = "morm-mgr-billing"
-version = "0.1.0-alpha"
-dependencies = [
- "morm",
-]
-
-[[package]]
-name = "morm-mgr-shop"
-version = "0.1.0-alpha"
-dependencies = [
- "morm",
-]
-
-[[package]]
 name = "morm-migrate"
 version = "0.1.0-alpha"
 dependencies = [
