@@ -103,6 +103,12 @@ use crate::ir::{Kind, StructIr};
 /// `is_admin` included. It refuses unknown fields, reads a missing `Option`
 /// as `None`, and fills a `deprecated` field as `Default` does.
 ///
+/// Wherever a body is parsed (an `input` or `patch` view, or
+/// `#[model(deserialize)]`), an error for a `secret` field names the field
+/// and never shows what was sent; a `Decimal` takes a string, read exactly,
+/// or an integer, and refuses a JSON float, which may already have been
+/// rounded; and a flattened `#[morm::columns]` set is a nested object.
+///
 /// **Views.** `#[view(..)]` attributes below `#[model]` declare restricted
 /// models over the same table, each a plain struct of its own beside the
 /// model. Return a view from public endpoints, never a full model:
@@ -133,15 +139,17 @@ use crate::ir::{Kind, StructIr};
 ///   until it's listed.
 /// - `input`: an allow-list for request bodies. The view has `Deserialize`,
 ///   taking only those fields and refusing any other; a `secret` field is a
-///   `WriteOnly<T>` in it.
+///   `WriteOnly<T>` in it, and a flattened set is parsed whole.
 /// - `patch`: an allow-list for partial updates, each field a
 ///   `morm::Patch<T>`: a missing key is `Missing`, a value `Set(v)`, and
 ///   `null` is `Set(None)` on a nullable column and refused on a `NOT NULL`
-///   one. A `secret` field is a `Patch<WriteOnly<T>>`.
+///   one, a `#[col(not_null)] Option<T>` field included, which is a
+///   `Patch<T>`. A `secret` field is a `Patch<WriteOnly<T>>`. A flattened
+///   set is a `Patch<Set>`: missing, or sent whole, every key present.
 ///
 /// `input` and `patch` can't list a primary key, identity, generated,
-/// `expr`, `version`, `auto_now` or `deprecated` column, `created_at` or
-/// `updated_at`, or a flattened set. Each view has its own `F`, typed by the
+/// `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or
+/// `updated_at`, nor a flattened set whose column is one. Each view has its own `F`, typed by the
 /// view, so a hidden field is absent from both the struct and `F`; its own
 /// `SELECT` and decoders, which read rows by position or by name and ignore
 /// columns the view lacks; `Debug`, `Serialize` (a `secret` field never),
@@ -231,10 +239,12 @@ pub fn base(args: TokenStream, item: TokenStream) -> TokenStream {
 /// gives the columns another prefix than the field's name, and `was = ".."`
 /// the prefix they had, a rename hint for each column. A set's fields take
 /// `sql`,
-/// `default`, `not_null`, `name`, `keep_case`, `help` and `was`. It
-/// generates `Debug` and `Serialize` for the set, and a hidden constructor
-/// the model builds it with, so its fields' types and visibility are the
-/// set's own business.
+/// `default`, `not_null`, `name`, `keep_case`, `help` and `was`, and never
+/// `secret`, so a secret is always a model's own field. It generates
+/// `Debug`, `Serialize` and `Deserialize` for the set, the last refusing
+/// unknown fields and holding only where every field's type has
+/// `Deserialize`, and a hidden constructor the model builds it with, so its
+/// fields' types and visibility are the set's own business.
 #[proc_macro_attribute]
 pub fn columns(args: TokenStream, item: TokenStream) -> TokenStream {
     let site = proc_macro::Span::call_site();

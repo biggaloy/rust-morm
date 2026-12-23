@@ -89,6 +89,9 @@ use morm as _;
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
 - Public-facing views list what they allow (`fields`, `input`, `patch`): a column added later stays out until it's listed. `read_hide` and `write_hide` fail open, since a new column is exposed until someone hides it; use them for internal views.
 - `#[col(secret)]` keeps a field, such as a password hash, out of every `Serialize` and prints it as `***` in `Debug`, on every model and view. Code can still read it, so a login can check a hash. `#[model]` writes `Debug` and `Serialize` itself, so deriving either on a model is a compile error.
+- A request body parsing into an `input` or `patch` view never echoes a secret: an error for a `secret` field names the field, not what was sent, so a log of parse errors holds no password.
+- In a `patch` view, `null` on a `NOT NULL` column is refused while parsing, a `#[col(not_null)] Option<T>` field included, which the view holds as `Patch<T>`. A flattened `#[morm::columns]` set is a nested object: whole in an `input` view, and in a `patch` view missing or sent whole, every key present.
+- A `Decimal` field in a request body takes a string, read exactly, such as `"12.50"`, or an integer. A JSON number with a fraction is refused, since the client's JSON library may already have rounded it.
 
 Use this when:
 
