@@ -194,7 +194,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 09: Declarative rules and `clean`
 
-29 Decisions; 0 read, 29 in text.
+30 Decisions; 0 read, 30 in text.
 
 - in text: Dependabot PRs, second batch (2026-12-18) (names the step)
 - in text: Step 09 built (2026-12-17) (names the step; spans: 3 here)
@@ -225,6 +225,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's main take-in choice (2026-12-23) (names the step)
 - in text: Step 06's main taken in (2026-12-23) (names the step)
 - in text: Step 13's fix round 1 (2026-12-23) (names the step)
+- in text: Step 13's fix 1 choice (2026-12-23) (names the step)
 
 ## Step 10: Config, TLS and connecting
 
@@ -349,7 +350,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 13: Numbers and special types
 
-31 Decisions; 0 read, 31 in text.
+32 Decisions; 0 read, 32 in text.
 
 - in text: Five large steps split (names the step)
 - in text: Narrowing and type families (IDs here: T-0223; spans: 10 here; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
@@ -382,6 +383,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's review 1 (2026-12-23) (IDs here: R-0423, R-1214)
 - in text: Step 13's review 1 choices (2026-12-23) (IDs here: R-1214)
 - in text: Step 13's fix round 1 (2026-12-23) (IDs here: R-0425, R-1208, R-1213, R-1214)
+- in text: Step 13's fix 1 choice (2026-12-23) (names the step)
 
 ## Step 14: Statement caches and fragments
 
@@ -659,7 +661,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-9 Decisions; 0 read, 9 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -670,6 +672,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 09's check 7 choices (2026-12-23) (IDs here: R-0545)
 - in text: Step 09's focused fix 7 (2026-12-23) (IDs here: R-0545)
 - in text: Step 09's focused check 8 and merge (2026-12-23) (IDs here: R-0545)
+- in text: Step 13's fix 1 choice (2026-12-23) (IDs here: R-0528)
 
 ## Step 30: Diff and typed ops
 
