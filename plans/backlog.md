@@ -144,3 +144,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 12's review 3 (`reviews/step-12-review-3.md`, 2026-12-23), nit
 
 - **S12-15** (README): says notices are logged "as tokio-postgres logs them", but the log target is now `morm::connect`, so `RUST_LOG=tokio_postgres=info` no longer shows them. Fix: name the target in the README.
+
+### From step 06's review 3 (`reviews/step-06-review-3.md`, 2026-12-23), nit
+
+- **S6-16** (default kind check): `'5'` on smallint, `'NaN'` on float8, `'t'` on boolean, and `5` or `true` on text are now refused on an `Option` field, as they already were without `Option`; choice 25 in PR #17's body names only `'5'`, and the error gives no way to write `'NaN'` (though `'NaN'::float8` compiles). Fix: name all five in the record and point the message at the cast form.

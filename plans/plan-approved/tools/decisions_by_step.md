@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-34 Decisions; 0 read, 34 in text.
+35 Decisions; 0 read, 35 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -100,6 +100,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06 built (2026-12-17) (IDs here: R-0163, R-0166, R-0170; spans: 1 here)
 - in text: Step 06's review 2 (2026-12-23) (names the step; spans: 1 here)
 - in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0367; spans: 1 here)
+- in text: Step 06's review 3 (2026-12-23) (names the step)
 
 ## Step 05: Type inference and decoding
 
@@ -131,7 +132,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-21 Decisions; 0 read, 21 in text.
+22 Decisions; 0 read, 22 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -152,6 +153,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's review 2 (2026-12-23) (IDs here: R-0330; spans: 1 here)
 - in text: Step 06's review 2 choices (2026-12-23) (IDs here: R-0330; spans: 1 here)
 - in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0167, R-0330; spans: 1 here)
+- in text: Step 06's review 3 (2026-12-23) (names the step)
 - in text: Step 09's review 1 (2026-12-17) (names the step)
 - in text: Step 09's review 1 choices (2026-12-17) (names the step)
 
