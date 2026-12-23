@@ -1214,10 +1214,13 @@ async fn a_query_cut_off_while_it_finds_a_loss_never_lets_the_next_use_reconnect
     for step in 0..=200_u32 {
         let delay = Duration::from_micros(25) * step;
         let first = holding_lock(&held, 7_012_009).await;
-        // Not waited for, so the cut lands anywhere from the statement on a
-        // session about to end to the wait for its socket task.
-        one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
-        let cut = tokio::time::timeout(delay, exec(&held, "SELECT 1")).await;
+        // The session ends while a statement runs, so the cut lands
+        // anywhere from the statement to the wait for its socket task.
+        let end = format!("SELECT pg_terminate_backend({first})");
+        let (cut, _) = tokio::join!(
+            tokio::time::timeout(delay, exec(&held, "SELECT pg_sleep(0.05)")),
+            one(&admin, &end)
+        );
         while alive(&admin, first).await {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
@@ -1233,12 +1236,10 @@ async fn a_query_cut_off_while_it_finds_a_loss_never_lets_the_next_use_reconnect
         // The session and its lock are gone: the next use says so, once,
         // before one runs on a new session.
         if !reported {
+            let next = exec(&held, "SELECT 1").await;
             assert!(
-                matches!(
-                    exec(&held, "SELECT 1").await,
-                    Err(Error::ConnectionLost { .. })
-                ),
-                "cut after {delay:?}"
+                matches!(next, Err(Error::ConnectionLost { .. })),
+                "cut after {delay:?}: {next:?}"
             );
         }
         assert_eq!(text(&held, locks).await, "0", "{delay:?}");
