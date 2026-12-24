@@ -359,9 +359,98 @@ fn names_convert_to_masks_at_run_time() {
         Mask::<Order>::from_names(["admn"]).unwrap_err().name(),
         "admn"
     );
-    // A model with no groups knows no names.
-    assert!(Mask::<Plain>::from_names(["admin"]).is_err());
+    // `G::from_names` is the app's `Mask::from_names` (R-0281's form).
+    assert_eq!(
+        G::from_names(["admin", "g066"]).unwrap(),
+        app::Mask::from_names(["admin", "g066"]).unwrap()
+    );
+    assert_eq!(G::from_names(["admni"]).unwrap_err().name(), "admni");
+}
+
+// covers: R-0270, R-0290
+#[test]
+fn sudo_converts_on_every_model() {
+    // `sudo` is known everywhere, a model with no groups included (S8-1).
+    assert_eq!(
+        Mask::<Plain>::from_names(["sudo"]).unwrap(),
+        Mask::<Plain>::new()
+    );
     assert!(Mask::<Plain>::from_names(std::iter::empty::<&str>()).is_ok());
+    assert_eq!(
+        Mask::<Order>::from_names(["sudo"]).unwrap(),
+        Mask::<Order>::new()
+    );
+    assert!(
+        Mask::<UserAdmin>::from_names(["sudo"])
+            .unwrap()
+            .global()
+            .has(0)
+    );
+    assert_eq!(
+        app::Mask::from_names(["sudo"]).unwrap(),
+        app::Mask::new().with(G.sudo)
+    );
+    // Any other name on a model with no groups is refused, saying why and
+    // where names are checked.
+    let e = Mask::<Plain>::from_names(["sudo", "admin"]).unwrap_err();
+    assert_eq!(e.name(), "admin");
+    let text = e.to_string();
+    assert!(
+        text.starts_with("unknown group `admin` for `")
+            && text.contains("Plain`, which has no groups and so knows only `sudo`")
+            && text.ends_with("check a user's stored names with the app's `Mask::from_names`"),
+        "{text}"
+    );
+    // A model with groups keeps the short message.
+    assert_eq!(
+        Mask::<Order>::from_names(["admn"]).unwrap_err().to_string(),
+        "unknown group `admn`"
+    );
+}
+
+// covers: R-0272, R-0290
+#[test]
+fn a_scoped_only_model_takes_global_groups_as_from_names_does() {
+    // Order names no global group, so its `Global` is `()`: a global group
+    // is taken and sets nothing, the same as its name in `from_names` (S8-2).
+    let built = Mask::<Order>::new().with(G.staff).with(Order::G.billing);
+    assert_eq!(
+        built,
+        Mask::<Order>::from_names(["staff", "billing"]).unwrap()
+    );
+    assert_eq!(built, Order::G.billing);
+    assert_eq!(size_of::<Mask<Order>>(), 8);
+    // R-0281's forms: a global group or the app's mask with a model's.
+    assert_eq!(G.staff | Order::G.billing, built);
+    assert_eq!(Order::G.billing | G.staff, built);
+    assert_eq!((G.admin | G.staff) | Order::G.billing, built);
+    // On a model whose `Global` is the app's mask, they set the bits.
+    let m = G.staff | UserAdmin::G.billing;
+    assert_eq!(
+        m,
+        Mask::<UserAdmin>::from_names(["staff", "billing"]).unwrap()
+    );
+    assert!(m.global().has(G.staff.bit()) && !m.global().has(G.admin.bit()));
+    let m = (G.admin | G.g066) | UserAdmin::G.support;
+    assert_eq!(
+        m,
+        Mask::<UserAdmin>::from_names(["admin", "g066", "support"]).unwrap()
+    );
+    // The app's mask, both ways.
+    assert_eq!(
+        G.admin | G.staff,
+        app::Mask::new().with(G.admin).with(G.staff)
+    );
+    assert_eq!(
+        (G.admin | G.staff) | G.g066,
+        G::from_names(["admin", "staff", "g066"]).unwrap()
+    );
+    assert_eq!(
+        (G.admin | G.staff) | app::Mask::from_names(["g066"]).unwrap(),
+        G::from_names(["admin", "staff", "g066"]).unwrap()
+    );
+    // A model with no groups takes a global group too, and grants nothing.
+    assert_eq!(Mask::<Plain>::new().with(G.admin), Mask::<Plain>::new());
 }
 
 // covers: R-0282, R-0286

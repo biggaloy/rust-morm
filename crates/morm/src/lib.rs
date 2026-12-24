@@ -114,8 +114,8 @@ pub mod __private {
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
     pub use crate::groups::{
-        IsGlobal, MaskOps, ModelGroups, NotGlobal, ScopedNameFree, field_open, mask_from_names,
-        scoped_name_free,
+        IsGlobal, MaskOps, ModelGroups, NotGlobal, ScopedNameFree, TakesGlobal, field_open,
+        mask_from_names, scoped_name_free,
     };
     pub use crate::hooks::overrides;
     pub use crate::infer::{

@@ -40,6 +40,10 @@ pub(crate) const FEATURE: Feature = Feature {
 /// The built-in global group, always bit 0 (R-0270).
 const SUDO: &str = "sudo";
 
+/// `G`'s own function, `G::from_names`, which a group's name can't be, since
+/// each group is also an inherent constant of `G`.
+const FROM_NAMES: &str = "from_names";
+
 /// The prefix of the hidden items `groups!` writes on `G`, which a group's
 /// name can't start with.
 const HIDDEN: &str = "__morm";
@@ -59,6 +63,11 @@ fn bad_name(name: &str) -> Option<String> {
         return Some(format!(
             "`{name}` isn't a group name: a group's name is a plain Rust identifier, not a \
              keyword, since it's a field of `G`"
+        ));
+    }
+    if name == FROM_NAMES {
+        return Some(format!(
+            "`{name}` isn't a group name: `G::from_names` converts stored names to a mask"
         ));
     }
     if name.starts_with(HIDDEN) {
@@ -195,6 +204,44 @@ fn global_groups_inner(input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
+        impl ::core::ops::BitOr<::morm::GlobalGroup<Mask>> for Mask {
+            type Output = Mask;
+
+            fn bitor(self, group: ::morm::GlobalGroup<Mask>) -> Mask {
+                self.with(group)
+            }
+        }
+
+        impl ::core::ops::BitOr for Mask {
+            type Output = Mask;
+
+            fn bitor(mut self, other: Mask) -> Mask {
+                ::morm::__private::MaskOps::union(&mut self, &other);
+                self
+            }
+        }
+
+        impl<M: ::morm::__private::ModelGroups> ::core::ops::BitOr<::morm::Mask<M>> for Mask
+        where
+            M::Global: ::morm::__private::TakesGlobal<Mask>,
+        {
+            type Output = ::morm::Mask<M>;
+
+            fn bitor(self, mask: ::morm::Mask<M>) -> ::morm::Mask<M> {
+                mask.__with_global(&self)
+            }
+        }
+
+        impl ::morm::__private::TakesGlobal<Mask> for Mask {
+            fn take(&mut self, global: &Mask) {
+                ::morm::__private::MaskOps::union(self, global)
+            }
+        }
+
+        impl ::morm::__private::TakesGlobal<Mask> for () {
+            fn take(&mut self, _global: &Mask) {}
+        }
+
         impl ::core::convert::From<::morm::GlobalGroup<Mask>> for Mask {
             fn from(group: ::morm::GlobalGroup<Mask>) -> Self {
                 Mask::new().with(group)
@@ -232,6 +279,16 @@ fn global_groups_inner(input: TokenStream) -> syn::Result<TokenStream> {
                 #[allow(non_upper_case_globals)]
                 pub const #names: ::morm::__private::IsGlobal = ::morm::__private::IsGlobal;
             )*
+
+            /// The mask holding the groups `names` names, as
+            /// `Mask::from_names` (R-0290): `G::from_names(&claims.roles)?`.
+            pub fn from_names<I>(names: I) -> ::core::result::Result<Mask, ::morm::UnknownGroup>
+            where
+                I: ::core::iter::IntoIterator,
+                I::Item: ::core::convert::AsRef<str>,
+            {
+                Mask::from_names(names)
+            }
 
             /// The mask holding `bits`, for `#[model]`'s constants.
             #[doc(hidden)]
@@ -510,8 +567,13 @@ impl Groups {
         } else if !self.scoped.is_empty() {
             quote!(G::__morm_bit(name).map(|_| ::core::option::Option::None))
         } else {
-            quote!(::core::option::Option::None)
+            // No `G` needed, so the only global name known is `sudo` (R-0270).
+            quote!(match name {
+                #SUDO => ::core::option::Option::Some(::core::option::Option::None),
+                _ => ::core::option::Option::None,
+            })
         };
+        let has_groups = self.uses_global || !self.scoped.is_empty();
         let what = if view { "view" } else { "model" };
         let groups_doc = format!(
             "The {what}'s groups: global ones in the order first written, then scoped ones."
@@ -556,6 +618,7 @@ impl Groups {
         });
         quote!(
             impl ::morm::__private::ModelGroups for #owner {
+                const HAS_GROUPS: bool = #has_groups;
                 const GROUPED_FIELDS: &'static [&'static str] = &[#(#grouped_names),*];
                 const GROUPED_MASKS: &'static [::morm::Mask<Self>] = &[#(#masks),*];
 
@@ -692,5 +755,6 @@ mod tests {
         assert!(bad_name("r#type").is_some());
         assert!(bad_name("two words").is_some());
         assert!(bad_name("__morm_mask").is_some());
+        assert!(bad_name("from_names").is_some());
     }
 }

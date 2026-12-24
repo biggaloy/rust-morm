@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::ops::BitOr;
 
 use crate::model::Model;
 
@@ -103,6 +104,9 @@ impl MaskOps for () {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownGroup {
     name: String,
+    /// The model or view with no groups that the name was converted for,
+    /// which knows only `sudo`.
+    ungrouped: Option<&'static str>,
 }
 
 impl UnknownGroup {
@@ -114,7 +118,15 @@ impl UnknownGroup {
 
 impl fmt::Display for UnknownGroup {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unknown group `{}`", self.name)
+        match self.ungrouped {
+            None => write!(f, "unknown group `{}`", self.name),
+            Some(owner) => write!(
+                f,
+                "unknown group `{}` for `{owner}`, which has no groups and so knows only \
+                 `sudo`: check a user's stored names with the app's `Mask::from_names`",
+                self.name
+            ),
+        }
     }
 }
 
@@ -139,6 +151,7 @@ where
         if place(&mut mask, name).is_none() {
             return Err(UnknownGroup {
                 name: name.to_owned(),
+                ungrouped: None,
             });
         }
     }
@@ -150,6 +163,9 @@ where
 /// checks queries against it.
 #[doc(hidden)]
 pub trait ModelGroups: Model<Global: MaskOps, Scoped: MaskOps> {
+    /// Whether the model names a group of either kind. One that doesn't
+    /// knows only `sudo` by name (R-0270), since it needs no `G`.
+    const HAS_GROUPS: bool;
     /// The grouped fields, by name, in field order. A field with no groups
     /// has no entry, so it's never checked (R-0287).
     const GROUPED_FIELDS: &'static [&'static str];
@@ -161,7 +177,8 @@ pub trait ModelGroups: Model<Global: MaskOps, Scoped: MaskOps> {
     /// A global group's bit: `Some(Some(bit))` when the model's `Global`
     /// holds it, `Some(None)` for a global group of the app that the
     /// model's `Global`, `()`, holds no bit for, and `None` for a name that
-    /// isn't a global group the model can see.
+    /// isn't a global group the model can see. A model with no groups sees
+    /// only `sudo`, as `Some(None)`.
     fn global_bit(name: &str) -> Option<Option<u16>>;
 }
 
@@ -174,6 +191,18 @@ pub fn field_open<M: ModelGroups>(mask: &Mask<M>, field: &str) -> bool {
         None => true,
         Some(i) => mask.intersects(&M::GROUPED_MASKS[i]),
     }
+}
+
+/// What a model's `Global` takes from a global group of mask `K`: for the
+/// app's mask, its own groups, setting their bits; for `()`, the `Global` of
+/// a model that names no global group, any app's groups, setting nothing,
+/// which grants nothing. `groups!` implements it for its `Mask` and for `()`,
+/// so `Mask::<M>::with(G.staff)` agrees with `from_names(["staff"])` on a
+/// model with only scoped groups. Not public API.
+#[doc(hidden)]
+pub trait TakesGlobal<K> {
+    /// Adds `global`'s groups.
+    fn take(&mut self, global: &K);
 }
 
 /// The groups a query on model `M` runs with: the app's global groups and
@@ -203,6 +232,19 @@ impl<M: Model> Mask<M> {
         Mask { global, scoped }
     }
 
+    /// The mask with the app's global mask `global` added: its bits on a
+    /// model whose `Global` is the app's mask, none on one whose `Global` is
+    /// `()`. Not public API: `groups!`'s `Mask | Mask<M>` calls it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __with_global<K>(mut self, global: &K) -> Self
+    where
+        M::Global: TakesGlobal<K>,
+    {
+        self.global.take(global);
+        self
+    }
+
     /// The global groups.
     pub fn global(&self) -> &M::Global {
         &self.global
@@ -217,7 +259,8 @@ impl<M: Model> Mask<M> {
 impl<M: ModelGroups> Mask<M> {
     /// The mask with `group` added: a global group, `G.admin`, or another
     /// mask of the same model, such as one of its scoped groups,
-    /// `User::G.billing`.
+    /// `User::G.billing`. On a model that names no global group, a global
+    /// group is taken and sets nothing, as `from_names` takes its name.
     #[must_use]
     pub fn with(mut self, group: impl Into<Self>) -> Self {
         let other = group.into();
@@ -235,8 +278,10 @@ impl<M: ModelGroups> Mask<M> {
     /// scoped groups or a global group (R-0290). Group numbers change when
     /// a list changes, so store names, never masks, and convert them here.
     /// A name that's neither is an error. A global group the model holds no
-    /// bit for (its `Global` is `()`) sets none; such a model knows the
-    /// app's global groups only when it has scoped groups.
+    /// bit for (its `Global` is `()`) sets none. `sudo` works on every
+    /// model (R-0270); a model with no groups needs no `G`, so it knows no
+    /// other name, and its error says to check names with the app's
+    /// `Mask::from_names`.
     pub fn from_names<I>(names: I) -> Result<Self, UnknownGroup>
     where
         I: IntoIterator,
@@ -252,6 +297,12 @@ impl<M: ModelGroups> Mask<M> {
             }
             Some(())
         })
+        .map_err(|mut e| {
+            if !M::HAS_GROUPS {
+                e.ungrouped = Some(std::any::type_name::<M>());
+            }
+            e
+        })
     }
 }
 
@@ -261,11 +312,25 @@ impl<M: Model> Default for Mask<M> {
     }
 }
 
-impl<M: Model> From<GlobalGroup<M::Global>> for Mask<M> {
-    fn from(group: GlobalGroup<M::Global>) -> Self {
+impl<M: Model, K: MaskBits> From<GlobalGroup<K>> for Mask<M>
+where
+    M::Global: TakesGlobal<K>,
+{
+    fn from(group: GlobalGroup<K>) -> Self {
+        let mut global = K::EMPTY;
+        global.set(group.bit);
         let mut mask = Self::EMPTY;
-        mask.global.set(group.bit);
+        mask.global.take(&global);
         mask
+    }
+}
+
+/// `User::G.billing | G.staff`: the mask with both, as [`Mask::with`].
+impl<M: ModelGroups, T: Into<Mask<M>>> BitOr<T> for Mask<M> {
+    type Output = Mask<M>;
+
+    fn bitor(self, group: T) -> Mask<M> {
+        self.with(group)
     }
 }
 
@@ -335,6 +400,31 @@ impl<K: MaskBits> GlobalGroup<K> {
     /// The group's bit.
     pub const fn bit(self) -> u16 {
         self.bit
+    }
+}
+
+/// `G.admin | G.staff`: the app's mask holding both.
+impl<K: MaskBits> BitOr for GlobalGroup<K> {
+    type Output = K;
+
+    fn bitor(self, other: Self) -> K {
+        let mut mask = K::EMPTY;
+        mask.set(self.bit);
+        mask.set(other.bit);
+        mask
+    }
+}
+
+/// `G.staff | User::G.billing`: a model's mask with the global group added,
+/// as [`Mask::with`].
+impl<K: MaskBits, M: ModelGroups> BitOr<Mask<M>> for GlobalGroup<K>
+where
+    M::Global: TakesGlobal<K>,
+{
+    type Output = Mask<M>;
+
+    fn bitor(self, mask: Mask<M>) -> Mask<M> {
+        mask.with(self)
     }
 }
 
