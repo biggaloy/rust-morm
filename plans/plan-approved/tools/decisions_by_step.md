@@ -192,7 +192,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-8 Decisions; 0 read, 8 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -202,6 +202,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's fix round 1 (2026-12-24) (names the step)
 - in text: Step 07's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0175)
+- in text: Step 07's review 2 (2026-12-24) (names the step)
+- in text: Step 07's review 2 choice (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
@@ -864,7 +866,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-53 Decisions; 0 read, 53 in text.
+54 Decisions; 0 read, 54 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -917,6 +919,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's focused check 5 (2026-12-23) (IDs here: R-1305)
 - in text: Step 13's check 5 choices (2026-12-23) (IDs here: T-0339)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-0612, T-0220, T-0339)
+- in text: Step 07's review 2 (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
