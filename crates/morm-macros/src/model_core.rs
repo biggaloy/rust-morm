@@ -2425,14 +2425,21 @@ pub(crate) fn column_value(c: &ColDef) -> TokenStream {
         const COLUMN: &#ty = #column_carrier;
         const CARRIER: &#ty = if #t::TEXT_FORM { OWN } else { COLUMN };
         const LIST_COLUMN: &#ty = #column_list_carrier;
-        const LIST_CARRIER: &#ty = if #probe::IS_LIST {
+        const LIST_CARRIER: &#ty = if #probe::LIST_CAST.is_empty() {
             #probe::LIST_CARRIER
         } else if #t::TEXT_FORM {
             &::morm::__private::tokio_postgres::types::Type::TEXT_ARRAY
         } else {
             LIST_COLUMN
         };
-        const LIST_CAST: &str = if #probe::IS_LIST { "" } else { #list_cast };
+        // No list cast where the field's own has none: a list field, and a
+        // `PgDomain` over a list, whose refused list `ListOf` turns into ""
+        // (R-1241, S56-11).
+        const LIST_CAST: &str = if #probe::LIST_CAST.is_empty() {
+            ""
+        } else {
+            #list_cast
+        };
         ::morm::Column::new(#name, #cast, LIST_CAST, CARRIER, LIST_CARRIER)
     })
 }

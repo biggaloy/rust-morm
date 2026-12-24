@@ -12,7 +12,10 @@
 //! is `Error::OutOfRange`, as it is for a time column (S13-6).
 //!
 //! It writes the same form, so the value round-trips: an instant as its UTC
-//! time with `+00`, a naive time with no offset, each to the microsecond, as
+//! time with `+00`, and a naive time as that wall time with `+00` too
+//! (S56-10), so a `timestamptz` attribute stores it as that wall time in UTC
+//! (R-1207) whatever the session's `TimeZone`, while a `timestamp` attribute
+//! ignores the offset. Each is written to the microsecond, as
 //! Postgres stores them, any nanoseconds past it dropped, as the binary
 //! encoders drop them. Each type then reads and writes through its own
 //! conversions to Postgres's microseconds and days since 2000-01-01, so a
@@ -133,16 +136,16 @@ pub(crate) fn write_time(out: &mut BytesMut, micros: i64) -> EncodeResult {
     Ok(IsNull::No)
 }
 
-/// Writes a timestamp `micros` after 2000-01-01: an instant as its UTC time
-/// with `+00` (`zone`), a naive time with no offset.
-pub(crate) fn write_timestamp(out: &mut BytesMut, micros: i64, zone: bool) -> EncodeResult {
+/// Writes a timestamp `micros` after 2000-01-01 (UTC for an instant, the
+/// wall time for a naive time), always with `+00`: a `timestamp` attribute
+/// ignores the offset, and a `timestamptz` one then reads the same instant
+/// in any session `TimeZone` (S56-10).
+pub(crate) fn write_timestamp(out: &mut BytesMut, micros: i64) -> EncodeResult {
     let days = micros.div_euclid(MICROS_PER_DAY);
     let bc = put_date(out, days)?;
     out.extend_from_slice(b" ");
     put_clock(out, micros.rem_euclid(MICROS_PER_DAY))?;
-    if zone {
-        out.extend_from_slice(b"+00");
-    }
+    out.extend_from_slice(b"+00");
     if bc {
         out.extend_from_slice(b" BC");
     }
@@ -353,7 +356,7 @@ impl TextValue for Timestamp {
         let m = self
             .postgres_micros()
             .ok_or("the instant is past Postgres's range")?;
-        write_timestamp(out, m, true)
+        write_timestamp(out, m)
     }
 
     fn read_text(text: &str) -> Result<Self, BoxError> {
@@ -375,7 +378,7 @@ mod time_text {
 
     impl TextValue for OffsetDateTime {
         fn write_text(&self, out: &mut BytesMut) -> EncodeResult {
-            write_timestamp(out, micros(*self)?, true)
+            write_timestamp(out, micros(*self)?)
         }
 
         fn read_text(text: &str) -> Result<Self, BoxError> {
@@ -385,7 +388,7 @@ mod time_text {
 
     impl TextValue for PrimitiveDateTime {
         fn write_text(&self, out: &mut BytesMut) -> EncodeResult {
-            write_timestamp(out, micros(self.assume_utc())?, false)
+            write_timestamp(out, micros(self.assume_utc())?)
         }
 
         fn read_text(text: &str) -> Result<Self, BoxError> {
@@ -429,7 +432,7 @@ mod chrono_text {
 
     impl TextValue for DateTime<Utc> {
         fn write_text(&self, out: &mut BytesMut) -> EncodeResult {
-            write_timestamp(out, micros_utc(self)?, true)
+            write_timestamp(out, micros_utc(self)?)
         }
 
         fn read_text(text: &str) -> Result<Self, BoxError> {
@@ -439,7 +442,7 @@ mod chrono_text {
 
     impl TextValue for NaiveDateTime {
         fn write_text(&self, out: &mut BytesMut) -> EncodeResult {
-            write_timestamp(out, micros_utc(&self.and_utc())?, false)
+            write_timestamp(out, micros_utc(&self.and_utc())?)
         }
 
         fn read_text(text: &str) -> Result<Self, BoxError> {
@@ -483,13 +486,10 @@ mod tests {
     fn reads_and_writes_postgres_iso_text() {
         // As Postgres 18.6 prints them in a composite, `DateStyle` ISO.
         let m = read_timestamp("2024-01-02 03:04:05.123456+00").unwrap();
+        // Naive and instant alike are written with `+00` (S56-10).
         assert_eq!(
-            text(|o| write_timestamp(o, m, true)),
+            text(|o| write_timestamp(o, m)),
             "2024-01-02 03:04:05.123456+00"
-        );
-        assert_eq!(
-            text(|o| write_timestamp(o, m, false)),
-            "2024-01-02 03:04:05.123456"
         );
         assert_eq!(read_timestamp("2024-01-02 03:04:05.123456").unwrap(), m);
         // An offset is taken off, to seconds.
@@ -510,13 +510,13 @@ mod tests {
         // BC, after the offset, and years past 9999.
         let bc = read_timestamp("0044-03-15 12:00:00+00 BC").unwrap();
         assert_eq!(
-            text(|o| write_timestamp(o, bc, true)),
+            text(|o| write_timestamp(o, bc)),
             "0044-03-15 12:00:00+00 BC"
         );
         let far = read_timestamp("294276-12-31 23:59:59.999999").unwrap();
         assert_eq!(
-            text(|o| write_timestamp(o, far, false)),
-            "294276-12-31 23:59:59.999999"
+            text(|o| write_timestamp(o, far)),
+            "294276-12-31 23:59:59.999999+00"
         );
         // Dates, BC and far; times, 24:00:00 among them.
         for d in [

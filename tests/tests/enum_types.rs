@@ -581,6 +581,21 @@ pub struct Tagged {
     pub states: States,
 }
 
+/// The same domains named by an explicit `sql`, for their columns only
+/// (S56-11).
+#[morm::model(table = "tagged_named", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct TaggedNamed {
+    #[col(pk)]
+    pub id: i32,
+    #[col(sql = "tags")]
+    pub tags: Tags,
+    #[col(sql = "maybe_tags")]
+    pub maybe: Option<MaybeTags>,
+    #[col(sql = "scores")]
+    pub scores: Scores,
+}
+
 const TAGGED: &str = "
     CREATE TYPE order_state AS ENUM ('new', 'awaiting_payment', 'paid');
     CREATE DOMAIN tags AS text[] CHECK (cardinality(VALUE) < 5);
@@ -737,6 +752,24 @@ async fn a_domain_over_a_list_type_round_trips_as_a_scalar_field() {
         ("\"tags\"", Type::TEXT_ARRAY)
     );
     assert_eq!(Tagged::F.scores.carrier().clone(), Type::INT4_ARRAY);
+    // No list cast and an `unknown` list carrier, with an explicit `sql`
+    // naming the domain or without one (S56-11).
+    for (name, cast_list, list_carrier) in [
+        ("tags", Tagged::F.tags.cast_list(), Tagged::F.tags.list_carrier()),
+        ("maybe", Tagged::F.maybe.cast_list(), Tagged::F.maybe.list_carrier()),
+        ("scores", Tagged::F.scores.cast_list(), Tagged::F.scores.list_carrier()),
+        ("states", Tagged::F.states.cast_list(), Tagged::F.states.list_carrier()),
+        ("named tags", TaggedNamed::F.tags.cast_list(), TaggedNamed::F.tags.list_carrier()),
+        ("named maybe", TaggedNamed::F.maybe.cast_list(), TaggedNamed::F.maybe.list_carrier()),
+        ("named scores", TaggedNamed::F.scores.cast_list(), TaggedNamed::F.scores.list_carrier()),
+    ] {
+        assert_eq!(
+            (cast_list, list_carrier.clone()),
+            ("", Type::UNKNOWN),
+            "{name}"
+        );
+    }
+    assert_eq!(TaggedNamed::F.tags.cast(), "tags");
     // Written through morm's own statement path, as free values cast to
     // each domain, and read back exactly.
     let (_pool, held) = held_in("e56_tagged").await;
@@ -1016,6 +1049,98 @@ async fn times_and_dates_round_trip_inside_a_composite() {
     assert!(chain.contains("DateStyle"), "{chain}");
 }
 
+/// A naive time on a `timestamptz` attribute, which R-1207 allows, beside
+/// one on a `timestamp` attribute (S56-10).
+#[derive(PgComposite, Clone, Debug, PartialEq)]
+#[pg_type(name = "naive_on_tz")]
+pub struct NaiveOnTz {
+    pub on_tz: time::PrimitiveDateTime,
+    pub plain: time::PrimitiveDateTime,
+}
+
+// covers: T-0343, R-1308
+#[tokio::test]
+async fn a_naive_time_written_in_any_zone_keeps_its_value_on_timestamptz() {
+    let client = connect().await;
+    schema(&client, "e56_naive_tz").await;
+    run(
+        &client,
+        "CREATE TYPE naive_on_tz AS (on_tz timestamptz, plain timestamp);
+         CREATE TABLE naive_tz (id int4 PRIMARY KEY, zone text, v naive_on_tz);",
+    )
+    .await;
+    let values: Vec<NaiveOnTz> = stamps()
+        .iter()
+        .map(|s| NaiveOnTz {
+            on_tz: stored_naive(s.pdt),
+            plain: stored_naive(s.pdt),
+        })
+        .collect();
+    let insert = format!(
+        "INSERT INTO naive_tz VALUES (($1::int4), ($2::text), ($3::{}))",
+        NaiveOnTz::CAST
+    );
+    // Written in sessions east and west of UTC, by half hours, and in UTC.
+    let zones = ["Asia/Kolkata", "America/St_Johns", "UTC"];
+    let mut id = 0i32;
+    for zone in zones {
+        run(&client, &format!("SET TimeZone = '{zone}'")).await;
+        for v in &values {
+            client
+                .query_typed(
+                    &insert,
+                    &[
+                        (&id, Type::INT4),
+                        (&zone, Type::TEXT),
+                        (v, NaiveOnTz::CARRIER),
+                    ],
+                )
+                .await
+                .unwrap();
+            id += 1;
+        }
+    }
+    // Read back in every zone, each row is the value written: the
+    // `timestamptz` attribute holds the wall time as UTC (R-1207).
+    let select = "SELECT zone, v::text FROM naive_tz ORDER BY id";
+    for zone in zones {
+        run(&client, &format!("SET TimeZone = '{zone}'")).await;
+        let rows = client.query(select, &[]).await.unwrap();
+        assert_eq!(rows.len(), values.len() * zones.len());
+        for (i, row) in rows.iter().enumerate() {
+            let written: &str = row.get(0);
+            let text: &str = row.get(1);
+            let back = NaiveOnTz::from_sql(&Type::TEXT, text.as_bytes()).unwrap();
+            assert!(
+                back == values[i % values.len()],
+                "written in {written}, read in {zone}: {text}"
+            );
+        }
+    }
+    // Postgres holds the instant of that wall time in UTC.
+    run(&client, "SET TimeZone = 'UTC'").await;
+    let printed = client
+        .query(
+            "SELECT (v).on_tz::text, (v).plain::text FROM naive_tz WHERE id % $1 = 0",
+            &[&i32::try_from(values.len()).unwrap()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(printed.len(), zones.len());
+    for row in printed {
+        let cols: (&str, &str) = (row.get(0), row.get(1));
+        assert_eq!(
+            cols,
+            ("2024-01-02 03:04:05.123456+00", "2024-01-02 03:04:05.123456")
+        );
+    }
+}
+
+/// `t` to the microsecond, as Postgres stores it.
+fn stored_naive(t: time::PrimitiveDateTime) -> time::PrimitiveDateTime {
+    t.replace_nanosecond(t.nanosecond() / 1000 * 1000).unwrap()
+}
+
 #[cfg(feature = "chrono")]
 mod chrono_composite {
     use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -1028,6 +1153,8 @@ mod chrono_composite {
     pub struct CStamps {
         pub at: DateTime<Utc>,
         pub naive: NaiveDateTime,
+        /// A naive time on a `timestamptz` attribute (S56-10).
+        pub naive_tz: NaiveDateTime,
         pub day: NaiveDate,
         pub clock: NaiveTime,
         pub days: Vec<Option<NaiveDate>>,
@@ -1040,8 +1167,8 @@ mod chrono_composite {
         schema(&client, "e56_cstamps").await;
         run(
             &client,
-            "CREATE TYPE cstamps AS (at timestamptz, naive timestamp, day date, clock time,
-                                     days date[]);",
+            "CREATE TYPE cstamps AS (at timestamptz, naive timestamp, naive_tz timestamptz,
+                                     day date, clock time, days date[]);",
         )
         .await;
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
@@ -1065,6 +1192,7 @@ mod chrono_composite {
             CStamps {
                 at: naive.and_utc(),
                 naive,
+                naive_tz: naive,
                 day: d,
                 clock: t,
                 days: vec![Some(d), None],
