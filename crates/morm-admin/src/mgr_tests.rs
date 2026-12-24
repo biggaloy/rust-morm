@@ -1034,6 +1034,204 @@ fn models_in_examples_and_required_feature_binaries_stop_the_build() {
     );
 }
 
+/// Leaves the crates at `names` out of the fixture's workspace.
+fn exclude(dir: &Path, names: &[&str]) {
+    let list: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
+    let ws = read(&dir.join("Cargo.toml")).replace(
+        "\n[workspace.package]",
+        &format!("exclude = [{}]\n\n[workspace.package]", list.join(", ")),
+    );
+    write(&dir.join("Cargo.toml"), &ws);
+}
+
+/// A model named `table`, as a crate's `src/lib.rs`.
+fn model_lib(table: &str) -> String {
+    format!("#[morm::model(table = \"{table}\")]\npub struct M {{\n    pub x: i64,\n}}\n")
+}
+
+// S28-16: a crate with models that only another platform's dependency
+// brings (a `cfg` or a cross-compile target), and one that depends on morm
+// only on another platform, are refused before anything builds, naming the
+// crate and the platform; once the dependency is for this host, the
+// crate's models are in the manifest.
+// covers: R-0046
+#[test]
+fn a_crate_with_models_only_another_platform_builds_is_refused() {
+    let dir = fixture("platform");
+    exclude(&dir, &["plat"]);
+    let plat = dir.join("plat");
+    package(
+        &plat,
+        "morm-mgr-plat",
+        &morm_dep(),
+        "[workspace]\n",
+        &model_lib("plat"),
+    );
+    let shop = dir.join("shop/Cargo.toml");
+    let base = read(&shop);
+    let env = clean_env();
+    let host = host();
+    for (key, shown) in [
+        ("'cfg(windows)'", "'cfg(windows)'"),
+        ("x86_64-pc-windows-msvc", "'x86_64-pc-windows-msvc'"),
+    ] {
+        write(
+            &shop,
+            &format!(
+                "{base}\n[target.{key}.dependencies]\nmorm-mgr-plat = {{ path = \"../plat\" }}\n"
+            ),
+        );
+        let e = manifest_with(&dir, &env).unwrap_err().to_string();
+        assert!(
+            e.starts_with("morm-mgr-plat 0.1.0 (")
+                && e.contains(&format!(
+                    "depends on morm, but this workspace reaches it only through \
+                     morm-mgr-shop's dependency on morm-mgr-plat under \
+                     `[target.{shown}.dependencies]`, which cargo doesn't build for this host \
+                     ({host})"
+                ))
+                && e.contains("Make that dependency unconditional"),
+            "{e}"
+        );
+    }
+
+    // Reached on every platform, but depending on morm only on Windows.
+    package(
+        &plat,
+        "morm-mgr-plat",
+        "",
+        &format!(
+            "[workspace]\n\n[target.'cfg(windows)'.dependencies]\n{}\n",
+            morm_dep()
+        ),
+        &format!("#[cfg(windows)]\n{}", model_lib("plat")),
+    );
+    write(
+        &shop,
+        &format!("{base}morm-mgr-plat = {{ path = \"../plat\" }}\n"),
+    );
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with("morm-mgr-plat 0.1.0 (")
+            && e.contains(&format!(
+                "depends on morm only under `[target.'cfg(windows)'.dependencies]`, which cargo \
+                 doesn't build for this host ({host})"
+            )),
+        "{e}"
+    );
+
+    // A dependency for this host is listed, and its models are in.
+    package(
+        &plat,
+        "morm-mgr-plat",
+        &morm_dep(),
+        "[workspace]\n",
+        &model_lib("plat"),
+    );
+    write(
+        &shop,
+        &format!(
+            "{base}\n[target.'cfg(not(windows))'.dependencies]\n\
+             morm-mgr-plat = {{ path = \"../plat\" }}\n"
+        ),
+    );
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    assert!(tables(&m).contains(&"plat"), "{:?}", tables(&m));
+    assert!(
+        read(&dir.join(PACKAGE).join("Cargo.toml"))
+            .contains("morm-mgr-plat = { path = \"../plat\", default-features = false }\n")
+    );
+}
+
+// S28-17 and S28-19: a crate with models that only a binary's required
+// features turn on, and a feature of a dependency that only an example's
+// required features turn on, are in the manifest, each crate listed with
+// those features; a crate with models that only a proc-macro depends on is
+// compiled for the compiler, not the app, so it isn't listed. A required
+// feature of a dependency whose key is another member's name is refused.
+// covers: R-0046
+#[test]
+fn required_features_count_and_a_proc_macros_dependencies_dont() {
+    let dir = fixture("required");
+    exclude(&dir, &["adm", "rx", "pm", "pmdep"]);
+    package(
+        &dir.join("adm"),
+        "morm-mgr-adm",
+        &morm_dep(),
+        "[workspace]\n",
+        &model_lib("adm_t"),
+    );
+    package(
+        &dir.join("rx"),
+        "morm-mgr-rx",
+        &morm_dep(),
+        "[workspace]\n\n[features]\nextra = []\n",
+        &format!("#[cfg(feature = \"extra\")]\n{}", model_lib("rx_extra")),
+    );
+    package(
+        &dir.join("pm"),
+        "morm-mgr-pm",
+        "morm-mgr-pmdep = { path = \"../pmdep\" }",
+        "[workspace]\n\n[lib]\nproc-macro = true\n",
+        "",
+    );
+    package(
+        &dir.join("pmdep"),
+        "morm-mgr-pmdep",
+        &morm_dep(),
+        "[workspace]\n",
+        &model_lib("pmdep_t"),
+    );
+    let app = dir.join("app/Cargo.toml");
+    append(
+        &app,
+        "adm = { package = \"morm-mgr-adm\", path = \"../adm\", optional = true }\n\
+         morm-mgr-rx = { path = \"../rx\" }\n\
+         morm-mgr-pm = { path = \"../pm\" }\n\n\
+         [features]\nadmin = [\"dep:adm\"]\n\n\
+         [[bin]]\nname = \"tool\"\npath = \"src/tool.rs\"\nrequired-features = [\"admin\"]\n\n\
+         [[example]]\nname = \"demo\"\nrequired-features = [\"morm-mgr-rx/extra\"]\n",
+    );
+    write(
+        &dir.join("app/src/tool.rs"),
+        "use adm as _;\n\nfn main() {}\n",
+    );
+    write(&dir.join("app/examples/demo.rs"), "fn main() {}\n");
+
+    let env = clean_env();
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    let t = tables(&m);
+    assert!(t.contains(&"adm_t") && t.contains(&"rx_extra"), "{t:?}");
+    assert!(!t.contains(&"pmdep_t"), "{t:?}");
+    let toml = read(&dir.join(PACKAGE).join("Cargo.toml"));
+    for line in [
+        "morm-mgr-adm = { path = \"../adm\", default-features = false }\n",
+        "morm-mgr-rx = { path = \"../rx\", default-features = false, features = [\"extra\"] }\n",
+    ] {
+        assert!(toml.contains(line), "{toml}");
+    }
+    assert!(!toml.contains("morm-mgr-pm"), "{toml}");
+
+    // The dependency's key is another member's name.
+    write(
+        &app,
+        &read(&app)
+            .replace(
+                "morm-mgr-rx = { path = \"../rx\" }",
+                "morm-mgr-audit = { package = \"morm-mgr-rx\", path = \"../rx\" }",
+            )
+            .replace("\"morm-mgr-rx/extra\"", "\"morm-mgr-audit/extra\""),
+    );
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with(
+            "morm-mgr-app's example demo requires `morm-mgr-audit/extra`, a feature of its \
+             dependency `morm-mgr-audit`, but a workspace member is also named morm-mgr-audit"
+        ),
+        "{e}"
+    );
+}
+
 // A crate from a git repository is written with its own source and
 // reference, so cargo resolves the one crate the workspace uses, not a
 // second copy. On the small workspace, with its stand-in morm moved into

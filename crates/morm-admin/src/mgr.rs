@@ -169,7 +169,8 @@ fn metadata_run(
     features: &str,
 ) -> Result<Value, MgrError> {
     let mut cmd = env.cargo();
-    cmd.args(["metadata", "--format-version=1"]).current_dir(project);
+    cmd.args(["metadata", "--format-version=1"])
+        .current_dir(project);
     if let Some(platform) = platform {
         cmd.args(["--filter-platform", platform]);
     }
@@ -617,8 +618,7 @@ impl<'v> Graph<'v> {
                 continue;
             }
             for (_, d) in self.deps_of(id) {
-                let in_host =
-                    host.is_none_or(|h| h.deps_of(id).iter().any(|(_, hd)| hd == d));
+                let in_host = host.is_none_or(|h| h.deps_of(id).iter().any(|(_, hd)| hd == d));
                 queue.push_back((*d, via.or((!in_host).then_some((id, *d)))));
             }
         }
@@ -630,10 +630,19 @@ impl<'v> Graph<'v> {
 /// only, or which this host's graph reaches only through `from`'s
 /// dependency on `to`, for another platform: its models would be left out.
 fn platform_only(all: &Graph<'_>, id: &str, from: &str, to: &str, triple: &str) -> MgrError {
-    let name = |id: &str| all.package(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned());
+    let name = |id: &str| {
+        all.package(id)
+            .map_or_else(|| id.to_owned(), |p| p.name.to_owned())
+    };
     let mut cfgs: Vec<&str> = all
         .node(from)
-        .map(|n| n.cfgs.iter().filter(|(d, _)| *d == to).map(|(_, c)| *c).collect())
+        .map(|n| {
+            n.cfgs
+                .iter()
+                .filter(|(d, _)| *d == to)
+                .map(|(_, c)| *c)
+                .collect()
+        })
         .unwrap_or_default();
     cfgs.sort_unstable();
     cfgs.dedup();
