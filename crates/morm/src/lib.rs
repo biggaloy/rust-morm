@@ -45,6 +45,8 @@ mod model_tests;
 #[cfg(all(test, feature = "uuid"))]
 mod model_types_tests;
 #[cfg(test)]
+mod pg_types_tests;
+#[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
 mod views_tests;
