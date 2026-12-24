@@ -717,7 +717,9 @@ fn domain(input: &DeriveInput) -> syn::Result<TokenStream> {
     let rust_name = ident.to_string();
     let inner_name = quote!(#inner).to_string().replace(' ', "");
     let (written, quoted) = type_name(input)?;
-    let own = own_name_consts(&written, &quoted);
+    let cast_list = format!("{quoted}[]");
+    let keys = carries(&written, &quoted, false);
+    let keys_list = carries(&written, &quoted, true);
     let p = quote!(::morm::__private);
     let pg = quote!(#p::tokio_postgres::types);
     let ty = quote!(#pg::Type);
@@ -728,17 +730,38 @@ fn domain(input: &DeriveInput) -> syn::Result<TokenStream> {
     let encode = quote!(<#inner as ::morm::Fits<#inner>>::encode(&self.#member, carrier, out));
     let accepts = quote!(*ty == <#inner as ::morm::SqlType>::CARRIER);
     let common = common(ident, &accepts, &encode);
+    // R-1309: the message refusing a list of a domain over a list. It starts
+    // with a backtick, which no cast does, so `Vec<T>` tells it from a cast.
+    let no_list = format!(
+        "`{rust_name}` is a `PgDomain` over a list, `{inner_name}`, so a list of `{rust_name}` \
+         would be a list of lists, which isn't a parameter or field type: use a field of \
+         `{rust_name}` itself, or a list of its element type"
+    );
     Ok(quote!(
         const _: () = {
+            #[allow(unused_imports)]
+            use #p::DomainList as _;
+
             impl ::morm::SqlType for #ident {
-                #own
+                const CAST: &'static str = #quoted;
+                // R-1309: a domain over a list type, such as `text[]`, is a
+                // scalar field; a list of it is refused by name.
+                const CAST_LIST: &'static str = if #p::Probe::<#inner>::DOMAIN_LISTED {
+                    #no_list
+                } else {
+                    #cast_list
+                };
+                const CARRIES: &'static [&'static str] = &[#(#keys),*];
+                const CARRIES_LIST: &'static [&'static str] =
+                    if #p::Probe::<#inner>::DOMAIN_LISTED { &[] } else { &[#(#keys_list),*] };
+                const TEXT_FORM: bool = false;
                 const CARRIER: #ty = <#inner as ::morm::SqlType>::CARRIER;
-                const LIST_CARRIER: #ty = <#inner as ::morm::SqlType>::LIST_CARRIER;
+                const LIST_CARRIER: #ty = #p::Probe::<#inner>::DOMAIN_LIST_CARRIER;
                 // R-1241: a domain over an enum, a composite or a type with a
                 // text form reads as text; a list of one over a built-in type
                 // as its base's array, through a nested domain too.
                 const READ_AS: &'static str = #p::domain_read_as::<#inner>();
-                const READ_AS_LIST: &'static str = #p::domain_read_as_list::<#inner>();
+                const READ_AS_LIST: &'static str = #p::Probe::<#inner>::DOMAIN_READ_AS_LIST;
             }
 
             // Question 1 (a): a base the driver would look up, with no text

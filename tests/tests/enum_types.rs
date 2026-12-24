@@ -549,6 +549,220 @@ async fn domains_over_domains_and_over_citext_read_with_no_lookup() {
     assert_eq!(found[0].get::<_, i32>(0), 2);
 }
 
+// ---- R-1309: a domain over a list type, as a scalar field ----
+
+/// A domain over `text[]`, one over `text[]` whose elements may be NULL,
+/// one over `int4[]` and one over an enum's array (fix 1's question 2 (a)).
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tags(pub Vec<String>);
+
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "maybe_tags")]
+pub struct MaybeTags(pub Vec<Option<String>>);
+
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "scores")]
+pub struct Scores(pub Vec<i32>);
+
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "states")]
+pub struct States(pub Vec<OrderState>);
+
+#[morm::model(table = "tagged", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct Tagged {
+    #[col(pk)]
+    pub id: i32,
+    pub tags: Tags,
+    pub maybe: Option<MaybeTags>,
+    pub scores: Scores,
+    pub states: States,
+}
+
+const TAGGED: &str = "
+    CREATE TYPE order_state AS ENUM ('new', 'awaiting_payment', 'paid');
+    CREATE DOMAIN tags AS text[] CHECK (cardinality(VALUE) < 5);
+    CREATE DOMAIN maybe_tags AS text[];
+    CREATE DOMAIN scores AS int4[] CHECK (0 <> ALL (VALUE));
+    CREATE DOMAIN states AS order_state[];
+    CREATE TABLE tagged (
+        id int4 PRIMARY KEY, tags tags NOT NULL, maybe maybe_tags, scores scores NOT NULL,
+        states states NOT NULL
+    );";
+
+// covers: R-1309, T-0344
+#[tokio::test]
+async fn a_domain_over_a_list_type_round_trips_as_a_scalar_field() {
+    let client = connect().await;
+    schema(&client, "e56_tagged").await;
+    run(&client, TAGGED).await;
+    // Each list domain reads as a built-in array: text[] through a text
+    // form, int4[] as Postgres sends a scalar domain, as its base type.
+    assert_eq!(
+        Tagged::SELECT,
+        "\"id\", \"tags\"::text[], \"maybe\"::text[], \"scores\", \"states\"::text[]"
+    );
+    let select = format!("SELECT {} FROM tagged ORDER BY id", Tagged::SELECT);
+    let st = client.prepare(&select).await.unwrap();
+    let types: Vec<Type> = st.columns().iter().map(|c| c.type_().clone()).collect();
+    assert_eq!(
+        types,
+        [
+            Type::INT4,
+            Type::TEXT_ARRAY,
+            Type::TEXT_ARRAY,
+            Type::INT4_ARRAY,
+            Type::TEXT_ARRAY,
+        ]
+    );
+    assert_eq!(
+        (Tags::CAST, Tags::CARRIER, Scores::CARRIER),
+        ("\"tags\"", Type::TEXT_ARRAY, Type::INT4_ARRAY)
+    );
+    let rows = vec![
+        Tagged {
+            id: 1,
+            tags: Tags(vec!["a".into(), "b c".into()]),
+            maybe: Some(MaybeTags(vec![Some("x".into()), None, Some("NULL".into())])),
+            scores: Scores(vec![1, -2, 3]),
+            states: States(vec![OrderState::Paid, OrderState::New]),
+        },
+        // Empty lists, and NULL for the whole optional one.
+        Tagged {
+            id: 2,
+            tags: Tags(vec![]),
+            maybe: None,
+            scores: Scores(vec![]),
+            states: States(vec![]),
+        },
+        // Quoting: commas, quotes, backslashes, braces, spaces, an empty
+        // string and the word NULL.
+        Tagged {
+            id: 3,
+            tags: Tags(vec![
+                "a,b".into(),
+                "\"q\"".into(),
+                "back\\slash".into(),
+                "{}".into(),
+            ]),
+            maybe: Some(MaybeTags(vec![
+                Some(String::new()),
+                Some(" pad ".into()),
+                None,
+                Some("NULL".into()),
+            ])),
+            scores: Scores(vec![i32::MIN, i32::MAX]),
+            states: States(vec![OrderState::AwaitingPayment]),
+        },
+        Tagged {
+            id: 4,
+            tags: Tags(vec!["only".into()]),
+            maybe: Some(MaybeTags(vec![])),
+            scores: Scores(vec![7]),
+            states: States(vec![OrderState::Paid]),
+        },
+    ];
+    let insert = format!(
+        "INSERT INTO tagged VALUES (($1::int4), ($2::{}), ($3::{}), ($4::{}), ($5::{}))",
+        Tags::CAST,
+        MaybeTags::CAST,
+        Scores::CAST,
+        States::CAST,
+    );
+    for r in &rows {
+        client
+            .query_typed(
+                &insert,
+                &[
+                    (&r.id, Type::INT4),
+                    p(&r.tags),
+                    (&r.maybe, MaybeTags::CARRIER),
+                    p(&r.scores),
+                    p(&r.states),
+                ],
+            )
+            .await
+            .unwrap();
+    }
+    let got: Vec<Tagged> = client
+        .query(&st, &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| Tagged::from_row(r).unwrap())
+        .collect();
+    assert!(got == rows, "{got:?}");
+    // Postgres holds what was written: a NULL element as NULL, the word
+    // NULL as a string, an empty list as an empty array.
+    let held = simple_rows(
+        &client,
+        "SELECT maybe[2] IS NULL, maybe[3], cardinality(tags), tags[2], \
+         cardinality(scores) FROM tagged WHERE id IN (1, 2) ORDER BY id",
+    )
+    .await;
+    assert_eq!(held[0].get(0), Some("t"));
+    assert_eq!(held[0].get(1), Some("NULL"));
+    assert_eq!(held[0].get(2), Some("2"));
+    assert_eq!(held[0].get(3), Some("b c"));
+    assert_eq!(held[1].get(2), Some("0"));
+    assert_eq!(held[1].get(4), Some("0"));
+    // The domain's own CHECK applies to a free value cast to it.
+    let e = client
+        .query_typed(
+            &format!("SELECT ($1::{})", Scores::CAST),
+            &[p(&Scores(vec![0]))],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.code(),
+        Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+    );
+    // Uncast, Postgres sends a domain over a built-in array as that array,
+    // so even a bare column needs no lookup.
+    let raw = client
+        .prepare("SELECT tags, maybe, scores FROM tagged")
+        .await
+        .unwrap();
+    for c in raw.columns() {
+        assert!(c.type_().oid() < 16384, "{}: {}", c.name(), c.type_());
+    }
+    // A field's column casts to the domain and carries its base's array,
+    // and, like a list field's, has no list of its own.
+    let field = Tagged::F.tags;
+    assert_eq!(
+        (field.cast(), field.carrier().clone()),
+        ("\"tags\"", Type::TEXT_ARRAY)
+    );
+    assert_eq!(Tagged::F.scores.carrier().clone(), Type::INT4_ARRAY);
+    // Written through morm's own statement path, as free values cast to
+    // each domain, and read back exactly.
+    let (_pool, held) = held_in("e56_tagged").await;
+    let five = Tagged {
+        id: 5,
+        tags: Tags(vec!["x\"y".into(), String::new()]),
+        maybe: Some(MaybeTags(vec![None, None])),
+        scores: Scores(vec![-1]),
+        states: States(vec![OrderState::New, OrderState::Paid]),
+    };
+    let params = (
+        Free(&five.id),
+        Free(&five.tags),
+        Free(&five.maybe),
+        Free(&five.scores),
+        Free(&five.states),
+    );
+    assert_eq!(run_on(&held, &insert, &params).await.unwrap(), 1);
+    let row = client
+        .query_one(
+            &format!("SELECT {} FROM tagged WHERE id = 5", Tagged::SELECT),
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(Tagged::from_row(&row).unwrap() == five);
+}
+
 // ---- T-0142: a plain String on a text domain ----
 
 #[morm::model(table = "notes", no_default)]

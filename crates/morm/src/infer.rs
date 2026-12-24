@@ -600,7 +600,13 @@ pub trait ListOf {
 }
 
 impl<T: SqlType + ?Sized> ListOf for Probe<T> {
-    const LIST_CAST: &'static str = T::CAST_LIST;
+    // R-1309: a `PgDomain` over a list has no list, as a list field has
+    // none, so its column gets the same empty list cast.
+    const LIST_CAST: &'static str = if crate::pg_types::list_refused(T::CAST_LIST) {
+        ""
+    } else {
+        T::CAST_LIST
+    };
     const LIST_CARRIER: &'static Type = &T::LIST_CARRIER;
 }
 

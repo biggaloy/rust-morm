@@ -198,6 +198,56 @@ impl<T: DomainBase + ?Sized> crate::decode::Probe<T> {
     pub const DOMAIN_BASE_UNKNOWN: bool = false;
 }
 
+/// R-1309: whether `cast_list`, a type's `SqlType::CAST_LIST`, is the
+/// message refusing a list of it, which a `PgDomain` over a list type
+/// writes there. No cast starts with a backtick, and the message does.
+pub const fn list_refused(cast_list: &str) -> bool {
+    matches!(cast_list.as_bytes().first(), Some(b'`'))
+}
+
+/// R-1309: what a `PgDomain` over `T` takes for its list constants. A list
+/// of lists has none, and naming `Vec<E>`'s own would fail to compile even
+/// in a branch not taken, so `Probe`'s inherent consts on a list answer
+/// first, and this trait, which `#[derive(PgDomain)]` brings into scope,
+/// answers for every other type from `T`'s own.
+pub trait DomainList {
+    /// `T` is a list, or a domain over one, so a list of the domain is
+    /// refused.
+    const DOMAIN_LISTED: bool;
+    /// The carrier for a list of the domain: `T`'s list carrier.
+    const DOMAIN_LIST_CARRIER: Type;
+    /// The read cast for a list of the domain (S56-3).
+    const DOMAIN_READ_AS_LIST: &'static str;
+}
+
+impl<T: crate::SqlType + ?Sized> DomainList for crate::decode::Probe<T> {
+    const DOMAIN_LISTED: bool = list_refused(T::CAST_LIST);
+    const DOMAIN_LIST_CARRIER: Type = T::LIST_CARRIER;
+    const DOMAIN_READ_AS_LIST: &'static str = if list_refused(T::CAST_LIST) {
+        ""
+    } else {
+        domain_read_as_list::<T>()
+    };
+}
+
+impl<E: crate::SqlType> crate::decode::Probe<Vec<E>> {
+    /// A domain over a list has no list of its own.
+    pub const DOMAIN_LISTED: bool = true;
+    /// No list carrier: `unknown`, which nothing binds.
+    pub const DOMAIN_LIST_CARRIER: Type = Type::UNKNOWN;
+    /// No list read cast.
+    pub const DOMAIN_READ_AS_LIST: &'static str = "";
+}
+
+impl<E: crate::SqlType> crate::decode::Probe<Option<Vec<E>>> {
+    /// As for `Vec<E>`.
+    pub const DOMAIN_LISTED: bool = true;
+    /// As for `Vec<E>`.
+    pub const DOMAIN_LIST_CARRIER: Type = Type::UNKNOWN;
+    /// As for `Vec<E>`.
+    pub const DOMAIN_READ_AS_LIST: &'static str = "";
+}
+
 // ---- Text forms ----
 
 /// A value's text form inside a composite, or an array inside one.

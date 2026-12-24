@@ -144,9 +144,9 @@ pub mod __private {
     };
     pub use crate::numeric::DecimalError;
     pub use crate::pg_types::{
-        DomainBase, EnumLabels, NotPgDomain, RecordReader, RecordWriter, TextEnumCheck, TextValue,
-        domain_base_unknown, domain_read_as, domain_read_as_list, get_label, put_label,
-        read_record, refused_carrier, text_value, utf8 as text_utf8,
+        DomainBase, DomainList, EnumLabels, NotPgDomain, RecordReader, RecordWriter, TextEnumCheck,
+        TextValue, domain_base_unknown, domain_read_as, domain_read_as_list, get_label,
+        list_refused, put_label, read_record, refused_carrier, text_value, utf8 as text_utf8,
     };
     pub use crate::pool::Pooled;
     pub use crate::rules::{
