@@ -1,0 +1,29 @@
+error[E0080]: evaluation panicked: `other_enum`'s type `OrderState` can't sit on its `sql` `ship_state`: `ship_state` is a type morm doesn't know, which only a type with a text form (`String`, `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to it; morm's enum, domain and composite types sit only on their own type. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/enum_and_domain_sit_on_their_own_types.rs:32:17
+   |
+32 |     other_enum: OrderState,
+   |                 ^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `tree`'s type `OrderState` can't sit on its `sql` `ltree`: `ltree` is a type morm doesn't know, which only a type with a text form (`String`, `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to it; morm's enum, domain and composite types sit only on their own type. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/enum_and_domain_sit_on_their_own_types.rs:34:11
+   |
+34 |     tree: OrderState,
+   |           ^^^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `other_domain`'s type `Email` can't sit on its `sql` `dtext`: `dtext` is a type morm doesn't know, which only a type with a text form (`String`, `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to it; morm's enum, domain and composite types sit only on their own type. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/enum_and_domain_sit_on_their_own_types.rs:36:19
+   |
+36 |     other_domain: Email,
+   |                   ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `other_composite`'s type `Address` can't sit on its `sql` `location`: `location` is a type morm doesn't know, which only a type with a text form (`String`, `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to it; morm's enum, domain and composite types sit only on their own type. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/enum_and_domain_sit_on_their_own_types.rs:38:22
+   |
+38 |     other_composite: Address,
+   |                      ^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `status`'s type `Status` can't sit on its `sql` `ltree`: `ltree` is a type morm doesn't know, which only a type with a text form (`String`, `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to it; morm's enum, domain and composite types sit only on their own type. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/enum_and_domain_sit_on_their_own_types.rs:40:13
+   |
+40 |     status: Status,
+   |             ^^^^^^ evaluation of `_` failed here

@@ -731,10 +731,38 @@ const CATALOG_ROW: &[&str] = &[
 /// few digits is `22P02`) and `pg_lsn` (a half past 32 bits is `22P02`).
 const TEXT_INPUT_EXACT: &[&str] = &["xml", "bit", "varbit", "macaddr", "pg_lsn"];
 
+/// Whether `a` and `b` are the same text, in a `const fn`.
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `list` holds `name`, in a `const fn`.
+const fn listed(list: &[&str], name: &str) -> bool {
+    let mut i = 0;
+    while i < list.len() {
+        if same(list[i], name) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether `name`, a bare type name, is one of Postgres's own types
 /// (`BUILT_IN` or `CATALOG_ROW`).
-fn built_in_name(name: &str) -> bool {
-    BUILT_IN.contains(&name) || CATALOG_ROW.contains(&name)
+const fn built_in_name(name: &str) -> bool {
+    listed(BUILT_IN, name) || listed(CATALOG_ROW, name)
 }
 
 /// The element of the array Postgres names `name`, `_` and the element's
@@ -749,21 +777,33 @@ pub fn array_element(name: &str) -> Option<&str> {
 }
 
 /// The element of `key`, its array suffixes left out, with a built-in's
-/// array by its `_` name read as that element ([`array_element`]).
-fn element(key: &str) -> &str {
-    let mut base = key;
-    while let Some(b) = base.strip_suffix("[]") {
-        base = b;
+/// array by its `_` name read as that element ([`array_element`]), in a
+/// `const fn`. It cuts only at ASCII bytes, so each part is UTF-8.
+const fn element(key: &str) -> &str {
+    let mut base = key.as_bytes();
+    while base.len() >= 2 && base[base.len() - 2] == b'[' && base[base.len() - 1] == b']' {
+        base = base.split_at(base.len() - 2).0;
     }
-    array_element(base).unwrap_or(base)
+    let Ok(whole) = core::str::from_utf8(base) else {
+        return key;
+    };
+    if !base.is_empty()
+        && base[0] == b'_'
+        && let Ok(rest) = core::str::from_utf8(base.split_at(1).1)
+        && (built_in_name(rest) || same(rest, "citext"))
+    {
+        return rest;
+    }
+    whole
 }
 
 /// Whether `key`, from [`type_key`], is one of Postgres's own types
 /// (`BUILT_IN`, or a system catalog's or view's row type, `CATALOG_ROW`) or
 /// an array of one, by `[]` or by its `_` name. A schema-qualified name in
 /// another schema, a quoted name in another case, and an extension's type
-/// aren't.
-pub fn is_built_in(key: &str) -> bool {
+/// aren't. A `const fn`, so `#[derive(PgDomain)]` checks its base type with
+/// it at compile time.
+pub const fn is_built_in(key: &str) -> bool {
     built_in_name(element(key))
 }
 

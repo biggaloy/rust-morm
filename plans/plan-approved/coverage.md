@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1307 requirements, 342 test obligations.
+Totals: 1308 requirements, 346 test obligations.
 
 ## Requirements
 
@@ -1317,6 +1317,7 @@ Totals: 1307 requirements, 342 test obligations.
 | R-1305 | code | 41 | 0 | **The startup check refuses a type of Postgres's own that morm doesn't list.** morm-core'… |
 | R-1306 | code | 50 | 0 | **A new Postgres major is supported only once CI runs it.** Before a release, its README … |
 | R-1307 | code | 07 | 0 | - **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, whi… |
+| R-1308 | code | 56 | 0 | - **Composite field types.** A `PgComposite` field's type has a text form inside a composi… |
 
 ## Test obligations
 
@@ -1664,3 +1665,7 @@ Totals: 1307 requirements, 342 test obligations.
 | T-0340 | suite | 50 | **Supported Postgres majors match CI:** a check in `ci` reads the README's requirements a… |
 | T-0341 | suite | 23 | **A secret only in a request schema:** for a model with a `#[col(secret)]` field and its `… |
 | T-0342 | trybuild | 18 | **`version` in a view:** a model with a `#[col(version)]` column, and an `input` view and … |
+| T-0343 | integration | 56 | **Times inside a composite, on Postgres 15 to 18:** a composite of `morm::Timestamp`, `Off… |
+| T-0344 | integration | 56 | **A domain over a list type, on Postgres 15 to 18:** `PgDomain`s over `text[]`, over `text… |
+| T-0345 | trybuild | 56 | a field that is a list of a `PgDomain` over a list type, or of a domain over such a domain… |
+| T-0346 | trybuild | 56 | `#[pg_composite(sql = "..")]` is checked against its field's type: an instant on `date` or… |

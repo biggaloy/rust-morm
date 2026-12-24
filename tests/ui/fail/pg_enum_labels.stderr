@@ -1,0 +1,59 @@
+error: variants `Paid` and `Settled` have the same label `paid`
+  --> ui/fail/pg_enum_labels.rs:12:5
+   |
+12 |     #[pg_enum(value = "paid")]
+   |     ^
+
+error: variant `Nothing`'s label is empty, which Postgres refuses
+  --> ui/fail/pg_enum_labels.rs:18:15
+   |
+18 |     #[pg_enum(value = "")]
+   |               ^^^^^
+
+error: variant `Long`'s label `a_label_that_is_far_too_long_for_postgres_which_takes_63_bytes_x` is 64 bytes; Postgres takes at most 63
+  --> ui/fail/pg_enum_labels.rs:24:15
+   |
+24 |     #[pg_enum(value = "a_label_that_is_far_too_long_for_postgres_which_takes_63_bytes_x")]
+   |               ^^^^^
+
+error: variant `Old`'s label `_morm_retired` starts with `_morm_`, which morm keeps for itself: a retired enum type's labels are renamed `_morm_retired_<random>_<label>`, and a label of yours with that prefix could collide with one. Give the variant another label with `#[pg_enum(value = "..")]`
+  --> ui/fail/pg_enum_labels.rs:30:15
+   |
+30 |     #[pg_enum(value = "_morm_retired")]
+   |               ^^^^^
+
+error: variant `_morm_old`'s label `_morm_old` starts with `_morm_`, which morm keeps for itself: a retired enum type's labels are renamed `_morm_retired_<random>_<label>`, and a label of yours with that prefix could collide with one. Give the variant another label with `#[pg_enum(value = "..")]`
+  --> ui/fail/pg_enum_labels.rs:37:5
+   |
+37 |     _morm_old,
+   |     ^^^^^^^^^
+
+error: variant `Paid` has fields: a `PgEnum` has only unit variants, one per label
+  --> ui/fail/pg_enum_labels.rs:42:5
+   |
+42 |     Paid(u32),
+   |     ^^^^
+
+error: two `unknown` variants, `One` and `Two`: an enum has at most one
+  --> ui/fail/pg_enum_labels.rs:49:5
+   |
+49 |     #[pg_enum(unknown)]
+   |     ^
+
+error: variant `Other` is the `unknown` variant, which stands for any label this binary doesn't know, so it has no label: it can't take `value`, `was` or `deprecated`
+  --> ui/fail/pg_enum_labels.rs:55:5
+   |
+55 |     #[pg_enum(unknown, value = "other")]
+   |     ^
+
+error: variant `Other` is the `unknown` variant, which stands for any label this binary doesn't know, so it has no label: it can't take `value`, `was` or `deprecated`
+  --> ui/fail/pg_enum_labels.rs:61:5
+   |
+61 |     #[pg_enum(unknown, was = "other")]
+   |     ^
+
+error: variant `Other` is the `unknown` variant, which stands for any label this binary doesn't know, so it has no label: it can't take `value`, `was` or `deprecated`
+  --> ui/fail/pg_enum_labels.rs:67:5
+   |
+67 |     #[pg_enum(unknown, deprecated)]
+   |     ^

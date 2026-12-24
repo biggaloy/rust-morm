@@ -17,6 +17,7 @@ mod groups;
 mod ir;
 mod model_core;
 mod model_types;
+mod pg_types;
 mod rules;
 mod schema;
 mod sql_type;
@@ -174,6 +175,135 @@ use crate::ir::{Kind, StructIr};
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
     attribute(Kind::Model, args.into(), item.into()).into()
+}
+
+/// Maps a Rust enum to `text` with a CHECK constraint: the recommended form
+/// of an enum column, because adding or removing a value is an ordinary
+/// migration (R-0187).
+///
+/// ```text
+/// #[derive(morm::TextEnum, Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// pub enum Status {
+///     #[default]
+///     Pending,
+///     AwaitingPayment,
+///     #[text_enum(unknown)]
+///     Other,
+/// }
+/// ```
+///
+/// Each unit variant is stored as its Rust spelling, `Pending` as `Pending`
+/// (R-1055), not snake_case as a `PgEnum` label is. A field of the type sits
+/// on `text` or `varchar`, and `#[model]` writes a CHECK on the column,
+/// `__CHK_{table}_{column}_enum__`, listing those spellings, into its schema
+/// metadata. A stored value the binary doesn't know is
+/// `Error::UnknownEnumValue`, with the type's name and the value; or, with
+/// `#[text_enum(unknown)]` on one unit variant, that variant, which has no
+/// label and returns `Error::Validation` when written (R-1056). Serializing
+/// that variant is an error too, so a row read through it can't be returned
+/// as JSON as it is: map the variant first, or return a view without the
+/// field.
+#[proc_macro_derive(TextEnum, attributes(text_enum))]
+pub fn derive_text_enum(input: TokenStream) -> TokenStream {
+    pg_types::derive(pg_types::Derive::TextEnum, input.into()).into()
+}
+
+/// Maps a Rust enum to a Postgres enum type that already exists: morm
+/// doesn't create or change it (R-0188, R-0961). Prefer [`macro@TextEnum`]:
+/// removing or reordering a Postgres enum value means replacing the whole
+/// type.
+///
+/// ```text
+/// #[derive(morm::PgEnum, Clone, Copy, Debug, PartialEq, Eq)]
+/// #[pg_type(name = "billing.order_state")]
+/// pub enum OrderState {
+///     New,
+///     AwaitingPayment,                 // awaiting_payment
+///     #[pg_enum(value = "paid", was = "settled")]
+///     Paid,
+///     #[pg_enum(unknown)]
+///     Other,
+/// }
+/// ```
+///
+/// The type's name is the snake_case of the Rust name, `OrderState` as
+/// `order_state`, or `#[pg_type(name = "..")]`, with a schema before a `.`
+/// (R-0976). A variant's label is the snake_case of its name, or `#[pg_enum(value
+/// = "..")]`; a label that is empty, over 63 bytes, repeated or starts with
+/// `_morm_` is a compile error (R-0977). `#[pg_enum(was = "old")]` decodes an
+/// old label to the variant too, and writes the current one; a current label
+/// beats any `was` (R-0980). A label the binary doesn't know is
+/// `Error::UnknownEnumValue`, or the `#[pg_enum(unknown)]` variant, which has
+/// no label and returns `Error::Validation` when written (R-0979), and whose
+/// serialization is an error, as [`macro@TextEnum`]'s is.
+///
+/// A value is sent as `text` cast to the type's name, and a column is read as
+/// `::text`, so no OID is looked up or sent and an `ADD VALUE` or a type swap
+/// can't leave one stale (R-0978, R-1241).
+#[proc_macro_derive(PgEnum, attributes(pg_enum, pg_type))]
+pub fn derive_pg_enum(input: TokenStream) -> TokenStream {
+    pg_types::derive(pg_types::Derive::PgEnum, input.into()).into()
+}
+
+/// Maps a one-field struct, such as `pub struct Email(pub String);`, to a
+/// Postgres domain over its field's type that already exists: morm doesn't
+/// create or change it (R-0961).
+///
+/// It's named as [`macro@PgEnum`]'s type is, with `#[pg_type(name = "..")]`.
+/// A value is sent as its base type's carrier cast to the domain's name, and
+/// read as its base type, as Postgres sends it, or as `::text` when the inner
+/// type has a text form, so a base morm doesn't map, such as `citext`, is
+/// never looked up; an inner type with neither, on a base that isn't a
+/// Postgres built-in, is a compile error naming it. A list of a domain over
+/// another domain reads as the base's array. A domain over a list type, such
+/// as `pub struct Tags(pub Vec<String>);` on a domain over `text[]`, is a
+/// field of its own, read as its base's array; a list of one would be a list
+/// of lists, a compile error naming the domain. A foreign key compares the
+/// column as its base type, so a domain id over `bigint` may point at a
+/// `bigint` key. A plain `String` binds to a text domain's column too (T-0142),
+/// but a `PgDomain` field names the domain in every cast, so Postgres checks
+/// the domain's constraints on a free value as well.
+#[proc_macro_derive(PgDomain, attributes(pg_type))]
+pub fn derive_pg_domain(input: TokenStream) -> TokenStream {
+    pg_types::derive(pg_types::Derive::PgDomain, input.into()).into()
+}
+
+/// Maps a struct with named fields, one per attribute in order, to a Postgres
+/// composite type that already exists: morm doesn't create or change it
+/// (R-0961).
+///
+/// It's named as [`macro@PgEnum`]'s type is, with `#[pg_type(name = "..")]`.
+/// A value is sent as its text form, `(a,b)`, cast to the type's name, and a
+/// column is read as `::text` and parsed with no lookup (R-1241). A field may
+/// be an integer other than `u8`, a float, `bool`, `String`, `Box<str>`,
+/// `Decimal`, `morm::Numeric`, `Uuid`, `morm::Timestamp`, a `time` (or, with
+/// the `chrono` feature, chrono) date, time or timestamp, another derived
+/// type, or an `Option` or a `Vec` of one (R-1308). A byte list, such as
+/// `Vec<u8>`, is `bytea` everywhere else in morm and can't be a field: it's a
+/// compile error naming the field. A time is read from Postgres's ISO text,
+/// `DateStyle`'s default; another `DateStyle` is an error naming it. A time
+/// is written with `+00`, a naive one as its wall time in UTC, so a
+/// `timestamptz` attribute stores the same value in any session `TimeZone`.
+///
+/// morm never reads the composite's attribute types, so nothing checks a
+/// field's type against its attribute's unless the field names it with
+/// `#[pg_composite(sql = "..")]`, the attribute's type as it was created,
+/// checked at compile time as a model field's `sql` is, and refusing too a
+/// type whose text form the attribute reads as another value: an integer on
+/// `uuid`, an `f32` on `float8`. Give each field a type its attribute maps
+/// to inside a composite, as elsewhere in morm but `uuid` only to `Uuid` and
+/// `float8` only to `f64`: a time on a narrower attribute loses the rest of
+/// its value when written, with no error (an instant on `date` keeps only
+/// the date, on `time` only the time of day; a time on `timetz` takes the
+/// session's offset), and only the read afterwards fails; an `f64` on
+/// `real` is rounded; a `u128` on `uuid` is written as decimal digits, which
+/// `uuid` reads as hex, so a 32-digit value is stored as another UUID; an
+/// `f32` on `float8` is stored as the `float8` nearest its decimal text. A
+/// `PgDomain` field is written as its inner type's text, and nothing checks
+/// its domain's base type.
+#[proc_macro_derive(PgComposite, attributes(pg_type, pg_composite))]
+pub fn derive_pg_composite(input: TokenStream) -> TokenStream {
+    pg_types::derive(pg_types::Derive::PgComposite, input.into()).into()
 }
 
 /// Declares a view of a model: written below `#[model]` on the model's own

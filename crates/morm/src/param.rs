@@ -99,17 +99,35 @@ impl<T: SqlType> SqlType for Option<T> {
 
 const NO_NESTED_LISTS: &str = "a list of lists isn't a parameter or field type: bind one flat list";
 
+/// R-1241: `T::CAST_LIST`, or a compile error with its message when it's
+/// the message refusing a list of `T`, as a `PgDomain` over a list writes.
+const fn list_cast_of(cast_list: &'static str) -> &'static str {
+    if crate::pg_types::list_refused(cast_list) {
+        panic!("{}", cast_list)
+    }
+    cast_list
+}
+
 macro_rules! list_sql_type {
     ($ty:ty) => {
         impl<T: SqlType> SqlType for $ty {
-            const CAST: &'static str = T::CAST_LIST;
+            const CAST: &'static str = list_cast_of(T::CAST_LIST);
             const CAST_LIST: &'static str = panic!("{}", NO_NESTED_LISTS);
-            const CARRIER: Type = T::LIST_CARRIER;
+            const CARRIER: Type = {
+                list_cast_of(T::CAST_LIST);
+                T::LIST_CARRIER
+            };
             const LIST_CARRIER: Type = panic!("{}", NO_NESTED_LISTS);
-            const CARRIES: &'static [&'static str] = T::CARRIES_LIST;
+            const CARRIES: &'static [&'static str] = {
+                list_cast_of(T::CAST_LIST);
+                T::CARRIES_LIST
+            };
             const CARRIES_LIST: &'static [&'static str] = panic!("{}", NO_NESTED_LISTS);
             const TEXT_FORM: bool = T::TEXT_FORM;
-            const READ_AS: &'static str = T::READ_AS_LIST;
+            const READ_AS: &'static str = {
+                list_cast_of(T::CAST_LIST);
+                T::READ_AS_LIST
+            };
             const READ_AS_LIST: &'static str = panic!("{}", NO_NESTED_LISTS);
             const LABELS: &'static [&'static str] = T::LABELS;
         }

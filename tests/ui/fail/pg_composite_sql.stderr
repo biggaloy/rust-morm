@@ -1,0 +1,95 @@
+error: `s`'s type `String` can't sit on its `sql` `text not null`: that isn't one type. Write the attribute's type alone, as it was created, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation isn't part of its type
+  --> ui/fail/pg_composite_sql.rs:45:8
+   |
+45 |     s: String,
+   |        ^^^^^^
+
+error: `#[pg_composite(..)]` goes on a field, as `#[pg_composite(sql = "timestamptz")]`; name the type with `#[pg_type(name = "..")]`
+  --> ui/fail/pg_composite_sql.rs:49:16
+   |
+49 | #[pg_composite(sql = "text")]
+   |                ^^^
+
+error: `#[pg_composite]` on field `s` takes only `sql = ".."`, the attribute's type, such as `sql = "timestamptz"`
+  --> ui/fail/pg_composite_sql.rs:56:20
+   |
+56 |     #[pg_composite(name = "s")]
+   |                    ^^^^
+
+error: field `s` has `sql` twice
+  --> ui/fail/pg_composite_sql.rs:62:34
+   |
+62 |     #[pg_composite(sql = "text", sql = "text")]
+   |                                  ^^^
+
+error[E0080]: evaluation panicked: `at`'s type `morm::Timestamp` can't sit on its `sql` `date`: its `morm::SqlType` lists the types it carries without loss, and `date` isn't one of them. The `sql` must be the attribute's type as created: change the field's type to one that carries it
+  --> ui/fail/pg_composite_sql.rs:17:9
+   |
+17 |     at: morm::Timestamp,
+   |         ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `odt`'s type `time::OffsetDateTime` can't sit on its `sql` `time`: its `morm::SqlType` lists the types it carries without loss, and `time` isn't one of them. The `sql` must be the attribute's type as created: change the field's type to one that carries it
+  --> ui/fail/pg_composite_sql.rs:19:10
+   |
+19 |     odt: time::OffsetDateTime,
+   |          ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `clock`'s type `time::Time` can't sit on its `sql` `timetz`: `timetz` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so no field type sits on it. Change the attribute to a type morm maps, such as `time` or `timestamptz` for `timetz`, or `text`, `varchar(n)` or `numeric(p,s)`
+  --> ui/fail/pg_composite_sql.rs:21:12
+   |
+21 |     clock: time::Time,
+   |            ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `pdt`'s type `Option<time::PrimitiveDateTime>` can't sit on its `sql` `date`: its `morm::SqlType` lists the types it carries without loss, and `date` isn't one of them. The `sql` must be the attribute's type as created: change the field's type to one that carries it
+  --> ui/fail/pg_composite_sql.rs:23:10
+   |
+23 |     pdt: Option<time::PrimitiveDateTime>,
+   |          ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `n: i64`'s attribute `int4` is narrower than its Rust type: an attribute must hold every value of the type, so no value can fail at run time. The `sql` must be the attribute's type as created: change the field's type to one the attribute holds whole, such as `i32` on `int4`, or widen the attribute
+  --> ui/fail/pg_composite_sql.rs:25:8
+   |
+25 |     n: i64,
+   |        ^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `list: Vec<i32>` is a list, but its `sql` `int4` isn't an array. The `sql` must be the attribute's type as created: make the field a single value, or change the attribute to an array
+  --> ui/fail/pg_composite_sql.rs:27:11
+   |
+27 |     list: Vec<i32>,
+   |           ^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `day`'s type `time::Date` can't sit on its `sql` `date[]`: its `morm::SqlType` lists the types it carries without loss, and `date[]` isn't one of them. The `sql` must be the attribute's type as created: change the field's type to one that carries it
+  --> ui/fail/pg_composite_sql.rs:29:10
+   |
+29 |     day: time::Date,
+   |          ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `id: u128` holds integers, but its `sql` is `uuid`, a `uuid`: inside a composite an integer is written as decimal text, which `uuid` reads as hex digits, so a value is stored as another UUID with no error, or refused. The `sql` must be the attribute's type as created: change the field's type to `Uuid` (the `uuid` feature), or the attribute to `numeric`
+  --> ui/fail/pg_composite_sql.rs:31:9
+   |
+31 |     id: u128,
+   |         ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `ids: Option<Vec<u128>>` holds integers, but its `sql` is `uuid[]`, a `uuid`: inside a composite an integer is written as decimal text, which `uuid` reads as hex digits, so a value is stored as another UUID with no error, or refused. The `sql` must be the attribute's type as created: change the field's type to `Uuid` (the `uuid` feature), or the attribute to `numeric`
+  --> ui/fail/pg_composite_sql.rs:33:10
+   |
+33 |     ids: Option<Vec<u128>>,
+   |          ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `ratio`'s type `f32` can't sit on its `sql` `float8`: inside a composite an `f32` is written as its shortest decimal text, such as `0.1`, which a `float8` attribute reads as the nearest `float8`, not the `f32`'s own value (`0.10000000149011612`), so another value is stored than a column of it holds. The `sql` must be the attribute's type as created: change the field's type to `f64`, or the attribute to `float4`
+  --> ui/fail/pg_composite_sql.rs:35:12
+   |
+35 |     ratio: f32,
+   |            ^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `hundreds: i32`'s attribute `numeric(5,-2)` doesn't hold every value of its Rust type: a negative scale rounds an integer with no error, a scale past the precision holds none, and morm can't read modifiers that aren't integers. The `sql` must be the attribute's type as created: change the attribute to an integer type or a `numeric(p)` with enough digits
+  --> ui/fail/pg_composite_sql.rs:37:15
+   |
+37 |     hundreds: i32,
+   |               ^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `cents: i32`'s attribute `numeric(10,2)` has a scale above 0, so it holds fractions, such as `1.5`, that its integer Rust type can't hold. The `sql` must be the attribute's type as created: change the field's type to one that carries it, such as `Decimal` or `morm::Numeric`, or the attribute to an integer type or a `numeric(p)` with enough digits
+  --> ui/fail/pg_composite_sql.rs:39:12
+   |
+39 |     cents: i32,
+   |            ^^^ evaluation of `_::_` failed here

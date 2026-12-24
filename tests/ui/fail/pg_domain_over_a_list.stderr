@@ -1,0 +1,135 @@
+error[E0080]: evaluation panicked: `Tags` is a `PgDomain` over a list, `Vec<String>`, so a list of `Tags` would be a list of lists, which isn't a parameter or field type: use a field of `Tags` itself, or a list of its element type
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |                 list_cast_of(T::CAST_LIST);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::CARRIER` failed inside this call
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+note: inside `morm::param::list_cast_of`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         panic!("{}", cast_list)
+  |         ----------------------- in this macro invocation
+
+note: erroneous constant encountered
+  --> ui/fail/pg_domain_over_a_list.rs:15:1
+   |
+15 | #[morm::model(table = "tagged")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `morm::model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `Tags` is a `PgDomain` over a list, `Vec<String>`, so a list of `Tags` would be a list of lists, which isn't a parameter or field type: use a field of `Tags` itself, or a list of its element type
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |                 list_cast_of(T::CAST_LIST);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::READ_AS` failed inside this call
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+note: inside `morm::param::list_cast_of`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         panic!("{}", cast_list)
+  |         ----------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `Tags` is a `PgDomain` over a list, `Vec<String>`, so a list of `Tags` would be a list of lists, which isn't a parameter or field type: use a field of `Tags` itself, or a list of its element type
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |             const CAST: &'static str = list_cast_of(T::CAST_LIST);
+  |                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::CAST` failed inside this call
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+note: inside `morm::param::list_cast_of`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         panic!("{}", cast_list)
+  |         ----------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `ShortTags` is a `PgDomain` over a list, `Tags`, so a list of `ShortTags` would be a list of lists, which isn't a parameter or field type: use a field of `ShortTags` itself, or a list of its element type
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |                 list_cast_of(T::CAST_LIST);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::CARRIER` failed inside this call
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+note: inside `morm::param::list_cast_of`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         panic!("{}", cast_list)
+  |         ----------------------- in this macro invocation
+
+note: erroneous constant encountered
+  --> ui/fail/pg_domain_over_a_list.rs:24:1
+   |
+24 | #[morm::model(table = "shorts")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `morm::model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `ShortTags` is a `PgDomain` over a list, `Tags`, so a list of `ShortTags` would be a list of lists, which isn't a parameter or field type: use a field of `ShortTags` itself, or a list of its element type
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |                 list_cast_of(T::CAST_LIST);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::READ_AS` failed inside this call
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+note: inside `morm::param::list_cast_of`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         panic!("{}", cast_list)
+  |         ----------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `ShortTags` is a `PgDomain` over a list, `Tags`, so a list of `ShortTags` would be a list of lists, which isn't a parameter or field type: use a field of `ShortTags` itself, or a list of its element type
+ --> $WORKSPACE/crates/morm/src/param.rs
+  |
+  |             const CAST: &'static str = list_cast_of(T::CAST_LIST);
+  |                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::CAST` failed inside this call
+...
+  | list_sql_type!(Vec<T>);
+  | ---------------------- in this macro invocation
+  |
+note: inside `morm::param::list_cast_of`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $WORKSPACE/crates/morm/src/param.rs
+  |
+  |         panic!("{}", cast_list)
+  |         ----------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> $WORKSPACE/crates/morm/src/infer.rs
+  |
+  |     const COLUMN: &'static str = T::CAST;
+  |                                  ^^^^^^^
