@@ -158,9 +158,7 @@ fn object(op: &Op) -> String {
 pub fn plan(mut ops: Vec<Op>) -> Plan {
     // A stable sort: two ops on the same object of the same rank, such as
     // a default dropped and one set, keep the diff's order.
-    ops.sort_by(|a, b| {
-        (rank(a), a.table(), object(a)).cmp(&(rank(b), b.table(), object(b)))
-    });
+    ops.sort_by(|a, b| (rank(a), a.table(), object(a)).cmp(&(rank(b), b.table(), object(b))));
     let mut steps: Vec<Step> = Vec::new();
     let mut open = false;
     for op in ops {

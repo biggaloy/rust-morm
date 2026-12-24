@@ -759,7 +759,10 @@ fn table_extras(name: &QualifiedName, t: &Table, out: &mut Vec<String>) {
     };
     comment(CommentTarget::Table(name.clone()), &t.comment);
     for (c, column) in &t.columns {
-        comment(CommentTarget::Column(name.clone(), c.clone()), &column.comment);
+        comment(
+            CommentTarget::Column(name.clone(), c.clone()),
+            &column.comment,
+        );
     }
     if let Some(key) = &t.primary_key {
         comment(
@@ -774,7 +777,10 @@ fn table_extras(name: &QualifiedName, t: &Table, out: &mut Vec<String>) {
         );
     }
     for (i, index) in &t.indexes {
-        comment(CommentTarget::Index(name.clone(), i.clone()), &index.comment);
+        comment(
+            CommentTarget::Index(name.clone(), i.clone()),
+            &index.comment,
+        );
     }
 }
 
@@ -798,7 +804,10 @@ fn comment_expr(target: &CommentTarget) -> String {
             literal(s)
         ),
         CommentTarget::Table(t) => {
-            format!("obj_description(to_regclass({}), 'pg_class')", literal(&qualified(t)))
+            format!(
+                "obj_description(to_regclass({}), 'pg_class')",
+                literal(&qualified(t))
+            )
         }
         CommentTarget::Column(t, c) => format!(
             "(SELECT col_description(a.attrelid, a.attnum) FROM pg_attribute a \
@@ -999,11 +1008,7 @@ impl OpKind {
                     ));
                 }
                 for (c, constraint) in &table.constraints {
-                    items.push(format!(
-                        "CONSTRAINT {} {}",
-                        quote(c),
-                        constraint.definition
-                    ));
+                    items.push(format!("CONSTRAINT {} {}", quote(c), constraint.definition));
                 }
                 let with = if table.options.is_empty() {
                     String::new()
@@ -1071,7 +1076,11 @@ impl OpKind {
                     alter(table),
                     quote(column)
                 ),
-                None => format!("{} ALTER COLUMN {} DROP DEFAULT", alter(table), quote(column)),
+                None => format!(
+                    "{} ALTER COLUMN {} DROP DEFAULT",
+                    alter(table),
+                    quote(column)
+                ),
             }],
             OpKind::AddIdentity {
                 table,
@@ -1177,11 +1186,9 @@ impl OpKind {
                 }
                 out
             }
-            OpKind::DropConstraint { table, name, .. } => vec![format!(
-                "{} DROP CONSTRAINT {}",
-                alter(table),
-                quote(name)
-            )],
+            OpKind::DropConstraint { table, name, .. } => {
+                vec![format!("{} DROP CONSTRAINT {}", alter(table), quote(name))]
+            }
             OpKind::ValidateConstraint { table, name, .. } => vec![format!(
                 "{} VALIDATE CONSTRAINT {}",
                 alter(table),
@@ -1227,11 +1234,8 @@ impl OpKind {
             OpKind::SetTableOptions { table, from, to } => {
                 let key = |o: &String| o.split('=').next().unwrap_or(o).to_owned();
                 let kept: Vec<String> = to.iter().map(key).collect();
-                let reset: Vec<String> = from
-                    .iter()
-                    .map(key)
-                    .filter(|k| !kept.contains(k))
-                    .collect();
+                let reset: Vec<String> =
+                    from.iter().map(key).filter(|k| !kept.contains(k)).collect();
                 let mut out = Vec::new();
                 if !reset.is_empty() {
                     out.push(format!("{} RESET ({})", alter(table), reset.join(", ")));
@@ -1441,7 +1445,10 @@ impl OpKind {
                 // A rewrite reads every row to write it again.
                 let rewrite = column.identity.is_some()
                     || column.generated.as_ref().is_some_and(|g| g.stored)
-                    || column.default.as_deref().is_some_and(|d| !constant_default(d));
+                    || column
+                        .default
+                        .as_deref()
+                        .is_some_and(|d| !constant_default(d));
                 Locks {
                     tables: on(table, AccessExclusive),
                     rewrite,
@@ -1456,9 +1463,7 @@ impl OpKind {
                 rewrite: !relabels(from, to),
                 scan: true,
             },
-            OpKind::SetNotNull {
-                table, to, ..
-            } => Locks {
+            OpKind::SetNotNull { table, to, .. } => Locks {
                 tables: on(table, AccessExclusive),
                 rewrite: false,
                 scan: *to,
@@ -1587,17 +1592,20 @@ impl OpKind {
             )),
             None => format!("NOT {}", exists(constraint_row(table, name))),
         };
-        let table_exists = |t: &QualifiedName| format!("to_regclass({}) IS NOT NULL", literal(&qualified(t)));
+        let table_exists =
+            |t: &QualifiedName| format!("to_regclass({}) IS NOT NULL", literal(&qualified(t)));
         match self {
-            OpKind::CreateSchema { name, .. } => exists(format!(
-                "pg_namespace WHERE nspname = {}",
-                literal(name)
-            )),
+            OpKind::CreateSchema { name, .. } => {
+                exists(format!("pg_namespace WHERE nspname = {}", literal(name)))
+            }
             OpKind::DropSchema { name, .. } => format!(
                 "NOT {}",
                 exists(format!("pg_namespace WHERE nspname = {}", literal(name)))
             ),
-            OpKind::CreateExtension { name, schema } | OpKind::SetExtensionSchema { name, to: schema, .. } => exists(format!(
+            OpKind::CreateExtension { name, schema }
+            | OpKind::SetExtensionSchema {
+                name, to: schema, ..
+            } => exists(format!(
                 "pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace \
                  WHERE e.extname = {} AND n.nspname = {}",
                 literal(name),
@@ -1623,7 +1631,8 @@ impl OpKind {
                     literal(&to.type_name),
                     match &to.collation {
                         Some(c) => format!("{}::regcollation", literal(c)),
-                        None => "(SELECT t.typcollation FROM pg_type t WHERE t.oid = a.atttypid)".to_owned(),
+                        None => "(SELECT t.typcollation FROM pg_type t WHERE t.oid = a.atttypid)"
+                            .to_owned(),
                     }
                 ),
             ),
@@ -1706,7 +1715,10 @@ impl OpKind {
                         "{{{}}}",
                         sorted
                             .iter()
-                            .map(|o| format!("\"{}\"", o.replace('\\', "\\\\").replace('"', "\\\"")))
+                            .map(|o| format!(
+                                "\"{}\"",
+                                o.replace('\\', "\\\\").replace('"', "\\\"")
+                            ))
                             .collect::<Vec<_>>()
                             .join(",")
                     ))
@@ -1967,7 +1979,11 @@ fn restore_default_sql(s: &IdentitySwap) -> Vec<String> {
         ),
         None => String::new(),
     };
-    let owned_name = s.owned.as_ref().map(|(n, _)| qualified(n)).unwrap_or_default();
+    let owned_name = s
+        .owned
+        .as_ref()
+        .map(|(n, _)| qualified(n))
+        .unwrap_or_default();
     let owned_inc = s.owned.as_ref().map_or(1, |(_, q)| q.options.increment);
     let _ = write!(
         body,

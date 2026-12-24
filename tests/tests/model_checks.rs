@@ -119,10 +119,19 @@ async fn range_checks_reject_direct_sql_writes() {
     let ops = migrate(&mut db, &models).await;
     assert!(ops.contains(&"create_table"), "{ops:?}");
     let client = db.session().client();
-    assert!(checks(client).await.contains(&"__CHK_doors_width_range__".to_owned()));
-    let insert = |w: &str| format!("INSERT INTO {SCHEMA}.doors (width, state) VALUES ({w}, 'Open')");
+    assert!(
+        checks(client)
+            .await
+            .contains(&"__CHK_doors_width_range__".to_owned())
+    );
+    let insert =
+        |w: &str| format!("INSERT INTO {SCHEMA}.doors (width, state) VALUES ({w}, 'Open')");
     for bad in ["65536", "-1"] {
-        assert_eq!(refused(client, &insert(bad)).await.as_deref(), Some("23514"), "{bad}");
+        assert_eq!(
+            refused(client, &insert(bad)).await.as_deref(),
+            Some("23514"),
+            "{bad}"
+        );
     }
     for good in ["0", "65535"] {
         assert_eq!(refused(client, &insert(good)).await, None, "{good}");
@@ -153,7 +162,10 @@ async fn a_text_enum_check_follows_its_variants() {
     let name = "__CHK_doors_state_enum__".to_owned();
     assert!(checks(client).await.contains(&name));
     let insert = |s: &str| format!("INSERT INTO {SCHEMA}.doors (width, state) VALUES (1, '{s}')");
-    assert_eq!(refused(client, &insert("Ajar")).await.as_deref(), Some("23514"));
+    assert_eq!(
+        refused(client, &insert("Ajar")).await.as_deref(),
+        Some("23514")
+    );
     assert_eq!(refused(client, &insert("Shut")).await, None);
 
     let ops = migrate(&mut db, &three).await;
@@ -161,7 +173,10 @@ async fn a_text_enum_check_follows_its_variants() {
     let client = db.session().client();
     assert!(checks(client).await.contains(&name));
     assert_eq!(refused(client, &insert("Ajar")).await, None);
-    assert_eq!(refused(client, &insert("Wide")).await.as_deref(), Some("23514"));
+    assert_eq!(
+        refused(client, &insert("Wide")).await.as_deref(),
+        Some("23514")
+    );
 
     client
         .batch_execute(&format!("DELETE FROM {SCHEMA}.doors WHERE state = 'Ajar'"))
@@ -170,7 +185,10 @@ async fn a_text_enum_check_follows_its_variants() {
     let ops = migrate(&mut db, &two).await;
     assert_eq!(ops, ["drop_constraint", "add_constraint"]);
     let client = db.session().client();
-    assert_eq!(refused(client, &insert("Ajar")).await.as_deref(), Some("23514"));
+    assert_eq!(
+        refused(client, &insert("Ajar")).await.as_deref(),
+        Some("23514")
+    );
     db.drop().await.unwrap();
     scratch.finish().await.unwrap();
 }

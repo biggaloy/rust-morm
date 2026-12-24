@@ -377,7 +377,11 @@ async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
     .await;
     assert_eq!(defaults, 3);
     assert_eq!(db.read().await.unwrap(), before);
-    let next: i64 = one(client_of(&db), "INSERT INTO pb (k, v) VALUES (2, 0) RETURNING id::bigint").await;
+    let next: i64 = one(
+        client_of(&db),
+        "INSERT INTO pb (k, v) VALUES (2, 0) RETURNING id::bigint",
+    )
+    .await;
     assert_eq!(next, 6);
     db.drop().await.unwrap();
 }
@@ -388,7 +392,12 @@ fn client_of(db: &ScratchDb) -> &Client {
 
 /// A second connection to `db`.
 async fn second(db: &ScratchDb) -> Client {
-    morm_tests::connect_to(&format!("{} dbname={}", morm_tests::target().dsn, db.name())).await
+    morm_tests::connect_to(&format!(
+        "{} dbname={}",
+        morm_tests::target().dsn,
+        db.name()
+    ))
+    .await
 }
 
 /// Runs `plan`'s one step on a connection of its own, holds it inside the
@@ -546,10 +555,7 @@ async fn a_sequence_something_else_uses_is_refused() {
                 .collect(),
         );
         refused(&mut db, &back, "t_id_seq", dependent).await;
-        let plain = schema_of(
-            "CREATE TABLE t (id integer NOT NULL PRIMARY KEY, v integer);",
-        )
-        .await;
+        let plain = schema_of("CREATE TABLE t (id integer NOT NULL PRIMARY KEY, v integer);").await;
         let drop = plan(
             diff(&before, &plain)
                 .into_iter()

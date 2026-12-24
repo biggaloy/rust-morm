@@ -19,8 +19,8 @@ pub mod schema;
 pub mod scratch;
 mod tls;
 
-pub use error::{Error, Result};
 pub use diff::{check_names, diff};
+pub use error::{Error, Result};
 pub use ops::Op;
 pub use plan::{Plan, plan};
 pub use schema::Schema;
