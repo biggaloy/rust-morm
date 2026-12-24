@@ -1,0 +1,19 @@
+error: `sudo` is a global group, always there, so it can't be a scoped one
+  --> ui/fail/group_scoped_hides_global.rs:17:55
+   |
+17 | #[model(table = "b", base = "common", scoped_groups = "sudo")]
+   |                                                       ^^^^^^
+
+error[E0277]: a scoped group can't have a global group's name
+  --> ui/fail/group_scoped_hides_global.rs:11:55
+   |
+11 | #[model(table = "a", base = "common", scoped_groups = "billing, admin")]
+   |                                                       ^^^^^^^^^^^^^^^^ this scoped group would hide the global group of the same name
+   |
+   = help: the trait `morm::__private::ScopedNameFree` is not implemented for `morm::__private::IsGlobal`
+   = note: rename the scoped group, or take it out of `scoped_groups` to use the global one
+note: required by a bound in `morm::__private::scoped_name_free`
+  --> $WORKSPACE/crates/morm/src/groups.rs
+   |
+   | pub fn scoped_name_free<T: ScopedNameFree>(name: &T) {
+   |                            ^^^^^^^^^^^^^^ required by this bound in `scoped_name_free`
