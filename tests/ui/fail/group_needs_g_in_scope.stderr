@@ -1,0 +1,86 @@
+error[E0425]: cannot find type `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:11:1
+   |
+11 | #[model(table = "a", base = "common")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope
+   |
+   = note: this error originates in the attribute macro `::morm::model` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider importing this struct
+   |
+ 9 + use crate::groups::G;
+   |
+
+error[E0425]: cannot find value `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:13:20
+   |
+13 |     #[col(groups = "admin")]
+   |                    ^^^^^^^ not found in this scope
+   |
+help: consider importing this constant
+   |
+ 9 + use crate::groups::G;
+   |
+
+error[E0425]: cannot find value `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:11:1
+   |
+11 | #[model(table = "a", base = "common")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope
+   |
+   = note: this error originates in the attribute macro `::morm::model` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider importing this constant
+   |
+ 9 + use crate::groups::G;
+   |
+
+error[E0433]: cannot find type `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:11:1
+   |
+11 | #[model(table = "a", base = "common")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ use of undeclared type `G`
+   |
+   = note: this error originates in the attribute macro `::morm::model` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider importing this struct
+   |
+ 9 + use crate::groups::G;
+   |
+
+error[E0425]: cannot find type `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:17:1
+   |
+17 | #[model(table = "b", base = "common", scoped_groups = "billing")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope
+   |
+   = note: this error originates in the attribute macro `::morm::model` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider importing this struct
+   |
+ 9 + use crate::groups::G;
+   |
+
+error[E0433]: cannot find type `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:17:55
+   |
+17 | #[model(table = "b", base = "common", scoped_groups = "billing")]
+   |                                                       ^^^^^^^^^ use of undeclared type `G`
+   |
+help: a struct with a similar name exists
+   |
+17 - #[model(table = "b", base = "common", scoped_groups = "billing")]
+17 + #[model(table = "b", base = "common", scoped_groups = A)]
+   |
+help: consider importing this struct
+   |
+ 9 + use crate::groups::G;
+   |
+
+error[E0433]: cannot find type `G` in this scope
+  --> ui/fail/group_needs_g_in_scope.rs:17:1
+   |
+17 | #[model(table = "b", base = "common", scoped_groups = "billing")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ use of undeclared type `G`
+   |
+   = note: this error originates in the attribute macro `::morm::model` which comes from the expansion of the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider importing this struct
+   |
+ 9 + use crate::groups::G;
+   |

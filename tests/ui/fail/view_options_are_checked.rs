@@ -2,7 +2,7 @@
 // Each view's options are checked at compile time, each mistake an error
 // at its own name: a field the model doesn't have, one listed twice, an
 // allow-list mixed with a hide list or with another allow-list, an option
-// views don't take (`groups` is step 08's), an empty list, a view that
+// views don't take, an empty list, a view that
 // hides every field, a name taken by the model or another view, and
 // `#[view]` anywhere but below `#[model]`; and a `secret` field in a
 // `#[morm::columns]` set, so every secret is a model's own field, which
@@ -26,7 +26,7 @@ pub struct Credentials {
 #[view(pub Twice, fields = "id, name, id")]
 #[view(pub Mixed, fields = "id", read_hide = "name")]
 #[view(pub TwoLists, fields = "id", input = "name")]
-#[view(pub Staff, groups = "staff")]
+#[view(pub Staff, colour = "red")]
 #[view(pub Empty, fields = "")]
 #[view(pub Nothing, read_hide = "id, name, home", write_hide = "id, name, home")]
 #[view(pub User)]

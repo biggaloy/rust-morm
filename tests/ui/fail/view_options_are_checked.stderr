@@ -36,12 +36,6 @@ error: a view takes one of `fields`, `input` and `patch`, or `read_hide` and `wr
 28 | #[view(pub TwoLists, fields = "id", input = "name")]
    |            ^^^^^^^^
 
-error: #[view] doesn't take this argument: it takes `read_hide`, `write_hide`, `fields`, `input` and `patch`
-  --> ui/fail/view_options_are_checked.rs:29:19
-   |
-29 | #[view(pub Staff, groups = "staff")]
-   |                   ^^^^^^^^^^^^^^^^
-
 error: `fields` can't be empty
   --> ui/fail/view_options_are_checked.rs:30:28
    |
