@@ -116,6 +116,12 @@ use morm as _;
 >
 > Use this when a running binary must read values a newer release adds: `#[pg_enum(unknown)] Other` or `#[text_enum(unknown)] Other`.
 
+> **A session whose `DateStyle` isn't `ISO` can't read a composite holding a time.** Inside a composite, Postgres sends a time as text in the session's `DateStyle`, and morm reads only `ISO`, Postgres's default: `2024-01-02 03:04:05.5+00`. If a role, database or server setting (`ALTER ROLE .. SET DateStyle`, `ALTER DATABASE .. SET DateStyle`, `datestyle` in `postgresql.conf`), or a `SET` on a held connection, gives the session another style, such as `SQL, DMY`, every read of a `PgComposite` with a time field (a `morm::Timestamp`, the `time` crate's or chrono's types, or an `Option` or a `Vec` of one) fails with an error naming `DateStyle`, never a misread value. morm doesn't set `DateStyle` for you. Writing such a composite, and times in their own columns, which travel in binary, work in any `DateStyle`.
+>
+> - **When it's right:** always; `22/01/2024` and `01/22/2024` can't be told apart without knowing the style, so refusing is the only safe read.
+> - **What you give up:** composites holding times on a server, database or role set to another `DateStyle`.
+> - **How to proceed:** set `DateStyle` to `ISO` for the app's role, `ALTER ROLE app SET DateStyle = 'ISO, MDY'` (or the database, `ALTER DATABASE app SET DateStyle = 'ISO, MDY'`), and don't `SET DateStyle` on a held connection; `SHOW DateStyle` in the app's session should start with `ISO`.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.

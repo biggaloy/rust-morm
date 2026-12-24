@@ -595,6 +595,20 @@ mod tests {
         ] {
             assert!(read_time(bad).is_err(), "{bad:?}");
         }
+        // Another DateStyle's text is an error naming DateStyle, so the
+        // README's notice tells the reader what to set.
+        for other in [
+            "02/01/2024 03:04:05",
+            "Tue Jan 02 03:04:05 2024 UTC",
+            "02.01.2024 03:04:05",
+        ] {
+            let e = read_timestamp(other).unwrap_err().to_string();
+            assert!(e.contains("DateStyle"), "{other:?}: {e}");
+        }
+        for other in ["01/02/2024", "02.01.2024"] {
+            let e = read_date(other).unwrap_err().to_string();
+            assert!(e.contains("DateStyle"), "{other:?}: {e}");
+        }
         // Every truncation of a valid input is an error, never a panic.
         let full = "0044-03-15 12:34:56.789+05:30:15 BC";
         assert!(read_timestamp(full).is_ok());
