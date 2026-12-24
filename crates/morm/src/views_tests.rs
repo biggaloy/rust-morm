@@ -579,83 +579,168 @@ fn a_not_null_option_is_a_plain_patch_so_null_is_refused() {
     assert_eq!(i.n, Some(7));
 }
 
-/// `Decimal` fields of each shape, in an `input` view, a `patch` view and a
-/// model with `deserialize`.
+/// A set of columns holding `Decimal`s, flattened into [`Amount`]: its
+/// fields take the strict path too, at a set's depth.
+#[cfg(feature = "decimal")]
+#[crate::columns]
+pub struct Money {
+    #[col(sql = "numeric(28, 2)")]
+    pub amount: crate::Decimal,
+    #[col(sql = "numeric(28, 2)", not_null, default = "0")]
+    pub fee: Option<crate::Decimal>,
+    pub bands: Vec<Option<crate::Range<crate::Decimal>>>,
+}
+
+/// Every shape a `numeric` and a `numrange` column take, six each, and a
+/// set holding them, in an `input` view, a `patch` view and a model with
+/// `deserialize` (S7-4, S7-11).
 #[cfg(feature = "decimal")]
 #[model(table = "amounts", deserialize)]
-#[view(pub AmountIn, input = "total, tip, parts, band")]
-#[view(pub AmountPatch, patch = "total, tip, parts, band")]
+#[view(pub AmountIn,
+       input = "d, od, vd, vod, ovd, ovod, r, or_, vr, vor, ovr, ovor, money")]
+#[view(pub AmountPatch,
+       patch = "d, od, vd, vod, ovd, ovod, r, or_, vr, vor, ovr, ovor, money")]
 pub struct Amount {
     #[col(pk)]
     pub id: i64,
     #[col(sql = "numeric(28, 2)")]
-    pub total: crate::Decimal,
+    pub d: crate::Decimal,
     #[col(sql = "numeric(28, 2)")]
-    pub tip: Option<crate::Decimal>,
+    pub od: Option<crate::Decimal>,
     #[col(sql = "numeric(28, 2)[]")]
-    pub parts: Vec<crate::Decimal>,
-    pub band: Option<crate::Range<crate::Decimal>>,
+    pub vd: Vec<crate::Decimal>,
+    #[col(sql = "numeric(28, 2)[]")]
+    pub vod: Vec<Option<crate::Decimal>>,
+    #[col(sql = "numeric(28, 2)[]")]
+    pub ovd: Option<Vec<crate::Decimal>>,
+    #[col(sql = "numeric(28, 2)[]")]
+    pub ovod: Option<Vec<Option<crate::Decimal>>>,
+    pub r: crate::Range<crate::Decimal>,
+    pub or_: Option<crate::Range<crate::Decimal>>,
+    pub vr: Vec<crate::Range<crate::Decimal>>,
+    pub vor: Vec<Option<crate::Range<crate::Decimal>>>,
+    pub ovr: Option<Vec<crate::Range<crate::Decimal>>>,
+    pub ovor: Option<Vec<Option<crate::Range<crate::Decimal>>>>,
+    #[col(flatten)]
+    pub money: Money,
+}
+
+/// [`Amount`]'s fields, each as a list shape (`[`), a range shape (`r`)
+/// or both, around one number; the set's fields are under `money.`.
+#[cfg(feature = "decimal")]
+const AMOUNT_SHAPES: &[(&str, &str)] = &[
+    ("d", ""),
+    ("od", ""),
+    ("vd", "["),
+    ("vod", "["),
+    ("ovd", "["),
+    ("ovod", "["),
+    ("r", "r"),
+    ("or_", "r"),
+    ("vr", "[r"),
+    ("vor", "[r"),
+    ("ovr", "[r"),
+    ("ovor", "[r"),
+    ("money.amount", ""),
+    ("money.fee", ""),
+    ("money.bands", "[r"),
+];
+
+/// A body with `x` in every field of [`AMOUNT_SHAPES`], in each field's
+/// shape, as `Serialize` writes it: a range is `[x, ∞)`.
+#[cfg(feature = "decimal")]
+fn amount_body(x: impl Fn(&str) -> serde_json::Value) -> serde_json::Value {
+    let mut b = json!({"id": 1, "money": {}});
+    for (path, shape) in AMOUNT_SHAPES {
+        let mut v = x(path);
+        if shape.contains('r') {
+            v = json!({"lower": v, "upper": null, "lower_inclusive": true, "upper_inclusive": false});
+        }
+        if shape.contains('[') {
+            v = json!([v]);
+        }
+        match path.strip_prefix("money.") {
+            Some(f) => b["money"][f] = v,
+            None => b[*path] = v,
+        }
+    }
+    b
+}
+
+#[cfg(feature = "decimal")]
+fn field(v: &serde_json::Value, path: &str) -> serde_json::Value {
+    match path.strip_prefix("money.") {
+        Some(f) => v["money"][f].clone(),
+        None => v[path].clone(),
+    }
+}
+
+/// Every field of a parsed [`AmountIn`] or [`AmountPatch`] as JSON, so it
+/// compares with what was sent.
+#[cfg(feature = "decimal")]
+macro_rules! amount_fields {
+    ($v:expr, $get:expr) => {{
+        let v = &$v;
+        let get = $get;
+        json!({
+            "d": get(&v.d), "od": get(&v.od), "vd": get(&v.vd), "vod": get(&v.vod),
+            "ovd": get(&v.ovd), "ovod": get(&v.ovod), "r": get(&v.r), "or_": get(&v.or_),
+            "vr": get(&v.vr), "vor": get(&v.vor), "ovr": get(&v.ovr), "ovor": get(&v.ovor),
+            "money": get(&v.money),
+        })
+    }};
+}
+
+#[cfg(feature = "decimal")]
+fn set<T: serde::Serialize>(p: &Patch<T>) -> serde_json::Value {
+    match p {
+        Patch::Set(v) => serde_json::to_value(v).unwrap(),
+        Patch::Missing => panic!("missing"),
+    }
+}
+
+#[cfg(feature = "decimal")]
+fn plain<T: serde::Serialize>(v: &T) -> serde_json::Value {
+    serde_json::to_value(v).unwrap()
+}
+
+#[cfg(feature = "decimal")]
+fn without_id(mut v: serde_json::Value) -> serde_json::Value {
+    v.as_object_mut().unwrap().remove("id");
+    v
 }
 
 // covers: R-0241, R-0157
 #[cfg(feature = "decimal")]
 #[test]
 fn a_decimal_takes_a_string_or_an_integer_and_refuses_a_float() {
-    use std::str::FromStr;
-    let d = |s: &str| crate::Decimal::from_str(s).unwrap();
-    let long = "12345678901234567.89";
-    let body = |total: serde_json::Value| {
-        json!({
-            "id": 1,
-            "total": total,
-            "tip": "0.10",
-            "parts": ["1.5", 2],
-            "band": {"lower": "1.25", "upper": 3, "lower_inclusive": true, "upper_inclusive": false},
-        })
-    };
-    let strip_id = |mut v: serde_json::Value| {
-        v.as_object_mut().unwrap().remove("id");
-        v
-    };
-    // A string is read exactly, and an integer as it is.
-    for (total, want) in [(json!(long), long), (json!(7), "7"), (json!(-3), "-3")] {
-        let m: Amount = serde_json::from_value(body(total.clone())).unwrap();
-        assert_eq!(m.total.to_string(), want);
-        assert_eq!(m.tip, Some(d("0.10")));
-        assert_eq!(m.parts, vec![d("1.5"), d("2")]);
-        assert_eq!(
-            m.band,
-            Some(crate::Range::Bounds {
-                lower: std::ops::Bound::Included(d("1.25")),
-                upper: std::ops::Bound::Excluded(d("3")),
-            })
-        );
-        let i: AmountIn = serde_json::from_value(strip_id(body(total.clone()))).unwrap();
-        assert_eq!(i.total.to_string(), want);
-        let p: AmountPatch = serde_json::from_value(strip_id(body(total))).unwrap();
-        assert_eq!(p.total, Patch::Set(d(want)));
+    // A string is read exactly, and an integer as it is, in every shape.
+    for (sent, want) in [
+        (json!("12345678901234567.89"), "12345678901234567.89"),
+        (json!("-0.10"), "-0.10"),
+        (json!(7), "7"),
+        (json!(-3), "-3"),
+    ] {
+        let b = amount_body(|_| sent.clone());
+        let read = amount_body(|_| json!(want));
+        let m: Amount = serde_json::from_value(b.clone()).unwrap();
         // The model reads back what it writes.
-        let back: Amount = serde_json::from_value(serde_json::to_value(&m).unwrap()).unwrap();
-        assert_eq!((back.total, back.parts), (m.total, m.parts));
+        assert_eq!(serde_json::to_value(&m).unwrap(), read, "{b}");
+        let i: AmountIn = serde_json::from_value(without_id(b.clone())).unwrap();
+        assert_eq!(amount_fields!(i, plain), without_id(read.clone()), "{b}");
+        let p: AmountPatch = serde_json::from_value(without_id(b.clone())).unwrap();
+        assert_eq!(amount_fields!(p, set), without_id(read), "{b}");
     }
     // A float is refused in every shape, in every place, even one that
-    // would read back unchanged.
-    let float = |path: &str, v: f64| {
-        let mut b = body(json!("1"));
-        match path {
-            "total" | "tip" => b[path] = json!(v),
-            "parts" => b["parts"] = json!(["1", v]),
-            _ => b["band"]["lower"] = json!(v),
-        }
-        b
-    };
-    for path in ["total", "tip", "parts", "band"] {
+    // would read back unchanged; every other field is sent as a string.
+    for (path, _) in AMOUNT_SHAPES {
         for v in [12_345_678_901_234_567.89, 0.1, 1.0, 1e3] {
-            let b = float(path, v);
+            let b = amount_body(|p| if p == *path { json!(v) } else { json!("1") });
+            assert!(field(&b, path).to_string().contains(&json!(v).to_string()));
             let errors = [
                 serde_json::from_value::<Amount>(b.clone()).map(|_| ()),
-                serde_json::from_value::<AmountIn>(strip_id(b.clone())).map(|_| ()),
-                serde_json::from_value::<AmountPatch>(strip_id(b.clone())).map(|_| ()),
+                serde_json::from_value::<AmountIn>(without_id(b.clone())).map(|_| ()),
+                serde_json::from_value::<AmountPatch>(without_id(b.clone())).map(|_| ()),
             ];
             for e in errors {
                 let e = e.expect_err(&b.to_string()).to_string();
@@ -663,14 +748,77 @@ fn a_decimal_takes_a_string_or_an_integer_and_refuses_a_float() {
                     e.starts_with(
                         "a decimal is sent as a string, such as \"12.50\", or an integer"
                     ),
-                    "{b}: {e}"
+                    "{path}: {b}: {e}"
                 );
             }
         }
     }
     // A string past what a Decimal holds is refused, never rounded.
-    let e = serde_json::from_value::<Amount>(body(json!("1.00000000000000000000000000001")))
+    let b = amount_body(|p| json!(if p == "vor" { "1.00000000000000000000000000001" } else { "1" }));
+    let e = serde_json::from_value::<Amount>(b).unwrap_err().to_string();
+    assert!(e.starts_with("invalid value: string"), "{e}");
+}
+
+/// Every field type a model takes that holds a `Decimal` is an `ExactShape`,
+/// so `Body` parses it strictly; `bypasses_exact` refuses, behind the plain
+/// path, any type built from the standard library's, morm's and
+/// rust_decimal's types that holds one and isn't (S7-11).
+// covers: R-0241, R-0157
+#[cfg(feature = "decimal")]
+#[test]
+fn no_decimal_shape_falls_back_to_rust_decimals_own_deserialize() {
+    use crate::__private::{Body, ExactSeed, PlainBody as _, PlainSeed, bypasses_exact};
+    use crate::{Decimal, Range};
+    use serde::de::DeserializeSeed;
+    fn exact<T>(_: ExactSeed<T>) {}
+    exact(Body::<Decimal>::SEED);
+    exact(Body::<Option<Decimal>>::SEED);
+    exact(Body::<Vec<Decimal>>::SEED);
+    exact(Body::<Vec<Option<Decimal>>>::SEED);
+    exact(Body::<Option<Vec<Decimal>>>::SEED);
+    exact(Body::<Option<Vec<Option<Decimal>>>>::SEED);
+    exact(Body::<Range<Decimal>>::SEED);
+    exact(Body::<Option<Range<Decimal>>>::SEED);
+    exact(Body::<Vec<Range<Decimal>>>::SEED);
+    exact(Body::<Vec<Option<Range<Decimal>>>>::SEED);
+    exact(Body::<Option<Vec<Range<Decimal>>>>::SEED);
+    exact(Body::<Option<Vec<Option<Range<Decimal>>>>>::SEED);
+    // Any other type takes the plain path, as before.
+    fn plain<T>(_: PlainSeed<T>) {}
+    plain(Body::<String>::SEED);
+    plain(Body::<Option<Vec<i64>>>::SEED);
+    plain(Body::<Range<i32>>::SEED);
+    plain(Body::<crate::Numeric>::SEED);
+
+    // The guard: a Decimal shape reaching the plain path is refused, never
+    // rounded, so a new shape missing from `ExactShape` fails loudly. This
+    // also checks the type names it reads still name their crates.
+    let float = r#"[{"lower": 1.5, "upper": null, "lower_inclusive": true, "upper_inclusive": false}]"#;
+    let mut de = serde_json::Deserializer::from_str(float);
+    let e = PlainSeed::<Vec<Option<Range<Decimal>>>>(std::marker::PhantomData)
+        .deserialize(&mut de)
         .unwrap_err()
         .to_string();
-    assert!(e.starts_with("invalid value: string"), "{e}");
+    assert!(e.starts_with("morm can't parse a `alloc::vec::Vec<"), "{e}");
+    assert!(e.contains("this is a morm bug"), "{e}");
+    for name in [
+        std::any::type_name::<Decimal>(),
+        std::any::type_name::<Box<Decimal>>(),
+        std::any::type_name::<std::collections::BTreeMap<String, Decimal>>(),
+        std::any::type_name::<(i32, Option<Range<Decimal>>)>(),
+        std::any::type_name::<[Decimal; 2]>(),
+    ] {
+        assert!(bypasses_exact(name), "{name}");
+    }
+    // An application's own type is left to its own `Deserialize`, and a
+    // type without a Decimal to its.
+    for name in [
+        "app::Money<rust_decimal::decimal::Decimal>",
+        "alloc::vec::Vec<app::Money<rust_decimal::decimal::Decimal>>",
+        std::any::type_name::<Option<Vec<String>>>(),
+        std::any::type_name::<crate::Numeric>(),
+        std::any::type_name::<serde_json::Value>(),
+    ] {
+        assert!(!bypasses_exact(name), "{name}");
+    }
 }
