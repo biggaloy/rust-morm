@@ -57,6 +57,9 @@ pub struct ColumnMeta {
     pub was: &'static [&'static str],
     /// The column's comment.
     pub comment: Option<&'static str>,
+    /// An enum column's labels, in order, from its field type's
+    /// `SqlType::LABELS`; empty for any other column (step 28, the manifest).
+    pub labels: &'static [&'static str],
 }
 
 /// One index.
@@ -79,7 +82,7 @@ pub struct IndexMeta {
 }
 
 /// What kind of constraint a [`ConstraintMeta`] is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum ConstraintKind {
     /// `UNIQUE`.
@@ -103,6 +106,51 @@ pub struct ConstraintMeta {
     pub definition: &'static str,
 }
 
+/// One `sql!` query, as `morm-mgr`'s manifest lists it (DH2): written by
+/// `sql!` and registered as a model is, only in `morm-mgr`'s build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryMeta {
+    /// The query's text, every cast written in, as it's sent.
+    pub text: &'static str,
+    /// The file `sql!` is written in.
+    pub file: &'static str,
+    /// Its line.
+    pub line: u32,
+    /// Its column.
+    pub column: u32,
+    /// Its parameters, in number order.
+    pub params: &'static [ParamMeta],
+}
+
+/// One parameter of a [`QueryMeta`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParamMeta {
+    /// Its number, the `n` of `$n`.
+    pub number: u32,
+    /// How it's bound.
+    pub kind: ParamKind,
+    /// The cast written after it, as in `($n::cast)`.
+    pub cast: &'static str,
+    /// The model whose field binds it, as its Rust name; `None` for a free
+    /// parameter.
+    pub model: Option<&'static str>,
+    /// That field's column; `None` for a free parameter.
+    pub column: Option<&'static str>,
+    /// Its `${..}` source, as written.
+    pub source: &'static str,
+}
+
+/// How a [`ParamMeta`] is bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ParamKind {
+    /// Through a field, `${v: M::F.field}`.
+    Field,
+    /// A list through a field, `${v: M::F.field[]}`.
+    FieldList,
+    /// A free parameter, cast by its own type.
+    Free,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +170,7 @@ mod tests {
             generated: None,
             was: &[],
             comment: None,
+            labels: &[],
         }],
         primary_key: &["id"],
         indexes: &[],

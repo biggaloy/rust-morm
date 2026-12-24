@@ -18,6 +18,7 @@ mod groups;
 mod hold;
 mod hooks;
 mod infer;
+mod mgr;
 mod model;
 mod model_support;
 mod numeric;
@@ -106,6 +107,9 @@ pub use values::{OrDefault, Patch, WriteOnly};
 #[doc(hidden)]
 pub mod __private {
     pub use bytes;
+    // morm-mgr's registration (R-0046): only in its build.
+    #[cfg(morm_mgr)]
+    pub use inventory;
     pub use morm_core::meta;
     pub use serde;
     pub use tokio_postgres;
@@ -123,6 +127,9 @@ pub mod __private {
         NotRanged, Ranged, SqlColumn, TextColumn, carries, check, check_text, checks, count_checks,
         fit, identity_column, max_text, min_text, own_column, shape_text,
     };
+    pub use crate::mgr::mgr_main;
+    #[cfg(morm_mgr)]
+    pub use crate::mgr::{Registered, manifest};
     pub use crate::model_support::{
         DefaultBool, DefaultForModel, DefaultForUnsent, DefaultLiteral, DefaultText, Digits,
         FlatColumn, FloatFit, Rounds, Wrapper, cast_rounds_as_column, default_kind_fits,

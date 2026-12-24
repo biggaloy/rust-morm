@@ -88,7 +88,7 @@ morm-admin outbox [list | retry ID]   # inspect failed events, deliver one again
 morm-admin mgr <command>              # migrations and schema work (section 10)
 ```
 
-**R-0058** `init` creates the `morm-mgr` package, `morm-migrations/`, `morm.toml`, `.env.example`, a sample model, and a CI workflow. `--axum` adds the app template and a systemd unit.
+**R-0058** `init` creates the `morm-mgr` package, `morm-migrations/`, `morm.toml`, `.env.example`, a sample model, and a CI workflow. `--axum` adds the app template and a systemd unit. `morm-mgr`'s `Cargo.toml` has the two lines between which `morm-admin` writes the crate list, and its `main` includes `src/crates.rs` and calls `morm::__private::mgr_main`, as `contracts.md` says.
 
 - **R-0955** `morm-admin init [path] [--axum]`, `morm-admin scratch` to check or create the scratch database, and `morm-admin outbox [list | retry ID]` to inspect failed events and deliver one again.
 

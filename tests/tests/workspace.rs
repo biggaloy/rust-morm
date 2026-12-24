@@ -22,7 +22,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // on TCP connections. Step 12: log, for server notices, logged at
         // info as tokio-postgres's own connection task does. Step 13: rust_decimal
         // for Decimal (the decimal feature, R-0052), time for the time feature
-        // (R-0049).
+        // (R-0049). Step 28: inventory, morm-mgr's distributed list of
+        // models and sql! queries (R-0046, proof 10), a dependency only
+        // under --cfg morm_mgr, with none of its own.
         &[
             "morm-core",
             "morm-macros",
@@ -40,6 +42,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "log",
             "rust_decimal",
             "time",
+            "inventory",
         ],
     ),
     // Step 10: toml, to read morm.toml.
@@ -194,6 +197,17 @@ fn the_layout_matches_the_plan() {
         assert_eq!(
             package["publish"],
             serde_json::json!([]),
+            "{name} isn't published"
+        );
+    }
+    // Step 28's fixture, tests/mgr, a project of its own outside this
+    // workspace: an app, models in three crates and a minimal morm-mgr,
+    // none published.
+    for name in ["app", "audit", "billing", "morm-mgr", "shop"] {
+        let toml =
+            std::fs::read_to_string(root.join("tests/mgr").join(name).join("Cargo.toml")).unwrap();
+        assert!(
+            toml.contains("\npublish = false\n"),
             "{name} isn't published"
         );
     }

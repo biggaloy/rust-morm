@@ -1,0 +1,14 @@
+[package]
+name = "morm-mgr-app"
+description = "Step 28's fixture: the app, which carries none of the models' metadata."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+morm.workspace = true
+morm-mgr-billing = { path = "../billing" }
+morm-mgr-shop = { path = "../shop" }
