@@ -137,6 +137,11 @@ impl ScratchDb {
         &self.session
     }
 
+    /// The session on it, to start a transaction on.
+    pub fn session_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
+
     /// The session on the server's own database, which created it.
     pub fn admin(&self) -> &Session {
         &self.admin

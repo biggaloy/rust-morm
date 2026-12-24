@@ -370,6 +370,18 @@ pub struct HeldKey {
     pub parent_key: String,
 }
 
+impl HeldKey {
+    /// A held key, as the reader records it.
+    pub fn new(name: &str, columns: &[&str], parent: QualifiedName, parent_key: &str) -> Self {
+        HeldKey {
+            name: name.to_owned(),
+            columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+            parent,
+            parent_key: parent_key.to_owned(),
+        }
+    }
+}
+
 /// What kind of constraint a [`Constraint`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]

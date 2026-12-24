@@ -450,7 +450,7 @@ impl Reader<'_, '_> {
         // ('t', read as triggers) aren't constraints here.
         let sql = format!(
             "SELECT k.conrelid, k.conname::text, k.contype::text, pg_get_constraintdef(k.oid), \
-             k.condeferrable, k.condeferred, k.convalidated, k.coninhcount, \
+             k.condeferrable, k.condeferred, k.convalidated, k.coninhcount::int4, \
              k.conparentid <> 0, obj_description(k.oid, 'pg_constraint'), \
              ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(num, ord) \
                    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.num \
