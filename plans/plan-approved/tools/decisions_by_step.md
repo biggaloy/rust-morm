@@ -1223,7 +1223,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 56: Enums, domains and composite types in Rust
 
-14 Decisions; 0 read, 14 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Third review corrections (IDs here: R-0961, R-0979, R-0980, R-1055, R-1056, T-0150, T-0180, T-0182; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (IDs here: R-1055; spans: 1 here; `down_map` in 51, 58)
@@ -1238,6 +1238,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 04's review 1 choices (2026-12-10) (IDs here: R-1055; spans: 7 here; `__CHK_{table}_{name}__` in 06)
 - in text: Step 06's review 2 choices (2026-12-23) (names the step; spans: 1 here)
 - in text: Step 06's fix 2 (2026-12-23) (IDs here: R-0961; spans: 1 here)
+- in text: Step 56 built (2026-12-24) (names the step)
+- in text: Step 56's questions (2026-12-24) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 57: Managed objects: enums, domains, composite types and sequences
