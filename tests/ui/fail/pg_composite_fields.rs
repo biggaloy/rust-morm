@@ -3,7 +3,7 @@
 // as written or through an `Option`, is a compile error naming the field and
 // `bytea`; `u8` has no text form inside a composite, and neither has any
 // other type without one, each a compile error at the field's type.
-// covers: R-0961, R-1241
+// covers: R-1308, R-0961
 use morm::PgComposite;
 
 #[derive(PgComposite, Clone, Debug, Default)]
