@@ -30,7 +30,7 @@
 //! Commands that don't need the models (`migrate`, `rollback`, `status`,
 //! `purge`) never call this, so a production host needs no Rust toolchain.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -133,13 +133,58 @@ fn stdout_of(mut cmd: Command, what: &str) -> Result<String, MgrError> {
     String::from_utf8(out.stdout).map_err(|_| err(format!("{what}: its output isn't UTF-8")))
 }
 
-/// `cargo metadata` of the workspace at `project`, resolved, as it builds.
-fn metadata(project: &Path, env: &Env) -> Result<Value, MgrError> {
+/// What a manifest build reads from `cargo metadata`: the workspace's
+/// graph as cargo resolves it for this host, and as it resolves it for
+/// every platform, each with every member binary's and example's
+/// `required-features` on, as cargo builds them.
+pub struct Metadata {
+    /// The graph for this host (`--filter-platform`).
+    host: Value,
+    /// The graph for every platform.
+    all: Value,
+    /// This host's target triple.
+    triple: String,
+}
+
+/// `cargo metadata` of the workspace at `project`, as [`Metadata`] says.
+fn metadata(project: &Path, env: &Env) -> Result<Metadata, MgrError> {
+    let triple = host(env)?;
+    let base = metadata_run(project, env, Some(&triple), "")?;
+    let features = required_features(&base)?.join(",");
+    let host = if features.is_empty() {
+        base
+    } else {
+        metadata_run(project, env, Some(&triple), &features)?
+    };
+    let all = metadata_run(project, env, None, &features)?;
+    Ok(Metadata { host, all, triple })
+}
+
+/// One `cargo metadata` of the workspace at `project`, resolved for
+/// `platform` (every platform when `None`), with `features` on.
+fn metadata_run(
+    project: &Path,
+    env: &Env,
+    platform: Option<&str>,
+    features: &str,
+) -> Result<Value, MgrError> {
     let mut cmd = env.cargo();
-    cmd.args(["metadata", "--format-version=1", "--filter-platform"])
-        .arg(host(env)?)
-        .current_dir(project);
-    let out = stdout_of(cmd, "cargo metadata").map_err(|e| {
+    cmd.args(["metadata", "--format-version=1"]).current_dir(project);
+    if let Some(platform) = platform {
+        cmd.args(["--filter-platform", platform]);
+    }
+    if !features.is_empty() {
+        cmd.args(["--features", features]);
+    }
+    let what = if features.is_empty() {
+        "cargo metadata".to_owned()
+    } else {
+        format!(
+            "cargo metadata --features {features} (the required features of the members' \
+             binaries and examples)"
+        )
+    };
+    let out = stdout_of(cmd, &what).map_err(|e| {
         err(format!(
             "{e}. If cargo names a dependency of {PACKAGE} between its `{CRATES_BEGIN}` and \
              `{CRATES_END}` lines that no longer exists, delete the lines between those two; \
@@ -196,6 +241,11 @@ struct Package<'v> {
     example: bool,
     /// Its binaries and examples with `required-features`.
     required: Vec<(Kind, &'v str, Vec<&'v str>)>,
+    /// Its library is a proc-macro, compiled for the compiler.
+    proc_macro: bool,
+    /// Its dependencies as its `Cargo.toml` declares them: (key, package
+    /// name).
+    dep_keys: Vec<(&'v str, &'v str)>,
 }
 
 /// A package's node in `cargo metadata`'s resolved graph.
@@ -203,6 +253,9 @@ struct Node<'v> {
     id: &'v str,
     /// Its normal dependencies: (the name code uses, package id).
     normal: Vec<(&'v str, &'v str)>,
+    /// The platforms its platform-specific normal dependencies are for:
+    /// (package id, `cfg(..)` or target triple).
+    cfgs: Vec<(&'v str, &'v str)>,
     /// The package ids of its dev-dependencies.
     dev: Vec<&'v str>,
     /// Its features, as cargo resolves them for the workspace.
@@ -284,48 +337,15 @@ const LINES_RECORD: &str = "// morm-admin wrote the Cargo.toml lines with hash "
 
 /// Reads the workspace from `cargo metadata`'s output, as described in the
 /// module's step 1, and plans step 2's list and step 3's builds.
-pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
-    let root = PathBuf::from(text(meta, "workspace_root")?);
-    let target_dir = PathBuf::from(text(meta, "target_directory")?);
-    let members: Vec<&str> = list(meta, "workspace_members")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    let mut packages = Vec::new();
-    for p in list(meta, "packages")? {
-        packages.push(package_of(p)?);
-    }
-    let package = |id: &str| packages.iter().find(|p| p.id == id);
-    let resolve = meta
-        .get("resolve")
-        .ok_or_else(|| err("cargo metadata: no `resolve`"))?;
-    let mut nodes = Vec::new();
-    for node in list(resolve, "nodes")? {
-        let mut normal = Vec::new();
-        let mut dev = Vec::new();
-        for d in list(node, "deps")? {
-            for k in list(d, "dep_kinds")? {
-                match k.get("kind") {
-                    Some(Value::Null) => normal.push((text(d, "name")?, text(d, "pkg")?)),
-                    Some(k) if k.as_str() == Some("dev") => dev.push(text(d, "pkg")?),
-                    _ => {}
-                }
-            }
-        }
-        normal.dedup();
-        let features = list(node, "features")?
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-        nodes.push(Node {
-            id: text(node, "id")?,
-            normal,
-            dev,
-            features,
-        });
-    }
-    let node = |id: &str| nodes.iter().find(|n| n.id == id);
-    let deps_of = |id: &str| node(id).map_or(&[][..], |n| n.normal.as_slice());
+pub fn plan(meta: &Metadata) -> Result<Plan, MgrError> {
+    let root = PathBuf::from(text(&meta.host, "workspace_root")?);
+    let target_dir = PathBuf::from(text(&meta.host, "target_directory")?);
+    let members = members(&meta.host)?;
+    let host = Graph::of(&meta.host)?;
+    let all = Graph::of(&meta.all)?;
+    let package = |id: &str| host.package(id);
+    let node = |id: &str| host.node(id);
+    let deps_of = |id: &str| host.deps_of(id);
     let is_morm = |id: &str| package(id).is_some_and(|p| p.name == "morm");
 
     let mgr = members
@@ -354,19 +374,22 @@ pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
 
     // A crate built against another morm registers its models in that
     // morm's list, which this morm-mgr never reads.
-    for n in &nodes {
-        if let Some((_, other)) = n.normal.iter().find(|(_, d)| is_morm(d) && *d != morm) {
-            let (p, o) = (package(n.id), package(other));
-            return Err(err(format!(
-                "{} {} is built against morm {}, but {PACKAGE} against morm {morm_version}: \
-                 its models would register in the other morm's list and be left out of the \
-                 manifest. Make every crate use one morm version; `cargo tree -i morm@{}` \
-                 shows which crates use the other",
-                p.map_or(n.id, |p| p.name),
-                p.map_or("", |p| p.version),
-                o.map_or("?", |o| o.version),
-                o.map_or("?", |o| o.version),
-            )));
+    for g in [&host, &all] {
+        let is_morm = |id: &str| g.package(id).is_some_and(|p| p.name == "morm");
+        for n in &g.nodes {
+            if let Some((_, other)) = n.normal.iter().find(|(_, d)| is_morm(d) && *d != morm) {
+                let (p, o) = (g.package(n.id), g.package(other));
+                return Err(err(format!(
+                    "{} {} is built against morm {}, but {PACKAGE} against morm \
+                     {morm_version}: its models would register in the other morm's list and \
+                     be left out of the manifest. Make every crate use one morm version; \
+                     `cargo tree -i morm@{}` shows which crates use the other",
+                    p.map_or(n.id, |p| p.name),
+                    p.map_or("", |p| p.version),
+                    o.map_or("?", |o| o.version),
+                    o.map_or("?", |o| o.version),
+                )));
+            }
         }
     }
 
@@ -392,22 +415,31 @@ pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
 
     // Every crate the workspace builds, through normal dependencies: from
     // each member but morm-mgr, and each crate morm-mgr names by hand.
-    let mut reached: BTreeSet<&str> = BTreeSet::new();
-    let mut queue: Vec<&str> = members
+    let roots: Vec<&str> = members
         .iter()
         .copied()
         .filter(|id| *id != mgr.id)
         .chain(by_hand.iter().map(|(_, id)| *id))
         .collect();
-    while let Some(id) = queue.pop() {
-        if id != mgr.id && reached.insert(id) {
-            queue.extend(deps_of(id).iter().map(|(_, d)| *d));
+    let reached = host.walk(&roots, mgr.id, None);
+
+    // A crate that depends on morm on another platform only, or that this
+    // host's graph doesn't reach, is refused: its models would be left out.
+    for (id, via) in all.walk(&roots, mgr.id, Some(&host)) {
+        let uses_anywhere = all.deps_of(id).iter().any(|(_, d)| *d == morm);
+        if id == morm || !uses_anywhere || (reached.contains_key(id) && uses_morm(id)) {
+            continue;
         }
+        let (from, to) = match via {
+            Some(edge) if !reached.contains_key(id) => edge,
+            _ => (id, morm),
+        };
+        return Err(platform_only(&all, id, from, to, &meta.triple));
     }
 
     let mut listed: Vec<&Package<'_>> = Vec::new();
     let mut uses = BTreeSet::new();
-    for id in &reached {
+    for id in reached.keys() {
         let Some(p) = package(id) else { continue };
         if p.id == morm || !uses_morm(p.id) {
             continue;
@@ -492,6 +524,190 @@ pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
     })
 }
 
+/// The workspace's members' package ids.
+fn members(meta: &Value) -> Result<Vec<&str>, MgrError> {
+    Ok(list(meta, "workspace_members")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect())
+}
+
+/// One of `cargo metadata`'s resolved graphs.
+struct Graph<'v> {
+    packages: Vec<Package<'v>>,
+    nodes: Vec<Node<'v>>,
+}
+
+impl<'v> Graph<'v> {
+    fn of(meta: &'v Value) -> Result<Self, MgrError> {
+        let mut packages = Vec::new();
+        for p in list(meta, "packages")? {
+            packages.push(package_of(p)?);
+        }
+        let resolve = meta
+            .get("resolve")
+            .ok_or_else(|| err("cargo metadata: no `resolve`"))?;
+        let mut nodes = Vec::new();
+        for node in list(resolve, "nodes")? {
+            let mut normal = Vec::new();
+            let mut cfgs = Vec::new();
+            let mut dev = Vec::new();
+            for d in list(node, "deps")? {
+                for k in list(d, "dep_kinds")? {
+                    match k.get("kind") {
+                        Some(Value::Null) => {
+                            normal.push((text(d, "name")?, text(d, "pkg")?));
+                            if let Some(target) = k.get("target").and_then(Value::as_str) {
+                                cfgs.push((text(d, "pkg")?, target));
+                            }
+                        }
+                        Some(k) if k.as_str() == Some("dev") => dev.push(text(d, "pkg")?),
+                        _ => {}
+                    }
+                }
+            }
+            normal.dedup();
+            let features = list(node, "features")?
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            nodes.push(Node {
+                id: text(node, "id")?,
+                normal,
+                cfgs,
+                dev,
+                features,
+            });
+        }
+        Ok(Graph { packages, nodes })
+    }
+
+    fn package(&self, id: &str) -> Option<&Package<'v>> {
+        self.packages.iter().find(|p| p.id == id)
+    }
+
+    fn node(&self, id: &str) -> Option<&Node<'v>> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    fn deps_of(&self, id: &str) -> &[(&'v str, &'v str)] {
+        self.node(id).map_or(&[][..], |n| n.normal.as_slice())
+    }
+
+    /// Every crate reached from `roots` through normal dependencies, but
+    /// `skip`, and not through a proc-macro's own dependencies, which are
+    /// compiled for the compiler, not the app. With `host`, each comes with
+    /// the first dependency on its way there that `host`'s graph lacks:
+    /// (from, to).
+    fn walk(
+        &self,
+        roots: &[&'v str],
+        skip: &str,
+        host: Option<&Graph<'_>>,
+    ) -> BTreeMap<&'v str, Option<(&'v str, &'v str)>> {
+        let mut reached = BTreeMap::new();
+        let mut queue: VecDeque<(&'v str, Option<(&'v str, &'v str)>)> =
+            roots.iter().map(|id| (*id, None)).collect();
+        while let Some((id, via)) = queue.pop_front() {
+            if id == skip || reached.contains_key(id) {
+                continue;
+            }
+            reached.insert(id, via);
+            if self.package(id).is_some_and(|p| p.proc_macro) {
+                continue;
+            }
+            for (_, d) in self.deps_of(id) {
+                let in_host =
+                    host.is_none_or(|h| h.deps_of(id).iter().any(|(_, hd)| hd == d));
+                queue.push_back((*d, via.or((!in_host).then_some((id, *d)))));
+            }
+        }
+        reached
+    }
+}
+
+/// The error for crate `id`, which depends on morm on another platform
+/// only, or which this host's graph reaches only through `from`'s
+/// dependency on `to`, for another platform: its models would be left out.
+fn platform_only(all: &Graph<'_>, id: &str, from: &str, to: &str, triple: &str) -> MgrError {
+    let name = |id: &str| all.package(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned());
+    let mut cfgs: Vec<&str> = all
+        .node(from)
+        .map(|n| n.cfgs.iter().filter(|(d, _)| *d == to).map(|(_, c)| *c).collect())
+        .unwrap_or_default();
+    cfgs.sort_unstable();
+    cfgs.dedup();
+    let table = if cfgs.is_empty() {
+        "another platform's dependencies".to_owned()
+    } else {
+        cfgs.iter()
+            .map(|c| format!("`[target.'{c}'.dependencies]`"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    let how = if from == id {
+        format!("depends on morm only under {table}")
+    } else {
+        format!(
+            "depends on morm, but this workspace reaches it only through {}'s dependency on {} \
+             under {table}",
+            name(from),
+            name(to)
+        )
+    };
+    let p = all.package(id);
+    err(format!(
+        "{} {} ({}) {how}, which cargo doesn't build for this host ({triple}), so {PACKAGE} \
+         can't link it and its models would be left out of the manifest: migrations would \
+         plan as if their tables weren't declared, and a later one would drop them. Make that \
+         dependency unconditional, or move the models into a crate every platform builds",
+        name(id),
+        p.map_or("?", |p| p.version),
+        p.map_or_else(|| "?".into(), |p| p.dir.display().to_string()),
+    ))
+}
+
+/// Every member binary's and example's `required-features`, as one
+/// `cargo metadata --features` list: a feature of its own package as
+/// `<package>/<feature>`, a dependency's as written, which cargo applies
+/// to every member with a dependency of that name. A dependency named like
+/// another member, but not that member, is refused: cargo would take the
+/// feature for that member's.
+fn required_features(meta: &Value) -> Result<Vec<String>, MgrError> {
+    let g = Graph::of(meta)?;
+    let members: Vec<&Package<'_>> = members(meta)?
+        .iter()
+        .filter_map(|id| g.package(id))
+        .collect();
+    let mut out = BTreeSet::new();
+    for p in members.iter().filter(|p| p.name != PACKAGE) {
+        for (kind, target, features) in &p.required {
+            for f in features {
+                let Some((dep, _)) = f.split_once('/') else {
+                    out.insert(format!("{}/{f}", p.name));
+                    continue;
+                };
+                let dep = dep.trim_end_matches('?');
+                let other = members.iter().any(|m| m.name == dep)
+                    && p.dep_keys.iter().any(|(k, n)| *k == dep && *n != dep);
+                if other {
+                    return Err(err(format!(
+                        "{}'s {} {target} requires `{f}`, a feature of its dependency `{dep}`, \
+                         but a workspace member is also named {dep}, so cargo would turn on \
+                         that member's feature instead, and morm-admin would miss the models \
+                         the feature brings: give the dependency another key in {}",
+                        p.name,
+                        kind.noun(),
+                        p.dir.join("Cargo.toml").display()
+                    )));
+                }
+                out.insert((*f).to_owned());
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
 /// One package of `cargo metadata`'s `packages`.
 fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
     let manifest = PathBuf::from(text(p, "manifest_path")?);
@@ -527,6 +743,17 @@ fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
         }
     }
     let unlinkable_lib = unlinkable_lib && lib.is_none();
+    let proc_macro = list(p, "targets")?.iter().any(|t| {
+        t.get("kind")
+            .and_then(Value::as_array)
+            .is_some_and(|k| k.iter().any(|k| k.as_str() == Some("proc-macro")))
+    });
+    let mut dep_keys = Vec::new();
+    for d in list(p, "dependencies")? {
+        let name = text(d, "name")?;
+        let key = d.get("rename").and_then(Value::as_str).unwrap_or(name);
+        dep_keys.push((key, name));
+    }
     Ok(Package {
         id: text(p, "id")?,
         name: text(p, "name")?,
@@ -538,6 +765,8 @@ fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
         bin,
         example,
         required,
+        proc_macro,
+        dep_keys,
     })
 }
 

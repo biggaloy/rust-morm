@@ -1107,7 +1107,7 @@ fn a_git_crate_is_written_with_its_own_source() {
     assert!(toml.contains(&line), "{toml}");
     assert!(read(&dir.join(PACKAGE).join(CRATES_RS)).contains("use git_models as _;\n"));
     let meta = metadata(&dir, &env).unwrap();
-    let copies = list(&meta, "packages")
+    let copies = list(&meta.host, "packages")
         .unwrap()
         .iter()
         .filter(|p| text(p, "name").unwrap() == "git-models")
@@ -1133,6 +1133,8 @@ fn each_source_is_written_as_cargo_resolves_it() {
         bin: false,
         example: false,
         required: Vec::new(),
+        proc_macro: false,
+        dep_keys: Vec::new(),
     };
     let mgr = Path::new("/w/morm-mgr");
     assert_eq!(
