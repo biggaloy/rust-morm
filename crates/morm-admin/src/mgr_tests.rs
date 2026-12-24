@@ -774,9 +774,392 @@ fn the_crate_list_is_written_with_relative_paths_and_a_stable_key() {
     assert_eq!(relative(&p("/w"), &p("/w/a")).unwrap(), "a");
     assert_eq!(relative(&p("/w"), &p("/w")).unwrap(), ".");
     assert_eq!(toml_str("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    // Control characters, legal in a Unix path, are escaped; a tab needn't be.
+    assert_eq!(toml_str("a\nb\u{7f}\tc"), "\"a\\u000Ab\\u007F\tc\"");
     assert_eq!(workspace_key(Path::new("/work/app")), "c2ce89292ac1e897");
     assert_ne!(
         workspace_key(Path::new("/work/app")),
         workspace_key(Path::new("/work/app2"))
     );
+}
+
+/// Appends `extra` to the file at `path`.
+fn append(path: &Path, extra: &str) {
+    write(path, &format!("{}{extra}", read(path)));
+}
+
+/// A library package at `dir`, named `name`, with `deps` under
+/// `[dependencies]`, `rest` after them, and `lib` as its `src/lib.rs`.
+fn package(dir: &Path, name: &str, deps: &str, rest: &str, lib: &str) {
+    write(
+        &dir.join("Cargo.toml"),
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n\n[dependencies]\n{deps}\n\n{rest}"
+        ),
+    );
+    write(&dir.join("src/lib.rs"), lib);
+}
+
+/// The repository's morm, as a dependency line.
+fn morm_dep() -> String {
+    format!(
+        "morm = {{ path = {} }}",
+        toml_str(repo().join("crates/morm").to_str().unwrap())
+    )
+}
+
+// The review's cases for S28-10 and S28-11: models in a crate outside the
+// workspace (a path dependency in a nested workspace of its own) that no
+// code references, and models behind a feature that a crate with no morm
+// dependency turns on, are all in the manifest, each crate written with its
+// own source and the features cargo resolves for it. A line morm-admin wrote
+// for a crate the workspace no longer uses is its own, and goes quietly.
+// covers: R-0046
+#[test]
+fn crates_outside_the_workspace_and_features_turned_on_elsewhere_are_in_the_manifest() {
+    let dir = fixture("outside");
+    package(
+        &dir.join("nested/outside"),
+        "morm-mgr-outside",
+        &morm_dep(),
+        "[features]\nextra = []\n\n[workspace]\n",
+        "//! Outside the workspace, in a nested one; nothing references it.\n\n\
+         #[morm::model(table = \"outside\")]\npub struct Outside {\n    pub x: i64,\n}\n\n\
+         #[cfg(feature = \"extra\")]\n#[morm::model(table = \"outside_extra\")]\n\
+         pub struct OutsideExtra {\n    pub y: i64,\n}\n",
+    );
+    let shop = dir.join("shop/Cargo.toml");
+    let outside_dep =
+        "morm-mgr-outside = { path = \"../nested/outside\", features = [\"extra\"] }\n";
+    append(&shop, &format!("{outside_dep}\n[features]\nextra = []\n"));
+    append(
+        &dir.join("shop/src/lib.rs"),
+        "\n/// Only with the feature the tool turns on.\n#[cfg(feature = \"extra\")]\n\
+         #[morm::model(table = \"shop_extra\", schema = \"shop\")]\npub struct ShopExtra {\n    pub z: i64,\n}\n",
+    );
+    // A binary with no morm dependency, the only crate that turns on
+    // shop's feature.
+    let ws = read(&dir.join("Cargo.toml")).replace("\"shop\"]", "\"shop\", \"tool\"]");
+    write(&dir.join("Cargo.toml"), &ws);
+    write(
+        &dir.join("tool/Cargo.toml"),
+        "[package]\nname = \"morm-mgr-tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         publish = false\n\n[dependencies]\n\
+         morm-mgr-shop = { path = \"../shop\", features = [\"extra\"] }\n",
+    );
+    write(&dir.join("tool/src/main.rs"), "fn main() {}\n");
+
+    let env = clean_env();
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        tables(&m),
+        [
+            "customer",
+            "outside",
+            "outside_extra",
+            "audit_entry",
+            "login",
+            "invoice",
+            "order",
+            "shop_extra"
+        ]
+    );
+    let toml = read(&dir.join(PACKAGE).join("Cargo.toml"));
+    for line in [
+        "morm-mgr-outside = { path = \"../nested/outside\", default-features = false, features = [\"extra\"] }\n",
+        "morm-mgr-shop = { path = \"../shop\", default-features = false, features = [\"extra\"] }\n",
+    ] {
+        assert!(toml.contains(line), "{toml}");
+    }
+    assert!(!toml.contains("morm-mgr-tool"), "{toml}");
+    assert!(read(&dir.join(PACKAGE).join(CRATES_RS)).contains("use morm_mgr_outside as _;\n"));
+
+    // shop stops using the outside crate. morm-mgr's line for it still
+    // resolves, but it's the line morm-admin wrote, so it goes, with the
+    // crate's models.
+    write(&shop, &read(&shop).replace(outside_dep, ""));
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!tables(&m).contains(&"outside"), "{:?}", tables(&m));
+    assert!(!read(&dir.join(PACKAGE).join("Cargo.toml")).contains("morm-mgr-outside"));
+}
+
+// S28-13: a line written by hand between the markers stops the build,
+// naming it, and stays; moved above the begin marker, it's kept and its
+// crate is named in crates.rs.
+// covers: R-0046
+#[test]
+fn a_line_written_by_hand_between_the_markers_stops_the_build() {
+    let dir = fixture("by-hand");
+    package(
+        &dir.join("hand"),
+        "morm-mgr-hand",
+        &morm_dep(),
+        "[workspace]\n",
+        "//! A crate only morm-mgr names.\n\n\
+         #[morm::model(table = \"hand\")]\npub struct Hand {\n    pub x: i64,\n}\n",
+    );
+    let env = clean_env();
+    manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    let toml = dir.join(PACKAGE).join("Cargo.toml");
+    let line = "morm-mgr-hand = { path = \"../hand\" }";
+    let edited = read(&toml).replace(
+        &format!("{CRATES_END}\n"),
+        &format!("# a note\n{line}\n{CRATES_END}\n"),
+    );
+    write(&toml, &edited);
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.contains(&format!("wouldn't write `# a note`, `{line}`"))
+            && e.contains("move each above the `# morm-admin: crates` line"),
+        "{e}"
+    );
+    assert_eq!(read(&toml), edited);
+
+    let moved = read(&toml)
+        .replace(&format!("# a note\n{line}\n"), "")
+        .replace(&format!("{CRATES_BEGIN}\n"), &format!("{line}\n{CRATES_BEGIN}\n"));
+    write(&toml, &moved);
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    assert!(tables(&m).contains(&"hand"), "{:?}", tables(&m));
+    assert!(read(&toml).contains(&format!("{line}\n{CRATES_BEGIN}\n")));
+    assert!(read(&dir.join(PACKAGE).join(CRATES_RS)).contains("use morm_mgr_hand as _;\n"));
+}
+
+/// The stderr of a failing `cargo build` in `dir` with `args` and the flag,
+/// in the build form's directory.
+fn build_stderr(dir: &Path, args: &[&str]) -> String {
+    let out = clean_env()
+        .cargo()
+        .arg("build")
+        .args(args)
+        .arg("--target-dir")
+        .arg(build_dir(dir, Form::Build))
+        .args(["--config", "build.rustflags=[\"--cfg\", \"morm_mgr\"]"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    String::from_utf8(out.stderr).unwrap()
+}
+
+// S28-12: an example, and a binary with required features, are built under
+// the cfg (the binary with its features), so a model in one stops the
+// build; a library depending on morm that is only a cdylib is refused.
+// covers: R-0046
+#[test]
+fn models_in_examples_and_required_feature_binaries_stop_the_build() {
+    let dir = fixture("targets");
+    let env = clean_env();
+    let model = "#[morm::model(table = \"in_target\")]\npub struct M {\n    pub x: i64,\n}\n\n\
+                 fn main() {}\n";
+    // An example and a required-features binary with no models build.
+    let demo = dir.join("shop/examples/demo.rs");
+    write(&demo, "fn main() {}\n");
+    append(
+        &dir.join("app/Cargo.toml"),
+        "\n[features]\ntool = []\n\n[[bin]]\nname = \"tool\"\npath = \"src/tool.rs\"\n\
+         required-features = [\"tool\"]\n",
+    );
+    let tool = dir.join("app/src/tool.rs");
+    write(&tool, "fn main() {}\n");
+    manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+
+    write(&demo, model);
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with("building the examples of morm-mgr-shop with --cfg morm_mgr"),
+        "{e}"
+    );
+    let stderr = build_stderr(&dir, &["--examples", "-p", "morm-mgr-shop"]);
+    assert!(stderr.contains("model `M` is in a binary crate"), "{stderr}");
+    write(&demo, "fn main() {}\n");
+
+    write(&tool, model);
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with(
+            "building morm-mgr-app's binary tool with its required features (tool) and --cfg \
+             morm_mgr"
+        ),
+        "{e}"
+    );
+    let stderr = build_stderr(
+        &dir,
+        &["-p", "morm-mgr-app", "--bin", "tool", "--features", "tool"],
+    );
+    assert!(stderr.contains("model `M` is in a binary crate"), "{stderr}");
+    write(&tool, "fn main() {}\n");
+
+    // A cdylib-only library that depends on morm: refused before building.
+    let ws = read(&dir.join("Cargo.toml")).replace("\"shop\"]", "\"shop\", \"cdy\"]");
+    write(&dir.join("Cargo.toml"), &ws);
+    package(
+        &dir.join("cdy"),
+        "morm-mgr-cdy",
+        "morm.workspace = true",
+        "[lib]\ncrate-type = [\"cdylib\"]\n",
+        "",
+    );
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with("morm-mgr-cdy 0.1.0 (")
+            && e.contains("only a cdylib or staticlib")
+            && e.contains("add \"rlib\" to its [lib] crate-type"),
+        "{e}"
+    );
+}
+
+// A crate from a git repository is written with its own source and
+// reference, so cargo resolves the one crate the workspace uses, not a
+// second copy. On the small workspace, whose stand-in morm needs nothing
+// from a registry, with a cargo home of its own for the clone.
+// covers: R-0046
+#[test]
+fn a_git_crate_is_written_with_its_own_source() {
+    let dir = small_workspace("small-git");
+    let repo_dir = project("small-git-repo");
+    package(
+        &repo_dir,
+        "git-models",
+        &format!(
+            "morm = {{ path = {} }}",
+            toml_str(dir.join("morm").to_str().unwrap())
+        ),
+        "[workspace]\n",
+        "use morm as _;\n",
+    );
+    let vcs = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"])
+            .args(args)
+            .current_dir(&repo_dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    vcs(&["init", "-q", "-b", "main"]);
+    vcs(&["add", "."]);
+    vcs(&["commit", "-q", "-m", "models"]);
+    let url = format!("file://{}", repo_dir.display());
+    append(
+        &dir.join("lib/Cargo.toml"),
+        &format!("git-models = {{ git = {}, branch = \"main\" }}\n", toml_str(&url)),
+    );
+    write(
+        &dir.join(".cargo/config.toml"),
+        &format!(
+            "[build]\ntarget-dir = {}\n",
+            toml_str(shared_target().to_str().unwrap())
+        ),
+    );
+    let env = clean_env().set("CARGO_HOME", scratch().join("small-git-cargo-home"));
+    manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    let line = format!(
+        "git-models = {{ git = {}, branch = \"main\", default-features = false }}\n",
+        toml_str(&url)
+    );
+    let toml = read(&dir.join(PACKAGE).join("Cargo.toml"));
+    assert!(toml.contains(&line), "{toml}");
+    assert!(read(&dir.join(PACKAGE).join(CRATES_RS)).contains("use git_models as _;\n"));
+    let meta = metadata(&dir, &env).unwrap();
+    let copies = list(&meta, "packages")
+        .unwrap()
+        .iter()
+        .filter(|p| text(p, "name").unwrap() == "git-models")
+        .count();
+    assert_eq!(copies, 1);
+}
+
+// The sources morm-admin writes, and the one it refuses: crates.io by its
+// exact version, git by its URL and reference, a path relative to
+// morm-mgr; any other registry names the crate and what to do. A crate's
+// resolved features turn its defaults off, so only those are on.
+// covers: R-0046
+#[test]
+fn each_source_is_written_as_cargo_resolves_it() {
+    let pkg = |source: Option<&'static str>| Package {
+        id: "x",
+        name: "models",
+        version: "1.2.3",
+        source,
+        dir: PathBuf::from("/w/models"),
+        lib: Some("models".into()),
+        unlinkable_lib: false,
+        bin: false,
+        example: false,
+        required: Vec::new(),
+    };
+    let mgr = Path::new("/w/morm-mgr");
+    assert_eq!(
+        dep_line("models", &pkg(None), mgr, &["default", "pg"]).unwrap(),
+        "models = { path = \"../models\", default-features = false, features = [\"default\", \"pg\"] }"
+    );
+    assert_eq!(
+        dep_line("models-2", &pkg(Some(CRATES_IO)), mgr, &[]).unwrap(),
+        "models-2 = { package = \"models\", version = \"=1.2.3\", default-features = false }"
+    );
+    for (source, keys) in [
+        (
+            "git+https://example.com/m.git?branch=feat%2Fx#0123abcd",
+            "git = \"https://example.com/m.git\", branch = \"feat/x\"",
+        ),
+        (
+            "git+https://example.com/m.git?tag=v1#0123abcd",
+            "git = \"https://example.com/m.git\", tag = \"v1\"",
+        ),
+        (
+            "git+https://example.com/m.git?rev=0123#0123abcd",
+            "git = \"https://example.com/m.git\", rev = \"0123\"",
+        ),
+        (
+            "git+https://example.com/m.git#0123abcd",
+            "git = \"https://example.com/m.git\"",
+        ),
+    ] {
+        assert_eq!(
+            dep_line("models", &pkg(Some(source)), mgr, &[]).unwrap(),
+            format!("models = {{ {keys}, default-features = false }}")
+        );
+    }
+    let e = dep_line(
+        "models",
+        &pkg(Some("sparse+https://my-registry.example/index/")),
+        mgr,
+        &[],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        e.starts_with("models 1.2.3 comes from sparse+https://my-registry.example/index/")
+            && e.contains(&format!("above the `{CRATES_BEGIN}` line")),
+        "{e}"
+    );
+}
+
+// What counts as morm-admin's own between the markers: the lines it wrote
+// last time (by the hash crates.rs records), or ones it would write now;
+// blank lines are harmless. Anything else is named.
+// covers: R-0046
+#[test]
+fn only_morm_admins_own_lines_between_the_markers_are_replaced() {
+    let dir = project("between");
+    let mine = "a = { path = \"../a\", default-features = false }\n";
+    let now = vec!["b = { path = \"../b\", default-features = false }".to_owned()];
+    write(
+        &dir.join(CRATES_RS),
+        &format!("{LINES_RECORD}{}\n", fnv(mine.as_bytes())),
+    );
+    assert!(check_between(mine, &now, &dir).is_ok());
+    assert!(check_between(&format!("\n{}\n", now[0]), &now, &dir).is_ok());
+    let e = check_between(&format!("{mine}c = \"1\"\n"), &now, &dir)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("wouldn't write `a = { path = \"../a\", default-features = false }`, `c = \"1\"`"),
+        "{e}"
+    );
+    std::fs::remove_file(dir.join(CRATES_RS)).unwrap();
+    assert!(check_between(mine, &now, &dir).is_err());
+    assert!(check_between("", &now, &dir).is_ok());
 }
