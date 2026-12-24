@@ -29,6 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use tokio_postgres::types::{FromSql, Kind, Type};
 use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 
 use crate::error::Result;
@@ -113,6 +114,16 @@ pub const PINNED: &[(&str, &str)] = &[
 /// Every setting in [`PINNED`] is set for the transaction alone while it
 /// reads, and is the same afterwards as before, also when the read fails
 /// while the transaction can still run a statement.
+///
+/// A cancelled read doesn't put them back: when this future is dropped
+/// before it's done (a timeout, a `select!`), the pinned values, among them
+/// `TimeZone = UTC` and an empty `search_path`, stay in force in `tx` until
+/// it ends, so a caller that cancels it rolls `tx` back instead of carrying
+/// on in it.
+///
+/// Text the server sends that isn't UTF-8, as a non-ASCII name is when the
+/// session has set its own `client_encoding` to something else, is
+/// `Error::Postgres`, never a panic.
 pub async fn read_in(tx: &Transaction<'_>) -> Result<Schema> {
     let before = settings(tx).await?;
     set(tx, PINNED.iter().map(|(name, value)| (*name, *value))).await?;
@@ -139,6 +150,7 @@ async fn settings(tx: &Transaction<'_>) -> Result<Vec<String>> {
     let row = tx
         .query_one(&format!("SELECT {}", columns.join(", ")), &[])
         .await?;
+    checked(std::slice::from_ref(&row))?;
     Ok((0..PINNED.len()).map(|i| row.get(i)).collect())
 }
 
@@ -170,6 +182,50 @@ async fn set<'v>(
     tx.query_typed(&format!("SELECT {}", columns.join(", ")), &params)
         .await?;
     Ok(())
+}
+
+/// Checks that every text value in `rows`, arrays of text included, is
+/// UTF-8, so the reader's `row.get` calls never panic. A session that set
+/// its own `client_encoding` to something else gets a non-ASCII name in
+/// that encoding, which is then `Error::Postgres` naming the column.
+fn checked(rows: &[Row]) -> Result<()> {
+    for row in rows {
+        for i in 0..row.len() {
+            row.try_get::<_, Utf8>(i)?;
+        }
+    }
+    Ok(())
+}
+
+/// Decodes any value, checking a text one, or an array of text, is UTF-8.
+struct Utf8;
+
+impl<'a> FromSql<'a> for Utf8 {
+    fn from_sql(
+        ty: &Type,
+        raw: &'a [u8],
+    ) -> std::result::Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        match ty.kind() {
+            Kind::Array(element) if <&str as FromSql>::accepts(element) => {
+                <Vec<Option<&str>> as FromSql>::from_sql(ty, raw)?;
+            }
+            _ if <&str as FromSql>::accepts(ty) => {
+                <&str as FromSql>::from_sql(ty, raw)?;
+            }
+            _ => {}
+        }
+        Ok(Utf8)
+    }
+
+    fn from_sql_null(
+        _: &Type,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(Utf8)
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
 }
 
 struct Reader<'a, 't> {
@@ -206,7 +262,9 @@ struct Relation {
 
 impl Reader<'_, '_> {
     async fn rows(&self, sql: &str) -> Result<Vec<Row>> {
-        Ok(self.tx.query(sql, &[]).await?)
+        let rows = self.tx.query(sql, &[]).await?;
+        checked(&rows)?;
+        Ok(rows)
     }
 
     async fn read(&self) -> Result<Schema> {

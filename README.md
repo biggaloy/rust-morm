@@ -142,7 +142,12 @@ Use this when:
 ## The scratch server
 
 - `makemigrations` builds and reads temporary databases on a scratch server, `[migrations] scratch_url` or `MORM_SCRATCH_URL`: a Postgres where its role can `CREATE DATABASE`, never staging or production.
-- Each is named `morm_scratch_<hex>` and dropped when `makemigrations` is done with it, after an error, a timeout or Ctrl-C too. A `makemigrations` killed where it can't clean up (`kill -9`, a power cut) can leave one: it's safe to drop, and the next `makemigrations` as the same role drops it at start once no session is on it and it's over an hour old.
+- Each is named `morm_scratch_<hex>` and dropped when `makemigrations` is done with it, after an error, a timeout, a panic or Ctrl-C too. A `makemigrations` killed where it can't clean up (`kill -9`, a power cut), or a drop the server refused, can leave one: it's safe to drop, and the next `makemigrations` as the same role drops it at start once no session is on it and it's over an hour old.
+- `morm_migrate::catalog::read_in(&tx)` reads a schema inside a transaction you have open, pinning the settings that change how Postgres prints for that transaction and putting them back when it's done. A cancelled `read_in` (a timeout, a `select!`) doesn't put them back: `TimeZone = UTC`, an empty `search_path` and the rest stay in force in that transaction until it ends, so timestamps read and written in it would be in UTC. Roll the transaction back after a cancel instead of carrying on in it.
+
+Use this when:
+
+- `catalog::read_in(&tx)`: the schema must be read in the same transaction as other work, such as a migration's before it commits; roll `tx` back if the read is cancelled. Otherwise use `catalog::read(&mut client)`, which reads in a transaction of its own.
 
 ## Requirements
 

@@ -1288,3 +1288,21 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
     session.close().await;
     db.drop().await.unwrap();
 }
+
+// covers: R-0546
+#[tokio::test]
+async fn a_session_that_sets_its_own_client_encoding_gets_an_error_not_a_panic() {
+    let mut db = database("CREATE SCHEMA \"café\"; CREATE TABLE \"café\".t (a int);").await;
+    assert!(db.read().await.unwrap().schemas.contains_key("café"));
+    run(db.session().client(), "SET client_encoding = 'LATIN1'").await;
+    let read = morm_migrate::catalog::read(db.session_mut().client_mut()).await;
+    match read {
+        Err(morm_migrate::Error::Postgres(e)) => {
+            assert!(e.to_string().contains("deserializing"), "{e}")
+        }
+        other => panic!("expected Error::Postgres, got {other:?}"),
+    }
+    run(db.session().client(), "SET client_encoding = 'UTF8'").await;
+    assert!(db.read().await.unwrap().schemas.contains_key("café"));
+    db.drop().await.unwrap();
+}
