@@ -23,6 +23,11 @@
 //!   hold check. With no `MORM_TEST_DSN`, those tests restart the local
 //!   server with `pg_ctl`. Every workflow that runs these tests against a
 //!   service container sets it (ci.yml, nightly.yml, release.yml).
+//! - The `de_DE.UTF-8` locale, where the server runs, for step 29's catalog
+//!   reader test, which sets `lc_monetary` to it. Build it with
+//!   `localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8`; ci.yml,
+//!   nightly.yml and release.yml build it in the server's container. With no
+//!   `MORM_TEST_DSN`, the throwaway server needs it on this host.
 //!
 //! A server that can't be reached fails the test. Nothing is skipped.
 

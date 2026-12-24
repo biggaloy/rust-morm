@@ -194,6 +194,16 @@ Use this when:
 - Postgres stores microseconds and chrono and the `time` crate nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
 - Timestamps are the `time` crate's (the `time` feature, on by default) or chrono's (the `chrono` feature, opt-in, since chrono is unmaintained upstream; see the notice above); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default, and so do the `"common_uuid"` and `"pk_uuid_only"` bases, which without it are a compile error saying so.
 
+## The scratch server
+
+- `makemigrations` builds and reads temporary databases on a scratch server, `[migrations] scratch_url` or `MORM_SCRATCH_URL`: a Postgres where its role can `CREATE DATABASE`, never staging or production.
+- Each is named `morm_scratch_<hex>` and dropped when `makemigrations` is done with it, after an error, a timeout, a panic or Ctrl-C too. A `makemigrations` killed where it can't clean up (`kill -9`, a power cut), or a drop the server refused, can leave one: it's safe to drop, and the next `makemigrations` as the same role drops it at start once no session is on it and it's over an hour old.
+- `morm_migrate::catalog::read_in(&tx)` reads a schema inside a transaction you have open, pinning the settings that change how Postgres prints for that transaction and putting them back when it's done. A cancelled `read_in` (a timeout, a `select!`) doesn't put them back: `TimeZone = UTC`, an empty `search_path`, `client_encoding = UTF8` and the rest stay in force in that transaction until it ends, so timestamps read and written in it would be in UTC. Roll the transaction back after a cancel instead of carrying on in it.
+
+Use this when:
+
+- `catalog::read_in(&tx)`: the schema must be read in the same transaction as other work, such as a migration's before it commits; roll `tx` back if the read is cancelled. Otherwise use `catalog::read(&mut client)`, which reads in a transaction of its own.
+
 ## Enums, domains and composites
 
 - `#[derive(morm::TextEnum)]` stores each variant's Rust spelling, `Pending` as `Pending`, in a `text` or `varchar` column with a CHECK listing them, so adding or removing a value is an ordinary migration. Prefer it to a Postgres enum.

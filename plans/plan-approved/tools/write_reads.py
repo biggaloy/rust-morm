@@ -208,6 +208,9 @@ STEPS = {
            ("33", None)],                             # morm-admin carries morm-migrate "as step 33 has morm-admin do"
     "30": [("29", None),                              # "under step 29's rule" for a partition's key and identity
            ("39", None)],                             # "under step 39's rule" for statements Postgres carries to children
+    "32": [("29", "Migrations / Source of truth"),    # makemigrations replays the chain "through step 29's replay" (R-0544)
+           ("33", "Migrations / Runtime guarantees"),  # schema_before and schema_after "built as step 33 says" (R-0600)
+           ("33", "Migrations / Commands")],           # the same, from the reader's IR (R-1176)
     "33": [("10", None),                              # sslmode "as step 10 says"
            ("29", None),                              # "under step 29's rule" for a partition's key and identity
            ("32", None),                              # a decision's ID "as step 32 says of a deparsed body"
@@ -235,7 +238,7 @@ STEPS = {
            ("60", None)],                             # T-0236: revert runs online in step 60's form
     "41": [("12", None),                              # T-0297: the pooler job "as step 12 sets it up"
            ("14", "Managed enums"),                   # step 14's read of <n> at open, its last-read <n> and its catalog query
-           ("29", None),                              # "under step 29's rule for a partition's identity"
+           ("29", "Managed enums"),                   # "under step 29's rule for a partition's identity": R-1187 sits there
            ("30", None),                              # step 30's op that adds identity
            ("32", None),                              # "as step 32 does", step 32's exit codes, with-data proof and decision IDs
            ("33", None),                              # "as step 33's preflight says"

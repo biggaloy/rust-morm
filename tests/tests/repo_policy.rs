@@ -368,7 +368,17 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm-tests --features chrono --test types",
                 // Step 56: chrono's types inside a composite.
                 "cargo test --locked -p morm-tests --features chrono --test enum_types",
+                // Step 29: morm-migrate on its own, with its default
+                // features and with none, and rustls among its normal
+                // dependencies with no features (T-0327). Its reader test
+                // needs MONEY_LOCALE.
+                MONEY_LOCALE,
                 "cargo test --locked -p morm-migrate --all-features",
+                "cargo test --locked -p morm-migrate --no-default-features --features \
+                 postgres-tests",
+                "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \
+                 migrate-tree.out",
+                "grep -q \"rustls v\" migrate-tree.out",
             ],
         ),
         (
@@ -405,6 +415,12 @@ const SPACE_LOCALE: &str = "docker exec -i \"$SERVER\" sh -s /usr/lib/locale/mor
 /// container, for `lc_messages`.
 const MESSAGE_LOCALES: &str =
     "docker exec -i \"$SERVER\" sh -s < .github/scripts/message_locales.sh";
+
+/// Step 29's reader test: a locale in the server's container whose `money`
+/// prints otherwise than `C`'s, for `lc_monetary`; the image builds only
+/// `en_US`, whose `money` prints as `C`'s does.
+const MONEY_LOCALE: &str =
+    "docker exec \"$SERVER\" localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8";
 
 /// What step 10's tests need beside `MORM_TEST_DSN`, in every job that runs
 /// them: the server's socket and a second server's, and the variables naming
@@ -1223,6 +1239,10 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
             MESSAGE_LOCALES,
             "cargo test --locked --workspace",
             "cargo test --locked -p morm-tests --features chrono --test types",
+            // Step 29: morm-migrate's Postgres tests, behind their feature;
+            // its reader test needs MONEY_LOCALE.
+            MONEY_LOCALE,
+            "cargo test --locked -p morm-migrate --features postgres-tests",
         ],
     );
     assert_commands(
@@ -1246,7 +1266,10 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
     assert_commands(
         &nightly,
         "full-chain",
-        &["cargo test --locked -p morm-migrate --all-features"],
+        &[
+            MONEY_LOCALE,
+            "cargo test --locked -p morm-migrate --all-features",
+        ],
     );
     assert_commands(&nightly, "audit", &["cargo audit"]);
     assert_commands(
@@ -1931,6 +1954,10 @@ fn release_tests_publishes_and_builds_binaries_on_a_tag() {
             MESSAGE_LOCALES,
             "cargo test --locked --workspace",
             "cargo test --locked -p morm-tests --features chrono --test types",
+            // Step 29: morm-migrate's Postgres tests, behind their feature;
+            // its reader test needs MONEY_LOCALE.
+            MONEY_LOCALE,
+            "cargo test --locked -p morm-migrate --features postgres-tests",
         ],
     );
     assert_commands(&release, "publish", &["cargo publish --locked --workspace"]);

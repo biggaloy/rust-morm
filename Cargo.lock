@@ -731,6 +731,12 @@ name = "morm-migrate"
 version = "0.1.0-alpha"
 dependencies = [
  "morm-core",
+ "morm-tests",
+ "rcgen",
+ "rustls",
+ "tokio",
+ "tokio-postgres",
+ "tokio-rustls",
 ]
 
 [[package]]

@@ -250,3 +250,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S56-19** (composite `uuid` message): reads "its `sql` is `uuid[]`, a `uuid`" on a list; drop ", a `uuid`" and update the `.stderr`.
 
+### From step 29's focused check 5 (`reviews/step-29-check-5.md`, 2026-12-25), nit
+
+- **S29-24** (`crates/morm-migrate/tests/catalog.rs`): no test proves choice 22's ordering (client_encoding pinned before the other settings are read and restored); add a non-ASCII `search_path` to `a_session_in_another_client_encoding_reads_every_name_right` and check it's unchanged after `read` and `read_in`.
+
