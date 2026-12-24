@@ -1075,3 +1075,216 @@ async fn a_held_key_under_another_name_doesnt_match_a_declared_pk() {
     assert!(table(&s, "p5").matches(&p5_model));
     db.drop().await.unwrap();
 }
+
+/// Constants of every type whose printed form a setting changes, in
+/// defaults, CHECKs, a view, a materialized view and an index predicate.
+const PRINTED: &str = r"
+CREATE TABLE printed (
+  d date DEFAULT '2020-01-02',
+  ts timestamp DEFAULT '2020-01-02 03:04:05',
+  tz timestamptz DEFAULT '2020-01-02 03:04:05+00',
+  i interval DEFAULT '1 day 02:03:04',
+  s text DEFAULT E'a\\b',
+  f float8 DEFAULT '0.1234567890123456789',
+  r real DEFAULT 1.1,
+  b bytea DEFAULT '\x0102ff',
+  m money DEFAULT '1234.56',
+  CONSTRAINT printed_d CHECK (d > '2000-01-01'::date AND i < '10 days'::interval),
+  CONSTRAINT printed_s CHECK (s <> E'x\\y' AND m > '0.50'::money)
+);
+CREATE INDEX printed_partial ON printed (d)
+  WHERE tz > '2001-02-03 04:05:06+00' AND f <> '0.30000000000000004'::float8 AND b <> '\x00';
+CREATE VIEW printed_view AS
+  SELECT d, '2020-01-02'::date AS d2, '1 year 2 mons'::interval AS i2,
+         E'p\\q'::text AS s2, '\xdeadbeef'::bytea AS b2, '2.5'::money AS m2,
+         '2020-01-02 03:04:05+00'::timestamptz AS tz2, '1e-7'::float8 AS f2
+  FROM printed WHERE ts < '2030-01-01 00:00:00';
+CREATE MATERIALIZED VIEW printed_mat AS SELECT d, '3 hours'::interval AS h FROM printed;
+";
+
+/// Every setting the reader pins, set otherwise. The locale is one whose
+/// `money` prints otherwise than `C`'s; ci.yml builds it in the server's
+/// container.
+const OTHERWISE: &[(&str, &str)] = &[
+    ("search_path", "public"),
+    ("quote_all_identifiers", "on"),
+    ("standard_conforming_strings", "off"),
+    ("DateStyle", "SQL, DMY"),
+    ("IntervalStyle", "iso_8601"),
+    ("TimeZone", "Asia/Kathmandu"),
+    ("extra_float_digits", "-3"),
+    ("bytea_output", "escape"),
+    ("lc_monetary", "de_DE.UTF-8"),
+];
+
+/// The settings `client` has now, in `OTHERWISE`'s order.
+async fn shown(client: &tokio_postgres::Client) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, _) in OTHERWISE {
+        let row = client
+            .query_one("SELECT pg_catalog.current_setting($1)", &[name])
+            .await
+            .unwrap();
+        out.push(row.get(0));
+    }
+    out
+}
+
+/// `sql`'s value as text, printed under `client`'s settings.
+async fn printed(client: &tokio_postgres::Client, sql: &str) -> String {
+    client
+        .query_one(&format!("SELECT ({sql})::text"), &[])
+        .await
+        .unwrap()
+        .get(0)
+}
+
+// covers: R-0546
+#[tokio::test]
+async fn every_printing_setting_set_otherwise_reads_the_same() {
+    let pinned: Vec<&str> = morm_migrate::catalog::PINNED
+        .iter()
+        .map(|(n, _)| *n)
+        .collect();
+    let tested: Vec<&str> = OTHERWISE.iter().map(|(n, _)| *n).collect();
+    assert_eq!(pinned, tested, "every pinned setting is tested");
+
+    let mut db = database(PRINTED).await;
+    let expected = db.read().await.unwrap();
+    // The tests' session reads Postgres's default forms.
+    let t = table(&expected, "printed");
+    let default = |c: &str| t.columns[c].default.clone().unwrap();
+    assert_eq!(default("d"), "'2020-01-02'::date");
+    assert_eq!(default("i"), "'1 day 02:03:04'::interval");
+    assert_eq!(default("s"), r"'a\b'::text");
+    assert_eq!(default("b"), r"'\x0102ff'::bytea");
+    assert_eq!(
+        default("tz"),
+        "'2020-01-02 03:04:05+00'::timestamp with time zone"
+    );
+    assert!(
+        default("f").contains("0.12345678901234568"),
+        "{}",
+        default("f")
+    );
+    assert!(default("m").contains("$1,234.56"), "{}", default("m"));
+
+    // A role whose sessions start with every one set otherwise, but
+    // TimeZone, which the connector sets at startup.
+    const ROLE: &str = "morm_s29_printing_reader";
+    common::role(ROLE, "LOGIN").await;
+    let admin = common::admin().await;
+    let locale = OTHERWISE[8].1;
+    let has_locale = admin
+        .batch_execute(&format!("SET lc_monetary = '{locale}'"))
+        .await;
+    assert!(
+        has_locale.is_ok(),
+        "the server finds no {locale} locale: build it where the server runs, as ci.yml \
+         does (localedef -i de_DE -f UTF-8 de_DE.UTF-8): {has_locale:?}"
+    );
+    for (name, value) in OTHERWISE {
+        run(&admin, &format!("ALTER ROLE {ROLE} SET {name} = '{value}'")).await;
+    }
+    let url = common::socket_url(ROLE).replace("/postgres", &format!("/{}", db.name()));
+    let connector = morm_migrate::connect::Connector::new(
+        morm_core::config::Connection::from_url(&url, "MORM_SCRATCH_URL").unwrap(),
+    )
+    .unwrap();
+    let mut session = connector.open().await.unwrap();
+    // The session sets TimeZone itself, as a session can set anything, and
+    // as a pooler that drops the startup option leaves it to the role.
+    run(session.client(), "SET TimeZone = 'Asia/Kathmandu'").await;
+    let before = shown(session.client()).await;
+    for ((name, value), now) in OTHERWISE.iter().zip(&before) {
+        if *name != "lc_monetary" {
+            assert_eq!(now, value, "{name}");
+        }
+    }
+    // Under this session's settings each constant prints otherwise, so the
+    // pins are what makes the reads equal.
+    let c = session.client();
+    let ddef = "SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef \
+                WHERE adrelid = 'public.printed'::regclass AND adnum = 1";
+    let d: String = c.query_one(ddef, &[]).await.unwrap().get(0);
+    assert!(d.starts_with("'02/01/2020'"), "{d}");
+    for (sql, unpinned) in [
+        ("'1 day 02:03:04'::interval", "P1DT2H3M4S"),
+        (r"E'a\\b'::text", r"a\b"),
+        (r"E'\\x0102ff'::bytea", r"\001\002\377"),
+        ("1234.56::money", "1.234,56"),
+        ("0.1234567890123456789::float8", "0.123456789012"),
+        (
+            "'2020-01-02 03:04:05+00'::timestamptz",
+            "02/01/2020 08:49:05",
+        ),
+    ] {
+        let p = printed(c, sql).await;
+        assert!(p.contains(unpinned), "{sql}: {p}");
+    }
+    let s: String = c
+        .query_one(
+            "SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef \
+                    WHERE adrelid = 'public.printed'::regclass AND adnum = 5",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(s.contains(r"a\\b"), "{s}");
+
+    // read, in a transaction of its own.
+    let read = morm_migrate::catalog::read(session.client_mut())
+        .await
+        .unwrap();
+    assert_eq!(read, expected);
+    assert_eq!(shown(session.client()).await, before);
+    // read_in, in the caller's transaction, which has its settings as they
+    // were afterwards, a SET LOCAL among them, and can still run.
+    let tx = session.client_mut().transaction().await.unwrap();
+    tx.batch_execute("SET LOCAL extra_float_digits = 2")
+        .await
+        .unwrap();
+    let inside = morm_migrate::catalog::read_in(&tx).await.unwrap();
+    assert_eq!(inside, expected);
+    for ((name, _), value) in OTHERWISE.iter().zip(&before) {
+        let now: String = tx
+            .query_one("SELECT pg_catalog.current_setting($1)", &[name])
+            .await
+            .unwrap()
+            .get(0);
+        let want = if *name == "extra_float_digits" {
+            "2"
+        } else {
+            value
+        };
+        assert_eq!(now, want, "{name}");
+    }
+    tx.commit().await.unwrap();
+    assert_eq!(shown(session.client()).await, before);
+    session.close().await;
+
+    // A database that sets them reads the same too.
+    run(&admin, &format!("ALTER ROLE {ROLE} RESET ALL")).await;
+    for (name, value) in OTHERWISE {
+        run(
+            &admin,
+            &format!("ALTER DATABASE \"{}\" SET {name} = '{value}'", db.name()),
+        )
+        .await;
+    }
+    let mut session = connector.open().await.unwrap();
+    let ds: String = session
+        .client()
+        .query_one("SHOW DateStyle", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(ds, "SQL, DMY");
+    let read = morm_migrate::catalog::read(session.client_mut())
+        .await
+        .unwrap();
+    assert_eq!(read, expected);
+    session.close().await;
+    db.drop().await.unwrap();
+}

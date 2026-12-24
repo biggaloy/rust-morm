@@ -7,7 +7,11 @@
 //!
 //! It reads with `search_path` set to empty for its own transaction, so every
 //! name Postgres prints is schema-qualified, whatever the connection's
-//! `search_path` is, and reads the same on every database. It reads every
+//! `search_path` is, and reads the same on every database. Every other
+//! setting that changes how Postgres prints a constant, a name or an
+//! expression is pinned for the read too, to the values in [`PINNED`], and
+//! put back afterwards, so the reader reads the same whatever the session's,
+//! the role's or the database's settings are (R-0546). It reads every
 //! schema but Postgres's own and morm's ledger, `_morm`, and leaves out every
 //! object an extension owns.
 //!
@@ -76,23 +80,96 @@ pub async fn read(client: &mut Client) -> Result<Schema> {
     Ok(schema)
 }
 
+/// The settings the reader pins for its read, with the values it reads
+/// under, each one changing how Postgres prints something the catalog
+/// functions return (R-0546):
+///
+/// - `search_path`: empty, so every name is printed schema-qualified;
+/// - `quote_all_identifiers`: off, so a name is quoted only where it must be;
+/// - `standard_conforming_strings`: on, so a backslash in a string constant
+///   is printed once, not doubled;
+/// - `DateStyle`, `IntervalStyle` and `TimeZone`: `ISO, MDY`, `postgres` and
+///   `UTC`, for `date`, `time`, `timestamp`, `timestamptz` and `interval`
+///   constants;
+/// - `extra_float_digits`: 1, Postgres's default, so a `real` or `double
+///   precision` constant prints in its shortest exact form;
+/// - `bytea_output`: `hex`, for `bytea` constants;
+/// - `lc_monetary`: `C`, for `money` constants, whose currency sign and
+///   separators otherwise follow the locale.
+pub const PINNED: &[(&str, &str)] = &[
+    ("search_path", ""),
+    ("quote_all_identifiers", "off"),
+    ("standard_conforming_strings", "on"),
+    ("DateStyle", "ISO, MDY"),
+    ("IntervalStyle", "postgres"),
+    ("TimeZone", "UTC"),
+    ("extra_float_digits", "1"),
+    ("bytea_output", "hex"),
+    ("lc_monetary", "C"),
+];
+
 /// Reads the database inside a transaction the caller has open, such as a
-/// migration's before it commits, where a fingerprint is read (R-0986). The
-/// transaction's `search_path` is the same afterwards.
+/// migration's before it commits, where a fingerprint is read (R-0986).
+/// Every setting in [`PINNED`] is set for the transaction alone while it
+/// reads, and is the same afterwards as before, also when the read fails
+/// while the transaction can still run a statement.
 pub async fn read_in(tx: &Transaction<'_>) -> Result<Schema> {
-    let before: String = tx
-        .query_one("SELECT pg_catalog.current_setting('search_path')", &[])
-        .await?
-        .get(0);
-    tx.execute("SELECT pg_catalog.set_config('search_path', '', true)", &[])
-        .await?;
-    let schema = Reader { tx }.read().await?;
-    tx.query_typed(
-        "SELECT pg_catalog.set_config('search_path', $1, true)",
-        &[(&before, tokio_postgres::types::Type::TEXT)],
+    let before = settings(tx).await?;
+    set(tx, PINNED.iter().map(|(name, value)| (*name, *value))).await?;
+    let read = Reader { tx }.read().await;
+    let restored = set(
+        tx,
+        PINNED
+            .iter()
+            .zip(&before)
+            .map(|((name, _), value)| (*name, value.as_str())),
     )
-    .await?;
+    .await;
+    let schema = read?;
+    restored?;
     Ok(schema)
+}
+
+/// The current values of the settings in [`PINNED`], in its order.
+async fn settings(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let columns: Vec<String> = PINNED
+        .iter()
+        .map(|(name, _)| format!("pg_catalog.current_setting('{name}')"))
+        .collect();
+    let row = tx
+        .query_one(&format!("SELECT {}", columns.join(", ")), &[])
+        .await?;
+    Ok((0..PINNED.len()).map(|i| row.get(i)).collect())
+}
+
+/// Sets each `(name, value)` for the transaction alone, in one statement,
+/// the values sent as parameters.
+async fn set<'v>(
+    tx: &Transaction<'_>,
+    pairs: impl Iterator<Item = (&'static str, &'v str)>,
+) -> Result<()> {
+    let pairs: Vec<(&str, &str)> = pairs.collect();
+    let columns: Vec<String> = pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| format!("pg_catalog.set_config('{name}', ${}, true)", i + 1))
+        .collect();
+    let values: Vec<String> = pairs.iter().map(|(_, v)| (*v).to_owned()).collect();
+    let params: Vec<(
+        &(dyn tokio_postgres::types::ToSql + Sync),
+        tokio_postgres::types::Type,
+    )> = values
+        .iter()
+        .map(|v| {
+            (
+                v as &(dyn tokio_postgres::types::ToSql + Sync),
+                tokio_postgres::types::Type::TEXT,
+            )
+        })
+        .collect();
+    tx.query_typed(&format!("SELECT {}", columns.join(", ")), &params)
+        .await?;
+    Ok(())
 }
 
 struct Reader<'a, 't> {
