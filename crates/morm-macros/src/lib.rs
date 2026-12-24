@@ -287,13 +287,20 @@ pub fn derive_pg_domain(input: TokenStream) -> TokenStream {
 ///
 /// morm never reads the composite's attribute types, so nothing checks a
 /// field's type against its attribute's unless the field names it with
-/// `#[pg_composite(sql = "..")]`, checked at compile time as a model field's
-/// `sql` is. Give each field the type its attribute maps to elsewhere in
-/// morm: a time on a narrower attribute loses the rest of its value when
-/// written, with no error (an instant on `date` keeps only the date, on
-/// `time` only the time of day; a time on `timetz` takes the session's
-/// offset), and only the read afterwards fails; an `f64` on `real` is
-/// rounded.
+/// `#[pg_composite(sql = "..")]`, the attribute's type as it was created,
+/// checked at compile time as a model field's `sql` is, and refusing too a
+/// type whose text form the attribute reads as another value: an integer on
+/// `uuid`, an `f32` on `float8`. Give each field a type its attribute maps
+/// to inside a composite, as elsewhere in morm but `uuid` only to `Uuid` and
+/// `float8` only to `f64`: a time on a narrower attribute loses the rest of
+/// its value when written, with no error (an instant on `date` keeps only
+/// the date, on `time` only the time of day; a time on `timetz` takes the
+/// session's offset), and only the read afterwards fails; an `f64` on
+/// `real` is rounded; a `u128` on `uuid` is written as decimal digits, which
+/// `uuid` reads as hex, so a 32-digit value is stored as another UUID; an
+/// `f32` on `float8` is stored as the `float8` nearest its decimal text. A
+/// `PgDomain` field is written as its inner type's text, and nothing checks
+/// its domain's base type.
 #[proc_macro_derive(PgComposite, attributes(pg_type, pg_composite))]
 pub fn derive_pg_composite(input: TokenStream) -> TokenStream {
     pg_types::derive(pg_types::Derive::PgComposite, input.into()).into()
