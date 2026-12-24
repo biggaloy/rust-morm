@@ -4,16 +4,14 @@
 use std::fmt;
 use std::future::Future;
 use std::panic::Location;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use deadpool::managed::{self, Object};
-use futures_core::Stream;
 use morm_core::config::Pooler;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio_postgres::Client;
 use tokio_postgres::error::{DbError, Severity, SqlState};
 
 use crate::conn::{Conn, Db, Query, RowSink, Tx};
@@ -700,51 +698,67 @@ impl Conn for Held {
         None
     }
 
-    /// Runs one statement on the held connection, sent unnamed with
-    /// `query_typed`; step 14 adds the statement caches.
-    async fn run<P, S>(&self, query: Query<'_, P>, mut sink: S) -> Result<S::Output>
+    /// Runs one statement on the held connection, through its statement
+    /// caches as on `db`. A stale session on it is row A4's: `SchemaChanged`
+    /// on an old connection, which is replaced when it's released, as every
+    /// held connection is closed then (R-0981).
+    async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
     where
         P: Params + ?Sized,
         S: RowSink,
     {
         let mut inner = self.ready(By::Statement).await?;
-        inner.in_flight = true;
-        let client: &Client = inner.object.as_ref().expect("ready").client();
-        let result = rows(client, &query, &mut sink).await;
-        inner.in_flight = false;
-        match result {
-            Ok(rows) => sink.finish(rows),
-            Err(Failure::Sink(e)) => Err(e),
-            Err(Failure::Postgres(e)) => Err(self.failed(&mut inner, e, By::Statement).await),
-        }
+        let mut hand = HeldHand {
+            held: self,
+            inner: &mut inner,
+        };
+        crate::exec::run(&mut hand, query, sink).await
     }
 }
 
-/// Why a statement stopped.
-enum Failure {
-    Postgres(tokio_postgres::Error),
-    Sink(Error),
+/// A held connection as the statement runner sees it.
+struct HeldHand<'h, 'i> {
+    held: &'h Held,
+    inner: &'i mut Inner,
 }
 
-/// Runs `query` and hands each row to `sink`: the rows it affected or
-/// returned.
-async fn rows<P, S>(client: &Client, query: &Query<'_, P>, sink: &mut S) -> Result<u64, Failure>
-where
-    P: Params + ?Sized,
-    S: RowSink,
-{
-    let stream = client
-        .query_typed_raw(query.text, query.params.bind())
-        .await
-        .map_err(Failure::Postgres)?;
-    let mut stream = pin!(stream);
-    let mut count = 0_u64;
-    while let Some(row) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
-        sink.row(row.map_err(Failure::Postgres)?)
-            .map_err(Failure::Sink)?;
-        count += 1;
+impl crate::exec::Hand for HeldHand<'_, '_> {
+    fn slot(&mut self) -> &mut Slot {
+        self.inner.object.as_mut().expect("ready")
     }
-    Ok(stream.rows_affected().unwrap_or(count))
+
+    fn object(&mut self) -> &mut Object<Manager> {
+        self.inner.object.as_mut().expect("ready")
+    }
+
+    fn core(&self) -> &managed::Pool<Manager> {
+        &self.held.core
+    }
+
+    fn held(&self) -> bool {
+        true
+    }
+
+    fn budget_room(&self) -> bool {
+        false
+    }
+
+    fn in_flight(&mut self, on: bool) {
+        self.inner.in_flight = on;
+    }
+
+    fn finished(&mut self, _: Option<&tokio_postgres::Error>) {}
+
+    async fn checkout_again(&mut self) -> Result<()> {
+        // Behind PgBouncer there's no db.hold(): row C2 never reaches here.
+        Err(Error::PoolerMode {
+            feature: "db.hold()",
+        })
+    }
+
+    async fn error(&mut self, e: tokio_postgres::Error) -> Error {
+        self.held.failed(self.inner, e, By::Statement).await
+    }
 }
 
 /// Whether the server ended the session: an error sent as `FATAL` or

@@ -13,7 +13,9 @@ mod connect;
 pub mod convert;
 mod decode;
 mod encode;
+mod errmap;
 mod error;
+mod exec;
 mod groups;
 mod hold;
 mod hooks;
@@ -29,6 +31,7 @@ pub mod query;
 mod rules;
 mod schema_support;
 mod sqltext;
+mod stale;
 mod stats;
 mod text_time;
 #[cfg(feature = "time")]
@@ -173,15 +176,18 @@ pub mod __private {
         pub use crate::bases::{Common, CommonUuid, PkOnly, PkUuidOnly};
     }
 
-    /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
-    /// One of morm's own errors an encoder or decoder returned comes back as
-    /// itself, such as `Error::UnknownEnumValue` (R-0979).
+    /// A driver error as morm's typed error, as every statement's error and
+    /// `#[model]`'s `from_row` map it (R-0434): one of morm's own errors an
+    /// encoder or decoder returned comes back as itself, such as
+    /// `Error::UnknownEnumValue` (R-0979); a lost connection is
+    /// `ConnectionLost`; a SQLSTATE a variant names, that variant, such as
+    /// `Error::Unique` for `23505` or `Error::InvalidText` for a NUL byte in
+    /// text (R-0208); anything else `Error::Postgres`.
     pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {
-        match crate::pg_types::own_error(&e) {
-            Some(own) => own,
-            None => crate::Error::Postgres(Box::new(e)),
-        }
+        crate::errmap::map(e)
     }
+
+    pub use crate::errmap::{unique_field, with_unique_field};
 }
 
 /// Holds a model's schema metadata, which `#[model]` writes inside it: kept

@@ -835,13 +835,19 @@ impl Conn for Db {
         None
     }
 
-    #[expect(unused_variables, reason = "step 14 implements it")]
+    /// Takes one connection for one statement, runs it through the
+    /// connection's statement caches, and hands each row to `sink` while the
+    /// connection is held; the connection goes back to the pool after. A
+    /// stale statement or session outside a transaction is repaired here, by
+    /// the stale-session machine's rows A1 to A4, C1 and C2, and every error
+    /// is mapped through `__private::pg_error` (R-0434).
     async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
     where
         P: Params + ?Sized,
         S: RowSink,
     {
-        unimplemented!("step 14")
+        let mut conn = self.pool.checkout().await?;
+        crate::exec::run(&mut conn, query, sink).await
     }
 }
 

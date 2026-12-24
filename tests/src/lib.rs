@@ -30,6 +30,7 @@ pub mod bases;
 pub mod contracts;
 pub mod groups;
 pub mod models;
+pub mod session;
 
 use std::env;
 use std::fs;
