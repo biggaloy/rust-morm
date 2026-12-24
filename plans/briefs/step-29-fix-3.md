@@ -1,6 +1,6 @@
 # Brief: step 29, focused fix 3 (review 3's S29-17, S29-18)
 
-Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-29-schema-ir` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `3f8e153`, CI green, R-0543 and R-0595 changed, 2026-12-24. Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-29-schema-ir` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
