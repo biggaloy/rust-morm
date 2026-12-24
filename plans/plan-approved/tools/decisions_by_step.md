@@ -192,7 +192,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-10 Decisions; 0 read, 10 in text.
+11 Decisions; 0 read, 11 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -204,6 +204,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0175)
 - in text: Step 07's review 2 (2026-12-24) (names the step)
 - in text: Step 07's review 2 choice (2026-12-24) (names the step)
+- in text: Step 07's focused fix 3 (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
@@ -546,7 +547,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -566,6 +567,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's review 1 (2026-12-24) (names the step)
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
 - in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-1301, T-0337)
+- in text: Step 07's focused fix 3 (2026-12-24) (names the step)
 
 ## Step 18: Updates and deletes
 
@@ -711,12 +713,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 28: Registration and `morm-mgr`
 
-9 Decisions; 0 read, 9 in text.
+11 Decisions; 0 read, 11 in text.
 
 - in text: Step 28 built (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's question (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's review 1 (2026-12-24) (names the step)
 - in text: Step 28's review 1 choices (2026-12-24) (names the step)
+- in text: Step 28's fix round 3 (2026-12-24) (IDs here: R-0046)
+- in text: Step 28's fix 3 question (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0045, R-0046)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0046)
