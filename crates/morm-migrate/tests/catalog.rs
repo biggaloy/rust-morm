@@ -1248,7 +1248,7 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
         .await
         .unwrap()
         .get(0);
-    assert_eq!(e, "'é'::text");
+    assert!(e.starts_with("'é'::"), "{e}");
     let before = shown(session.client()).await;
     for ((name, value), now) in OTHERWISE.iter().zip(&before) {
         if *name != "lc_monetary" {

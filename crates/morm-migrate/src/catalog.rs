@@ -135,7 +135,11 @@ const ENCODING: &str = "client_encoding";
 /// server sends that isn't UTF-8 is `Error::Postgres`, never a panic.
 pub async fn read_in(tx: &Transaction<'_>) -> Result<Schema> {
     let encoding = settings(tx, |name| name == ENCODING).await?;
-    set(tx, PINNED.iter().filter(|(name, _)| *name == ENCODING).copied()).await?;
+    set(
+        tx,
+        PINNED.iter().filter(|(name, _)| *name == ENCODING).copied(),
+    )
+    .await?;
     let read = read_pinned(tx).await;
     let restored = set(
         tx,
