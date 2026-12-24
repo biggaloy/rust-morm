@@ -13,9 +13,15 @@
 pub mod budget;
 pub mod cast;
 pub mod config;
+#[doc(hidden)]
+pub mod json;
+pub mod manifest;
 pub mod meta;
 pub mod names;
 pub mod scan;
 pub mod warn;
 
-pub use meta::{ColumnMeta, ConstraintKind, ConstraintMeta, IndexMeta, ModelMeta};
+pub use meta::{
+    ColumnMeta, ConstraintKind, ConstraintMeta, IndexMeta, ModelMeta, ParamKind, ParamMeta,
+    QueryMeta,
+};

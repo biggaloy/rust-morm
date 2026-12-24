@@ -1,0 +1,19 @@
+[package]
+name = "morm-mgr"
+description = "Step 28's minimal morm-mgr: prints the JSON manifest of the fixture's models."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+morm.workspace = true
+# morm-admin writes the lines between these two on every manifest build:
+# every crate the workspace builds whose library depends on morm.
+# morm-admin: crates
+morm-mgr-audit = { path = "../audit", default-features = false }
+morm-mgr-billing = { path = "../billing", default-features = false }
+morm-mgr-shop = { path = "../shop", default-features = false }
+# morm-admin: end of crates

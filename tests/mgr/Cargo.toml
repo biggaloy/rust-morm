@@ -1,0 +1,19 @@
+# Step 28's fixture: a project of its own, as an app with morm is, with an
+# app, models in three crates and a minimal morm-mgr. morm-admin's tests copy
+# it, with the repository's Cargo.lock and this morm path made absolute, and
+# build the copies; it isn't a member of the repository's workspace, since
+# morm-admin writes morm-mgr's crate list from every crate of the workspace
+# that depends on morm.
+[workspace]
+resolver = "3"
+members = ["app", "audit", "billing", "morm-mgr", "shop"]
+
+[workspace.package]
+version = "0.1.0-alpha"
+edition = "2024"
+rust-version = "1.99.1"
+license = "BSD-3-Clause"
+repository = "https://github.com/biggaloy/rust-morm"
+
+[workspace.dependencies]
+morm = { path = "../../crates/morm" }

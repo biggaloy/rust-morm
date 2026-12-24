@@ -176,9 +176,11 @@ impl Fits<Option<Code>> for Code {
 }
 
 /// An enum with no fixed OID, as proof 13 and EA shape it: bound as its label
-/// in a `text` carrier, cast to its name, and read back as `::text`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// in a `text` carrier, cast to its name, and read back as `::text`. Default
+/// and Serialize let it be a model's field (step 28's manifest test).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
+    #[default]
     New,
     Paid,
 }
@@ -189,6 +191,12 @@ impl State {
             State::New => "new",
             State::Paid => "paid",
         }
+    }
+}
+
+impl serde::Serialize for State {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self.label())
     }
 }
 
