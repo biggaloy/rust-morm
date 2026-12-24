@@ -2611,6 +2611,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column), true);
     let meta = metadata(ir, &def);
     let row = quote!(::morm::__private::tokio_postgres::Row);
+    // Step 08: the group masks' types, from the model's groups.
+    let (global_ty, scoped_ty) = crate::groups::mask_types(ir);
 
     out.extend(quote!(
         #[doc(hidden)]
@@ -2668,8 +2670,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
 
         impl ::morm::Model for #ident {
             type Pk = #pk_ty;
-            type Global = ();
-            type Scoped = ();
+            type Global = #global_ty;
+            type Scoped = #scoped_ty;
             const TABLE: &'static str = #table_quoted;
             const SELECT: &'static str = #ident::SELECT;
 

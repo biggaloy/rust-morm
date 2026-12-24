@@ -74,13 +74,18 @@ pub use morm_macros::base;
 /// the `morm-macros` crate.
 pub use morm_macros::view;
 
+/// Declares the app's global groups, once per app: `morm::groups!(admin,
+/// staff);` emits the constant `G`, one field per group, and the app's mask
+/// type, `Mask`: see the `morm-macros` crate.
+pub use morm_macros::groups;
+
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
     Cache, Conn, ConnectOptions, Db, ExtraConn, Groups, Isolation, Once, Query, Retry, RowSink, Tx,
     TxOptions,
 };
 pub use error::{Error, FieldError, Result, SchemaFinding, ValidationErrors};
-pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo};
+pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo, UnknownGroup};
 pub use hold::{Held, HoldOptions, Notification};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
@@ -107,6 +112,10 @@ pub mod __private {
 
     pub use crate::decode::{
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
+    };
+    pub use crate::groups::{
+        IsGlobal, MaskOps, ModelGroups, NotGlobal, ScopedNameFree, field_open, mask_from_names,
+        scoped_name_free,
     };
     pub use crate::hooks::overrides;
     pub use crate::infer::{

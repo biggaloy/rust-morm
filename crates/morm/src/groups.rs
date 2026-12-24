@@ -24,6 +24,22 @@ pub trait MaskBits: Copy + Send + Sync + 'static {
     fn has(&self, bit: u16) -> bool;
 }
 
+impl<const N: usize> Bits<N> {
+    /// The mask with each of `bits` set, as `groups!` and `#[model]` write
+    /// their constants. A bit past the mask fails the constant's evaluation.
+    #[doc(hidden)]
+    pub const fn __from_bits(bits: &[u16]) -> Self {
+        let mut words = [0u64; N];
+        let mut i = 0;
+        while i < bits.len() {
+            let bit = bits[i] as usize;
+            words[bit / 64] |= 1 << (bit % 64);
+            i += 1;
+        }
+        Bits(words)
+    }
+}
+
 impl<const N: usize> MaskBits for Bits<N> {
     const EMPTY: Self = Bits([0; N]);
 
@@ -50,6 +66,116 @@ impl MaskBits for () {
     }
 }
 
+/// What the group checks do with two masks of one type, word by word
+/// (R-0282): implemented for every [`Bits`]`<N>`, for `()`, and for the mask
+/// `groups!` emits. Not public API.
+#[doc(hidden)]
+pub trait MaskOps: MaskBits {
+    /// Adds `other`'s bits to `self`.
+    fn union(&mut self, other: &Self);
+    /// Whether the two share a bit: the arrays ANDed word by word.
+    fn intersects(&self, other: &Self) -> bool;
+}
+
+impl<const N: usize> MaskOps for Bits<N> {
+    fn union(&mut self, other: &Self) {
+        for (a, b) in self.0.iter_mut().zip(other.0) {
+            *a |= b;
+        }
+    }
+
+    fn intersects(&self, other: &Self) -> bool {
+        self.0.iter().zip(other.0).any(|(a, b)| a & b != 0)
+    }
+}
+
+impl MaskOps for () {
+    fn union(&mut self, _other: &Self) {}
+
+    fn intersects(&self, _other: &Self) -> bool {
+        false
+    }
+}
+
+/// A name that isn't a group: what `from_names` returns for a name the mask
+/// doesn't know (R-0290). Group numbers change when the list changes, so an
+/// app stores names and converts them at run time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownGroup {
+    name: String,
+}
+
+impl UnknownGroup {
+    /// The name that isn't a group.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl fmt::Display for UnknownGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown group `{}`", self.name)
+    }
+}
+
+impl std::error::Error for UnknownGroup {}
+
+/// Builds a mask from group names through `place`, which puts a known name's
+/// bit in the mask and returns `None` for an unknown name, the error. Not
+/// public API: `groups!`'s `Mask::from_names` and `Mask::<M>::from_names`
+/// call it.
+#[doc(hidden)]
+pub fn mask_from_names<K, I>(
+    mut mask: K,
+    names: I,
+    mut place: impl FnMut(&mut K, &str) -> Option<()>,
+) -> Result<K, UnknownGroup>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    for name in names {
+        let name = name.as_ref();
+        if place(&mut mask, name).is_none() {
+            return Err(UnknownGroup {
+                name: name.to_owned(),
+            });
+        }
+    }
+    Ok(mask)
+}
+
+/// What every `#[model]` and view implements beside `Model`: its group
+/// table, and where its group names put their bits. Not public API; step 26
+/// checks queries against it.
+#[doc(hidden)]
+pub trait ModelGroups: Model<Global: MaskOps, Scoped: MaskOps> {
+    /// The grouped fields, by name, in field order. A field with no groups
+    /// has no entry, so it's never checked (R-0287).
+    const GROUPED_FIELDS: &'static [&'static str];
+    /// Each grouped field's groups as a mask, one entry per field of
+    /// `GROUPED_FIELDS`, each the size of a handle's mask (R-0286).
+    const GROUPED_MASKS: &'static [Mask<Self>];
+    /// The bit of one of the model's scoped groups.
+    fn scoped_bit(name: &str) -> Option<u16>;
+    /// A global group's bit: `Some(Some(bit))` when the model's `Global`
+    /// holds it, `Some(None)` for a global group of the app that the
+    /// model's `Global`, `()`, holds no bit for, and `None` for a name that
+    /// isn't a global group the model can see.
+    fn global_bit(name: &str) -> Option<Option<u16>>;
+}
+
+/// Whether a caller with `mask` may reach `field` of `M` (R-0273): a field
+/// with no groups is open to everyone, and a grouped one needs at least one
+/// of its groups. Not public API; step 26's checks call it.
+#[doc(hidden)]
+pub fn field_open<M: ModelGroups>(mask: &Mask<M>, field: &str) -> bool {
+    match M::GROUPED_FIELDS.iter().position(|f| *f == field) {
+        None => true,
+        Some(i) => mask.intersects(&M::GROUPED_MASKS[i]),
+    }
+}
+
 /// The groups a query on model `M` runs with: the app's global groups and
 /// `M`'s own scoped groups. A `Mask<Order>` where a `Mask<Product>` is
 /// expected is a type error.
@@ -65,6 +191,18 @@ impl<M: Model> Mask<M> {
         scoped: M::Scoped::EMPTY,
     };
 
+    /// The mask with no group in it: add groups with [`Mask::with`].
+    pub const fn new() -> Self {
+        Self::EMPTY
+    }
+
+    /// The mask holding `global` and `scoped`, as `#[model]` writes its
+    /// constants.
+    #[doc(hidden)]
+    pub const fn __from_parts(global: M::Global, scoped: M::Scoped) -> Self {
+        Mask { global, scoped }
+    }
+
     /// The global groups.
     pub fn global(&self) -> &M::Global {
         &self.global
@@ -74,6 +212,72 @@ impl<M: Model> Mask<M> {
     pub fn scoped(&self) -> &M::Scoped {
         &self.scoped
     }
+}
+
+impl<M: ModelGroups> Mask<M> {
+    /// The mask with `group` added: a global group, `G.admin`, or another
+    /// mask of the same model, such as one of its scoped groups,
+    /// `User::G.billing`.
+    #[must_use]
+    pub fn with(mut self, group: impl Into<Self>) -> Self {
+        let other = group.into();
+        self.global.union(&other.global);
+        self.scoped.union(&other.scoped);
+        self
+    }
+
+    /// Whether `self` and `other` share a group: each kind's words ANDed.
+    pub fn intersects(&self, other: &Self) -> bool {
+        self.global.intersects(&other.global) || self.scoped.intersects(&other.scoped)
+    }
+
+    /// The mask holding the groups `names` names, each one of the model's
+    /// scoped groups or a global group (R-0290). Group numbers change when
+    /// a list changes, so store names, never masks, and convert them here.
+    /// A name that's neither is an error. A global group the model holds no
+    /// bit for (its `Global` is `()`) sets none; such a model knows the
+    /// app's global groups only when it has scoped groups.
+    pub fn from_names<I>(names: I) -> Result<Self, UnknownGroup>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        mask_from_names(Self::EMPTY, names, |mask, name| {
+            if let Some(bit) = M::scoped_bit(name) {
+                mask.scoped.set(bit);
+                return Some(());
+            }
+            if let Some(bit) = M::global_bit(name)? {
+                mask.global.set(bit);
+            }
+            Some(())
+        })
+    }
+}
+
+impl<M: Model> From<GlobalGroup<M::Global>> for Mask<M> {
+    fn from(group: GlobalGroup<M::Global>) -> Self {
+        let mut mask = Self::EMPTY;
+        mask.global.set(group.bit);
+        mask
+    }
+}
+
+impl<M: Model> PartialEq for Mask<M>
+where
+    M::Global: PartialEq,
+    M::Scoped: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        self.global == other.global && self.scoped == other.scoped
+    }
+}
+
+impl<M: Model> Eq for Mask<M>
+where
+    M::Global: Eq,
+    M::Scoped: Eq,
+{
 }
 
 impl<M: Model> Clone for Mask<M> {
@@ -151,6 +355,37 @@ pub trait GroupMask: Copy + Send + Sync + 'static {}
 impl<M: Model> GroupMask for Mask<M> {}
 
 impl<K: MaskBits> GroupMask for GlobalGroup<K> {}
+
+/// The type of each inherent constant `G::<name>` that `groups!` emits beside
+/// `G`'s field of that name, so `#[model]` finds out at compile time that a
+/// scoped group's name is a global group's too (R-0272). Not public API.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct IsGlobal;
+
+/// What `G::<name>` is when the app has no global group of that name: the
+/// default `#[model]` gives each of its scoped names. Not public API.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct NotGlobal;
+
+/// Holds only for [`NotGlobal`], so a scoped group whose name is a global
+/// group's fails it. Not public API.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a scoped group can't have a global group's name",
+    label = "this scoped group would hide the global group of the same name",
+    note = "rename the scoped group, or take it out of `scoped_groups` to use the global one"
+)]
+pub trait ScopedNameFree {}
+
+impl ScopedNameFree for NotGlobal {}
+
+/// Compiles only when `name` is [`NotGlobal`]. Not public API.
+#[doc(hidden)]
+pub fn scoped_name_free<T: ScopedNameFree>(name: &T) {
+    let _ = name;
+}
 
 /// Every group, as `db.sudo()` passes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
