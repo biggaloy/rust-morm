@@ -246,3 +246,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S56-13** (`contracts.md` `SqlType`): doesn't say `CAST_LIST` can hold a refusal message; add when step 41's budget has room.
 - **S56-14** (`decisions_by_step.md`): regenerate after PR #33 merges, since main's "Step 56's focused fix 2" entry names IDs only on the branch.
 
+### From step 56's focused check 5 (`reviews/step-56-check-5.md`, 2026-12-24), nit
+
+- **S56-19** (composite `uuid` message): reads "its `sql` is `uuid[]`, a `uuid`" on a list; drop ", a `uuid`" and update the `.stderr`.
+
