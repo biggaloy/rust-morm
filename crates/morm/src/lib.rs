@@ -144,7 +144,7 @@ pub mod __private {
     pub use crate::numeric::DecimalError;
     pub use crate::pg_types::{
         DomainBase, EnumLabels, RecordReader, RecordWriter, TextEnumCheck, TextValue, get_label,
-        put_label, read_record, refused_carrier, utf8 as text_utf8,
+        put_label, read_record, refused_carrier, text_value, utf8 as text_utf8,
     };
     pub use crate::pool::Pooled;
     pub use crate::rules::{

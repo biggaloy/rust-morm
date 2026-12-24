@@ -140,6 +140,15 @@ impl<T: DomainBase> DomainBase for Option<T> {
 // ---- Text forms ----
 
 /// A value's text form inside a composite, or an array inside one.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be a field of a `#[derive(PgComposite)]` struct: it has no text form \
+               inside a composite",
+    label = "no text form inside a composite",
+    note = "a composite field is an integer other than `u8`, a float, `bool`, `String`, \
+            `Box<str>`, `Decimal`, `morm::Numeric`, `Uuid`, `Timestamp`, a `time` or `chrono` \
+            date or time, a type with one of morm's four derives, or an `Option` or a `Vec` of one; \
+            a byte list, which is `bytea`, isn't one"
+)]
 pub trait TextValue: Sized {
     /// Writes the value's text form, or nothing and `IsNull::Yes` for `NULL`.
     fn write_text(&self, out: &mut BytesMut) -> EncodeResult;
@@ -184,7 +193,9 @@ macro_rules! text_display {
     )*};
 }
 
-text_display!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128, Numeric);
+// Not `u8`: a list of it is `bytea` everywhere else in morm, which a
+// composite can't hold (S56-2).
+text_display!(i8, i16, i32, i64, i128, u16, u32, u64, u128, Numeric);
 #[cfg(feature = "decimal")]
 text_display!(rust_decimal::Decimal);
 #[cfg(feature = "uuid")]
@@ -621,6 +632,11 @@ impl<'a> RecordReader<'a> {
         Ok(())
     }
 }
+
+/// Nothing: `#[derive(PgComposite)]` calls it once per field, at the
+/// field's type, so a type with no text form is a compile error there.
+#[inline(always)]
+pub const fn text_value<T: TextValue>() {}
 
 /// A composite's or enum's text from a `text` column, as UTF-8.
 #[inline]

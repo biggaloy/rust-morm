@@ -856,6 +856,23 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
             ));
         }
     };
+    // S56-2: a byte list is `bytea` everywhere else in morm, and a
+    // composite has no `bytea` text form, so it's refused by name here; any
+    // other type without a text form fails the `TextValue` bound below.
+    for f in fields {
+        if let Some(what) = byte_list(&f.ty) {
+            let name = f.ident.as_ref().map(Ident::to_string).unwrap_or_default();
+            return Err(err(
+                f.ty.span(),
+                format!(
+                    "field `{name}` is a byte list, `{what}`: morm maps one to `bytea`, and a \
+                     `PgComposite` field can't be one, since its text form inside a composite \
+                     would be stored as other bytes. Keep the bytes in a `bytea` column of the \
+                     table, or use a list of `i16` for a `smallint[]` attribute"
+                ),
+            ));
+        }
+    }
     let (written, quoted) = type_name(input)?;
     let own = own_name_consts(&written, &quoted);
     let p = quote!(::morm::__private);
@@ -866,6 +883,11 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
     );
     let result = quote!(::core::result::Result<#pg::IsNull, #box_error>);
     let rust_name = ident.to_string();
+    // Each field's type needs a text form, checked at the field's type.
+    let bounds = fields.iter().map(|f| {
+        let fty = &f.ty;
+        quote::quote_spanned!(fty.span()=> #p::text_value::<#fty>();)
+    });
     let names: Vec<&Ident> = fields.iter().filter_map(|f| f.ident.as_ref()).collect();
     let keys: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     let count = names.len();
@@ -884,6 +906,11 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
     );
     Ok(quote!(
         const _: () = {
+            #[allow(dead_code)]
+            fn __morm_text_values() {
+                #(#bounds)*
+            }
+
             impl ::morm::SqlType for #ident {
                 #own
                 const CARRIER: #ty = #ty::TEXT;
@@ -924,4 +951,42 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
         };
     ))
+}
+
+/// The byte list `ty` is, as written, through an `Option`: `Vec<u8>`,
+/// `[u8; N]`, `[u8]` behind a reference or a `Box`, or `None`.
+fn byte_list(ty: &syn::Type) -> Option<String> {
+    let is_u8 = |t: &syn::Type| matches!(t, syn::Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8"));
+    // The one type argument, beside any lifetime (`Cow<'a, [u8]>`).
+    let one_arg = |seg: &syn::PathSegment| match &seg.arguments {
+        syn::PathArguments::AngleBracketed(a) => {
+            let mut types = a.args.iter().filter_map(|g| match g {
+                syn::GenericArgument::Type(t) => Some(t.clone()),
+                _ => None,
+            });
+            let first = types.next();
+            if types.next().is_some() { None } else { first }
+        }
+        _ => None,
+    };
+    match ty {
+        syn::Type::Paren(p) => byte_list(&p.elem),
+        syn::Type::Group(g) => byte_list(&g.elem),
+        syn::Type::Array(a) if is_u8(&a.elem) => Some("[u8; N]".into()),
+        syn::Type::Slice(sl) if is_u8(&sl.elem) => Some("[u8]".into()),
+        syn::Type::Reference(r) => byte_list(&r.elem).map(|w| format!("&{w}")),
+        syn::Type::Path(p) if p.qself.is_none() => {
+            let seg = p.path.segments.last()?;
+            let arg = one_arg(seg)?;
+            match seg.ident.to_string().as_str() {
+                "Vec" if is_u8(&arg) => Some("Vec<u8>".into()),
+                "Option" | "Box" | "Cow" => {
+                    let inner = byte_list(&arg)?;
+                    Some(format!("{}<{inner}>", seg.ident))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
