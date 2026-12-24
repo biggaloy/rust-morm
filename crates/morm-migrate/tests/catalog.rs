@@ -12,7 +12,9 @@ use std::collections::BTreeSet;
 use common::{database, major, run};
 use morm_core::manifest::Manifest;
 use morm_core::meta::{ColumnMeta, IndexMeta, ModelMeta};
-use morm_migrate::schema::{ConstraintKind, HeldKey, QualifiedName, RoutineKind, Schema, Table};
+use morm_migrate::schema::{
+    ConstraintKind, Grantee, HeldKey, QualifiedName, RoutineKind, Schema, Table,
+};
 
 fn q(name: &str) -> QualifiedName {
     QualifiedName::new("public", name)
@@ -31,6 +33,64 @@ fn names<V>(map: &std::collections::BTreeMap<String, V>) -> BTreeSet<&str> {
 
 fn set<'a>(items: &[&'a str]) -> BTreeSet<&'a str> {
     items.iter().copied().collect()
+}
+
+/// A grant as a tuple, since `Grant` can't be built outside the crate:
+/// kind, schema, name, column, arguments, grantee, privilege, grantable.
+type G = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Grantee,
+    String,
+    bool,
+);
+
+/// A grant on the object `parts` names: schema, then name, column and
+/// arguments, each left out when empty or missing, but a routine's
+/// arguments, which are empty for none.
+fn g(kind: &str, parts: &[&str], grantee: Grantee, privilege: &str, grantable: bool) -> G {
+    let part = |i: usize| {
+        parts
+            .get(i)
+            .filter(|p| !p.is_empty())
+            .map(|p| (*p).to_owned())
+    };
+    let arguments = if kind == "function" || kind == "procedure" {
+        Some(parts.get(3).copied().unwrap_or_default().to_owned())
+    } else {
+        part(3)
+    };
+    (
+        kind.to_owned(),
+        parts[0].to_owned(),
+        part(1),
+        part(2),
+        arguments,
+        grantee,
+        privilege.to_owned(),
+        grantable,
+    )
+}
+
+fn grant_set(s: &Schema) -> BTreeSet<G> {
+    s.grants
+        .iter()
+        .map(|g| {
+            (
+                g.kind.clone(),
+                g.schema.clone(),
+                g.name.clone(),
+                g.column.clone(),
+                g.arguments.clone(),
+                g.grantee.clone(),
+                g.privilege.clone(),
+                g.grantable,
+            )
+        })
+        .collect()
 }
 
 const fn int(name: &'static str, nullable: bool) -> ColumnMeta {
@@ -595,53 +655,45 @@ async fn everything_the_plan_manages_reads_into_the_ir() {
     );
     assert_eq!(all.with_check.as_deref(), Some("((qty)::integer > 0)"));
 
-    let grants: BTreeSet<(String, String, String, String, bool)> = s
-        .grants
-        .iter()
-        .map(|g| {
-            (
-                g.kind.clone(),
-                g.object.clone(),
-                g.grantee.clone(),
-                g.privilege.clone(),
-                g.grantable,
-            )
-        })
-        .collect();
-    let g = |k: &str, o: &str, who: &str, p: &str, with: bool| {
-        (
-            k.to_owned(),
-            o.to_owned(),
-            who.to_owned(),
-            p.to_owned(),
-            with,
-        )
-    };
+    let grants = grant_set(&s);
+    let reader = || Grantee::Role("morm_s29_reader".to_owned());
     for expected in [
-        g("schema", "app", "morm_s29_reader", "USAGE", false),
-        g("table", "app.item", "morm_s29_reader", "SELECT", true),
+        g("schema", &["app"], reader(), "USAGE", false),
+        g("table", &["app", "item"], reader(), "SELECT", true),
         g(
             "column",
-            "app.item.name",
-            "morm_s29_reader",
+            &["app", "item", "name"],
+            reader(),
             "UPDATE",
             false,
         ),
-        g("view", "app.big", "PUBLIC", "SELECT", false),
-        g("sequence", "app.counter", "morm_s29_reader", "USAGE", false),
+        g("view", &["app", "big"], Grantee::Public, "SELECT", false),
+        g("sequence", &["app", "counter"], reader(), "USAGE", false),
         g(
             "function",
-            "app.double(a integer)",
-            "morm_s29_reader",
+            &["app", "double", "", "a integer"],
+            reader(),
             "EXECUTE",
             false,
         ),
-        g("type", "app.mood", "morm_s29_reader", "USAGE", false),
+        g("type", &["app", "mood"], reader(), "USAGE", false),
+        // The default ACL, filled in: PUBLIC runs a function and uses a type
+        // no one granted or revoked anything on.
+        g(
+            "function",
+            &["app", "double", "", "a bigint"],
+            Grantee::Public,
+            "EXECUTE",
+            false,
+        ),
+        g("type", &["app", "posint"], Grantee::Public, "USAGE", false),
+        // The owner's own entries, by no name.
+        g("table", &["app", "item"], Grantee::Owner, "DELETE", false),
+        g("schema", &["app"], Grantee::Owner, "CREATE", false),
     ] {
         assert!(grants.contains(&expected), "{expected:?} in {grants:#?}");
     }
-    // The owner's own privileges aren't grants; the revoked PUBLIC one is
-    // gone.
+    // The owner is never named; the revoked PUBLIC one is gone.
     let owner: String = db
         .session()
         .client()
@@ -649,17 +701,377 @@ async fn everything_the_plan_manages_reads_into_the_ir() {
         .await
         .unwrap()
         .get(0);
-    assert!(s.grants.iter().all(|g| g.grantee != owner), "{grants:#?}");
+    assert!(
+        s.grants
+            .iter()
+            .all(|g| g.grantee != Grantee::Role(owner.clone())),
+        "{grants:#?}"
+    );
     assert!(!grants.contains(&g(
         "function",
-        "app.double(a integer)",
-        "PUBLIC",
+        &["app", "double", "", "a integer"],
+        Grantee::Public,
         "EXECUTE",
         false
     )));
+    let item = s
+        .grants
+        .iter()
+        .find(|g| g.kind == "column")
+        .unwrap()
+        .object_sql();
+    assert_eq!(item, "\"app\".\"item\"");
 
     // Read twice, it reads the same; and the connection's search_path is
     // as it was.
     assert_eq!(db.read().await.unwrap(), s);
+    db.drop().await.unwrap();
+}
+
+/// What `sql` reads as, in a fresh database.
+async fn read(sql: &str) -> Schema {
+    let mut db = database(sql).await;
+    let s = db.read().await.unwrap();
+    db.drop().await.unwrap();
+    s
+}
+
+// covers: R-0528, R-0546
+#[tokio::test]
+async fn a_revoke_from_public_or_from_the_owner_reads_differently_from_the_default_acl() {
+    const BASE: &str = "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE TYPE e AS ENUM ('a');
+         CREATE TABLE t (a int);";
+    let default = read(BASE).await;
+    // The default ACL reads as what it holds.
+    let grants = grant_set(&default);
+    assert!(grants.contains(&g(
+        "function",
+        &["public", "f", "", ""],
+        Grantee::Public,
+        "EXECUTE",
+        false
+    )));
+    assert!(grants.contains(&g(
+        "type",
+        &["public", "e"],
+        Grantee::Public,
+        "USAGE",
+        false
+    )));
+    assert!(grants.contains(&g(
+        "function",
+        &["public", "f", "", ""],
+        Grantee::Owner,
+        "EXECUTE",
+        false
+    )));
+    assert!(grants.contains(&g(
+        "table",
+        &["public", "t"],
+        Grantee::Owner,
+        "SELECT",
+        false
+    )));
+    // Each revoke alone reads differently from the default.
+    for revoke in [
+        "REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC",
+        "REVOKE USAGE ON TYPE e FROM PUBLIC",
+        "REVOKE SELECT ON t FROM CURRENT_USER",
+        "REVOKE ALL ON t FROM CURRENT_USER",
+    ] {
+        let revoked = read(&format!("{BASE} {revoke};")).await;
+        assert_ne!(revoked, default, "{revoke}");
+        assert!(!revoked.matches(&default), "{revoke}");
+        assert_ne!(revoked.grants, default.grants, "{revoke}");
+    }
+    // A grant and its revoke read as the default again, though the ACL is
+    // no longer null.
+    let back = read(&format!(
+        "{BASE} REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
+         GRANT EXECUTE ON FUNCTION f() TO PUBLIC;"
+    ))
+    .await;
+    assert_eq!(back, default);
+}
+
+/// Names that hold a `.`, a `"`, a space and capitals.
+const ODD: &str = r#"
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'morm_s29_odd') THEN
+    CREATE ROLE morm_s29_odd;
+  END IF;
+END $$;
+CREATE SCHEMA a;
+CREATE SCHEMA "a.b";
+CREATE SCHEMA "Odd ""S"".x";
+CREATE TABLE a."b.c" (x int);
+CREATE TABLE "a.b".c (x int);
+CREATE TABLE a.t ("a.b" int, b int);
+CREATE TABLE a."t.a" (b int, "a.b" int);
+CREATE TABLE "Odd ""S"".x"."P ""T"".1" (id int NOT NULL, "K.k" int NOT NULL,
+  PRIMARY KEY (id, "K.k")) PARTITION BY LIST ("K.k");
+CREATE TABLE "Odd ""S"".x"."p.1" PARTITION OF "Odd ""S"".x"."P ""T"".1" FOR VALUES IN (1);
+CREATE INDEX "Ix ""1"".v" ON "Odd ""S"".x"."P ""T"".1" (id);
+CREATE FUNCTION "Odd ""S"".x"."F.n"() RETURNS trigger LANGUAGE plpgsql
+  AS $f$ BEGIN RETURN NEW; END $f$;
+CREATE TRIGGER "Tr ""g"".x" BEFORE UPDATE ON "Odd ""S"".x"."p.1"
+  FOR EACH ROW EXECUTE FUNCTION "Odd ""S"".x"."F.n"();
+"#;
+
+// covers: R-0546
+#[tokio::test]
+async fn quoted_and_odd_names_read_apart_and_whole() {
+    // Two schemas that grant on different tables never read the same.
+    let one = read(&format!("{ODD} GRANT SELECT ON a.\"b.c\" TO morm_s29_odd;")).await;
+    let other = read(&format!("{ODD} GRANT SELECT ON \"a.b\".c TO morm_s29_odd;")).await;
+    assert_ne!(one, other);
+    assert_ne!(one.grants, other.grants);
+    let odd = || Grantee::Role("morm_s29_odd".to_owned());
+    assert!(grant_set(&one).contains(&g("table", &["a", "b.c"], odd(), "SELECT", false)));
+    assert!(grant_set(&other).contains(&g("table", &["a.b", "c"], odd(), "SELECT", false)));
+    // Nor do two column grants: t's column "a.b", and "t.a"'s column b.
+    let one = read(&format!(
+        "{ODD} GRANT UPDATE (\"a.b\") ON a.t TO morm_s29_odd;"
+    ))
+    .await;
+    let other = read(&format!(
+        "{ODD} GRANT UPDATE (b) ON a.\"t.a\" TO morm_s29_odd;"
+    ))
+    .await;
+    assert_ne!(one.grants, other.grants);
+    let column = grant_set(&one);
+    assert!(column.contains(&g("column", &["a", "t", "a.b"], odd(), "UPDATE", false)));
+    let granted = one.grants.iter().find(|g| g.kind == "column").unwrap();
+    assert_eq!(granted.object_sql(), "\"a\".\"t\"");
+
+    // Across the reader: a partitioned table, its partition, its index read
+    // as on a plain table, a trigger, a function and their grants.
+    let s = read(&format!(
+        "{ODD} GRANT SELECT ON \"Odd \"\"S\"\".x\".\"P \"\"T\"\".1\" TO morm_s29_odd;
+         GRANT EXECUTE ON FUNCTION \"Odd \"\"S\"\".x\".\"F.n\"() TO morm_s29_odd;"
+    ))
+    .await;
+    let schema = "Odd \"S\".x";
+    assert!(s.schemas.contains_key(schema) && s.schemas.contains_key("a.b"));
+    let pt = &s.tables[&QualifiedName::new(schema, "P \"T\".1")];
+    assert_eq!(pt.primary_key.as_ref().unwrap().columns, ["id", "K.k"]);
+    assert_eq!(
+        pt.indexes["Ix \"1\".v"].definition,
+        "CREATE INDEX \"Ix \"\"1\"\".v\" ON \"Odd \"\"S\"\".x\".\"P \"\"T\"\".1\" USING btree (id)"
+    );
+    let p1 = &s.tables[&QualifiedName::new(schema, "p.1")];
+    assert!(p1.indexes.is_empty());
+    assert_eq!(
+        p1.held_key,
+        Some(HeldKey::new(
+            "p.1_pkey",
+            &["id", "K.k"],
+            QualifiedName::new(schema, "P \"T\".1"),
+            "P \"T\".1_pkey"
+        ))
+    );
+    let (on, trigger) = s.triggers.iter().next().unwrap();
+    assert_eq!(on.relation, QualifiedName::new(schema, "p.1"));
+    assert_eq!(on.name, "Tr \"g\".x");
+    assert!(
+        trigger
+            .definition
+            .contains("EXECUTE FUNCTION \"Odd \"\"S\"\".x\".\"F.n\"()"),
+        "{}",
+        trigger.definition
+    );
+    assert!(
+        s.routines
+            .keys()
+            .any(|r| r.schema == schema && r.name == "F.n")
+    );
+    let grants = grant_set(&s);
+    assert!(
+        grants.contains(&g("table", &[schema, "P \"T\".1"], odd(), "SELECT", false)),
+        "{grants:#?}"
+    );
+    assert!(grants.contains(&g(
+        "function",
+        &[schema, "F.n", "", ""],
+        odd(),
+        "EXECUTE",
+        false
+    )));
+    let function = s
+        .grants
+        .iter()
+        .find(|g| g.kind == "function" && g.grantee == odd())
+        .unwrap();
+    assert_eq!(function.object_sql(), "\"Odd \"\"S\"\".x\".\"F.n\"()");
+    // The index scratch builds from its model, on a plain table, reads the
+    // same, quoted names and all.
+    static ODD_COLUMNS: [ColumnMeta; 2] = [int("id", false), int("K.k", false)];
+    static ODD_INDEX: [IndexMeta; 1] = [IndexMeta {
+        name: "Ix \"1\".v",
+        key: "\"id\"",
+        unique: false,
+        method: "btree",
+        predicate: None,
+        include: None,
+        nulls_not_distinct: false,
+    }];
+    static ODD_MODEL: ModelMeta = ModelMeta {
+        schema: Some("Odd \"S\".x"),
+        ..model("P \"T\".1", &ODD_COLUMNS, &["id", "K.k"], &ODD_INDEX)
+    };
+    let manifest = Manifest::new("/m", &[&ODD_MODEL], &[]);
+    let built = common::scratch().models_schema(&manifest).await.unwrap();
+    let built = &built.tables[&QualifiedName::new(schema, "P \"T\".1")];
+    assert_eq!(built.indexes, pt.indexes);
+    assert_eq!(built.primary_key, pt.primary_key);
+}
+
+// covers: R-1174, R-0528
+#[tokio::test]
+async fn a_not_null_not_valid_reads_apart_from_a_validated_one() {
+    let mut db = database("CREATE TABLE nn (a int, b int, c int);").await;
+    let pg = major(db.session().client()).await;
+    run(
+        db.session().client(),
+        "ALTER TABLE nn ALTER COLUMN b SET NOT NULL;",
+    )
+    .await;
+    let s = db.read().await.unwrap();
+    let nn = table(&s, "nn");
+    assert!(!nn.columns["a"].not_null && nn.columns["a"].not_null_validated);
+    assert!(nn.columns["b"].not_null && nn.columns["b"].not_null_validated);
+    if pg >= 18 {
+        // NOT VALID sets attnotnull while NULLs may remain.
+        run(
+            db.session().client(),
+            "INSERT INTO nn (b) VALUES (1);
+             ALTER TABLE nn ADD CONSTRAINT nn_c_not_null NOT NULL c NOT VALID;",
+        )
+        .await;
+        let not_valid = db.read().await.unwrap();
+        let c = &table(&not_valid, "nn").columns["c"];
+        assert!(c.not_null && !c.not_null_validated, "{c:#?}");
+        // It reads apart from the same column validated, and from a
+        // validated one built from a model.
+        let validated = read("CREATE TABLE nn (a int, b int NOT NULL, c int NOT NULL);").await;
+        assert_ne!(table(&not_valid, "nn"), table(&validated, "nn"));
+        static NN_COLUMNS: [ColumnMeta; 3] = [int("a", true), int("b", false), int("c", false)];
+        static NN: ModelMeta = model("nn", &NN_COLUMNS, &[], &[]);
+        let built = from_model(&NN).await;
+        assert!(!table(&not_valid, "nn").matches(&built));
+        assert!(table(&validated, "nn").matches(&built));
+        // Validated, it reads the same as one made NOT NULL outright.
+        run(
+            db.session().client(),
+            "DELETE FROM nn; ALTER TABLE nn VALIDATE CONSTRAINT nn_c_not_null;",
+        )
+        .await;
+        let now = db.read().await.unwrap();
+        assert!(table(&now, "nn").matches(&built));
+        assert_eq!(table(&now, "nn").columns, table(&validated, "nn").columns);
+    }
+    db.drop().await.unwrap();
+}
+
+// covers: R-0546
+#[tokio::test]
+async fn the_schema_filter_reads_the_same_with_standard_conforming_strings_off() {
+    // A role whose sessions start with the setting off.
+    const ROLE: &str = "morm_s29_scs_off_reader";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    run(
+        &common::admin().await,
+        &format!("ALTER ROLE {ROLE} SET standard_conforming_strings = off"),
+    )
+    .await;
+    let mut db = common::scratch_as(ROLE).create().await.unwrap();
+    let off: String = db
+        .session()
+        .client()
+        .query_one("SHOW standard_conforming_strings", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(off, "off");
+    run(
+        db.session().client(),
+        "CREATE SCHEMA pgxtempxfoo; CREATE TABLE pgxtempxfoo.t (a int);
+         CREATE SCHEMA pg1temp2x; CREATE SCHEMA pgxtoastxtempxy;",
+    )
+    .await;
+    let s = db.read().await.unwrap();
+    for schema in ["pgxtempxfoo", "pg1temp2x", "pgxtoastxtempxy"] {
+        assert!(
+            s.schemas.contains_key(schema),
+            "{schema}: {:?}",
+            s.schemas.keys()
+        );
+    }
+    assert!(
+        s.tables
+            .contains_key(&QualifiedName::new("pgxtempxfoo", "t"))
+    );
+    // A temporary schema is still left out.
+    run(db.session().client(), "CREATE TEMP TABLE tt (a int);").await;
+    let s = db.read().await.unwrap();
+    assert!(
+        s.schemas
+            .keys()
+            .all(|n| !n.starts_with("pg_temp_") && !n.starts_with("pg_toast_temp_")),
+        "{:?}",
+        s.schemas.keys()
+    );
+    assert!(s.tables.keys().all(|t| t.name != "tt"));
+    db.drop().await.unwrap();
+}
+
+const HELD: &str = "
+CREATE TABLE pt (id int NOT NULL, k int NOT NULL,
+  CONSTRAINT pt_pkey PRIMARY KEY (id, k)) PARTITION BY LIST (k);
+CREATE TABLE p4 (id int NOT NULL, k int NOT NULL,
+  CONSTRAINT p4_other PRIMARY KEY (id, k));
+ALTER TABLE pt ATTACH PARTITION p4 FOR VALUES IN (4);
+CREATE TABLE p5_pkey (x int);
+CREATE TABLE p5 PARTITION OF pt FOR VALUES IN (5);
+";
+
+// covers: T-0259, R-1183
+#[tokio::test]
+async fn a_held_key_under_another_name_doesnt_match_a_declared_pk() {
+    let mut db = database(HELD).await;
+    let s = db.read().await.unwrap();
+    // ATTACH PARTITION took p4's own key over under its own name; p5's
+    // name was taken, so Postgres named it p5_pkey1.
+    let p4 = table(&s, "p4");
+    assert_eq!(p4.held_key, held("p4_other", "pt", "pt_pkey"));
+    let p5 = table(&s, "p5");
+    assert_eq!(p5.held_key, held("p5_pkey1", "pt", "pt_pkey"));
+    static COLUMNS: [ColumnMeta; 2] = [int("id", false), int("k", false)];
+    static P4: ModelMeta = model("p4", &COLUMNS, &["id", "k"], &[]);
+    static P4_NONE: ModelMeta = model("p4", &COLUMNS, &[], &[]);
+    static P5: ModelMeta = model("p5", &COLUMNS, &["id", "k"], &[]);
+    let p4_model = from_model(&P4).await;
+    // Scratch names the declared key p4_pkey.
+    assert_eq!(p4_model.primary_key.as_ref().unwrap().name, "p4_pkey");
+    assert!(
+        !p4.matches(&p4_model),
+        "a declared pk under another name is drift"
+    );
+    assert!(p4.matches(&from_model(&P4_NONE).await), "no pk matches");
+    let p5_model = from_model(&P5).await;
+    assert!(!p5.matches(&p5_model));
+    // Renamed to <partition>_pkey, it matches.
+    run(
+        db.session().client(),
+        "ALTER TABLE p4 RENAME CONSTRAINT p4_other TO p4_pkey;
+         ALTER TABLE p5_pkey RENAME TO p5_x;
+         ALTER TABLE p5 RENAME CONSTRAINT p5_pkey1 TO p5_pkey;",
+    )
+    .await;
+    let s = db.read().await.unwrap();
+    assert_eq!(table(&s, "p4").held_key, held("p4_pkey", "pt", "pt_pkey"));
+    assert!(table(&s, "p4").matches(&p4_model));
+    assert!(table(&s, "p5").matches(&p5_model));
     db.drop().await.unwrap();
 }

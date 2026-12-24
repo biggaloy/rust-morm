@@ -96,8 +96,8 @@ pub struct Schema {
     pub triggers: BTreeMap<OnRelation, Trigger>,
     /// The row-level security policies.
     pub policies: BTreeMap<OnRelation, Policy>,
-    /// The privileges granted on these objects, other than their owners'
-    /// own, which no grant gives.
+    /// The privileges these objects' ACLs hold, with the default ACL filled
+    /// in and the owner's as [`Grantee::Owner`].
     pub grants: BTreeSet<Grant>,
 }
 
@@ -306,6 +306,11 @@ pub struct Column {
     pub collation: Option<String>,
     /// `NOT NULL`, from `attnotnull` on every version (R-1174).
     pub not_null: bool,
+    /// Whether its `NOT NULL` is validated: `false` only for Postgres 18's
+    /// `NOT NULL ... NOT VALID` not validated since, whose column may still
+    /// hold NULLs; `true` for a nullable column, and always on 15 to 17
+    /// (R-1174, R-0528).
+    pub not_null_validated: bool,
     /// Its default, as `pg_get_expr` prints it.
     pub default: Option<String>,
     /// Its identity; always `None` on a partition, whose identity is its
@@ -504,20 +509,64 @@ pub struct Policy {
     pub comment: Option<String>,
 }
 
-/// One privilege granted on an object.
+/// One privilege an object's ACL holds, read with Postgres's default ACL
+/// filled in, so a `REVOKE` from `PUBLIC` or from the owner reads (R-0528).
+/// Each name is its own field, as Postgres stores it, so objects whose names
+/// hold `.` or `"` never read the same (R-0546).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub struct Grant {
     /// What kind of object: `table`, `view`, `materialized view`,
     /// `sequence`, `column`, `function`, `procedure`, `schema` or `type`.
     pub kind: String,
-    /// The object: `schema.name`, `schema.table.column`, a routine as
-    /// `schema.name(arguments)`, or a schema's name.
-    pub object: String,
-    /// The role it's granted to, or `PUBLIC`.
-    pub grantee: String,
+    /// The object's schema, or the schema itself for a `schema` grant.
+    pub schema: String,
+    /// The object's name: the table's for a `column` grant, none for a
+    /// `schema` grant.
+    pub name: Option<String>,
+    /// A `column` grant's column.
+    pub column: Option<String>,
+    /// A routine's identity arguments, as
+    /// `pg_get_function_identity_arguments` prints them.
+    pub arguments: Option<String>,
+    /// Who holds it.
+    pub grantee: Grantee,
     /// The privilege, such as `SELECT`.
     pub privilege: String,
     /// `WITH GRANT OPTION`.
     pub grantable: bool,
+}
+
+impl Grant {
+    /// The object as `GRANT ... ON` names it, each part quoted, such as
+    /// `"a"."b.c"`, `"s"."f"(integer)` or `"s"` for a schema; for a
+    /// `column` grant, its table.
+    pub fn object_sql(&self) -> String {
+        let mut s = quote(&self.schema);
+        if let Some(name) = &self.name {
+            s.push('.');
+            s.push_str(&quote(name));
+        }
+        if let Some(arguments) = &self.arguments {
+            s.push_str(&format!("({arguments})"));
+        }
+        s
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Who holds a [`Grant`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Grantee {
+    /// `PUBLIC`.
+    Public,
+    /// The object's owner, by no name, since the owner differs between
+    /// scratch and a live database.
+    Owner,
+    /// Any other role, by name.
+    Role(String),
 }

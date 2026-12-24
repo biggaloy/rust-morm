@@ -15,7 +15,8 @@
 //! table it was created on (R-1174): a constraint with `coninhcount > 0` or
 //! `conparentid <> 0`, and an index with a parent index in `pg_inherits`,
 //! are left out of the table that holds them, and Postgres 18's `NOT NULL`
-//! rows are never objects, nullability being a column's `attnotnull`. A
+//! rows are never objects, nullability being a column's `attnotnull`, with,
+//! on 18, whether its `NOT NULL` is validated. A
 //! partition's held key is recorded on it as [`HeldKey`] (R-1183), and a
 //! partition's column reads with no identity (R-1187). Enum labels come from
 //! `pg_enum` by `enumsortorder`, never through `enum_range` or a cast, so the
@@ -29,15 +30,17 @@ use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 use crate::error::Result;
 use crate::schema::{
     Attribute, Column, Composite, Constraint, ConstraintKind, Domain, Enum, Extension, Generated,
-    Grant, HeldKey, Identity, Index, Key, MaterializedView, Namespace, OnRelation, Policy,
+    Grant, Grantee, HeldKey, Identity, Index, Key, MaterializedView, Namespace, OnRelation, Policy,
     QualifiedName, Routine, RoutineKind, RoutineName, Schema, Sequence, SequenceOptions, Table,
     Trigger, View,
 };
 
 /// The schemas the reader reads, for a query naming `pg_namespace` as `n`:
-/// every one but Postgres's own, temporary schemas and `_morm`.
+/// every one but Postgres's own, temporary schemas and `_morm`. It holds no
+/// backslash and no `LIKE`, so it reads the same whatever the session's
+/// `standard_conforming_strings` is.
 const USER_NS: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', '_morm') \
-     AND n.nspname NOT LIKE 'pg\\_temp\\_%' AND n.nspname NOT LIKE 'pg\\_toast\\_temp\\_%'";
+     AND left(n.nspname, 8) <> 'pg_temp_' AND left(n.nspname, 14) <> 'pg_toast_temp_'";
 
 /// Leaves out an object an extension owns: `catalog` is its catalog, `oid`
 /// the expression for its OID.
@@ -381,7 +384,9 @@ impl Reader<'_, '_> {
              a.attnotnull, pg_get_expr(ad.adbin, ad.adrelid), a.attidentity::text, \
              a.attgenerated::text, col_description(a.attrelid, a.attnum), \
              format_type(s.seqtypid, NULL), s.seqstart, s.seqincrement, s.seqmin, s.seqmax, \
-             s.seqcache, s.seqcycle \
+             s.seqcache, s.seqcycle, \
+             NOT EXISTS (SELECT 1 FROM pg_constraint nn WHERE nn.conrelid = a.attrelid \
+               AND nn.contype = 'n' AND a.attnum = ANY (nn.conkey) AND NOT nn.convalidated) \
              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
                AND c.relkind IN ('r', 'p') \
              JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -431,6 +436,10 @@ impl Reader<'_, '_> {
                     type_name: row.get(2),
                     collation: row.get(3),
                     not_null: row.get(4),
+                    // Postgres 18's NOT NULL ... NOT VALID sets attnotnull
+                    // while NULLs may remain; only its row's convalidated
+                    // tells. 15 to 17 have no such row: always validated.
+                    not_null_validated: row.get(16),
                     default,
                     identity,
                     generated,
@@ -654,61 +663,87 @@ impl Reader<'_, '_> {
     }
 
     async fn grants(&self, schema: &mut Schema) -> Result<()> {
-        // aclexplode lists the owner's own privileges too once an ACL is
-        // set; no grant gives them, and the owner differs between scratch
-        // and a live database, so they're left out.
-        let grantee = "CASE WHEN a.grantee = 0 THEN 'PUBLIC' \
-                       ELSE pg_get_userbyid(a.grantee)::text END";
-        let not_identity = "NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = \
-                            'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'i')";
+        // Each ACL is read with Postgres's default filled in when it's null
+        // (acldefault), so a REVOKE from PUBLIC or from the owner reads
+        // differently from the default. The owner's own entries read as
+        // Grantee::Owner, by no name, since the owner differs between
+        // scratch and a live database. Every name stays its own field, so
+        // no two objects read the same whatever their names hold.
+        let grantee = |owner: &str| {
+            format!(
+                "CASE WHEN a.grantee = 0 THEN 'p' WHEN a.grantee = {owner} THEN 'o' ELSE 'r' END, \
+                 CASE WHEN a.grantee <> 0 AND a.grantee <> {owner} \
+                 THEN pg_get_userbyid(a.grantee)::text END"
+            )
+        };
+        // An identity column's sequence is part of its column. Only a
+        // sequence: a partitioned table has an internal pg_depend row too.
+        let not_identity = "(c.relkind <> 'S' OR NOT EXISTS (SELECT 1 FROM pg_depend d \
+                            WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
+                            AND d.deptype = 'i'))";
         let sql = format!(
             "SELECT CASE c.relkind WHEN 'S' THEN 'sequence' WHEN 'v' THEN 'view' \
                WHEN 'm' THEN 'materialized view' ELSE 'table' END, \
-               n.nspname || '.' || c.relname, {grantee}, a.privilege_type, a.is_grantable \
+               n.nspname::text, c.relname::text, NULL::text, NULL::text, {}, \
+               a.privilege_type, a.is_grantable \
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, \
-             aclexplode(c.relacl) a \
-             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S') AND a.grantee <> c.relowner \
+             aclexplode(coalesce(c.relacl, acldefault(CASE c.relkind WHEN 'S' THEN 's' \
+               ELSE 'r' END::\"char\", c.relowner))) a \
+             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S') \
              AND {USER_NS} AND {} AND {not_identity} \
              UNION ALL \
-             SELECT 'column', n.nspname || '.' || c.relname || '.' || t.attname, {grantee}, \
+             SELECT 'column', n.nspname::text, c.relname::text, t.attname::text, NULL, {}, \
                a.privilege_type, a.is_grantable \
              FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid \
              JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(t.attacl) a \
              WHERE c.relkind IN ('r', 'p', 'v', 'm') AND t.attnum > 0 \
-             AND NOT t.attisdropped AND a.grantee <> c.relowner AND {USER_NS} AND {} \
+             AND NOT t.attisdropped AND {USER_NS} AND {} \
              UNION ALL \
              SELECT CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, \
-               n.nspname || '.' || p.proname || '(' || \
-               pg_get_function_identity_arguments(p.oid) || ')', {grantee}, \
-               a.privilege_type, a.is_grantable \
+               n.nspname::text, p.proname::text, NULL, \
+               pg_get_function_identity_arguments(p.oid), {}, a.privilege_type, a.is_grantable \
              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, \
-             aclexplode(p.proacl) a \
-             WHERE p.prokind IN ('f', 'p') AND a.grantee <> p.proowner AND {USER_NS} AND {} \
+             aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a \
+             WHERE p.prokind IN ('f', 'p') AND {USER_NS} AND {} \
              UNION ALL \
-             SELECT 'schema', n.nspname::text, {grantee}, a.privilege_type, a.is_grantable \
-             FROM pg_namespace n, aclexplode(n.nspacl) a \
-             WHERE a.grantee <> n.nspowner AND {USER_NS} AND {} \
-             UNION ALL \
-             SELECT 'type', n.nspname || '.' || t.typname, {grantee}, a.privilege_type, \
+             SELECT 'schema', n.nspname::text, NULL, NULL, NULL, {}, a.privilege_type, \
                a.is_grantable \
+             FROM pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a \
+             WHERE {USER_NS} AND {} \
+             UNION ALL \
+             SELECT 'type', n.nspname::text, t.typname::text, NULL, NULL, {}, \
+               a.privilege_type, a.is_grantable \
              FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace, \
-             aclexplode(t.typacl) a \
+             aclexplode(coalesce(t.typacl, acldefault('T', t.typowner))) a \
              WHERE (t.typtype IN ('e', 'd') OR (t.typtype = 'c' AND EXISTS (SELECT 1 FROM \
                pg_class r WHERE r.oid = t.typrelid AND r.relkind = 'c'))) \
-             AND a.grantee <> t.typowner AND {USER_NS} AND {}",
+             AND {USER_NS} AND {}",
+            grantee("c.relowner"),
             not_extension("pg_class", "c.oid"),
+            grantee("c.relowner"),
             not_extension("pg_class", "c.oid"),
+            grantee("p.proowner"),
             not_extension("pg_proc", "p.oid"),
+            grantee("n.nspowner"),
             not_extension("pg_namespace", "n.oid"),
+            grantee("t.typowner"),
             not_extension("pg_type", "t.oid"),
         );
         for row in self.rows(&sql).await? {
+            let grantee = match char_at(&row, 5) {
+                'p' => Grantee::Public,
+                'o' => Grantee::Owner,
+                _ => Grantee::Role(row.get(6)),
+            };
             schema.grants.insert(Grant {
                 kind: row.get(0),
-                object: row.get(1),
-                grantee: row.get(2),
-                privilege: row.get(3),
-                grantable: row.get(4),
+                schema: row.get(1),
+                name: row.get(2),
+                column: row.get(3),
+                arguments: row.get(4),
+                grantee,
+                privilege: row.get(7),
+                grantable: row.get(8),
             });
         }
         Ok(())

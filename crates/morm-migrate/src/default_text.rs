@@ -259,7 +259,10 @@ mod tests {
             // escapes, as Postgres reads it, so \' doesn't end it.
             ("E'a'\n'\\' '), y int DEFAULT (2 -- '", "parentheses"),
             ("E'a' -- c\n'\\' '), y int DEFAULT (2 -- '", "parentheses"),
-            ("E'a'\n -- c\n\n '\\' '), y int DEFAULT (2 -- '", "parentheses"),
+            (
+                "E'a'\n -- c\n\n '\\' '), y int DEFAULT (2 -- '",
+                "parentheses",
+            ),
             ("U&'a'\n')' ), y int DEFAULT (2", "parentheses"),
             ("E'a'\n'\\'", "string open"),
         ] {
