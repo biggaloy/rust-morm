@@ -6,17 +6,24 @@
 //!    no `morm-mgr` package (naming `morm-admin init`) or a crate built
 //!    against another `morm` than `morm-mgr`'s, whose models would register
 //!    in that morm's list and be missed;
-//! 2. writes `morm-mgr`'s list of crates: every workspace crate with a
-//!    library that depends on morm, as a dependency in its `Cargo.toml`
-//!    between the `# morm-admin: crates` lines, and as `use <crate> as _;`
-//!    in `src/crates.rs`, with any crate `morm-mgr` names by hand, so a crate
-//!    added later is never missed and the linker keeps each one (proof 10);
+//! 2. writes `morm-mgr`'s list of crates: every crate the workspace builds
+//!    (its members' normal dependencies, path, git or crates.io, followed
+//!    through the graph cargo resolves for this host) whose library depends
+//!    on morm, as a dependency in its `Cargo.toml` between the
+//!    `# morm-admin: crates` lines, with its own source and the features
+//!    cargo resolves for it, and as `use <crate> as _;` in `src/crates.rs`,
+//!    with any crate `morm-mgr` names by hand above those lines, so the
+//!    linker keeps each one (proof 10). It refuses a source it can't write,
+//!    a library that is only a `cdylib` or `staticlib`, and a line between
+//!    the markers it didn't write, naming each;
 //! 3. builds `morm-mgr`, and every binary crate that depends on morm (where
 //!    a model is a compile error, since `morm-mgr` can't link it), with
 //!    `--cfg morm_mgr` added to the developer's own rustflags, in a target
 //!    directory of the workspace's own, `<target>/morm-mgr/<key>`, so the
 //!    app's build never sees the flag and two workspaces sharing a target
-//!    directory never share a `morm-mgr`;
+//!    directory never share a `morm-mgr`; and, apart from it, the members'
+//!    examples and their binaries and examples with `required-features`,
+//!    each with those features, so the same error fires there;
 //! 4. runs it and reads the JSON manifest it prints, refusing one from any
 //!    `morm-mgr` but this workspace's.
 //!
@@ -537,15 +544,23 @@ fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
 /// The line morm-admin writes in `morm-mgr`'s `Cargo.toml` for `p`, under
 /// `key`: its own source, so cargo resolves the same crate, and its
 /// resolved features. A source it can't write is refused, naming the crate.
-fn dep_line(key: &str, p: &Package<'_>, mgr_dir: &Path, features: &[&str]) -> Result<String, MgrError> {
+fn dep_line(
+    key: &str,
+    p: &Package<'_>,
+    mgr_dir: &Path,
+    features: &[&str],
+) -> Result<String, MgrError> {
     let mut parts = Vec::new();
     if key != p.name {
         parts.push(format!("package = {}", toml_str(p.name)));
     }
     match p.source {
         None => parts.push(format!("path = {}", toml_str(&relative(mgr_dir, &p.dir)?))),
-        Some(CRATES_IO) => parts.push(format!("version = {}", toml_str(&format!("={}", p.version)))),
-        Some(s) if s.starts_with("git+") => parts.extend(git_source(s)),
+        Some(CRATES_IO) => parts.push(format!(
+            "version = {}",
+            toml_str(&format!("={}", p.version))
+        )),
+        Some(s) if git_source(s).is_some() => parts.extend(git_source(s).unwrap_or_default()),
         Some(s) => {
             return Err(err(format!(
                 "{} {} comes from {s}, which morm-admin can't write as a dependency of \
@@ -567,18 +582,21 @@ fn dep_line(key: &str, p: &Package<'_>, mgr_dir: &Path, features: &[&str]) -> Re
 
 /// The keys of a git source id, `git+<url>[?branch=|tag=|rev=<name>]#<commit>`,
 /// with the same reference, so cargo takes it for the same source; the lock
-/// file pins the commit.
-fn git_source(source: &str) -> Vec<String> {
-    let rest = &source["git+".len()..];
+/// file pins the commit. `None` for any other source, or a reference of
+/// another kind.
+fn git_source(source: &str) -> Option<Vec<String>> {
+    let rest = source.strip_prefix("git+")?;
     let rest = rest.split_once('#').map_or(rest, |(r, _)| r);
     let (url, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut keys = vec![format!("git = {}", toml_str(url))];
-    if let Some((kind, name)) = query.split_once('=') {
-        if matches!(kind, "branch" | "tag" | "rev") {
-            keys.push(format!("{kind} = {}", toml_str(&percent_decode(name))));
+    if !query.is_empty() {
+        let (kind, name) = query.split_once('=')?;
+        if !matches!(kind, "branch" | "tag" | "rev") || name.contains('&') {
+            return None;
         }
+        keys.push(format!("{kind} = {}", toml_str(&percent_decode(name))));
     }
-    keys
+    Some(keys)
 }
 
 /// `s` with `%XX` escapes decoded, as cargo writes a git reference.
@@ -938,7 +956,14 @@ pub fn check_targets(
         let features = r.features.join(",");
         cargo_build(
             project,
-            &["-p", &r.package, r.kind.flag(), &r.name, "--features", &features],
+            &[
+                "-p",
+                &r.package,
+                r.kind.flag(),
+                &r.name,
+                "--features",
+                &features,
+            ],
             target_dir,
             form,
             env,

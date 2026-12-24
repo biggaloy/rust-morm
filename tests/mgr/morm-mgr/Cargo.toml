@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 morm.workspace = true
 # morm-admin writes the lines between these two on every manifest build:
-# every crate of the workspace with a library that depends on morm.
+# every crate the workspace builds whose library depends on morm.
 # morm-admin: crates
 morm-mgr-audit = { path = "../audit", default-features = false }
 morm-mgr-billing = { path = "../billing", default-features = false }
