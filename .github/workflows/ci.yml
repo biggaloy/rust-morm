@@ -292,20 +292,22 @@ jobs:
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6420 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6420 user=postgres dbname=pgbouncer
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+          # Step 14: 1.20.1 keeps no prepared statements, so the caches are off.
+          MORM_TEST_PGBOUNCER_CACHES: "off"
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
       - name: PgBouncer 1.22
         if: steps.pgbouncer.outputs.pgbouncer_1_22 != 'skipped'
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6422 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6422 user=postgres dbname=pgbouncer
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
       - name: PgBouncer 1.26.1
         if: steps.pgbouncer.outputs.pgbouncer_1_26_1 != 'skipped'
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6426 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6426 user=postgres dbname=pgbouncer
           MORM_TEST_PGBOUNCER_DROPS_TIMEZONE: 127.0.0.1:6436
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone --test pooler_stale
 
   # A primary, the job's postgres service, and a streaming hot standby of it
   # made with pg_basebackup -R, in a container from the same image, on each of

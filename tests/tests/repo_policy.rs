@@ -386,10 +386,12 @@ fn ci_runs_every_check_the_plan_names() {
             &[
                 "bash .github/scripts/start_pgbouncer.sh",
                 "cargo test --locked -p morm-tests --features pooler --test pooler_old",
-                "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler",
-                "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler",
                 "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler \
-                 --test pooler_timezone",
+                 --test pooler_stale",
+                "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler \
+                 --test pooler_stale",
+                "cargo test --locked -p morm-tests --features pooler --test smoke --test pooler \
+                 --test pooler_timezone --test pooler_stale",
             ],
         ),
         (

@@ -989,3 +989,42 @@ fn eight_checkouts_after_a_window_take_the_due_action_once() {
         assert_eq!(m.request(Action::Clear, false), Req::Due);
     }
 }
+
+/// A clock that counts its reads: its one dynamic call.
+struct CountingClock(Arc<AtomicU64>);
+
+impl Clock for CountingClock {
+    fn now(&self) -> Duration {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Duration::from_secs(1)
+    }
+}
+
+// covers: R-0726, R-0723
+#[test]
+fn a_checkout_and_a_cached_run_with_nothing_stale_make_no_dynamic_call_and_take_no_lock() {
+    let calls = Arc::new(AtomicU64::new(0));
+    let m = Machine::with_clock(
+        cfg(false, false),
+        Box::new(CountingClock(Arc::clone(&calls))),
+    );
+    let t = m.ticket();
+    m.arrive(t, Some(&read(1)));
+    let mut conn = m.conn_state(None);
+    let before = calls.load(Ordering::SeqCst);
+    // The stale lock is held by this thread: a hot path that took it would
+    // block forever, so these calls prove they don't.
+    let guard = m.lock();
+    for i in 0..10_000 {
+        assert_eq!(m.checkout(&mut conn), Checkout::Keep);
+        assert_eq!(
+            m.before_run(&mut conn, i),
+            Before {
+                cleared: false,
+                entry: None
+            }
+        );
+    }
+    drop(guard);
+    assert_eq!(calls.load(Ordering::SeqCst), before, "no dyn Clock call");
+}

@@ -391,7 +391,7 @@ mod tests {
         Ok((out, next))
     }
 
-    // covers: R-1221, R-0433, T-0281
+    // covers: R-1221, R-0433, T-0281, T-0002
     #[test]
     fn the_plans_example_is_renumbered_from_3_with_each_slots_cast() {
         let (out, next) = scan(

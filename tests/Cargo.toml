@@ -68,6 +68,11 @@ required-features = ["pooler"]
 name = "pooler_timezone"
 required-features = ["pooler"]
 
+# Step 14: stale statements and sessions behind PgBouncer (T-0306).
+[[test]]
+name = "pooler_stale"
+required-features = ["pooler"]
+
 [[test]]
 name = "standby"
 required-features = ["standby"]

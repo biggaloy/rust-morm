@@ -111,7 +111,7 @@ pub static BUILT: BuiltSql = BuiltSql::new();
 mod tests {
     use super::*;
 
-    // covers: R-0711, R-0712, R-0755
+    // covers: R-0711, R-0712, R-0755, T-0002
     #[test]
     fn a_tag_is_a_fixed_comment_that_cant_close_itself() {
         let mut out = String::new();
@@ -119,11 +119,11 @@ mod tests {
         assert_eq!(out, "/* orders.list */ ");
         let mut out = String::new();
         push_tag(&mut out, "a*/; DROP TABLE x; --b:c-d_e");
-        assert_eq!(out, "/* a___DROP_TABLE_x__--b:c-d_e */ ");
+        assert_eq!(out, "/* a____DROP_TABLE_x__--b:c-d_e */ ");
         assert!(!out[3..out.len() - 4].contains("*/"));
         let mut out = String::new();
         push_tag(&mut out, "ünï");
-        assert_eq!(out, "/* ___ */ ");
+        assert_eq!(out, "/* _n_ */ ");
     }
 
     // covers: R-0715
