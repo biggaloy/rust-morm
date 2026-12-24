@@ -265,7 +265,9 @@ impl<M: ModelGroups> Mask<M> {
     /// The mask with `group` added: a global group, `G.admin`, or another
     /// mask of the same model, such as one of its scoped groups,
     /// `User::G.billing`. On a model that names no global group, a global
-    /// group is taken and sets nothing, as `from_names` takes its name.
+    /// group is taken and sets nothing. On one with scoped groups,
+    /// `from_names` takes its name too; on one with no groups, `from_names`
+    /// takes only `sudo`.
     #[must_use]
     pub fn with(mut self, group: impl Into<Self>) -> Self {
         let other = group.into();
