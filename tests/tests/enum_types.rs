@@ -654,13 +654,22 @@ fn stamps() -> Vec<Stamps> {
     let date = |y, m, d| Date::from_calendar_date(y, Month::try_from(m).unwrap(), d).unwrap();
     let when = [
         // A fraction, nanoseconds past the microsecond dropped on the way.
-        (date(2024, 1, 2), Time::from_hms_nano(3, 4, 5, 123_456_789).unwrap()),
+        (
+            date(2024, 1, 2),
+            Time::from_hms_nano(3, 4, 5, 123_456_789).unwrap(),
+        ),
         // Midnight, a whole second, a leap day.
         (date(2024, 2, 29), Time::MIDNIGHT),
         // Before year 1, printed with BC, and the last moment of a day.
-        (date(-43, 3, 15), Time::from_hms_micro(23, 59, 59, 999_999).unwrap()),
+        (
+            date(-43, 3, 15),
+            Time::from_hms_micro(23, 59, 59, 999_999).unwrap(),
+        ),
         // The time crate's last year.
-        (date(9999, 12, 31), Time::from_hms_micro(0, 0, 0, 1).unwrap()),
+        (
+            date(9999, 12, 31),
+            Time::from_hms_micro(0, 0, 0, 1).unwrap(),
+        ),
         (date(1, 1, 1), Time::from_hms(12, 0, 0).unwrap()),
     ];
     when.iter()
@@ -775,7 +784,11 @@ async fn times_and_dates_round_trip_inside_a_composite() {
     let e = Stamped::from_row(&rows[0]).unwrap_err();
     assert!(matches!(e, Error::OutOfRange { .. }), "{e:?}");
     // Another DateStyle's text is refused loudly, never misread.
-    run(&client, "DELETE FROM stamped WHERE id = 100; SET DateStyle = 'SQL, DMY'").await;
+    run(
+        &client,
+        "DELETE FROM stamped WHERE id = 100; SET DateStyle = 'SQL, DMY'",
+    )
+    .await;
     let rows = client.query(&select, &[]).await.unwrap();
     let e = Stamped::from_row(&rows[0]).unwrap_err();
     let mut chain = e.to_string();
@@ -817,9 +830,18 @@ mod chrono_composite {
         .await;
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         let values: Vec<CStamps> = [
-            (day(2024, 1, 2), NaiveTime::from_hms_micro_opt(3, 4, 5, 123_456).unwrap()),
-            (day(-43, 3, 15), NaiveTime::from_hms_opt(23, 59, 59).unwrap()),
-            (day(12345, 6, 7), NaiveTime::from_hms_micro_opt(0, 0, 0, 1).unwrap()),
+            (
+                day(2024, 1, 2),
+                NaiveTime::from_hms_micro_opt(3, 4, 5, 123_456).unwrap(),
+            ),
+            (
+                day(-43, 3, 15),
+                NaiveTime::from_hms_opt(23, 59, 59).unwrap(),
+            ),
+            (
+                day(12345, 6, 7),
+                NaiveTime::from_hms_micro_opt(0, 0, 0, 1).unwrap(),
+            ),
         ]
         .into_iter()
         .map(|(d, t)| {
