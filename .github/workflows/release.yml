@@ -86,6 +86,12 @@ jobs:
       # covers: R-0049
       - name: chrono's types on Postgres, with the chrono feature
         run: cargo test --locked -p morm-tests --features chrono --test types
+      # Step 29's reader test sets lc_monetary to a locale whose money
+      # prints otherwise than C's; the image builds only en_US.
+      - name: A German locale, for money, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec "$SERVER" localedef -i de_DE -f UTF-8 de_DE.UTF-8
       # Step 29: morm-migrate's tests on Postgres, behind their feature, as
       # in ci.yml's integration job.
       - name: Migration suite
