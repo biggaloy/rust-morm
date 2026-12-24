@@ -1329,6 +1329,80 @@ fn a_required_feature_of_a_key_another_member_uses_for_another_crate_is_refused(
     );
 }
 
+// S28-26: the same package from the same source is the same crate whatever
+// the version requirement and whether either side is optional, so
+// `serde = "1"` beside `serde = "1.0.200"` builds the manifest, each side
+// optional in turn, with both crates' models. S28-27: when the other
+// member's side is optional, cargo turns it on with that member's feature of
+// that name, so a model behind that feature joins the manifest. Another
+// package under the key is still refused.
+// covers: R-0046
+#[test]
+fn a_required_feature_of_a_key_another_member_uses_for_the_same_crate_is_accepted() {
+    let dir = fixture("required-same");
+    let app = dir.join("app/Cargo.toml");
+    let app_toml = read(&app);
+    let shop = dir.join("shop/Cargo.toml");
+    let shop_toml = read(&shop);
+    append(
+        &dir.join("shop/src/lib.rs"),
+        "\n#[cfg(feature = \"serde\")]\n#[morm::model(table = \"shop_when_serde\")]\n\
+         pub struct WhenSerde {\n    pub x: i64,\n}\n",
+    );
+    write(&dir.join("app/examples/demo.rs"), "fn main() {}\n");
+    let example = "\n[[example]]\nname = \"demo\"\nrequired-features = [\"serde/rc\"]\n";
+    let env = clean_env();
+
+    // Another package under the key, from the same registry: refused.
+    write(&app, &format!("{app_toml}serde = \"1\"\n{example}"));
+    write(
+        &shop,
+        &format!("{shop_toml}serde = {{ package = \"serde_json\", version = \"1\" }}\n"),
+    );
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with(
+            "morm-mgr-app's example demo requires `serde/rc`, a feature of its dependency \
+             `serde` (serde ^1 from registry+"
+        ) && e.contains("but morm-mgr-shop also has a dependency `serde`, on serde_json ^1 from ")
+            && e.contains("Give the dependency another key in "),
+        "{e}"
+    );
+
+    for (ours, theirs, theirs_optional) in [
+        ("serde = \"1\"", "serde = \"1.0.200\"", false),
+        (
+            "serde = { version = \"1\", optional = true }",
+            "serde = \"1.0.200\"",
+            false,
+        ),
+        (
+            "serde = \"1\"",
+            "serde = { version = \"1.0.200\", optional = true }",
+            true,
+        ),
+        (
+            "serde = { version = \"1\", optional = true }",
+            "serde = { version = \"1.0.200\", optional = true }",
+            true,
+        ),
+    ] {
+        write(&app, &format!("{app_toml}{ours}\n{example}"));
+        write(&shop, &format!("{shop_toml}{theirs}\n"));
+        let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{ours} / {theirs}: {e}"));
+        let t = tables(&m);
+        assert!(
+            t.contains(&"customer") && t.contains(&"order"),
+            "{ours} / {theirs}: {t:?}"
+        );
+        assert_eq!(
+            t.contains(&"shop_when_serde"),
+            theirs_optional,
+            "{ours} / {theirs}: {t:?}"
+        );
+    }
+}
+
 // S28-24, choice 35: a member whose morm dependency only a required feature
 // turns on has its binary built under the cfg with that feature, so a model
 // in it stops the manifest build with the binary-crate error instead of

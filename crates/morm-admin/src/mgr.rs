@@ -714,9 +714,11 @@ fn platform_only(all: &Graph<'_>, id: &str, from: &str, to: &str, triple: &str) 
 /// since cargo would take the feature for that member's; and a dependency
 /// whose key another member uses for a different crate, since cargo would
 /// turn the feature on there too, stopping with a resolver error or adding
-/// a crate the app never builds. A dependency counts as the same when it's
-/// declared the same way (package, source or path, version requirement) or
-/// cargo resolves both to one package.
+/// a crate the app never builds. A dependency counts as the same crate when
+/// it's the same package from the same path, or from the same source
+/// whatever its version requirement and whether either side is optional
+/// (requirements cargo can't unify are left to cargo's resolver error), or
+/// when the featureless run resolves both to one package.
 fn required_features(meta: &Value) -> Result<Vec<String>, MgrError> {
     let g = Graph::of(meta)?;
     let members: Vec<&Package<'_>> = members(meta)?
@@ -793,12 +795,14 @@ fn resolved<'v>(meta: &'v Value, id: &str, key: &str) -> Option<&'v str> {
 }
 
 /// Two dependencies declared on the same crate: the same package from the
-/// same path, or from the same source with the same version requirement.
+/// same path, or from the same registry or git source, whatever their
+/// version requirements: cargo unifies those to one version or stops with
+/// its own resolver error.
 fn same_decl(a: &Dep<'_>, b: &Dep<'_>) -> bool {
     a.name == b.name
         && match (a.path, b.path) {
             (Some(x), Some(y)) => x == y,
-            (None, None) => a.source == b.source && a.req == b.req,
+            (None, None) => a.source == b.source,
             _ => false,
         }
 }
