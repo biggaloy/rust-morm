@@ -397,9 +397,9 @@ fn two_projects_sharing_a_target_directory_each_read_their_own_models() {
     // on morm, the one added later included.
     let listed = read(&mgr_toml);
     for line in [
-        "morm-mgr-audit = { path = \"../audit\" }",
-        "morm-mgr-extra = { path = \"../extra\" }",
-        "morm-mgr-shop = { path = \"../shop\" }",
+        "morm-mgr-audit = { path = \"../audit\", default-features = false }",
+        "morm-mgr-extra = { path = \"../extra\", default-features = false }",
+        "morm-mgr-shop = { path = \"../shop\", default-features = false }",
     ] {
         assert!(listed.contains(line), "{listed}");
     }

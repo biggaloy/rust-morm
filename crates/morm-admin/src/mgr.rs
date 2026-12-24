@@ -129,7 +129,8 @@ fn stdout_of(mut cmd: Command, what: &str) -> Result<String, MgrError> {
 /// `cargo metadata` of the workspace at `project`, resolved, as it builds.
 fn metadata(project: &Path, env: &Env) -> Result<Value, MgrError> {
     let mut cmd = env.cargo();
-    cmd.args(["metadata", "--format-version=1"])
+    cmd.args(["metadata", "--format-version=1", "--filter-platform"])
+        .arg(host(env)?)
         .current_dir(project);
     let out = stdout_of(cmd, "cargo metadata").map_err(|e| {
         err(format!(
@@ -139,6 +140,18 @@ fn metadata(project: &Path, env: &Env) -> Result<Value, MgrError> {
         ))
     })?;
     json::parse(&out).map_err(|e| err(format!("cargo metadata: {e}")))
+}
+
+/// The host's target triple, from `rustc -vV`: `morm-mgr` is built for it
+/// and run on it, so only the dependencies cargo builds for it count.
+fn host(env: &Env) -> Result<String, MgrError> {
+    let mut cmd = env.command(env.get("RUSTC").unwrap_or_else(|| "rustc".into()));
+    cmd.arg("-vV");
+    let out = stdout_of(cmd, "rustc -vV")?;
+    out.lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .map(str::to_owned)
+        .ok_or_else(|| err("rustc -vV: no `host:` line"))
 }
 
 /// A string-valued key of an object in cargo's JSON.
@@ -162,9 +175,70 @@ struct Package<'v> {
     id: &'v str,
     name: &'v str,
     version: &'v str,
+    /// Where it comes from: `None` for a path, else cargo's source id.
+    source: Option<&'v str>,
     dir: PathBuf,
+    /// Its library's name in code, when it has one `morm-mgr` can link.
     lib: Option<String>,
+    /// It has a library, but only as a `cdylib` or `staticlib`, which
+    /// `morm-mgr` can't link.
+    unlinkable_lib: bool,
+    /// It has a binary with no `required-features`.
     bin: bool,
+    /// It has an example with no `required-features`.
+    example: bool,
+    /// Its binaries and examples with `required-features`.
+    required: Vec<(Kind, &'v str, Vec<&'v str>)>,
+}
+
+/// A package's node in `cargo metadata`'s resolved graph.
+struct Node<'v> {
+    id: &'v str,
+    /// Its normal dependencies: (the name code uses, package id).
+    normal: Vec<(&'v str, &'v str)>,
+    /// The package ids of its dev-dependencies.
+    dev: Vec<&'v str>,
+    /// Its features, as cargo resolves them for the workspace.
+    features: Vec<&'v str>,
+}
+
+/// A binary or an example, as `cargo build` selects one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `--bin`.
+    Bin,
+    /// `--example`.
+    Example,
+}
+
+impl Kind {
+    fn flag(self) -> &'static str {
+        match self {
+            Kind::Bin => "--bin",
+            Kind::Example => "--example",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            Kind::Bin => "binary",
+            Kind::Example => "example",
+        }
+    }
+}
+
+/// A binary or example with `required-features`, which `cargo build`
+/// skips without them, built with them where a model in it is an error.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Required {
+    /// Its package.
+    pub package: String,
+    /// A binary or an example.
+    pub kind: Kind,
+    /// Its name.
+    pub name: String,
+    /// Its `required-features`.
+    pub features: Vec<String>,
 }
 
 /// What a manifest build needs from `cargo metadata`, and the crate list it
@@ -179,17 +253,30 @@ pub struct Plan {
     pub mgr_dir: PathBuf,
     /// Its package id.
     pub mgr_id: String,
-    /// The dependencies morm-admin writes in its `Cargo.toml`: package name
-    /// and path, relative to `mgr_dir`.
-    pub deps: Vec<(String, String)>,
+    /// The dependency lines morm-admin writes between the markers in its
+    /// `Cargo.toml`, sorted.
+    pub lines: Vec<String>,
     /// The crates `src/crates.rs` names, by the name code uses.
     pub uses: BTreeSet<String>,
     /// The binary packages built beside it, where a model is an error.
     pub bins: Vec<String>,
+    /// The packages whose examples are built, where a model is an error.
+    pub examples: Vec<String>,
+    /// The binaries and examples with `required-features`, each built with
+    /// them.
+    pub required: Vec<Required>,
 }
 
+/// crates.io's source id in `cargo metadata`.
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// The start of the line in `src/crates.rs` recording what morm-admin last
+/// wrote between the markers, so a line written there by hand is told
+/// apart from one of its own.
+const LINES_RECORD: &str = "// morm-admin wrote the Cargo.toml lines with hash ";
+
 /// Reads the workspace from `cargo metadata`'s output, as described in the
-/// module's step 1, and plans step 2's list.
+/// module's step 1, and plans step 2's list and step 3's builds.
 pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
     let root = PathBuf::from(text(meta, "workspace_root")?);
     let target_dir = PathBuf::from(text(meta, "target_directory")?);
@@ -199,51 +286,39 @@ pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
         .collect();
     let mut packages = Vec::new();
     for p in list(meta, "packages")? {
-        let manifest = PathBuf::from(text(p, "manifest_path")?);
-        let mut lib = None;
-        let mut bin = false;
-        for t in list(p, "targets")? {
-            for kind in list(t, "kind")?.iter().filter_map(Value::as_str) {
-                match kind {
-                    "lib" | "rlib" | "dylib" => lib = Some(text(t, "name")?.replace('-', "_")),
-                    "bin" => bin = true,
-                    _ => {}
-                }
-            }
-        }
-        packages.push(Package {
-            id: text(p, "id")?,
-            name: text(p, "name")?,
-            version: text(p, "version")?,
-            dir: manifest.parent().map(Path::to_owned).unwrap_or_default(),
-            lib,
-            bin,
-        });
+        packages.push(package_of(p)?);
     }
     let package = |id: &str| packages.iter().find(|p| p.id == id);
     let resolve = meta
         .get("resolve")
         .ok_or_else(|| err("cargo metadata: no `resolve`"))?;
-    // Each package's normal dependencies: (the name code uses, package id).
-    let mut normal: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    let mut nodes = Vec::new();
     for node in list(resolve, "nodes")? {
-        let mut deps = Vec::new();
+        let mut normal = Vec::new();
+        let mut dev = Vec::new();
         for d in list(node, "deps")? {
-            let is_normal = list(d, "dep_kinds")?
-                .iter()
-                .any(|k| matches!(k.get("kind"), Some(Value::Null)));
-            if is_normal {
-                deps.push((text(d, "name")?, text(d, "pkg")?));
+            for k in list(d, "dep_kinds")? {
+                match k.get("kind") {
+                    Some(Value::Null) => normal.push((text(d, "name")?, text(d, "pkg")?)),
+                    Some(k) if k.as_str() == Some("dev") => dev.push(text(d, "pkg")?),
+                    _ => {}
+                }
             }
         }
-        normal.push((text(node, "id")?, deps));
-    }
-    let deps_of = |id: &str| {
-        normal
+        normal.dedup();
+        let features = list(node, "features")?
             .iter()
-            .find(|(n, _)| *n == id)
-            .map_or(&[][..], |(_, d)| d.as_slice())
-    };
+            .filter_map(Value::as_str)
+            .collect();
+        nodes.push(Node {
+            id: text(node, "id")?,
+            normal,
+            dev,
+            features,
+        });
+    }
+    let node = |id: &str| nodes.iter().find(|n| n.id == id);
+    let deps_of = |id: &str| node(id).map_or(&[][..], |n| n.normal.as_slice());
     let is_morm = |id: &str| package(id).is_some_and(|p| p.name == "morm");
 
     let mgr = members
@@ -272,15 +347,15 @@ pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
 
     // A crate built against another morm registers its models in that
     // morm's list, which this morm-mgr never reads.
-    for (id, deps) in &normal {
-        if let Some((_, other)) = deps.iter().find(|(_, d)| is_morm(d) && *d != morm) {
-            let (p, o) = (package(id), package(other));
+    for n in &nodes {
+        if let Some((_, other)) = n.normal.iter().find(|(_, d)| is_morm(d) && *d != morm) {
+            let (p, o) = (package(n.id), package(other));
             return Err(err(format!(
                 "{} {} is built against morm {}, but {PACKAGE} against morm {morm_version}: \
                  its models would register in the other morm's list and be left out of the \
                  manifest. Make every crate use one morm version; `cargo tree -i morm@{}` \
                  shows which crates use the other",
-                p.map_or(*id, |p| p.name),
+                p.map_or(n.id, |p| p.name),
                 p.map_or("", |p| p.version),
                 o.map_or("?", |o| o.version),
                 o.map_or("?", |o| o.version),
@@ -289,51 +364,278 @@ pub fn plan(meta: &Value) -> Result<Plan, MgrError> {
     }
 
     let uses_morm = |id: &str| deps_of(id).iter().any(|(_, d)| *d == morm);
-    let manifest_text = std::fs::read_to_string(mgr.dir.join("Cargo.toml"))
+    let toml_path = mgr.dir.join("Cargo.toml");
+    let manifest_text = std::fs::read_to_string(&toml_path)
         .map_err(|e| err(format!("reading {PACKAGE}'s Cargo.toml: {e}")))?;
-    let (written, _) = split_crates(&manifest_text, &mgr.dir)?;
-    let written: BTreeSet<&str> = written.lines().filter_map(dep_key).collect();
-    // What morm-mgr's Cargo.toml names itself, outside morm-admin's lines.
-    let by_hand: BTreeSet<&str> = deps_of(mgr.id)
+    let (between, _) = split_crates(&manifest_text, &mgr.dir)?;
+    let written: BTreeSet<&str> = between.lines().filter_map(dep_key).collect();
+    // What morm-mgr's Cargo.toml names itself, outside morm-admin's lines:
+    // (the name its code uses, package id).
+    let from_written = |name: &str, id: &str| {
+        written.iter().any(|k| {
+            k.replace('-', "_") == name
+                || package(id).is_some_and(|p| p.name == *k && p.lib.as_deref() == Some(name))
+        })
+    };
+    let by_hand: Vec<(&str, &str)> = deps_of(mgr.id)
         .iter()
-        .filter_map(|(_, id)| package(id))
-        .map(|p| p.name)
-        .filter(|n| !written.contains(n))
+        .filter(|(name, id)| *id != morm && !from_written(name, id))
+        .copied()
         .collect();
 
-    let mut deps = Vec::new();
+    // Every crate the workspace builds, through normal dependencies: from
+    // each member but morm-mgr, and each crate morm-mgr names by hand.
+    let mut reached: BTreeSet<&str> = BTreeSet::new();
+    let mut queue: Vec<&str> = members
+        .iter()
+        .copied()
+        .filter(|id| *id != mgr.id)
+        .chain(by_hand.iter().map(|(_, id)| *id))
+        .collect();
+    while let Some(id) = queue.pop() {
+        if id != mgr.id && reached.insert(id) {
+            queue.extend(deps_of(id).iter().map(|(_, d)| *d));
+        }
+    }
+
+    let mut listed: Vec<&Package<'_>> = Vec::new();
     let mut uses = BTreeSet::new();
-    let mut bins = Vec::new();
-    for p in members.iter().filter_map(|id| package(id)) {
-        if p.id == mgr.id || p.id == morm || !uses_morm(p.id) {
+    for id in &reached {
+        let Some(p) = package(id) else { continue };
+        if p.id == morm || !uses_morm(p.id) {
             continue;
         }
-        if p.bin {
+        if p.unlinkable_lib {
+            return Err(err(format!(
+                "{} {} ({}) depends on morm, but its library is only a cdylib or staticlib, \
+                 which {PACKAGE} can't link, so its models would be left out of the manifest: \
+                 add \"rlib\" to its [lib] crate-type",
+                p.name,
+                p.version,
+                p.dir.display()
+            )));
+        }
+        if let Some((name, _)) = by_hand.iter().find(|(_, d)| d == id) {
+            uses.insert((*name).to_owned());
+        } else if p.lib.is_some() {
+            listed.push(p);
+        }
+    }
+    listed.sort_by(|a, b| (a.name, a.version, a.source).cmp(&(b.name, b.version, b.source)));
+    let mut lines = Vec::new();
+    for (i, p) in listed.iter().enumerate() {
+        let twice = listed.iter().filter(|q| q.name == p.name).count() > 1;
+        let key = if twice {
+            format!("{}-{}", p.name, i + 1)
+        } else {
+            p.name.to_owned()
+        };
+        let features = node(p.id).map_or(&[][..], |n| n.features.as_slice());
+        lines.push(dep_line(&key, p, &mgr.dir, features)?);
+        uses.insert(if twice {
+            key.replace('-', "_")
+        } else {
+            p.lib.clone().unwrap_or_default()
+        });
+    }
+    lines.sort();
+    check_between(between, &lines, &mgr.dir)?;
+
+    // The members' binaries and examples, built with the flag, where a
+    // model or query in one is an error.
+    let mut bins = Vec::new();
+    let mut examples = Vec::new();
+    let mut required = Vec::new();
+    for p in members.iter().filter_map(|id| package(id)) {
+        if p.id == mgr.id || p.id == morm {
+            continue;
+        }
+        let normal = uses_morm(p.id);
+        let dev = normal || node(p.id).is_some_and(|n| n.dev.contains(&morm));
+        if normal && p.bin {
             bins.push(p.name.to_owned());
         }
-        if let (Some(lib), false) = (&p.lib, by_hand.contains(p.name)) {
-            deps.push((p.name.to_owned(), relative(&mgr.dir, &p.dir)?));
-            uses.insert(lib.clone());
+        if dev && p.example {
+            examples.push(p.name.to_owned());
+        }
+        for (kind, name, features) in &p.required {
+            if normal || (dev && *kind == Kind::Example) {
+                required.push(Required {
+                    package: p.name.to_owned(),
+                    kind: *kind,
+                    name: (*name).to_owned(),
+                    features: features.iter().map(|f| (*f).to_owned()).collect(),
+                });
+            }
         }
     }
-    // Crates morm-mgr names by hand, such as one from outside the
-    // workspace, that have models to keep, by the name its code uses.
-    for (name, id) in deps_of(mgr.id) {
-        if *id != morm && uses_morm(id) && package(id).is_some_and(|p| by_hand.contains(p.name)) {
-            uses.insert((*name).to_owned());
-        }
-    }
-    deps.sort();
     bins.sort();
+    examples.sort();
+    required.sort_by(|a, b| (&a.package, &a.name).cmp(&(&b.package, &b.name)));
     Ok(Plan {
         root,
         target_dir,
         mgr_dir: mgr.dir.clone(),
         mgr_id: mgr.id.to_owned(),
-        deps,
+        lines,
         uses,
         bins,
+        examples,
+        required,
     })
+}
+
+/// One package of `cargo metadata`'s `packages`.
+fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
+    let manifest = PathBuf::from(text(p, "manifest_path")?);
+    let mut lib = None;
+    let mut unlinkable_lib = false;
+    let mut bin = false;
+    let mut example = false;
+    let mut required = Vec::new();
+    for t in list(p, "targets")? {
+        let kinds: Vec<&str> = list(t, "kind")?.iter().filter_map(Value::as_str).collect();
+        let needs: Vec<&str> = t
+            .get("required-features")
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let name = text(t, "name")?;
+        if kinds.iter().any(|k| matches!(*k, "lib" | "rlib" | "dylib")) {
+            lib = Some(name.replace('-', "_"));
+        } else if kinds.iter().any(|k| matches!(*k, "cdylib" | "staticlib")) {
+            unlinkable_lib = true;
+        }
+        for (k, kind) in [("bin", Kind::Bin), ("example", Kind::Example)] {
+            if !kinds.contains(&k) {
+                continue;
+            }
+            match (needs.is_empty(), kind) {
+                (true, Kind::Bin) => bin = true,
+                (true, Kind::Example) => example = true,
+                (false, _) => required.push((kind, name, needs.clone())),
+            }
+        }
+    }
+    let unlinkable_lib = unlinkable_lib && lib.is_none();
+    Ok(Package {
+        id: text(p, "id")?,
+        name: text(p, "name")?,
+        version: text(p, "version")?,
+        source: p.get("source").and_then(Value::as_str),
+        dir: manifest.parent().map(Path::to_owned).unwrap_or_default(),
+        lib,
+        unlinkable_lib,
+        bin,
+        example,
+        required,
+    })
+}
+
+/// The line morm-admin writes in `morm-mgr`'s `Cargo.toml` for `p`, under
+/// `key`: its own source, so cargo resolves the same crate, and its
+/// resolved features. A source it can't write is refused, naming the crate.
+fn dep_line(key: &str, p: &Package<'_>, mgr_dir: &Path, features: &[&str]) -> Result<String, MgrError> {
+    let mut parts = Vec::new();
+    if key != p.name {
+        parts.push(format!("package = {}", toml_str(p.name)));
+    }
+    match p.source {
+        None => parts.push(format!("path = {}", toml_str(&relative(mgr_dir, &p.dir)?))),
+        Some(CRATES_IO) => parts.push(format!("version = {}", toml_str(&format!("={}", p.version)))),
+        Some(s) if s.starts_with("git+") => parts.extend(git_source(s)),
+        Some(s) => {
+            return Err(err(format!(
+                "{} {} comes from {s}, which morm-admin can't write as a dependency of \
+                 {PACKAGE} for you: add it to {}, above the `{CRATES_BEGIN}` line, as the \
+                 crates that use it name it; morm-admin then names it in {CRATES_RS} itself",
+                p.name,
+                p.version,
+                mgr_dir.join("Cargo.toml").display()
+            )));
+        }
+    }
+    parts.push("default-features = false".into());
+    if !features.is_empty() {
+        let list: Vec<String> = features.iter().map(|f| toml_str(f)).collect();
+        parts.push(format!("features = [{}]", list.join(", ")));
+    }
+    Ok(format!("{key} = {{ {} }}", parts.join(", ")))
+}
+
+/// The keys of a git source id, `git+<url>[?branch=|tag=|rev=<name>]#<commit>`,
+/// with the same reference, so cargo takes it for the same source; the lock
+/// file pins the commit.
+fn git_source(source: &str) -> Vec<String> {
+    let rest = &source["git+".len()..];
+    let rest = rest.split_once('#').map_or(rest, |(r, _)| r);
+    let (url, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let mut keys = vec![format!("git = {}", toml_str(url))];
+    if let Some((kind, name)) = query.split_once('=') {
+        if matches!(kind, "branch" | "tag" | "rev") {
+            keys.push(format!("{kind} = {}", toml_str(&percent_decode(name))));
+        }
+    }
+    keys
+}
+
+/// `s` with `%XX` escapes decoded, as cargo writes a git reference.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Refuses any line between the markers that morm-admin wouldn't write
+/// itself, since rewriting them would lose it with its crate's models. The
+/// lines it wrote last time, recorded by hash in `src/crates.rs`, are its
+/// own, even those for a crate the workspace no longer uses.
+fn check_between(between: &str, lines: &[String], mgr_dir: &Path) -> Result<(), MgrError> {
+    let rs = std::fs::read_to_string(mgr_dir.join(CRATES_RS)).unwrap_or_default();
+    let recorded = rs.lines().find_map(|l| l.strip_prefix(LINES_RECORD));
+    if recorded == Some(&*fnv(between.as_bytes())) {
+        return Ok(());
+    }
+    let foreign: Vec<&str> = between
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty() && !lines.iter().any(|w| w == l))
+        .collect();
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    Err(err(format!(
+        "{}: morm-admin rewrites the lines between `{CRATES_BEGIN}` and `{CRATES_END}` on \
+         every manifest build, and wouldn't write {}, so it would be lost with any models it \
+         brings: move {} above the `{CRATES_BEGIN}` line, where morm-admin keeps it and names \
+         its crate in {CRATES_RS} itself, or delete it",
+        mgr_dir.join("Cargo.toml").display(),
+        foreign
+            .iter()
+            .map(|l| format!("`{l}`"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        if foreign.len() == 1 { "it" } else { "each" }
+    )))
 }
 
 /// The key of a `name = ...` line in a TOML table.
@@ -398,13 +700,15 @@ fn relative(from: &Path, to: &Path) -> Result<String, MgrError> {
     })
 }
 
-/// A TOML basic string.
+/// A TOML basic string, with control characters escaped.
 fn toml_str(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\t' => out.push('\t'),
+            c if c.is_ascii_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
             c => out.push(c),
         }
     }
@@ -419,19 +723,24 @@ pub fn write_crates(plan: &Plan) -> Result<(), MgrError> {
     let old = std::fs::read_to_string(&path)
         .map_err(|e| err(format!("reading {}: {e}", path.display())))?;
     let (_, (head, tail)) = split_crates(&old, &plan.mgr_dir)?;
+    let mut lines = String::new();
+    for line in &plan.lines {
+        lines.push_str(line);
+        lines.push('\n');
+    }
     let mut new = head.to_owned();
     if !new.ends_with('\n') {
         new.push('\n');
     }
-    for (name, dir) in &plan.deps {
-        new.push_str(&format!("{name} = {{ path = {} }}\n", toml_str(dir)));
-    }
+    new.push_str(&lines);
     new.push_str(tail);
     write_if_changed(&path, &new)?;
 
-    let mut rs = String::from(
+    let mut rs = format!(
         "// Written by morm-admin on every manifest build: each crate with models,\n\
-         // named so the linker keeps it with its models. Don't edit it.\n",
+         // named so the linker keeps it with its models. Don't edit it.\n\
+         {LINES_RECORD}{}\n",
+        fnv(lines.as_bytes())
     );
     for name in &plan.uses {
         rs.push_str(&format!("use {name} as _;\n"));
@@ -439,22 +748,37 @@ pub fn write_crates(plan: &Plan) -> Result<(), MgrError> {
     write_if_changed(&plan.mgr_dir.join(CRATES_RS), &rs)
 }
 
+/// Writes `text` to `path` unless it's there already, through a temporary
+/// file renamed over it, so nothing reading it at the same time sees it
+/// half written.
 fn write_if_changed(path: &Path, text: &str) -> Result<(), MgrError> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(());
     }
-    std::fs::write(path, text).map_err(|e| err(format!("writing {}: {e}", path.display())))
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.morm-admin-{}", std::process::id()));
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            err(format!("writing {}: {e}", path.display()))
+        })
+}
+
+/// FNV-1a, 64 bits, as 16 hex digits: stable across Rust versions.
+fn fnv(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
 }
 
 /// A stable key for the workspace at `root` (FNV-1a, 64 bits), naming its
 /// own manifest build directory.
 pub fn workspace_key(root: &Path) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in root.as_os_str().as_encoded_bytes() {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{hash:016x}")
+    fnv(root.as_os_str().as_encoded_bytes())
 }
 
 /// Where `--cfg morm_mgr` goes when neither `RUSTFLAGS` nor
@@ -510,6 +834,28 @@ pub fn add_cfg(cmd: &mut Command, encoded: Option<&OsStr>, plain: Option<&OsStr>
     }
 }
 
+/// `cargo build` in `project`'s workspace with `args`, `--cfg morm_mgr` in
+/// `form` and `target_dir`, returning its stdout, or an error naming `what`.
+fn cargo_build(
+    project: &Path,
+    args: &[&str],
+    target_dir: &Path,
+    form: Form,
+    env: &Env,
+    what: &str,
+) -> Result<String, MgrError> {
+    let mut cmd = env.cargo();
+    cmd.arg("build").args(args);
+    cmd.arg("--target-dir").arg(target_dir).current_dir(project);
+    add_cfg(
+        &mut cmd,
+        env.get("CARGO_ENCODED_RUSTFLAGS").as_deref(),
+        env.get("RUSTFLAGS").as_deref(),
+        form,
+    );
+    stdout_of(cmd, what)
+}
+
 /// Builds `packages` (the first is `morm-mgr`, by its package id `mgr_id`)
 /// in `project`'s workspace with `--cfg morm_mgr` in `form`, in
 /// `target_dir`, and returns the path of `morm-mgr`'s binary.
@@ -521,23 +867,18 @@ pub fn build(
     form: Form,
     env: &Env,
 ) -> Result<PathBuf, MgrError> {
-    let mut cmd = env.cargo();
-    cmd.args([
-        "build",
-        "--message-format=json-render-diagnostics",
-        "--bins",
-    ]);
+    let mut args = vec!["--message-format=json-render-diagnostics", "--bins"];
     for p in packages {
-        cmd.arg("-p").arg(p);
+        args.extend(["-p", p]);
     }
-    cmd.arg("--target-dir").arg(target_dir).current_dir(project);
-    add_cfg(
-        &mut cmd,
-        env.get("CARGO_ENCODED_RUSTFLAGS").as_deref(),
-        env.get("RUSTFLAGS").as_deref(),
+    let out = cargo_build(
+        project,
+        &args,
+        target_dir,
         form,
-    );
-    let out = stdout_of(cmd, &format!("building {PACKAGE} with --cfg morm_mgr"))?;
+        env,
+        &format!("building {PACKAGE} with --cfg morm_mgr"),
+    )?;
     let mut exe = None;
     for line in out.lines().filter(|l| l.starts_with('{')) {
         let msg = json::parse(line).map_err(|e| err(format!("cargo build's output: {e}")))?;
@@ -561,6 +902,56 @@ pub fn build(
             "building {PACKAGE}: it has no binary named {PACKAGE}"
         ))
     })
+}
+
+/// Builds, with the flag in `form`, the members' examples, and their
+/// binaries and examples with `required-features`, each with those
+/// features, which `build` doesn't: a model or `sql!` query in one is a
+/// compile error there. They build apart from `morm-mgr`, so the features
+/// they need, and their dev-dependencies', never reach its build.
+pub fn check_targets(
+    project: &Path,
+    plan: &Plan,
+    target_dir: &Path,
+    form: Form,
+    env: &Env,
+) -> Result<(), MgrError> {
+    if !plan.examples.is_empty() {
+        let mut args = vec!["--examples"];
+        for p in &plan.examples {
+            args.extend(["-p", p]);
+        }
+        cargo_build(
+            project,
+            &args,
+            target_dir,
+            form,
+            env,
+            &format!(
+                "building the examples of {} with --cfg morm_mgr, where a model or `sql!` \
+                 query in one is an error",
+                plan.examples.join(", ")
+            ),
+        )?;
+    }
+    for r in &plan.required {
+        let features = r.features.join(",");
+        cargo_build(
+            project,
+            &["-p", &r.package, r.kind.flag(), &r.name, "--features", &features],
+            target_dir,
+            form,
+            env,
+            &format!(
+                "building {}'s {} {} with its required features ({features}) and --cfg \
+                 morm_mgr, where a model or `sql!` query in it is an error",
+                r.package,
+                r.kind.noun(),
+                r.name
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 /// Why running `morm-mgr` gave no manifest.
@@ -662,7 +1053,12 @@ pub fn manifest_with(project: &Path, env: &Env) -> Result<Manifest, MgrError> {
             env,
         )?;
         match run(&exe, &plan.mgr_dir, env) {
-            Ok(manifest) => return Ok(manifest),
+            Ok(manifest) => {
+                // The flag reaches a build in this form, so it reaches
+                // these too.
+                check_targets(project, &plan, &dir.join(form.dir()), *form, env)?;
+                return Ok(manifest);
+            }
             Err(RunError::Other(e)) => return Err(e),
             // Target rustflags apply, so cargo dropped build.rustflags.
             Err(RunError::NoCfg) => {}
