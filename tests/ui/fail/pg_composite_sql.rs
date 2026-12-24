@@ -4,7 +4,7 @@
 // would narrow with no error on the write: an instant on a `date` or a `time`
 // attribute, a `time` on `timetz`, and the shape and integer rules besides.
 // The key is refused on the struct, and any other key on a field.
-// covers: R-1308
+// covers: R-1308, T-0346
 use morm::PgComposite;
 
 #[derive(PgComposite, Clone, Debug)]

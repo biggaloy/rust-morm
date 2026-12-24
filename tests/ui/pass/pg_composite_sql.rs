@@ -1,7 +1,7 @@
 // Step 56, S56-12: `#[pg_composite(sql = "..")]` on fields whose types carry
 // their attributes' types, beside a field with none, compiles with no
 // warning.
-// covers: R-1308
+// covers: R-1308, T-0346
 #![deny(warnings)]
 
 use morm::{PgComposite, PgEnum};

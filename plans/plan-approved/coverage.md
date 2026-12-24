@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1308 requirements, 345 test obligations.
+Totals: 1308 requirements, 346 test obligations.
 
 ## Requirements
 
@@ -1668,3 +1668,4 @@ Totals: 1308 requirements, 345 test obligations.
 | T-0343 | integration | 56 | **Times inside a composite, on Postgres 15 to 18:** a composite of `morm::Timestamp`, `Off… |
 | T-0344 | integration | 56 | **A domain over a list type, on Postgres 15 to 18:** `PgDomain`s over `text[]`, over `text… |
 | T-0345 | trybuild | 56 | a field that is a list of a `PgDomain` over a list type, or of a domain over such a domain… |
+| T-0346 | trybuild | 56 | `#[pg_composite(sql = "..")]` is checked against its field's type: an instant on `date` or… |
