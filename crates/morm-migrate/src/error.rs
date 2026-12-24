@@ -45,6 +45,8 @@ pub enum Error {
     Replay {
         /// The migration's id.
         migration: String,
+        /// The step that failed, counting from 1.
+        step: usize,
         /// The server's error.
         source: Box<tokio_postgres::Error>,
     },
@@ -125,8 +127,15 @@ impl fmt::Display for Error {
                 "the default of {model}.{field} can't be written into the scratch database's \
                  DDL: {reason}, so it could reach past its column"
             ),
-            Error::Replay { migration, source } => {
-                write!(f, "migration {migration} failed when replayed on scratch: ")?;
+            Error::Replay {
+                migration,
+                step,
+                source,
+            } => {
+                write!(
+                    f,
+                    "migration {migration} failed at step {step} when replayed on scratch: "
+                )?;
                 driver(f, source)
             }
             Error::Build { statement, source } => {

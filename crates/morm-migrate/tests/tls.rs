@@ -19,7 +19,7 @@ use common::{role, run, socket_url, tcp_url};
 use morm_core::config::Connection;
 use morm_migrate::Error;
 use morm_migrate::connect::Connector;
-use morm_migrate::scratch::{ChainMigration, Scratch};
+use morm_migrate::scratch::{ChainMigration, ChainStep, Scratch, StepKind};
 use tokio_postgres::Client;
 
 /// The role the TLS runs log in as.
@@ -108,7 +108,10 @@ async fn ssl(client: &Client) -> bool {
 fn chain() -> Vec<ChainMigration> {
     vec![ChainMigration {
         id: "0001_first".to_owned(),
-        up: "CREATE TABLE first (id bigint PRIMARY KEY, name text NOT NULL)".to_owned(),
+        steps: vec![ChainStep::new(
+            StepKind::Tx,
+            "CREATE TABLE first (id bigint PRIMARY KEY, name text NOT NULL)",
+        )],
     }]
 }
 

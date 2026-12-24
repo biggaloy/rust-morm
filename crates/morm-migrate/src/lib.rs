@@ -49,7 +49,7 @@ mod tests {
         from_engine.message().to_owned()
     }
 
-    // covers: T-0322, T-0298, R-1275, R-1235
+    // covers: T-0322, R-1275, R-1235
     #[test]
     fn the_engine_refuses_the_file_the_app_refuses() {
         let e = refused("[pool]\nstale_cooldwn = \"60s\"\n");

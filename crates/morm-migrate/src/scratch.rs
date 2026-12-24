@@ -25,13 +25,48 @@ use crate::schema::Schema;
 pub const PREFIX: &str = "morm_scratch_";
 
 /// One migration of a chain, as replayed into database A: its id and its
-/// up SQL.
+/// up steps, as `up.sql` splits them at its `-- morm:step` markers
+/// (R-0544). Step 32's `makemigrations` reads `morm-migrations/` and splits
+/// each `up.sql`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChainMigration {
     /// The migration's id.
     pub id: String,
-    /// Its up SQL, run as one script.
-    pub up: String,
+    /// Its up steps, in order.
+    pub steps: Vec<ChainStep>,
+}
+
+/// One step of a migration: its kind and its SQL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainStep {
+    /// `tx`, `no-tx` or `batch`.
+    pub kind: StepKind,
+    /// Its SQL.
+    pub sql: String,
+}
+
+impl ChainStep {
+    /// A step of `kind` running `sql`.
+    pub fn new(kind: StepKind, sql: impl Into<String>) -> ChainStep {
+        ChainStep {
+            kind,
+            sql: sql.into(),
+        }
+    }
+}
+
+/// How a step runs, as its `-- morm:step` marker says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StepKind {
+    /// `tx`: in a transaction of its own.
+    Tx,
+    /// `no-tx`: its one statement on its own, outside any transaction, as
+    /// `CREATE INDEX CONCURRENTLY` must run.
+    NoTx,
+    /// `batch size=N`: a data step. Scratch holds no rows, so it runs once,
+    /// in a transaction of its own, which reaches the same schema.
+    Batch,
 }
 
 /// The scratch server, from a URL given on its own: every part of it,
@@ -64,25 +99,31 @@ impl Scratch {
         }
     }
 
-    /// Creates a temporary database and connects to it.
+    /// Creates a temporary database and connects to it. From before its
+    /// `CREATE DATABASE` is sent, a guard drops it if this is cancelled, and
+    /// the [`ScratchDb`] it returns drops it when it's dropped, so none is
+    /// left on the scratch server after a cancel, an error or a panic.
     pub async fn create(&self) -> Result<ScratchDb> {
         let admin = self.connector.open().await?;
-        let name = fresh_name();
-        let sql = format!("CREATE DATABASE {} TEMPLATE template0", quote(&name));
-        if let Err(e) = admin.client().batch_execute(&sql).await {
+        let mut guard = Guard {
+            name: fresh_name(),
+            admin: Some(admin),
+        };
+        let sql = format!("CREATE DATABASE {} TEMPLATE template0", quote(&guard.name));
+        if let Err(e) = guard.admin().client().batch_execute(&sql).await {
+            // Nothing to drop.
+            if let Some(admin) = guard.admin.take() {
+                admin.close().await;
+            }
             return Err(Error::ScratchRefused(Box::new(e)));
         }
         let mut connection = self.connector.connection().clone();
-        connection.name = Some(name.clone());
+        connection.name = Some(guard.name.clone());
         let opened = async { Connector::new(connection)?.open().await }.await;
         match opened {
-            Ok(session) => Ok(ScratchDb {
-                name,
-                admin,
-                session,
-            }),
+            Ok(session) => Ok(ScratchDb { session, guard }),
             Err(e) => {
-                let _ = drop_database(&admin, &name).await;
+                let _ = guard.drop_now().await;
                 Err(e)
             }
         }
@@ -118,18 +159,64 @@ impl Scratch {
 }
 
 /// A temporary database: a session on it, and one on the server's own
-/// database that drops it.
+/// database that drops it. Dropped without [`ScratchDb::drop`], by a
+/// cancel, a panic or a caller that lets it go, it still drops its database,
+/// from a task spawned on the current Tokio runtime, which ends the session
+/// on it with `WITH (FORCE)`. Outside a runtime, its sessions' sockets are
+/// gone with the runtime that drove them, and the database stays.
 #[derive(Debug)]
 pub struct ScratchDb {
-    name: String,
-    admin: Session,
     session: Session,
+    guard: Guard,
+}
+
+/// Drops a temporary database: now, by [`Guard::drop_now`], or else when
+/// it's dropped, from a spawned task.
+#[derive(Debug)]
+struct Guard {
+    name: String,
+    /// The session on the server's own database; `None` once the database
+    /// is dropped or was never made.
+    admin: Option<Session>,
+}
+
+impl Guard {
+    fn admin(&self) -> &Session {
+        self.admin
+            .as_ref()
+            .expect("a live guard holds its admin session")
+    }
+
+    async fn drop_now(&mut self) -> Result<()> {
+        // A cancel during the DROP leaves the guard armed, and Drop tries
+        // again.
+        let dropped = drop_database(self.admin(), &self.name).await;
+        if let Some(admin) = self.admin.take() {
+            admin.close().await;
+        }
+        dropped
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let Some(admin) = self.admin.take() else {
+            return;
+        };
+        let name = std::mem::take(&mut self.name);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = drop_database(&admin, &name).await;
+                admin.close().await;
+            });
+        }
+    }
 }
 
 impl ScratchDb {
     /// Its name.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.guard.name
     }
 
     /// The session on it.
@@ -144,20 +231,41 @@ impl ScratchDb {
 
     /// The session on the server's own database, which created it.
     pub fn admin(&self) -> &Session {
-        &self.admin
+        self.guard.admin()
     }
 
-    /// Replays `chain` into it, each migration's up SQL in order (R-0544).
-    pub async fn replay(&self, chain: &[ChainMigration]) -> Result<()> {
+    /// Replays `chain` into it, each migration's up steps in order, as
+    /// `migrate` runs them (R-0544): a `tx` or `batch` step in a transaction
+    /// of its own, a `no-tx` step's statement on its own, outside any.
+    pub async fn replay(&mut self, chain: &[ChainMigration]) -> Result<()> {
         for migration in chain {
-            if let Err(e) = self.session.client().batch_execute(&migration.up).await {
-                return Err(Error::Replay {
-                    migration: migration.id.clone(),
-                    source: Box::new(e),
-                });
+            for (i, step) in migration.steps.iter().enumerate() {
+                if let Err(e) = self.run_step(step).await {
+                    return Err(Error::Replay {
+                        migration: migration.id.clone(),
+                        step: i + 1,
+                        source: Box::new(e),
+                    });
+                }
             }
         }
         Ok(())
+    }
+
+    async fn run_step(
+        &mut self,
+        step: &ChainStep,
+    ) -> std::result::Result<(), tokio_postgres::Error> {
+        match step.kind {
+            // One statement in a simple query of its own runs outside any
+            // transaction block.
+            StepKind::NoTx => self.session.client().batch_execute(&step.sql).await,
+            StepKind::Tx | StepKind::Batch => {
+                let tx = self.session.client_mut().transaction().await?;
+                tx.batch_execute(&step.sql).await?;
+                tx.commit().await
+            }
+        }
     }
 
     /// Creates `manifest`'s models in it (R-0545): it checks every default
@@ -187,15 +295,9 @@ impl ScratchDb {
 
     /// Closes its session and drops it.
     pub async fn drop(self) -> Result<()> {
-        let ScratchDb {
-            name,
-            admin,
-            session,
-        } = self;
+        let ScratchDb { session, mut guard } = self;
         session.close().await;
-        let dropped = drop_database(&admin, &name).await;
-        admin.close().await;
-        dropped
+        guard.drop_now().await
     }
 }
 
