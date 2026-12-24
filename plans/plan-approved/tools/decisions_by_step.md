@@ -770,7 +770,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-14 Decisions; 0 read, 14 in text.
+17 Decisions; 0 read, 17 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -785,6 +785,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 29 built (2026-12-24) (IDs here: R-0545)
 - in text: Step 29's review 1 (2026-12-24) (names the step)
 - in text: Step 29's review 1 choices (2026-12-24) (names the step)
+- in text: Step 29's fix round 1 (2026-12-24) (IDs here: R-1174)
+- in text: Step 29's review 2 (2026-12-24) (IDs here: R-1187)
+- in text: Step 29's review 2 choices (2026-12-24) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 30: Diff and typed ops
@@ -807,7 +810,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-7 Decisions; 0 read, 7 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -816,10 +819,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Stale function search, wider (IDs here: T-0209; holds none of its spans: step 32 holds T-0209, a refusal and an open decision together, not the search's rules; spans: 0 here; `EXECUTE` in 33, 59; `integer out of range` in 59; `numeric field overflow` in 59; `pg_depend` in 33, 38, 59; `value too long` in 59)
 - in text: One general walk (IDs here: R-1095, T-0210; spans: 4 here; `pg_depend` in 33, 38, 50, 59)
 - in text: Step 29's review 1 choices (2026-12-24) (names the step)
+- in text: Step 29's fix round 1 (2026-12-24) (IDs here: R-0595)
+- in text: Step 29's review 2 choices (2026-12-24) (names the step)
 
 ## Step 33: Migration execution and recovery
 
-9 Decisions; 0 read, 9 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -830,6 +835,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: CF to CI, a partition's key and identity (IDs here: T-0263; spans: 6 here)
 - in text: Final check, CJ1 to CJ8 (IDs here: R-1186, T-0264; spans: 9 here; 2 explained below)
 - in text: `0A000` requests a repair once (IDs here: R-1285, T-0326; spans: 11 here; `"3s"` in 14, 20)
+- in text: Step 29's fix round 1 (2026-12-24) (names the step)
 
 ## Step 34: Rollback and crash recovery
 
@@ -886,7 +892,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 39: Safe forms
 
-17 Decisions; 0 read, 17 in text.
+18 Decisions; 0 read, 18 in text.
 
 - in text: Online column swap carries views (IDs here: R-0566, R-1061, T-0187; spans: 2 here)
 - in text: Cutover and view rewrites (IDs here: R-1061, T-0187; spans: 6 here; `%TYPE` in 14, 59; `integer out of range` in 14, 52, 59)
@@ -902,6 +908,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1063; spans: 7 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `cfg(test)` in 14, 20, 45)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
 - in text: Step 29's review 1 choices (2026-12-24) (names the step)
+- in text: Step 29's fix round 1 (2026-12-24) (IDs here: R-1064)
 - in text: Widening a referenced key is online in 0.1 (IDs here: R-0567; spans: 2 here; 1 explained below)
 - in text: Cutover defaults and pushing through (IDs here: R-1061, R-1072, T-0196; spans: 5 here)
 - in text: Same-meaning checks and `USING` views (IDs here: R-1070, R-1071, T-0194, T-0195; spans: 3 here)
@@ -917,7 +924,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-61 Decisions; 0 read, 61 in text.
+63 Decisions; 0 read, 63 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -978,6 +985,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 08's review 2 (2026-12-24) (names the step)
 - in text: Step 08's focused fix 2 (2026-12-24) (names the step)
 - in text: Step 56's fix round 1 (2026-12-24) (names the step)
+- in text: Step 29's fix round 1 (2026-12-24) (names the step)
+- in text: Step 29's review 2 (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
@@ -1229,7 +1238,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 56: Enums, domains and composite types in Rust
 
-21 Decisions; 0 read, 21 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Third review corrections (IDs here: R-0961, R-0979, R-0980, R-1055, R-1056, T-0150, T-0180, T-0182; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (IDs here: R-1055; spans: 1 here; `down_map` in 51, 58)
@@ -1251,6 +1260,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 56's review 1 choices (2026-12-24) (names the step)
 - in text: Step 56's fix round 1 (2026-12-24) (IDs here: R-1241, R-1308, T-0149, T-0181, T-0301, T-0343)
 - in text: Step 56's fix 1 questions (2026-12-24) (names the step)
+- in text: Step 56's focused fix 2 (2026-12-24) (IDs here: R-1241, R-1308, T-0344, T-0345)
+- in text: Step 56's review 2 (2026-12-24) (names the step)
+- in text: Step 56's review 2 choices (2026-12-24) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 57: Managed objects: enums, domains, composite types and sequences
