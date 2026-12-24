@@ -345,7 +345,8 @@ fn the_app_built_as_an_app_carries_none_of_the_metadata() {
 // gets its own manifest build directory and reads only its own models, in
 // either order; a morm-mgr built for one is refused for the other. The
 // second project's crate list starts empty, and gains a crate added to the
-// workspace. A model in a binary crate stops the build, saying to move it.
+// workspace. A model or an `sql!` query in a binary crate stops the build,
+// saying to move it.
 // covers: R-0046
 #[test]
 fn two_projects_sharing_a_target_directory_each_read_their_own_models() {
@@ -413,13 +414,19 @@ fn two_projects_sharing_a_target_directory_each_read_their_own_models() {
     let e = e.to_string();
     assert!(e.contains("not this workspace's"), "{e}");
 
-    // A model in the app, a binary: morm-mgr can't link it, so building it
-    // with the flag stops, saying to move it into a library.
+    // A model and an `sql!` query in the app, a binary: morm-mgr can't link
+    // them, so building it with the flag stops, saying of each to move it
+    // into a library. The query is a hand-written `QueryMeta`, registered as
+    // `sql!` registers it.
     let main = b.join("app/src/main.rs");
     write(
         &main,
         &format!(
-            "{}\n#[morm::model(table = \"in_the_app\")]\npub struct InTheApp {{\n    pub x: i64,\n}}\n",
+            "{}\n#[morm::model(table = \"in_the_app\")]\npub struct InTheApp {{\n    pub x: i64,\n}}\n\n\
+             pub const IN_THE_APP_QUERY: morm::__private::meta::QueryMeta = \
+             morm::__private::meta::QueryMeta {{\n    text: \"SELECT 1\",\n    \
+             file: \"app/src/main.rs\",\n    line: 1,\n    column: 1,\n    params: &[],\n}};\n\n\
+             morm::__morm_register!(query IN_THE_APP_QUERY);\n",
             read(&main)
         ),
     );
@@ -440,6 +447,7 @@ fn two_projects_sharing_a_target_directory_each_read_their_own_models() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
         stderr.contains("model `InTheApp` is in a binary crate")
+            && stderr.contains("`sql!` query `IN_THE_APP_QUERY` is in a binary crate")
             && stderr.contains("move it into a library crate"),
         "{stderr}"
     );

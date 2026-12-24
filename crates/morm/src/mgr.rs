@@ -13,9 +13,9 @@
 //! directory, and includes `src/crates.rs`, which morm-admin writes on every
 //! manifest build: `use <crate> as _;` for each crate with models, since a
 //! crate only listed in `Cargo.toml` is dropped by the linker with its
-//! models (proof 10). A model in a binary crate can't be linked into
-//! `morm-mgr`, so under the cfg it's a compile error saying to move it into
-//! a library.
+//! models (proof 10). A model or `sql!` query in a binary crate can't be
+//! linked into `morm-mgr`, so under the cfg it's a compile error saying to
+//! move it into a library.
 
 use std::process::ExitCode;
 
@@ -88,8 +88,8 @@ pub fn mgr_main(mgr_dir: &str) -> ExitCode {
 /// `QueryMeta` constant) in `morm-mgr`'s list. Expands to nothing unless
 /// morm is built with `--cfg morm_mgr`, so user crates never see the cfg
 /// and no `unexpected_cfgs` warning reaches them (proof 10). Under the cfg,
-/// a model in a binary crate is a compile error: `morm-mgr` links only
-/// libraries, so it would be left out of the manifest. Not public API.
+/// a model or query in a binary crate is a compile error: `morm-mgr` links
+/// only libraries, so it would be left out of the manifest. Not public API.
 #[cfg(morm_mgr)]
 #[doc(hidden)]
 #[macro_export]
@@ -111,6 +111,17 @@ macro_rules! __morm_register {
         }
     };
     (query $meta:path) => {
+        const _: () = ::core::assert!(
+            ::core::option_env!("CARGO_BIN_NAME").is_none(),
+            ::core::concat!(
+                "`sql!` query `",
+                ::core::stringify!($meta),
+                "` is in a binary crate, and morm-mgr, which reads every query for \
+                 morm-admin's check-sql, can link only libraries, so it would be left \
+                 out of the manifest and never checked: move it into a library crate \
+                 (the package's src/lib.rs, or a crate of its own) and use it from there",
+            ),
+        );
         $crate::__private::inventory::submit! {
             $crate::__private::Registered::Query(&$meta)
         }
