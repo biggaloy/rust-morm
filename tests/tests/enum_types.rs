@@ -755,13 +755,41 @@ async fn a_domain_over_a_list_type_round_trips_as_a_scalar_field() {
     // No list cast and an `unknown` list carrier, with an explicit `sql`
     // naming the domain or without one (S56-11).
     for (name, cast_list, list_carrier) in [
-        ("tags", Tagged::F.tags.cast_list(), Tagged::F.tags.list_carrier()),
-        ("maybe", Tagged::F.maybe.cast_list(), Tagged::F.maybe.list_carrier()),
-        ("scores", Tagged::F.scores.cast_list(), Tagged::F.scores.list_carrier()),
-        ("states", Tagged::F.states.cast_list(), Tagged::F.states.list_carrier()),
-        ("named tags", TaggedNamed::F.tags.cast_list(), TaggedNamed::F.tags.list_carrier()),
-        ("named maybe", TaggedNamed::F.maybe.cast_list(), TaggedNamed::F.maybe.list_carrier()),
-        ("named scores", TaggedNamed::F.scores.cast_list(), TaggedNamed::F.scores.list_carrier()),
+        (
+            "tags",
+            Tagged::F.tags.cast_list(),
+            Tagged::F.tags.list_carrier(),
+        ),
+        (
+            "maybe",
+            Tagged::F.maybe.cast_list(),
+            Tagged::F.maybe.list_carrier(),
+        ),
+        (
+            "scores",
+            Tagged::F.scores.cast_list(),
+            Tagged::F.scores.list_carrier(),
+        ),
+        (
+            "states",
+            Tagged::F.states.cast_list(),
+            Tagged::F.states.list_carrier(),
+        ),
+        (
+            "named tags",
+            TaggedNamed::F.tags.cast_list(),
+            TaggedNamed::F.tags.list_carrier(),
+        ),
+        (
+            "named maybe",
+            TaggedNamed::F.maybe.cast_list(),
+            TaggedNamed::F.maybe.list_carrier(),
+        ),
+        (
+            "named scores",
+            TaggedNamed::F.scores.cast_list(),
+            TaggedNamed::F.scores.list_carrier(),
+        ),
     ] {
         assert_eq!(
             (cast_list, list_carrier.clone()),
@@ -1134,7 +1162,10 @@ async fn a_naive_time_written_in_any_zone_keeps_its_value_on_timestamptz() {
         let cols: (&str, &str) = (row.get(0), row.get(1));
         assert_eq!(
             cols,
-            ("2024-01-02 03:04:05.123456+00", "2024-01-02 03:04:05.123456")
+            (
+                "2024-01-02 03:04:05.123456+00",
+                "2024-01-02 03:04:05.123456"
+            )
         );
     }
 }
