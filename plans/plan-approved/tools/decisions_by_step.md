@@ -218,7 +218,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 08: Group declarations and masks
 
-9 Decisions; 0 read, 9 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 08 built (2026-12-24) (names the step)
@@ -229,6 +229,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 08's review 2 (2026-12-24) (names the step)
 - in text: Step 08's review 2 choice (2026-12-24) (names the step)
 - in text: Step 08's focused fix 2 (2026-12-24) (names the step)
+- in text: Step 08's focused check 3 and merge (2026-12-24) (names the step)
 
 ## Step 09: Declarative rules and `clean`
 
