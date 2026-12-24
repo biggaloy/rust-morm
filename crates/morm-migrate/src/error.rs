@@ -67,8 +67,35 @@ pub enum Error {
         /// Why it wasn't dropped.
         reason: String,
     },
+    /// Two of the models' objects in one schema share a relation name, so
+    /// Postgres can't build both: refused before any SQL runs, naming both
+    /// models and fields (R-0547).
+    NameClash {
+        /// What clashes, naming both sides and saying to give one an
+        /// explicit `name`.
+        message: Cow<'static, str>,
+    },
+    /// An op's preflight check refused it on the database it read, with
+    /// nothing changed (R-1200).
+    Refused {
+        /// Why, naming the sequence, the column and each dependent, and
+        /// what to do.
+        message: Cow<'static, str>,
+    },
     /// Any other database error.
     Postgres(Box<tokio_postgres::Error>),
+}
+
+impl Error {
+    /// The exit code a command that stops on this error exits with: `2`
+    /// for one a guard refused, R-0547's name clash and an op's preflight
+    /// (R-1200), with nothing changed, or else `1`.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Error::NameClash { .. } | Error::Refused { .. } => 2,
+            _ => 1,
+        }
+    }
 }
 
 /// The engine's result.
@@ -161,6 +188,7 @@ impl fmt::Display for Error {
                  ({reason}); it's safe to drop, and makemigrations drops it at start once no \
                  session is on it and it's over an hour old"
             ),
+            Error::NameClash { message } | Error::Refused { message } => f.write_str(message),
             Error::Postgres(e) => driver(f, e),
         }
     }
