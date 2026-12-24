@@ -211,3 +211,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S7-13** (`contracts.md`): the comment above `OrDefault` doesn't say step 17 also makes it an `ExactShape`, and `Body`, `ExactShape` and `ExactSeed` aren't recorded in contracts at all; R-1301 states it plainly.
 
+### From step 28's focused check 5 (`reviews/step-28-check-5.md`, 2026-12-24), nit
+
+- **S28-25** (morm-admin, choice 30): the code handles `dep?/feature` in `required-features`, but cargo rejects `?` there, so that branch never runs; drop it or note why it stays.
+

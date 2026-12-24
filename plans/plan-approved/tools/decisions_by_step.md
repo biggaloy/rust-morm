@@ -192,7 +192,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-15 Decisions; 0 read, 15 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -209,6 +209,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's check 4 choice (2026-12-24) (names the step)
 - in text: Step 07's focused fix 4 (2026-12-24) (names the step)
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
+- in text: Step 28's focused check 5 (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
@@ -722,7 +723,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 28: Registration and `morm-mgr`
 
-14 Decisions; 0 read, 14 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Step 28 built (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's question (2026-12-24) (IDs here: R-0046)
@@ -733,6 +734,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 28's review 3 (2026-12-24) (names the step)
 - in text: Step 28's review 3 choices (2026-12-24) (names the step)
 - in text: Step 28's focused fix 4 (2026-12-24) (IDs here: R-0046)
+- in text: Step 28's focused check 5 (2026-12-24) (IDs here: R-0046)
+- in text: Step 28's check 5 choices (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0045, R-0046)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0046)
@@ -882,7 +885,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-54 Decisions; 0 read, 54 in text.
+55 Decisions; 0 read, 55 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -936,6 +939,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's check 5 choices (2026-12-23) (IDs here: T-0339)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-0612, T-0220, T-0339)
 - in text: Step 07's review 2 (2026-12-24) (names the step)
+- in text: Step 28's focused check 5 (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
