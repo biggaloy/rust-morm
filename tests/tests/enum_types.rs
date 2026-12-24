@@ -1050,11 +1050,14 @@ async fn times_and_dates_round_trip_inside_a_composite() {
 }
 
 /// A naive time on a `timestamptz` attribute, which R-1207 allows, beside
-/// one on a `timestamp` attribute (S56-10).
+/// one on a `timestamp` attribute (S56-10), each attribute named by
+/// `#[pg_composite(sql)]` (S56-12).
 #[derive(PgComposite, Clone, Debug, PartialEq)]
 #[pg_type(name = "naive_on_tz")]
 pub struct NaiveOnTz {
+    #[pg_composite(sql = "timestamptz")]
     pub on_tz: time::PrimitiveDateTime,
+    #[pg_composite(sql = "timestamp")]
     pub plain: time::PrimitiveDateTime,
 }
 

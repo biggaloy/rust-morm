@@ -281,7 +281,19 @@ pub fn derive_pg_domain(input: TokenStream) -> TokenStream {
 /// type, or an `Option` or a `Vec` of one (R-1308). A byte list, such as
 /// `Vec<u8>`, is `bytea` everywhere else in morm and can't be a field: it's a
 /// compile error naming the field. A time is read from Postgres's ISO text,
-/// `DateStyle`'s default; another `DateStyle` is an error naming it.
+/// `DateStyle`'s default; another `DateStyle` is an error naming it. A time
+/// is written with `+00`, a naive one as its wall time in UTC, so a
+/// `timestamptz` attribute stores the same value in any session `TimeZone`.
+///
+/// morm never reads the composite's attribute types, so nothing checks a
+/// field's type against its attribute's unless the field names it with
+/// `#[pg_composite(sql = "..")]`, checked at compile time as a model field's
+/// `sql` is. Give each field the type its attribute maps to elsewhere in
+/// morm: a time on a narrower attribute loses the rest of its value when
+/// written, with no error (an instant on `date` keeps only the date, on
+/// `time` only the time of day; a time on `timetz` takes the session's
+/// offset), and only the read afterwards fails; an `f64` on `real` is
+/// rounded.
 #[proc_macro_derive(PgComposite, attributes(pg_type, pg_composite))]
 pub fn derive_pg_composite(input: TokenStream) -> TokenStream {
     pg_types::derive(pg_types::Derive::PgComposite, input.into()).into()
