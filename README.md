@@ -103,10 +103,23 @@ Use this when:
 
 ## Groups
 
+> **Groups aren't enforced yet.** `#[col(groups = ..)]`, `#[col(sudo)]` and `#[model(groups = ..)]` record which groups may reach a field, but no query checks them in this version: every query, through `db` or anything else, reads and writes every field. The checks arrive with `db.groups(mask)` handles, and even then plain `db` is trusted server code that never checks.
+>
+> - **When it's right:** declaring groups now is safe; the declarations, masks and group views are what the checks will use.
+> - **What you give up:** a grouped field is as open as any other to every query until then.
+> - **How to proceed:** give each endpoint a view with only the fields its callers may see, such as `#[view(pub Moderator, groups = "moderator")]`, and check the caller's groups in your own code before a write, with `mask.contains(G.admin)`.
+
 - Declare the app's global groups once, in plain Rust: `morm::groups!(admin, staff, moderator);` in `src/groups.rs`, then `use crate::groups::G;` beside each model. `sudo` is always there, at bit 0, without being listed. When models span several crates, put the call in a crate they all depend on.
 - `#[col(groups = "admin, moderator")]` puts a field in groups; a caller needs one of them, and a field with none is open to everyone. `#[col(sudo)]` is `groups = "sudo"`. A name listed in `#[model(scoped_groups = "billing")]` is that model's own group, `UserAdmin::G.billing`, for its fields only; any other name is a field of `G`, so a typo doesn't compile, and neither does a scoped group with a global group's name. A model with scoped groups checks them against `G`, so it needs `G` in scope too.
 - `#[model(groups = "staff")]` and `#[model(sudo)]` put every field without groups of its own in those global groups.
-- **Store group names, never masks.** Bit numbers follow the order groups are listed, so they change when the list does. Convert stored names at run time with `Mask::from_names`, which refuses a name that isn't a group.
+- **Store group names, never masks.** Bit numbers follow the order groups are listed, so they change when the list does. Convert stored names at run time with `Mask::from_names` (or `G::from_names`, the same call), which refuses a name that isn't a group.
+- `G.admin | G.staff` is the app's mask holding both, and `G.staff | User::G.billing` is a `Mask<User>`. On a model that names no global group, a global group taken by `with` or `|` sets nothing, as its name does in `Mask::<Model>::from_names`: the model has no global bits, so it grants nothing.
+
+> **On a model with no groups, `Mask::<Model>::from_names` knows only `sudo`.** A model that names no group needs no `G`, so it can't tell the app's group names from typos: it takes `sudo` and refuses every other name with `UnknownGroup`, whose message says the model has no groups.
+>
+> - **When it's right:** always; refusing an unknown name is what keeps a typo from being ignored.
+> - **What you give up:** generic code that converts a user's names per model, over `M: Model`, fails on such a model for a user with any group but `sudo`.
+> - **How to proceed:** check stored names once with the app's `Mask::from_names`, and convert per model only for models with groups.
 
 Use this when:
 
@@ -115,8 +128,10 @@ Use this when:
 - `#[col(groups = "..")]` and `#[col(sudo)]`: one field is only for callers in those groups.
 - `#[model(groups = "..")]` and `#[model(sudo)]`: a whole model, such as an audit log, is only for those groups.
 - `#[view(pub V, groups = "..")]`: an endpoint for one group returns the open fields and that group's, checked at compile time.
-- `Mask::from_names(names)` and `Mask::<Model>::from_names(names)`: a user's groups are stored as names, in the database or a token.
-- `Mask::new().with(G.admin)` and `Mask::<Model>::new().with(Model::G.billing)`: code builds a mask from groups it names.
+- `Mask::from_names(names)`, `G::from_names(names)` and `Mask::<Model>::from_names(names)`: a user's groups are stored as names, in the database or a token.
+- `Mask::new().with(G.admin)` and `Mask::<Model>::new().with(Model::G.billing)`, or `G.admin | Model::G.billing`: code builds a mask from groups it names.
+- `mask.contains(G.admin)`: code branches on whether a caller, given the app's mask, is in one group.
+- `mask.intersects(&other)` on two `Mask<Model>`s: code asks whether a caller shares any group with a set of groups, such as a field's.
 - `Model::groups()` and `Model::group_fields("billing")`: an admin screen or a test lists what a group can reach.
 
 ## Shutdown and held connections
