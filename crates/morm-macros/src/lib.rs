@@ -255,7 +255,10 @@ pub fn derive_pg_enum(input: TokenStream) -> TokenStream {
 /// type has a text form, so a base morm doesn't map, such as `citext`, is
 /// never looked up; an inner type with neither, on a base that isn't a
 /// Postgres built-in, is a compile error naming it. A list of a domain over
-/// another domain reads as the base's array. A foreign key compares the
+/// another domain reads as the base's array. A domain over a list type, such
+/// as `pub struct Tags(pub Vec<String>);` on a domain over `text[]`, is a
+/// field of its own, read as its base's array; a list of one would be a list
+/// of lists, a compile error naming the domain. A foreign key compares the
 /// column as its base type, so a domain id over `bigint` may point at a
 /// `bigint` key. A plain `String` binds to a text domain's column too (T-0142),
 /// but a `PgDomain` field names the domain in every cast, so Postgres checks

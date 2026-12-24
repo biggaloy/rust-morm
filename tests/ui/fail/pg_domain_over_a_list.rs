@@ -2,7 +2,7 @@
 // `Tags(Vec<String>)` over `text[]`, is a scalar field, and a list of one,
 // or of a domain over one, would be a list of lists: a compile error naming
 // the domain, never the generic "list of lists" one.
-// covers: R-1241, T-0344
+// covers: R-1241, T-0345
 use morm::PgDomain;
 
 #[derive(PgDomain, Clone, Debug, Default, PartialEq)]
