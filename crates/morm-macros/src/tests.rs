@@ -2037,6 +2037,16 @@ fn a_column_set_writes_its_macro_and_constructor() {
             quote!(),
             quote!(
                 struct A {
+                    #[col(secret)]
+                    a: String,
+                }
+            ),
+            "a `#[morm::columns]` set's field can't be `secret`",
+        ),
+        (
+            quote!(),
+            quote!(
+                struct A {
                     #[col(name = "Zip")]
                     a: i64,
                 }

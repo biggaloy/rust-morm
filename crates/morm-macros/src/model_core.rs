@@ -946,7 +946,15 @@ fn parse_col(
     let mut e = Errors::default();
     if !matches!(site, Site::Model) {
         for meta in metas {
-            if !key(meta).is_some_and(|k| SET_KEYS.iter().any(|s| k == s)) {
+            if key(meta).is_some_and(|k| k == "secret") {
+                e.push(syn::Error::new_spanned(
+                    meta,
+                    "a `#[morm::columns]` set's field can't be `secret`: a set has no hidden form, \
+                     so its `Debug`, `Serialize` and schemas would show it. Make the secret a \
+                     field of the model itself, where `Debug` prints `***` and JSON output \
+                     leaves it out",
+                ));
+            } else if !key(meta).is_some_and(|k| SET_KEYS.iter().any(|s| k == s)) {
                 e.push(syn::Error::new_spanned(
                     meta,
                     format!(

@@ -1398,8 +1398,8 @@
 "kind": "code",
 "step": "views",
 "line": 403,
-"text": "| `secret` | never in JSON or schemas, redacted in `Debug` (section 5) |",
-"block": "| R-0175 | `secret` | never in JSON or schemas, redacted in `Debug` (section 5) |"
+"text": "| `secret` | never in JSON output or a response schema, listed only in an `input` or `patch` view's request schema, as `writeOnly`, redacted in `Debug` (section 5) |",
+"block": "| R-0175 | `secret` | never in JSON output or a response schema, listed only in an `input` or `patch` view's request schema, as `writeOnly`, redacted in `Debug` (section 5) |"
 },
 {
 "id": "R-0176",
@@ -2070,8 +2070,8 @@
 "kind": "code",
 "step": "group-enforcement",
 "line": 553,
-"text": "- It never appears in `Serialize`, `to_json`, `to_json_for`, `fetch_json`, `stream_json` or `json_schema`, not even with `sudo`.",
-"block": "- **R-0259** It never appears in `Serialize`, `to_json`, `to_json_for`, `fetch_json`, `stream_json` or `json_schema`, not even with `sudo`."
+"text": "- It never appears in `Serialize`, `to_json`, `to_json_for`, `fetch_json`, `stream_json` or a response schema (`json_schema(Down)`), not even with `sudo`. The only schema that lists it is an `input` or `patch` view's request schema (its `json_schema(Up)` and `utoipa` schema), with `writeOnly: true` and no value; a model's schema and the schemas of every other view never do.",
+"block": "- **R-0259** It never appears in `Serialize`, `to_json`, `to_json_for`, `fetch_json`, `stream_json` or a response schema (`json_schema(Down)`), not even with `sudo`. The only schema that lists it is an `input` or `patch` view's request schema (its `json_schema(Up)` and `utoipa` schema), with `writeOnly: true` and no value; a model's schema and the schemas of every other view never do."
 },
 {
 "id": "R-0260",
@@ -3862,8 +3862,8 @@
 "kind": "code",
 "step": "json",
 "line": 1030,
-"text": "- **Schema:** `User::json_schema(Up | Down)` as generated static strings, plus optional `utoipa` for OpenAPI. A `#[col(secret)]` field is left out of every schema `json_schema` writes, `Up` and `Down`, and out of the `utoipa` schema, on a model and on each of its views, as `Serialize` leaves it out.",
-"block": "- **R-0483** **Schema:** `User::json_schema(Up | Down)` as generated static strings, plus optional `utoipa` for OpenAPI. A `#[col(secret)]` field is left out of every schema `json_schema` writes, `Up` and `Down`, and out of the `utoipa` schema, on a model and on each of its views, as `Serialize` leaves it out."
+"text": "- **Schema:** `User::json_schema(Up | Down)` as generated static strings, plus optional `utoipa` for OpenAPI. `Up` is the schema of a body a client sends (a request schema), `Down` of one it gets back (a response schema). A `#[col(secret)]` field is listed only in the request schema of an `input` or `patch` view that lists it: that view's `json_schema(Up)` and its `utoipa` schema name it with its type and `writeOnly: true`, and with no value (no `default`, `example` or `examples`). It is left out of every response schema, and out of every schema, `Up`, `Down` and `utoipa`, of a model and of a view other than `input` or `patch`, as `Serialize` leaves it out.",
+"block": "- **R-0483** **Schema:** `User::json_schema(Up | Down)` as generated static strings, plus optional `utoipa` for OpenAPI. `Up` is the schema of a body a client sends (a request schema), `Down` of one it gets back (a response schema). A `#[col(secret)]` field is listed only in the request schema of an `input` or `patch` view that lists it: that view's `json_schema(Up)` and its `utoipa` schema name it with its type and `writeOnly: true`, and with no value (no `default`, `example` or `examples`). It is left out of every response schema, and out of every schema, `Up`, `Down` and `utoipa`, of a model and of a view other than `input` or `patch`, as `Serialize` leaves it out."
 },
 {
 "id": "R-0484",
@@ -10454,8 +10454,8 @@
 "kind": "code",
 "step": "views",
 "line": 0,
-"block": "- **R-1307** **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, which refuses unknown fields, so a flattened set in an `input` view or under `#[model(deserialize)]` parses as a nested object, whole, and in a `patch` view as `Patch<Set>`: missing, or sent whole with every key present, `null` refused on a field whose column is `NOT NULL`. A set's field can't be `secret`, so every secret is a model's own field and keeps every rule above. `input` and `patch` can't list a flattened set holding a column they can't list.",
-"text": "- **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, which refuses unknown fields, so a flattened set in an `input` view or under `#[model(deserialize)]` parses as a nested object, whole, and in a `patch` view as `Patch<Set>`: missing, or sent whole with every key present, `null` refused on a field whose column is `NOT NULL`. A set's field can't be `secret`, so every secret is a model's own field and keeps every rule above. `input` and `patch` can't list a flattened set holding a column they can't list."
+"block": "- **R-1307** **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, which refuses unknown fields, so a flattened set in an `input` view or under `#[model(deserialize)]` parses as a nested object, whole, and in a `patch` view as `Patch<Set>`: missing, or sent whole with every key present, `null` refused on a field whose column is `NOT NULL`. A set's field can't be `secret`: `#[col(secret)]` on one is a compile error at the key, saying a set has no hidden form and to make the secret a field of the model, so every secret is a model's own field and keeps every rule above. `input` and `patch` can't list a flattened set holding a column they can't list.",
+"text": "- **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, which refuses unknown fields, so a flattened set in an `input` view or under `#[model(deserialize)]` parses as a nested object, whole, and in a `patch` view as `Patch<Set>`: missing, or sent whole with every key present, `null` refused on a field whose column is `NOT NULL`. A set's field can't be `secret`: `#[col(secret)]` on one is a compile error at the key, saying a set has no hidden form and to make the secret a field of the model, so every secret is a model's own field and keeps every rule above. `input` and `patch` can't list a flattened set holding a column they can't list."
 }
 ],
 "tests": [
@@ -12845,7 +12845,7 @@
 "step": "json",
 "kind": "suite",
 "line": 0,
-"text": "**No secret in a schema:** for a model with a `#[col(secret)]` field and its `fields`, `input` and `patch` views listing that field, `json_schema(Up)` and `json_schema(Down)` name every other field the struct has and never the secret one, and so does the `utoipa` schema of each"
+"text": "**A secret only in a request schema:** for a model with a `#[col(secret)]` field and its `fields`, `input` and `patch` views listing that field, both sides: the `input` and `patch` views' `json_schema(Up)` and `utoipa` schemas each name the secret with its type and `writeOnly: true` and no `default`, `example` or `examples`, beside every other field the view has; every `json_schema(Down)`, and the model's and the `fields` view's `json_schema(Up)` and `utoipa` schemas, name every other field the struct has and never the secret one"
 },
 {
 "id": "T-0342",

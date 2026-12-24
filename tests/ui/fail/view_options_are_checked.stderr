@@ -1,4 +1,4 @@
-error: a `#[morm::columns]` set's field takes only `sql`, `default`, `not_null`, `name`, `keep_case`, `help`, `was`: the others need the model, or hold SQL that names columns, which flattening renames
+error: a `#[morm::columns]` set's field can't be `secret`: a set has no hidden form, so its `Debug`, `Serialize` and schemas would show it. Make the secret a field of the model itself, where `Debug` prints `***` and JSON output leaves it out
   --> ui/fail/view_options_are_checked.rs:20:11
    |
 20 |     #[col(secret)]
