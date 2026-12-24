@@ -11,7 +11,7 @@ use morm_core::manifest::Manifest;
 use morm_core::meta::{ColumnMeta, ConstraintKind, ConstraintMeta, IndexMeta, ModelMeta};
 use morm_migrate::Error;
 use morm_migrate::schema::QualifiedName;
-use morm_migrate::scratch::{ChainMigration, ChainStep, PREFIX, StepKind};
+use morm_migrate::scratch::{ChainMigration, ChainStep, PREFIX, SWEEP_AGE, Scratch, StepKind};
 
 const fn column(name: &'static str, sql_type: &'static str, nullable: bool) -> ColumnMeta {
     ColumnMeta {
@@ -436,27 +436,11 @@ async fn a_no_tx_step_replays_on_its_own_and_a_tx_step_in_a_transaction() {
     db.drop().await.unwrap();
 }
 
-/// How many temporary databases `owner` has on the scratch server, once
-/// every guard's drop has had up to ten seconds to finish.
-async fn left_by(owner: &str) -> i64 {
-    let admin = common::admin().await;
-    let mut n = 0;
-    for _ in 0..100 {
-        n = admin
-            .query_one(
-                "SELECT count(*) FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba \
-                 WHERE r.rolname = $1 AND starts_with(d.datname, $2)",
-                &[&owner, &PREFIX],
-            )
-            .await
-            .unwrap()
-            .get(0);
-        if n == 0 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    n
+/// How many temporary databases `owner` has on the scratch server once
+/// `scratch.finish()` has returned, which must be `Ok`: no waiting beyond it.
+async fn left_by(scratch: &Scratch, owner: &str) -> i64 {
+    scratch.finish().await.unwrap();
+    left_by_now(owner).await
 }
 
 static SLEEPY_DEFAULT: ModelMeta = bare(
@@ -475,7 +459,7 @@ async fn no_temporary_database_is_left_after_a_cancel_a_panic_or_an_error() {
     const ROLE: &str = "morm_s29_cleanup";
     role(ROLE, "LOGIN CREATEDB").await;
     let scratch = std::sync::Arc::new(scratch_as(ROLE));
-    assert_eq!(left_by(ROLE).await, 0);
+    assert_eq!(left_by(&scratch, ROLE).await, 0);
 
     // A chain_schema cancelled while a migration runs.
     let slow = ChainMigration {
@@ -488,7 +472,7 @@ async fn no_temporary_database_is_left_after_a_cancel_a_panic_or_an_error() {
     )
     .await;
     assert!(cancelled.is_err(), "it timed out");
-    assert_eq!(left_by(ROLE).await, 0, "a cancelled chain_schema");
+    assert_eq!(left_by(&scratch, ROLE).await, 0, "a cancelled chain_schema");
 
     // models_schema and chain_schema cancelled at every point: while the
     // database is created, while it's opened, built, read and dropped.
@@ -502,13 +486,13 @@ async fn no_temporary_database_is_left_after_a_cancel_a_panic_or_an_error() {
         let _ = tokio::time::timeout(at, scratch.models_schema(&manifest)).await;
         let _ = tokio::time::timeout(at, scratch.chain_schema(&quick)).await;
     }
-    assert_eq!(left_by(ROLE).await, 0, "cancelled at every point");
+    assert_eq!(left_by(&scratch, ROLE).await, 0, "cancelled at every point");
 
     // A ScratchDb dropped without drop().
     let db = scratch.create().await.unwrap();
     assert_eq!(left_by_now(ROLE).await, 1);
     std::mem::drop(db);
-    assert_eq!(left_by(ROLE).await, 0, "a ScratchDb let go");
+    assert_eq!(left_by(&scratch, ROLE).await, 0, "a ScratchDb let go");
 
     // A panic while one is held.
     let held = scratch.clone();
@@ -518,7 +502,7 @@ async fn no_temporary_database_is_left_after_a_cancel_a_panic_or_an_error() {
     })
     .await;
     assert!(panicked.unwrap_err().is_panic());
-    assert_eq!(left_by(ROLE).await, 0, "a panic");
+    assert_eq!(left_by(&scratch, ROLE).await, 0, "a panic");
 
     // A failed replay, and a refused default.
     let failing = ChainMigration {
@@ -554,4 +538,178 @@ async fn left_by_now(owner: &str) -> i64 {
         .await
         .unwrap()
         .get(0)
+}
+
+/// A slow chain: one migration that sleeps for 3 seconds.
+fn slow_chain() -> Vec<ChainMigration> {
+    vec![ChainMigration {
+        id: "0001_slow".to_owned(),
+        steps: vec![ChainStep::new(StepKind::Tx, "SELECT pg_sleep(3)")],
+    }]
+}
+
+/// A command's run, as a `#[tokio::main]` binary does it: a runtime of its
+/// own that `main` drops when it returns, here after a timeout cut
+/// `chain_schema` off. With `finish`, it awaits the scratch cleanup first.
+fn a_run_that_times_out(scratch: &Scratch, finish: bool) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let cut = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            scratch.chain_schema(&slow_chain()),
+        )
+        .await;
+        assert!(cut.is_err(), "it timed out");
+        if finish {
+            scratch.finish().await.unwrap();
+        }
+    });
+    drop(runtime);
+}
+
+// covers: R-0543
+#[test]
+fn a_run_that_awaits_finish_leaves_nothing_when_its_runtime_ends_right_after() {
+    const ROLE: &str = "morm_s29_runtime_end";
+    let setup = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    setup.block_on(role(ROLE, "LOGIN CREATEDB"));
+    let count = || setup.block_on(left_by_now(ROLE));
+    assert_eq!(count(), 0);
+
+    // Awaiting finish before the runtime ends: nothing is left.
+    let scratch = scratch_as(ROLE);
+    a_run_that_times_out(&scratch, true);
+    assert_eq!(count(), 0, "a run that awaited finish");
+
+    // Without it, the drop's task never runs: the guard alone isn't enough,
+    // and the database stays for the sweep, which keeps it while it's new.
+    let scratch = scratch_as(ROLE);
+    a_run_that_times_out(&scratch, false);
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(count(), 1, "a run that didn't await finish");
+    let swept = setup.block_on(async { scratch_as(ROLE).sweep().await.unwrap() });
+    assert!(swept.is_empty(), "{swept:?}");
+    setup.block_on(async {
+        let admin = common::admin().await;
+        let rows = admin
+            .query(
+                "SELECT d.datname::text FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba \
+                 WHERE r.rolname = $1 AND starts_with(d.datname, $2)",
+                &[&ROLE, &PREFIX],
+            )
+            .await
+            .unwrap();
+        for row in rows {
+            let name: String = row.get(0);
+            run(&admin, &format!("DROP DATABASE \"{name}\" WITH (FORCE)")).await;
+        }
+    });
+    assert_eq!(count(), 0);
+}
+
+// covers: R-0543
+#[tokio::test]
+async fn the_sweep_drops_only_this_roles_old_sessionless_scratch_databases() {
+    const ROLE: &str = "morm_s29_sweep";
+    const OTHER: &str = "morm_s29_sweep_other";
+    role(ROLE, "LOGIN CREATEDB").await;
+    role(OTHER, "LOGIN CREATEDB").await;
+    let admin = common::admin().await;
+    let now: i64 = admin
+        .query_one(
+            "SELECT extract(epoch FROM statement_timestamp())::int8",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let age = SWEEP_AGE.as_secs() as i64;
+    let named = |made: i64, tail: &str| format!("{PREFIX}{:08x}{tail}", made as u32);
+    let old_free = named(now - age - 120, "0000a001");
+    let old_free_2 = named(now - 10 * age, "0000a002");
+    let old_busy = named(now - age - 120, "0000a003");
+    let young_free = named(now - age + 600, "0000a004");
+    let future = named(now + age, "0000a005");
+    let others = named(now - age - 120, "0000a006");
+    let not_hex = format!("{PREFIX}{:08x}0000a00z", (now - age - 120) as u32);
+    let too_long = format!("{}0", named(now - age - 120, "0000a007"));
+    let mine = [
+        &old_free,
+        &old_free_2,
+        &old_busy,
+        &young_free,
+        &future,
+        &not_hex,
+        &too_long,
+    ];
+    for name in mine {
+        run(
+            &admin,
+            &format!("CREATE DATABASE \"{name}\" OWNER {ROLE} TEMPLATE template0"),
+        )
+        .await;
+    }
+    run(
+        &admin,
+        &format!("CREATE DATABASE \"{others}\" OWNER {OTHER} TEMPLATE template0"),
+    )
+    .await;
+    // A session on one, as a run's on its own database.
+    let url = common::socket_url(ROLE).replace("/postgres", &format!("/{old_busy}"));
+    let busy = morm_migrate::connect::Connector::new(
+        morm_core::config::Connection::from_url(&url, "MORM_SCRATCH_URL").unwrap(),
+    )
+    .unwrap()
+    .open()
+    .await
+    .unwrap();
+
+    let swept = scratch_as(ROLE).sweep().await.unwrap();
+    let mut expected = vec![old_free.clone(), old_free_2.clone()];
+    expected.sort();
+    assert_eq!(swept, expected);
+    let exists = |name: String| {
+        let admin = &admin;
+        async move {
+            admin
+                .query_opt("SELECT 1 FROM pg_database WHERE datname = $1", &[&name])
+                .await
+                .unwrap()
+                .is_some()
+        }
+    };
+    assert!(!exists(old_free.clone()).await && !exists(old_free_2.clone()).await);
+    for kept in [
+        &old_busy,
+        &young_free,
+        &future,
+        &not_hex,
+        &too_long,
+        &others,
+    ] {
+        assert!(exists(kept.clone()).await, "{kept} is kept");
+    }
+    // Once its session ends, the old one goes too, and a second sweep finds
+    // nothing more.
+    busy.close().await;
+    let mut swept = Vec::new();
+    // Its server process may take a moment to end after the socket closes.
+    for _ in 0..50 {
+        swept = scratch_as(ROLE).sweep().await.unwrap();
+        if !swept.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(swept, vec![old_busy.clone()]);
+    assert!(scratch_as(ROLE).sweep().await.unwrap().is_empty());
+    for name in [&young_free, &future, &not_hex, &too_long, &others] {
+        run(&admin, &format!("DROP DATABASE \"{name}\"")).await;
+    }
 }

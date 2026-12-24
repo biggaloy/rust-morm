@@ -57,6 +57,16 @@ pub enum Error {
         /// The server's error.
         source: Box<tokio_postgres::Error>,
     },
+    /// A temporary database whose drop was left to a task couldn't be
+    /// dropped, as [`Scratch::finish`](crate::scratch::Scratch::finish) found:
+    /// it's safe to drop by hand, and `makemigrations` drops it at start once
+    /// no session is on it and it's over an hour old.
+    ScratchLeft {
+        /// Its name.
+        database: String,
+        /// Why it wasn't dropped.
+        reason: String,
+    },
     /// Any other database error.
     Postgres(Box<tokio_postgres::Error>),
 }
@@ -145,6 +155,12 @@ impl fmt::Display for Error {
                 )?;
                 driver(f, source)
             }
+            Error::ScratchLeft { database, reason } => write!(
+                f,
+                "the temporary database {database} couldn't be dropped from the scratch server \
+                 ({reason}); it's safe to drop, and makemigrations drops it at start once no \
+                 session is on it and it's over an hour old"
+            ),
             Error::Postgres(e) => driver(f, e),
         }
     }
