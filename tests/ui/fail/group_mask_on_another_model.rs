@@ -28,5 +28,8 @@ fn main() {
     let _ = Mask::<Order>::new().with(User::G.billing);
     let _ = groups::Mask::new().with(groups::other::G.admin);
     let _ = Mask::<User>::new().with(groups::other::G.admin);
+    let _ = groups::other::G.admin | User::G.billing;
+    let _ = User::G.billing | groups::other::G.admin;
+    let _ = groups::other::Mask::new().with(groups::other::G.admin) | User::G.billing;
     let _ = G;
 }
