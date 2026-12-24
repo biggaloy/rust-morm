@@ -404,8 +404,8 @@ pub(crate) fn sql_fits(
                  `int4`, or widen the attribute"
             ),
             format!(
-                "`{field}` is an integer type on a `uuid` attribute: inside a composite an \
-                 integer is written as decimal text, which `uuid` reads as hex digits, so a \
+                "`{field}` holds integers, but its `sql` is `{sql}`, a `uuid`: inside a \
+                 composite an integer is written as decimal text, which `uuid` reads as hex digits, so a \
                  value is stored as another UUID with no error, or refused. {must}: change the \
                  field's type to `Uuid` (the `uuid` feature), or the attribute to `numeric`"
             ),
@@ -625,10 +625,10 @@ fn carries_check(
             )
         } else {
             format!(
-            "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: that isn't one column \
-             type, and morm writes the `sql` into every cast as it is. Write the type alone, such \
-             as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation \
-             isn't part of a column's type"
+                "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: that isn't one \
+                 column type, and morm writes the `sql` into every cast as it is. Write the type \
+                 alone, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a \
+                 default or a collation isn't part of a column's type"
             )
         };
         let error = quote!({ ::core::compile_error!(#message) });
@@ -681,6 +681,11 @@ fn carries_check(
              `&str`, `Box<str>`, `Cow<str>`, or a list of one) sits on, sent as `text` cast to \
              it; morm's enum, domain and composite types sit only on their own type"
         )
+    } else if composite {
+        format!(
+            "its `morm::SqlType` lists the types it carries without loss, and `{key}` isn't one \
+             of them"
+        )
     } else {
         format!(
             "its `morm::SqlType` lists the column types it carries without loss, and `{key}` \
@@ -716,11 +721,16 @@ fn carries_check(
     // text, which a `float8` attribute reads as the nearest `float8`, not the
     // `f32`'s own value, as a column of it would store.
     let narrow_float = if composite && ct.element == "float8" {
-        let message = message(
-            "inside a composite an `f32` is written as its shortest decimal text, such as `0.1`, \
-             which a `float8` attribute reads as the nearest `float8`, not the `f32`'s own value \
-             (`0.10000000149011612`), so another value is stored than a column holds. Use `f64`",
-        );
+        let message = format!(
+            "`{field}`'s type `{written}` can't sit on its `sql` `{sql}`: inside a composite an \
+             `f32` is written as its shortest decimal text, such as `0.1`, which a `float8` \
+             attribute reads as the nearest `float8`, not the `f32`'s own value \
+             (`0.10000000149011612`), so another value is stored than a column of it holds. The \
+             `sql` must be the attribute's type as created: change the field's type to `f64`, \
+             or the attribute to `float4`"
+        )
+        .replace('{', "{{")
+        .replace('}', "}}");
         quote!(
             if #p::same_text(<#ty as ::morm::SqlType>::CAST, "float4")
                 || #p::same_text(<#ty as ::morm::SqlType>::CAST, "float4[]")
@@ -731,7 +741,7 @@ fn carries_check(
     } else {
         TokenStream::new()
     };
-    let carries = quote!(
+    let carries = quote!({
         #narrow_float
         if !#p::carries::<#ty>(#key, #unknown) {
             if #numeric
@@ -742,7 +752,7 @@ fn carries_check(
             }
             ::core::panic!(#general)
         }
-    );
+    });
     let mut decimal = TokenStream::new();
     if ct.element == "numeric"
         && let Some(&precision) = ct.mods.first()
