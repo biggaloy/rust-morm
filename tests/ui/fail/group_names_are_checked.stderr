@@ -1,0 +1,59 @@
+error: `sudo` is always a global group, bit 0, so it isn't listed
+ --> ui/fail/group_names_are_checked.rs:6:26
+  |
+6 |     morm::groups!(admin, sudo, admin, __morm_x, from_names);
+  |                          ^^^^
+
+error: `admin` is listed twice
+ --> ui/fail/group_names_are_checked.rs:6:32
+  |
+6 |     morm::groups!(admin, sudo, admin, __morm_x, from_names);
+  |                                ^^^^^
+
+error: `__morm_x` isn't a group name: names starting `__morm` are morm's own
+ --> ui/fail/group_names_are_checked.rs:6:39
+  |
+6 |     morm::groups!(admin, sudo, admin, __morm_x, from_names);
+  |                                       ^^^^^^^^
+
+error: `from_names` isn't a group name: `G::from_names` converts stored names to a mask
+ --> ui/fail/group_names_are_checked.rs:6:49
+  |
+6 |     morm::groups!(admin, sudo, admin, __morm_x, from_names);
+  |                                                 ^^^^^^^^^^
+
+error: a `groups` view takes the ungrouped fields and those groups' fields, so it takes no other option
+  --> ui/fail/group_names_are_checked.rs:17:37
+   |
+17 | #[view(pub AView, groups = "admin", fields = "x")]
+   |                                     ^^^^^^^^^^^^
+
+error: `scoped_groups` lists `billing` twice
+  --> ui/fail/group_names_are_checked.rs:16:55
+   |
+16 | #[model(table = "a", base = "common", scoped_groups = "billing, billing")]
+   |                                                       ^^^^^^^^^^^^^^^^^^
+
+error: `groups` lists `admin` twice
+  --> ui/fail/group_names_are_checked.rs:19:20
+   |
+19 |     #[col(groups = "admin, admin")]
+   |                    ^^^^^^^^^^^^^^
+
+error: `two words` isn't a group name: a group's name is a plain Rust identifier, not a keyword, since it's a field of `G`
+  --> ui/fail/group_names_are_checked.rs:21:20
+   |
+21 |     #[col(groups = "two words")]
+   |                    ^^^^^^^^^^^
+
+error: `sudo` is also in `groups`: write it once
+  --> ui/fail/group_names_are_checked.rs:23:28
+   |
+23 |     #[col(groups = "sudo", sudo)]
+   |                            ^^^^
+
+error: `groups` can't be empty
+  --> ui/fail/group_names_are_checked.rs:25:20
+   |
+25 |     #[col(groups = "")]
+   |                    ^^

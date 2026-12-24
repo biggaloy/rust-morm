@@ -20,6 +20,7 @@ use syn::punctuated::Punctuated;
 use syn::{Attribute, Ident, Meta, Token, Visibility};
 
 use crate::expand::{Feature, no_constraints};
+use crate::groups::{Groups, Name};
 use crate::ir::{Kind, StructIr, key};
 use crate::model_core::{
     ColDef, Errors, ItemDef, ModelDef, Sql, Wrapper, bare, column_list, column_value,
@@ -38,8 +39,15 @@ pub(crate) const FEATURE: Feature = Feature {
 };
 
 /// The keys `#[view(..)]` takes after the view's name. `groups` is step
-/// 08's.
-const VIEW_KEYS: &[&str] = &["read_hide", "write_hide", "fields", "input", "patch"];
+/// 08's (R-0275).
+const VIEW_KEYS: &[&str] = &[
+    "read_hide",
+    "write_hide",
+    "fields",
+    "input",
+    "patch",
+    "groups",
+];
 
 /// The column names `input` and `patch` can't list, whatever their options
 /// (R-0243).
@@ -120,6 +128,8 @@ struct ViewDef {
     fields: Vec<ViewField>,
     /// Whether it parses request bodies: `input` or `patch`.
     parses: bool,
+    /// A `groups` view's groups (R-0275), else empty.
+    groups: Vec<Name>,
 }
 
 /// `#[col(secret)]` on `c`.
@@ -241,7 +251,7 @@ fn view(ir: &StructIr, def: &ModelDef, attr: &Attribute, errors: &mut Errors) ->
                 meta,
                 format!(
                     "{} doesn't take this argument: it takes `read_hide`, `write_hide`, \
-                     `fields`, `input` and `patch`",
+                     `fields`, `input`, `patch` and `groups`",
                     Kind::View.attribute()
                 ),
             ));
@@ -251,6 +261,9 @@ fn view(ir: &StructIr, def: &ModelDef, attr: &Attribute, errors: &mut Errors) ->
         return None;
     }
     let args = &view.args;
+    if args.iter().any(|m| m.path().is_ident("groups")) {
+        return group_view(ir, def, view, errors);
+    }
     let read = list(ir, def, args, "read_hide", errors);
     let write = list(ir, def, args, "write_hide", errors);
     let allow = ["fields", "input", "patch"]
@@ -366,6 +379,77 @@ fn view(ir: &StructIr, def: &ModelDef, attr: &Attribute, errors: &mut Errors) ->
         ir: view,
         fields,
         parses,
+        groups: Vec::new(),
+    })
+}
+
+/// `#[view(pub Moderator, groups = "moderator")]`: the model's ungrouped
+/// fields and those in any of the groups listed, global or scoped (R-0275).
+/// It takes no other option.
+fn group_view(
+    ir: &StructIr,
+    def: &ModelDef,
+    view: StructIr,
+    errors: &mut Errors,
+) -> Option<ViewDef> {
+    if let Some(other) = view.args.iter().find(|m| !m.path().is_ident("groups")) {
+        errors.push(syn::Error::new_spanned(
+            other,
+            "a `groups` view takes the ungrouped fields and those groups' fields, so it takes \
+             no other option",
+        ));
+        return None;
+    }
+    // The model's own groups are checked by the groups feature, which
+    // reports their errors once.
+    let groups = Groups::read(ir, &mut Errors::default());
+    let (text, span) = errors.check(text(&view.args, "groups")).flatten()?;
+    let mut names: Vec<Name> = Vec::new();
+    for name in text.split(',').map(str::trim) {
+        if name.is_empty() || syn::parse_str::<Ident>(name).is_err() || name.starts_with("r#") {
+            errors.push(syn::Error::new(
+                span,
+                "`groups` lists group names, separated by commas, as in `groups = \"moderator\"`",
+            ));
+            return None;
+        }
+        if names.iter().any(|n| n.name == name) {
+            errors.push(syn::Error::new(
+                span,
+                format!("`groups` lists `{name}` twice"),
+            ));
+            continue;
+        }
+        names.push(groups.resolve(name.to_owned(), span));
+    }
+    let fields: Vec<ViewField> = def
+        .items
+        .iter()
+        .filter(|item| {
+            let name = item_name(def, **item);
+            groups.fields.iter().any(|(f, gs)| {
+                *f == name
+                    && (gs.is_empty() || gs.iter().any(|g| names.iter().any(|n| n.name == g.name)))
+            })
+        })
+        .map(|item| ViewField {
+            item: *item,
+            slot: Slot::Plain,
+            settable: true,
+        })
+        .collect();
+    if fields.is_empty() {
+        errors.push(syn::Error::new_spanned(
+            &view.ident,
+            "this view has no field: every field of the model is in a group it doesn't list",
+        ));
+        return None;
+    }
+    Some(ViewDef {
+        ir: view,
+        fields,
+        parses: false,
+        groups: names,
     })
 }
 
@@ -857,6 +941,20 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     let ident = &v.ir.ident;
     let vis = &v.ir.vis;
     let model_ident = &model.ident;
+    // Step 08: the view's group table, over its fields, with its model's
+    // masks' types (written out, not through the model, which may be less
+    // visible than the view), and a `groups` view's names checked against
+    // `G`.
+    let (global_ty, scoped_ty) = crate::groups::mask_types(model);
+    let group_items = {
+        let groups = Groups::read(model, &mut Errors::default());
+        let names: Vec<String> = v.fields.iter().map(|f| item_name(def, f.item)).collect();
+        let mut items = groups.owner_items(ident, vis, &names, true);
+        if !v.groups.is_empty() {
+            items.extend(groups.view_checks(&v.groups));
+        }
+        items
+    };
     let markers_mod = format_ident!("__morm_{}", ident);
     let columns_ty = format_ident!("__{}Columns", ident);
 
@@ -1134,8 +1232,8 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
 
         impl ::morm::Model for #ident {
             type Pk = #pk_ty;
-            type Global = ();
-            type Scoped = ();
+            type Global = #global_ty;
+            type Scoped = #scoped_ty;
             const TABLE: &'static str = #table;
             const SELECT: &'static str = #ident::SELECT;
 
@@ -1159,6 +1257,8 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
         }
 
         #has_pk
+
+        #group_items
     )
 }
 
