@@ -8,14 +8,18 @@
 //!    in that morm's list and be missed;
 //! 2. writes `morm-mgr`'s list of crates: every crate the workspace builds
 //!    (its members' normal dependencies, path, git or crates.io, followed
-//!    through the graph cargo resolves for this host) whose library depends
-//!    on morm, as a dependency in its `Cargo.toml` between the
+//!    through the graph cargo resolves for this host with every member
+//!    binary's and example's `required-features` on, but not through a
+//!    proc-macro's, which the app never links) whose library depends on
+//!    morm, as a dependency in its `Cargo.toml` between the
 //!    `# morm-admin: crates` lines, with its own source and the features
 //!    cargo resolves for it, and as `use <crate> as _;` in `src/crates.rs`,
 //!    with any crate `morm-mgr` names by hand above those lines, so the
 //!    linker keeps each one (proof 10). It refuses a source it can't write,
-//!    a library that is only a `cdylib` or `staticlib`, and a line between
-//!    the markers it didn't write, naming each;
+//!    a library that is only a `cdylib` or `staticlib`, a line between the
+//!    markers it didn't write, and a crate that depends on morm only on
+//!    another platform (found in the graph for every platform), naming
+//!    each;
 //! 3. builds `morm-mgr`, and every binary crate that depends on morm (where
 //!    a model is a compile error, since `morm-mgr` can't link it), with
 //!    `--cfg morm_mgr` added to the developer's own rustflags, in a target
