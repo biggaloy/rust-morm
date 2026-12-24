@@ -646,7 +646,7 @@ Registration is proven in `proofs.md`, proof 10: `#[model]` calls a `macro_rules
 
 Step 28's interface, which `sql!` (step 45) and managed objects (step 35) register through:
 
-- `morm::__morm_register!` (hidden), arms `model Type`, `query PATH` (a `morm_core::meta::QueryMeta`, with `ParamMeta`s) and step 35's `object`; under the cfg a model in a binary crate is a compile error.
+- `morm::__morm_register!` (hidden), arms `model Type`, `query PATH` (a `morm_core::meta::QueryMeta`, with `ParamMeta`s) and step 35's `object`; under the cfg a model or query in a binary crate is a compile error.
 - `morm::__private::mgr_main(env!("CARGO_MANIFEST_DIR"))`, `morm-mgr`'s `main`; without the cfg it exits with `morm_core::manifest::NO_CFG_EXIT`.
 - `morm_core::manifest`, format 1: keys `format`, `mgr_dir`, `models`, `extensions`, `queries`, and step 35's `objects`. The reader refuses a missing, unknown, repeated or mistyped key.
 - `morm-admin` writes `morm-mgr`'s crate list between its `Cargo.toml`'s `# morm-admin: crates` and `# morm-admin: end of crates` lines and in `src/crates.rs`, which `main.rs` includes; it builds in `<target>/morm-mgr/<workspace key>/` and refuses a manifest whose `mgr_dir` isn't this workspace's.

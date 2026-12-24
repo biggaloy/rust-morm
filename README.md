@@ -30,11 +30,11 @@ use morm as _;
 >
 > Use `sql_base` when a column's `sql` is a domain over a built-in type and it's a foreign key or a foreign key's target.
 
-> **A model in a binary crate stops `morm-admin`'s build of `morm-mgr`.** morm-admin reads your models through `morm-mgr`, a package in your workspace that it builds with `--cfg morm_mgr`, beside every binary crate that depends on morm. `morm-mgr` can link only library crates, so a `#[model]` in a binary (`src/main.rs` or a module under it) would be left out of the manifest, and migrations would never see its table. Under that flag such a model is a compile error naming it and saying to move it into a library. A plain `cargo build` is unaffected.
+> **A model or `sql!` query in a binary crate stops `morm-admin`'s build of `morm-mgr`.** morm-admin reads your models and queries through `morm-mgr`, a package in your workspace that it builds with `--cfg morm_mgr`, beside every binary crate that depends on morm. `morm-mgr` can link only library crates, so a `#[model]` or `sql!` in a binary (`src/main.rs` or a module under it) would be left out of the manifest: migrations would never see the model's table, and `check-sql` would never check the query. Under that flag each one is a compile error naming it and saying to move it into a library. A plain `cargo build` is unaffected.
 >
-> - **When it's right:** always: a model `morm-mgr` can't see would make morm-admin plan migrations as if its table weren't declared.
-> - **What you give up:** models declared in a binary's own source.
-> - **How to proceed:** move the model into a library crate, the package's own `src/lib.rs` or a crate of its own, and use it from the binary. morm-admin lists every workspace crate with a library that depends on morm in `morm-mgr` itself, on every build that needs the models, so nothing else is needed.
+> - **When it's right:** always: a model `morm-mgr` can't see would make morm-admin plan migrations as if its table weren't declared, and a query it can't see would pass `check-sql` unchecked.
+> - **What you give up:** models and `sql!` queries written in a binary's own source.
+> - **How to proceed:** move the model or query into a library crate, the package's own `src/lib.rs` or a crate of its own, and use it from the binary. morm-admin lists every workspace crate with a library that depends on morm in `morm-mgr` itself, on every build that needs the manifest, so nothing else is needed.
 
 > **A pool opened when the connection budget is used up keeps 1 connection over it, and a second is refused.** Pools open in one process share each server's connection budget, `(max_connections - reserved - 5) / processes`, however they reach the server (socket, TCP or another name). When the process's other pools on that server already hold all of it, the next pool keeps 1 connection over the budget and warns; one more on that server is refused with `Error::Config`.
 >
