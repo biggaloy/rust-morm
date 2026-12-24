@@ -59,7 +59,11 @@ fn value_ty(col: &ColDef) -> TokenStream {
 /// `Probe::<T>::<item>` for the field's value type, with the fallback trait
 /// in scope, as a block.
 pub(crate) fn probe(col: &ColDef, item: &str) -> TokenStream {
-    let ty = value_ty(col);
+    probe_ty(&value_ty(col), item)
+}
+
+/// `Probe::<ty>::<item>`, as [`probe`].
+fn probe_ty(ty: &TokenStream, item: &str) -> TokenStream {
     let item = format_ident!("{item}");
     quote!({
         #[allow(unused_imports)]
@@ -333,12 +337,30 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
     // its whole type, in the same shape; and then, R-1208, the type carries
     // the `sql`'s type without loss.
     if let Some(sql) = &col.sql {
-        let kind = probe(col, "KIND");
+        out.extend(sql_fits(field, &value_ty(col), &col.ty, sql, col.ty_span));
+    }
+}
+
+/// Step 05's and step 13's checks of a field's `sql` against its type, as
+/// const assertions at `span`: `field` names it, `ty` is the type the
+/// column holds (inside any wrapper), `rust` the field's type as written.
+/// `#[model]`'s and `#[view]`'s columns take them, and so does a
+/// `PgComposite` field with `#[pg_composite(sql = "..")]` (S56-12).
+pub(crate) fn sql_fits(
+    field: &str,
+    ty: &TokenStream,
+    rust: &Type,
+    sql: &str,
+    span: Span,
+) -> TokenStream {
+    let mut out = TokenStream::new();
+    {
+        let kind = probe_ty(ty, "KIND");
         let column = column_tokens(sql);
-        let (carries, decimal) = carries_check(col, sql);
+        let (carries, decimal) = carries_check(field, ty, rust, sql, span);
         // R-1208: each message names the field, its Rust type as written and
         // the `sql`.
-        let field = format!("{field}: {}", written(&col.ty));
+        let field = format!("{field}: {}", written(rust));
         // A literal format string: braces in the `sql` are doubled.
         let messages = [
             format!(
@@ -429,10 +451,11 @@ fn rules(col: &ColDef, errors: &mut Option<syn::Error>, out: &mut TokenStream) {
                     #p::Fit::NotText => ::core::panic!(#text),
                 };
             ),
-            col.ty_span,
+            span,
         ));
         out.extend(decimal);
     }
+    out
 }
 
 /// The Rust type as written, for a message: `Vec<f32>`, not `Vec < f32 >`.
@@ -494,10 +517,14 @@ fn sql_type_check(col: &ColDef) -> TokenStream {
 /// `SqlType::CARRIES`, or, on a type morm doesn't know, has a text form.
 /// And R-0425's: `Decimal` on a `numeric` whose precision or scale is past
 /// its 28 digits, a negative scale's digits counted with the precision's.
-fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
-    let ty = value_ty(col);
-    let field = &col.path;
-    let written = written(&col.ty);
+fn carries_check(
+    field: &str,
+    ty: &TokenStream,
+    rust: &Type,
+    sql: &str,
+    span: Span,
+) -> (TokenStream, TokenStream) {
+    let written = written(rust);
     // S13-4: an `sql` is one column type; a constraint, a default or a
     // collation after it would be written into every cast.
     if !morm_core::cast::is_one_type(sql) {
@@ -508,7 +535,7 @@ fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
              isn't part of a column's type"
         );
         let error = quote!({ ::core::compile_error!(#message) });
-        return (respan(error, col.ty_span), TokenStream::new());
+        return (respan(error, span), TokenStream::new());
     }
     let ct = column_type(sql);
     let key = ct.key();
@@ -599,7 +626,7 @@ fn carries_check(col: &ColDef, sql: &str) -> (TokenStream, TokenStream) {
                     }
                 };
             ),
-            col.ty_span,
+            span,
         );
     }
     (carries, decimal)

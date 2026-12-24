@@ -916,6 +916,50 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let (written, quoted) = type_name(input)?;
     let own = own_name_consts(&written, &quoted);
+    // S56-12: `#[pg_composite(sql = "..")]` names a field's attribute type,
+    // checked against the field's type as a model field's `sql` is (step
+    // 05's and step 13's rules), so a time on a narrower attribute, which
+    // Postgres would cut with no error, doesn't compile. morm never reads a
+    // composite's attributes, so a field without one isn't checked.
+    if let Some((_, _, span)) = items(&input.attrs, "pg_composite")?.first() {
+        return Err(err(
+            *span,
+            "`#[pg_composite(..)]` goes on a field, as `#[pg_composite(sql = \"timestamptz\")]`; \
+             name the type with `#[pg_type(name = \"..\")]`",
+        ));
+    }
+    let mut sql_checks = TokenStream::new();
+    for f in fields {
+        let name = f.ident.as_ref().map(Ident::to_string).unwrap_or_default();
+        let mut sql = None;
+        for (key, value, span) in items(&f.attrs, "pg_composite")? {
+            match (key.as_str(), value) {
+                ("sql", Some(v)) if sql.is_none() => sql = Some(v),
+                ("sql", Some(_)) => {
+                    return Err(err(span, format!("field `{name}` has `sql` twice")));
+                }
+                _ => {
+                    return Err(err(
+                        span,
+                        format!(
+                            "`#[pg_composite]` on field `{name}` takes only `sql = \"..\"`, the \
+                             attribute's type, such as `sql = \"timestamptz\"`"
+                        ),
+                    ));
+                }
+            }
+        }
+        if let Some(sql) = sql {
+            let fty = &f.ty;
+            sql_checks.extend(crate::model_types::sql_fits(
+                &name,
+                &quote!(#fty),
+                fty,
+                &sql,
+                fty.span(),
+            ));
+        }
+    }
     let p = quote!(::morm::__private);
     let pg = quote!(#p::tokio_postgres::types);
     let ty = quote!(#pg::Type);
@@ -951,6 +995,8 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
             fn __morm_text_values() {
                 #(#bounds)*
             }
+
+            #sql_checks
 
             impl ::morm::SqlType for #ident {
                 #own

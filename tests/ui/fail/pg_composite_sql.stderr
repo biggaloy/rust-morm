@@ -1,0 +1,65 @@
+error: `s`'s type `String` can't sit on its `sql` `text not null`: that isn't one column type, and morm writes the `sql` into every cast as it is. Write the type alone, such as `text`, `varchar(5)[]` or `numeric(12,2)`; a constraint, a default or a collation isn't part of a column's type
+  --> ui/fail/pg_composite_sql.rs:31:8
+   |
+31 |     s: String,
+   |        ^^^^^^
+
+error: `#[pg_composite(..)]` goes on a field, as `#[pg_composite(sql = "timestamptz")]`; name the type with `#[pg_type(name = "..")]`
+  --> ui/fail/pg_composite_sql.rs:35:16
+   |
+35 | #[pg_composite(sql = "text")]
+   |                ^^^
+
+error: `#[pg_composite]` on field `s` takes only `sql = ".."`, the attribute's type, such as `sql = "timestamptz"`
+  --> ui/fail/pg_composite_sql.rs:42:20
+   |
+42 |     #[pg_composite(name = "s")]
+   |                    ^^^^
+
+error: field `s` has `sql` twice
+  --> ui/fail/pg_composite_sql.rs:48:34
+   |
+48 |     #[pg_composite(sql = "text", sql = "text")]
+   |                                  ^^^
+
+error[E0080]: evaluation panicked: `at`'s type `morm::Timestamp` can't sit on its `sql` `date`: its `morm::SqlType` lists the column types it carries without loss, and `date` isn't one of them. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/pg_composite_sql.rs:13:9
+   |
+13 |     at: morm::Timestamp,
+   |         ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `odt`'s type `time::OffsetDateTime` can't sit on its `sql` `time`: its `morm::SqlType` lists the column types it carries without loss, and `time` isn't one of them. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/pg_composite_sql.rs:15:10
+   |
+15 |     odt: time::OffsetDateTime,
+   |          ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `clock`'s type `time::Time` can't sit on its `sql` `timetz`: `timetz` is a Postgres built-in type morm maps no Rust type to, and its text input cuts or rounds some values with no error (`'abc'::"char"` is `a`, a `name` keeps 63 bytes, `money` and `interval` round), so a string can't be sent as `text` cast to it as for a type morm doesn't know. Use a column type morm maps, such as `text`, `varchar(n)` or `numeric(p,s)`, or a type of your own whose `morm::SqlType` lists `timetz` in `CARRIES`. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/pg_composite_sql.rs:17:12
+   |
+17 |     clock: time::Time,
+   |            ^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `pdt`'s type `Option<time::PrimitiveDateTime>` can't sit on its `sql` `date`: its `morm::SqlType` lists the column types it carries without loss, and `date` isn't one of them. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/pg_composite_sql.rs:19:10
+   |
+19 |     pdt: Option<time::PrimitiveDateTime>,
+   |          ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `n: i64`'s column `int4` is narrower than its Rust type: a column must hold every value of the type, so an explicit `sql` can only widen (`u32` on `numeric` compiles, `u64` on `bigint` doesn't), and no value can wrap or fail at run time. Write a column that holds the whole type, or leave `sql` out for the smallest one that does, or use a narrower Rust type
+  --> ui/fail/pg_composite_sql.rs:21:8
+   |
+21 |     n: i64,
+   |        ^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `list: Vec<i32>` is a list, but its `sql` `int4` isn't an array. Write an array type, such as `int4[]`, or make the field a single value
+  --> ui/fail/pg_composite_sql.rs:23:11
+   |
+23 |     list: Vec<i32>,
+   |           ^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `day`'s type `time::Date` can't sit on its `sql` `date[]`: its `morm::SqlType` lists the column types it carries without loss, and `date[]` isn't one of them. Write a column type the field's type carries, or change the field's type
+  --> ui/fail/pg_composite_sql.rs:25:10
+   |
+25 |     day: time::Date,
+   |          ^^^^ evaluation of `_::_` failed here

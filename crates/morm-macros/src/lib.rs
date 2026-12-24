@@ -282,7 +282,7 @@ pub fn derive_pg_domain(input: TokenStream) -> TokenStream {
 /// `Vec<u8>`, is `bytea` everywhere else in morm and can't be a field: it's a
 /// compile error naming the field. A time is read from Postgres's ISO text,
 /// `DateStyle`'s default; another `DateStyle` is an error naming it.
-#[proc_macro_derive(PgComposite, attributes(pg_type))]
+#[proc_macro_derive(PgComposite, attributes(pg_type, pg_composite))]
 pub fn derive_pg_composite(input: TokenStream) -> TokenStream {
     pg_types::derive(pg_types::Derive::PgComposite, input.into()).into()
 }
