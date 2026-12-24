@@ -200,6 +200,11 @@ pub fn field_open<M: ModelGroups>(mask: &Mask<M>, field: &str) -> bool {
 /// so `Mask::<M>::with(G.staff)` agrees with `from_names(["staff"])` on a
 /// model with only scoped groups. Not public API.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{K}` is another `morm::groups!`'s mask, not this model's global groups",
+    label = "a group of another `morm::groups!`",
+    note = "use the `G` of the `morm::groups!` this model's groups come from"
+)]
 pub trait TakesGlobal<K> {
     /// Adds `global`'s groups.
     fn take(&mut self, global: &K);

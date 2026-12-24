@@ -1,9 +1,9 @@
 // covers: R-0270, R-0271, R-0272
 //! `groups!` lists plain names once each, without `sudo`, which is always
-//! there; `groups` and `sudo` on a model or field take names once each; a
+//! there, and none is `from_names`, `G`'s own function; `groups` and `sudo` on a model or field take names once each; a
 //! `groups` view takes no other option.
 mod groups {
-    morm::groups!(admin, sudo, admin, __morm_x);
+    morm::groups!(admin, sudo, admin, __morm_x, from_names);
 }
 
 mod app {
