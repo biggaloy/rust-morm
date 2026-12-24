@@ -486,12 +486,14 @@ impl Held {
     }
 
     /// The error for a failed statement: `ConnectionLost` when the session is
-    /// gone, freeing its slot; otherwise the server's error.
+    /// gone, freeing its slot; morm's own error when an encoder or a decoder
+    /// returned one, such as `Error::Validation` for writing an enum's
+    /// `unknown` variant (R-0979, R-1056); otherwise the server's error.
     async fn failed(&self, inner: &mut Inner, e: tokio_postgres::Error, by: By) -> Error {
         if ends_session(&e) {
             self.lost(inner, Some(&e), by).await
         } else {
-            Error::Postgres(Box::new(e))
+            crate::__private::pg_error(e)
         }
     }
 
@@ -649,14 +651,15 @@ fn ends_session(e: &tokio_postgres::Error) -> bool {
 }
 
 /// The error for a statement that failed while a hold set a connection up:
-/// `ConnectionLost` when the session is gone, otherwise the server's error.
+/// `ConnectionLost` when the session is gone, otherwise mapped as
+/// [`Held`]'s statements' errors are, morm's own or the server's.
 fn setup_error(e: tokio_postgres::Error, watch: &Watch) -> Error {
     if ends_session(&e) {
         Error::ConnectionLost {
             recovery_conflict: ended_by_conflict(Some(&e), watch),
         }
     } else {
-        Error::Postgres(Box::new(e))
+        crate::__private::pg_error(e)
     }
 }
 

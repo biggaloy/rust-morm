@@ -7,9 +7,13 @@
 //! This crate has no `morm::field_value!` line: each derive registers its
 //! type (T-0335).
 
-use morm::{Change, Changes, Conn, Error, Model, PgComposite, PgDomain, PgEnum, SqlType, TextEnum};
-use morm_tests::{connect, simple_rows};
-use tokio_postgres::Client;
+use morm::convert::Free;
+use morm::{
+    Change, Changes, Conn, Error, Model, Params, PgComposite, PgDomain, PgEnum, Query, RowSink,
+    SqlType, TextEnum,
+};
+use morm_tests::{connect, endpoints, simple_rows, target};
+use tokio_postgres::{Client, Row};
 use tokio_postgres::types::{FromSql, ToSql, Type};
 
 type BoxError = Box<dyn std::error::Error + Sync + Send>;
@@ -140,6 +144,56 @@ impl<'a> FromSql<'a> for Raw {
     fn accepts(_: &Type) -> bool {
         true
     }
+}
+
+/// Counts the rows a statement returns.
+struct Count;
+
+impl RowSink for Count {
+    type Output = u64;
+    fn row(&mut self, _: Row) -> morm::Result<()> {
+        Ok(())
+    }
+    fn finish(self, rows: u64) -> morm::Result<u64> {
+        Ok(rows)
+    }
+}
+
+/// Runs `text` with `params` on `conn` through `Conn::run`, the internal
+/// entry point every public statement call builds on.
+async fn run_on<P: Params + ?Sized>(conn: &impl Conn, text: &str, params: &P) -> morm::Result<u64> {
+    conn.run(
+        Query {
+            text,
+            params,
+            cache: morm::Cache::None,
+            uncounted: false,
+        },
+        Count,
+    )
+    .await
+}
+
+/// A connection held from morm's own pool on the target, over TCP, in
+/// schema `name`; the pool is kept beside it.
+async fn held_in(name: &str) -> (morm::Db, morm::Held) {
+    let e = endpoints();
+    let (host, port) = &e.tcp;
+    let db = target()
+        .dsn
+        .split_whitespace()
+        .find_map(|kv| kv.strip_prefix("dbname="))
+        .unwrap_or("postgres");
+    let url = format!(
+        "postgres://{}@{host}:{port}/{db}?sslmode=disable",
+        e.user
+    );
+    let pool = morm::Db::connect_to(&url).await.unwrap();
+    let held = pool.hold().await.unwrap();
+    run_on(&held, &format!("SET search_path TO {name}, public"), &())
+        .await
+        .unwrap();
+    (pool, held)
 }
 
 // ---- T-0141: domains and composites through columns and parameters ----
@@ -697,15 +751,28 @@ async fn names_labels_unknown_labels_and_was() {
         Err(Error::UnknownEnumValue { type_name: "order_state", label }) if label == "refunded"
     ));
     // Writing the unknown variant is a validation error, before Postgres
-    // sees it.
-    let e = client
-        .query_typed(
-            &insert,
-            &[(&6, Type::INT4), p(&OrderState::New), p(&Ship::Other)],
+    // sees it, through morm's own statement path: Conn::run on a held
+    // connection, called generically and as the handle's own method.
+    let (_pool, held) = held_in("e56_names").await;
+    let params = (Free(&6), Free(&OrderState::New), Free(&Ship::Other));
+    let e = run_on(&held, &insert, &params).await.unwrap_err();
+    assert!(matches!(e, Error::Validation(_)), "{e:?}");
+    let e = held
+        .run(
+            Query {
+                text: &insert,
+                params: &params,
+                cache: morm::Cache::None,
+                uncounted: false,
+            },
+            Count,
         )
         .await
         .unwrap_err();
-    assert!(matches!(morm::__private::pg_error(e), Error::Validation(_)));
+    assert!(matches!(e, Error::Validation(_)), "{e:?}");
+    // The connection is still usable.
+    let written = (Free(&6), Free(&OrderState::New), Free(&Ship::Air));
+    assert_eq!(run_on(&held, &insert, &written).await.unwrap(), 1);
     // A written `Paid` is its current label, never its `was`.
     let row = client
         .query_one("SELECT state::text FROM orders WHERE id = 2", &[])
@@ -837,12 +904,31 @@ async fn a_text_enum_fallback_decodes_what_the_binary_doesnt_know() {
         StrictTickets::from_row(&rows[1]),
         Err(Error::UnknownEnumValue { type_name: "Strict", label }) if label == "Sad"
     ));
-    // Writing the fallback is a validation error.
-    let e = client
-        .query_typed("SELECT ($1::text)", &[p(&Mood::Other)])
+    // Writing the fallback is a validation error, through morm's own
+    // statement path, generically and as the handle's own method.
+    let (_pool, held) = held_in("e56_fallback").await;
+    let insert = "INSERT INTO tickets (id, status, mood) VALUES (3, 'Pending', ($1::varchar))";
+    let e = run_on(&held, insert, &(Free(&Mood::Other),))
         .await
         .unwrap_err();
-    assert!(matches!(morm::__private::pg_error(e), Error::Validation(_)));
+    assert!(matches!(e, Error::Validation(_)), "{e:?}");
+    let e = held
+        .run(
+            Query {
+                text: "SELECT ($1::text)",
+                params: &(Free(&Mood::Other),),
+                cache: morm::Cache::None,
+                uncounted: false,
+            },
+            Count,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(e, Error::Validation(_)), "{e:?}");
+    assert_eq!(
+        run_on(&held, insert, &(Free(&Mood::Happy),)).await.unwrap(),
+        1
+    );
 }
 
 // ---- T-0335: each derive registers its type ----
