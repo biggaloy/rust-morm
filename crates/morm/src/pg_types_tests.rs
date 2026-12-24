@@ -163,8 +163,8 @@ fn each_derive_is_cast_to_its_name_with_its_carrier() {
     assert_eq!(Email::CARRIER, Type::TEXT);
     assert_eq!(DState::CARRIER, Type::TEXT);
     // None has a text form, so none sits on a type morm doesn't know.
-    assert!(!Status::TEXT_FORM && !OrderState::TEXT_FORM);
-    assert!(!Email::TEXT_FORM && !Address::TEXT_FORM);
+    const { assert!(!Status::TEXT_FORM && !OrderState::TEXT_FORM) };
+    const { assert!(!Email::TEXT_FORM && !Address::TEXT_FORM) };
     // The labels, in order, with none for the unknown variant (R-0979).
     assert_eq!(Status::LABELS, ["Pending", "AwaitingPayment", "Type"]);
     assert_eq!(Mood::LABELS, ["Happy"]);

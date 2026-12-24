@@ -374,8 +374,8 @@ fn element(
         at += 1;
     }
     match b.get(at) {
-        None => return Err(bad("an array cut short")),
-        Some(b'{') => return Err(bad("an array of more than one dimension")),
+        None => Err(bad("an array cut short")),
+        Some(b'{') => Err(bad("an array of more than one dimension")),
         Some(b'"') => {
             let start = at + 1;
             let mut i = start;

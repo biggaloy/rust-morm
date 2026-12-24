@@ -902,8 +902,9 @@ fn each_derive_registers_its_type() {
         pos, o_pos = PosInt(3);
         addr, o_addr = Address { street: "s".into(), zip: None };
     );
-    changes.set(Keyed::F.id, Email("x@y".into()));
-    changes.set(Keyed::F.id, &Email("x@y".into()));
+    let id = Email("x@y".into());
+    changes.set(Keyed::F.id, id.clone());
+    changes.set(Keyed::F.id, &id);
     assert_eq!(changes.len(), 9);
     let _ = keys_on::<morm::Db>;
     let _ = keys_on::<morm::Tx>;
