@@ -108,6 +108,14 @@ use morm as _;
 >
 > Use `#[model(deserialize)]` when a model's rows round-trip through storage you control, such as a cache.
 
+> **`#[pg_enum(unknown)]` and `#[text_enum(unknown)]` turn off the error for a value the binary doesn't know.** Without them, a stored enum value your enum has no variant for is `Error::UnknownEnumValue`, naming the type and the value, for each row that holds it. With one on a unit variant, every such value decodes to that variant instead, with no error.
+>
+> - **When it's right:** a binary that must keep reading rows while a newer release adds values it doesn't have yet, such as during a rolling deploy, and that can treat every new value alike.
+> - **What you give up:** the value itself: every unknown value reads as the same variant, so a row read and written back can't keep it, and writing that variant returns `Error::Validation`, since it has no label.
+> - **How to proceed:** match the fallback variant where you read the field, and don't write it back; once every binary knows the new value, add its variant.
+>
+> Use this when a running binary must read values a newer release adds: `#[pg_enum(unknown)] Other` or `#[text_enum(unknown)] Other`.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
@@ -138,6 +146,24 @@ Use this when:
 - `numeric` decoding is slower than integer decoding. When a column holds a fixed number of decimal places and speed matters most, store `bigint` minor units, such as cents, the fastest choice.
 - Postgres stores microseconds and chrono and the `time` crate nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
 - Timestamps are the `time` crate's (the `time` feature, on by default) or chrono's (the `chrono` feature, opt-in, since chrono is unmaintained upstream; see the notice above); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default, and so do the `"common_uuid"` and `"pk_uuid_only"` bases, which without it are a compile error saying so.
+
+## Enums, domains and composites
+
+- `#[derive(morm::TextEnum)]` stores each variant's Rust spelling, `Pending` as `Pending`, in a `text` or `varchar` column with a CHECK listing them, so adding or removing a value is an ordinary migration. Prefer it to a Postgres enum.
+- `#[derive(morm::PgEnum)]`, `#[derive(morm::PgDomain)]` and `#[derive(morm::PgComposite)]` bind to a Postgres enum, domain or composite type that already exists; morm doesn't create or change it. The type's name is the snake_case of the Rust name, `OrderState` as `order_state`, or `#[pg_type(name = "billing.order_state")]`. A `PgEnum` label is the snake_case of the variant, or `#[pg_enum(value = "..")]`; `#[pg_enum(was = "old")]` reads an old label as the variant too, after a rename.
+- Each value is sent as `text`, or a domain as its base type, cast to the type's name, and each enum and composite column is read as `::text`, so no type OID is ever looked up or sent: an `ADD VALUE` or a type swapped by hand doesn't break a running binary, and reads work behind PgBouncer with no prepared statements. A `String` field on a type morm doesn't know, such as `citext`, `ltree` or a domain, is read as `::text` for the same reason.
+- A plain `String` field or parameter binds to a column of a domain over `text`, as text, and Postgres checks the domain's constraints when it's stored. A `PgDomain` field names the domain in every cast, so a free value is checked against the domain too, and a foreign key compares it as its base type.
+- A `PgComposite` field may be an integer, a float, `bool`, `String`, `Box<str>`, `Decimal`, `morm::Numeric`, `Uuid`, another derived type, or an `Option` or a `Vec` of one.
+
+Use this when:
+
+- `#[derive(morm::TextEnum)]`: a column holds one of a fixed set of values, and you want adding or removing one to be an ordinary migration.
+- `#[derive(morm::PgEnum)]`: an existing table already uses a Postgres enum type.
+- `#[derive(morm::PgDomain)]`: an existing column uses a domain, such as `email` over `text`, and you want its constraints checked on every value you send.
+- `#[derive(morm::PgComposite)]`: an existing column uses a composite type.
+- `#[pg_type(name = "..")]`: the Postgres type's name isn't the snake_case of the Rust name, or it lives in another schema.
+- `#[pg_enum(value = "..")]`: a label isn't the snake_case of the variant's name.
+- `#[pg_enum(was = "..")]`: a label was renamed, and rows may still hold the old one.
 
 ## Requirements
 
