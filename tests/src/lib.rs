@@ -28,6 +28,7 @@
 
 pub mod bases;
 pub mod contracts;
+pub mod groups;
 pub mod models;
 
 use std::env;

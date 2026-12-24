@@ -938,7 +938,10 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     let vis = &v.ir.vis;
     let model_ident = &model.ident;
     // Step 08: the view's group table, over its fields, with its model's
-    // masks' types, and a `groups` view's names checked against `G`.
+    // masks' types (written out, not through the model, which may be less
+    // visible than the view), and a `groups` view's names checked against
+    // `G`.
+    let (global_ty, scoped_ty) = crate::groups::mask_types(model);
     let group_items = {
         let groups = Groups::read(model, &mut Errors::default());
         let names: Vec<String> = v
@@ -1229,8 +1232,8 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
 
         impl ::morm::Model for #ident {
             type Pk = #pk_ty;
-            type Global = <#model_ident as ::morm::Model>::Global;
-            type Scoped = <#model_ident as ::morm::Model>::Scoped;
+            type Global = #global_ty;
+            type Scoped = #scoped_ty;
             const TABLE: &'static str = #table;
             const SELECT: &'static str = #ident::SELECT;
 

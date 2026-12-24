@@ -255,6 +255,12 @@ impl<M: ModelGroups> Mask<M> {
     }
 }
 
+impl<M: Model> Default for Mask<M> {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
 impl<M: Model> From<GlobalGroup<M::Global>> for Mask<M> {
     fn from(group: GlobalGroup<M::Global>) -> Self {
         let mut mask = Self::EMPTY;
