@@ -187,6 +187,18 @@ jobs:
         run: |
           cargo test --locked -p morm-tests --features mgr --test schema 2>&1 | tee schema.out
           grep -q "test result: ok. 4 passed" schema.out
+      # Step 30: the models' range and TextEnum CHECKs, built on scratch and
+      # migrated onto each version through the diff, refuse direct SQL
+      # writes (T-0074, T-0183). The file is empty without the flag, so the
+      # step fails unless both tests ran.
+      - name: Model CHECKs migrated through the diff under --cfg morm_mgr
+        shell: bash
+        env:
+          RUSTFLAGS: --cfg morm_mgr
+          CARGO_TARGET_DIR: target/morm-mgr
+        run: |
+          cargo test --locked -p morm-tests --features mgr --test model_checks 2>&1 | tee model_checks.out
+          grep -q "test result: ok. 2 passed" model_checks.out
       # Step 10's checks that differ with morm's tls feature on: the tests
       # above ran without it.
       # covers: T-0323, R-0048
@@ -215,10 +227,16 @@ jobs:
       # the scratch databases and TLS, which every build of it carries, so a
       # TCP connection gets TLS with sslmode set nowhere (T-0327). The TLS
       # test turns this server's ssl on and off itself.
-      # covers: T-0327, R-1286
+      # Step 30: the same run holds the op tests (T-0119): every op's
+      # inverse, with rows and without, the end-to-end check, and
+      # identity's op (T-0274). The grep fails the step unless the op tests
+      # ran and passed, so a run of zero tests can't pass it (T-0135).
+      # covers: T-0327, R-1286, T-0135
       - name: Migration suite
+        shell: bash
         run: |
-          cargo test --locked -p morm-migrate --all-features
+          cargo test --locked -p morm-migrate --all-features 2>&1 | tee migrate.out
+          grep -q "test every_op_and_its_inverse_move_a_database_between_both_states ... ok" migrate.out
           cargo test --locked -p morm-migrate --no-default-features --features postgres-tests
       # covers: T-0327, R-1286
       - name: morm-migrate's normal dependencies list rustls with no features
