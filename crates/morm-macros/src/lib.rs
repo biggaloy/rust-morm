@@ -199,7 +199,10 @@ pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
 /// metadata. A stored value the binary doesn't know is
 /// `Error::UnknownEnumValue`, with the type's name and the value; or, with
 /// `#[text_enum(unknown)]` on one unit variant, that variant, which has no
-/// label and returns `Error::Validation` when written (R-1056).
+/// label and returns `Error::Validation` when written (R-1056). Serializing
+/// that variant is an error too, so a row read through it can't be returned
+/// as JSON as it is: map the variant first, or return a view without the
+/// field.
 #[proc_macro_derive(TextEnum, attributes(text_enum))]
 pub fn derive_text_enum(input: TokenStream) -> TokenStream {
     pg_types::derive(pg_types::Derive::TextEnum, input.into()).into()
@@ -231,7 +234,8 @@ pub fn derive_text_enum(input: TokenStream) -> TokenStream {
 /// old label to the variant too, and writes the current one; a current label
 /// beats any `was` (R-0980). A label the binary doesn't know is
 /// `Error::UnknownEnumValue`, or the `#[pg_enum(unknown)]` variant, which has
-/// no label and returns `Error::Validation` when written (R-0979).
+/// no label and returns `Error::Validation` when written (R-0979), and whose
+/// serialization is an error, as [`macro@TextEnum`]'s is.
 ///
 /// A value is sent as `text` cast to the type's name, and a column is read as
 /// `::text`, so no OID is looked up or sent and an `ADD VALUE` or a type swap
