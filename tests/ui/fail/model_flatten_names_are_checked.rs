@@ -2,8 +2,8 @@
 // A flattened column is named `<field>_<column>`, and that name goes through
 // the same checks as any other: 63 bytes, lowercase, and one name per
 // column across the model. A set's fields take only the options that make
-// sense in any model, and `flatten` takes only `name`, the columns' prefix,
-// which is lowercase only, and `was` beside it.
+// sense in any model, and `flatten` takes only `name`, the columns' lowercase
+// prefix, `was`, and `groups` and `sudo`, which group the whole field.
 use morm::{columns, model};
 use morm_tests::models::{Address, Int8, Text};
 

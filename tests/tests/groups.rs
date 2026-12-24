@@ -131,6 +131,17 @@ pub struct Shop {
     pub vault: String,
 }
 
+/// `flatten` beside `sudo`, and beside `name`, `was` and `groups` (T-0336):
+/// each groups the whole field, every column of its set.
+#[model(table = "depots", base = "common")]
+pub struct Depot {
+    #[col(flatten, sudo)]
+    pub vault: Address,
+    #[col(flatten, name = "ship", was = "shipping", groups = "staff, admin")]
+    pub dock: Address,
+    pub label: String,
+}
+
 /// A model of another app, the one with 200 groups.
 mod many {
     use morm::model;
@@ -558,6 +569,22 @@ async fn group_views_hold_the_ungrouped_fields_and_their_groups() {
     );
     assert!(!BillingDesk::SELECT.contains("notes"));
     simple_rows(&client, "DROP SCHEMA morm_step08 CASCADE").await;
+}
+
+// covers: R-0174, T-0336
+#[test]
+fn flatten_takes_groups_and_sudo_beside_it() {
+    assert_eq!(Depot::GROUPED_FIELDS, ["vault", "dock"]);
+    assert_eq!(Depot::group_fields("sudo"), ["vault"]);
+    assert_eq!(Depot::group_fields("admin"), ["dock"]);
+    let staff = Mask::<Depot>::new().with(G.staff);
+    assert!(field_open(&staff, "dock") && field_open(&staff, "label"));
+    assert!(!field_open(&staff, "vault"));
+    assert!(field_open(
+        &Mask::<Depot>::from_names(["sudo"]).unwrap(),
+        "vault"
+    ));
+    assert!(Depot::SELECT.contains("ship_city") && Depot::SELECT.contains("vault_city"));
 }
 
 // covers: R-0174, R-0274, R-0275
