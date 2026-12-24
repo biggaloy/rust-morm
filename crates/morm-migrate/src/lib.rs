@@ -1,4 +1,21 @@
-//! Migration engine for morm, used by `morm-admin`.
+//! Migration engine for morm, used by `morm-admin`, and on its own as a
+//! library.
+//!
+//! From step 29: the [`Schema`] IR, the catalog reader that reads any
+//! database into it ([`catalog`]), and the scratch databases `makemigrations`
+//! builds the chain and the models in ([`scratch`]). Every connection the
+//! engine opens carries TLS, which it always builds in (R-1286).
+
+pub mod catalog;
+pub mod connect;
+mod default_text;
+mod error;
+pub mod schema;
+pub mod scratch;
+mod tls;
+
+pub use error::{Error, Result};
+pub use schema::Schema;
 
 use morm_core::config::{Config, ConfigError, File};
 
