@@ -126,9 +126,9 @@ const ENCODING: &str = "client_encoding";
 ///
 /// A cancelled read doesn't put them back: when this future is dropped
 /// before it's done (a timeout, a `select!`), the pinned values, among them
-/// `TimeZone = UTC` and an empty `search_path`, stay in force in `tx` until
-/// it ends, so a caller that cancels it rolls `tx` back instead of carrying
-/// on in it.
+/// `TimeZone = UTC`, an empty `search_path` and `client_encoding = UTF8`,
+/// stay in force in `tx` until it ends, so a caller that cancels it rolls
+/// `tx` back instead of carrying on in it.
 ///
 /// A session that set its own `client_encoding` reads the same, since
 /// `client_encoding` is pinned to `UTF8` too. As a second guard, text the

@@ -15,8 +15,8 @@
 //! waits for, so a caller that awaits `finish` before it exits, on every
 //! path, leaves nothing (R-0543). A process killed where no destructor runs
 //! can't drop its database, a drop the server refuses leaves it, and so does
-//! a run that doesn't await `finish`; [`Scratch::sweep`] drops such leftovers later,
-//! once no session is on them and they're over an hour old.
+//! a run that doesn't await `finish`; [`Scratch::sweep`] drops such
+//! leftovers later, once no session is on them and they're over an hour old.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
