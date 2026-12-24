@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-41 Decisions; 0 read, 41 in text.
+42 Decisions; 0 read, 42 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -107,6 +107,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's focused fix 5 (2026-12-23) (IDs here: R-0367, R-0775)
 - in text: Workflow scope (2026-12-23) (names the step)
 - in text: Step 08 built (2026-12-24) (names the step)
+- in text: Step 08's review 1 (2026-12-24) (IDs here: T-0336)
 
 ## Step 05: Type inference and decoding
 
@@ -216,11 +217,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 08: Group declarations and masks
 
-3 Decisions; 0 read, 3 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 08 built (2026-12-24) (names the step)
 - in text: Step 08's questions (2026-12-24) (names the step)
+- in text: Step 08's review 1 (2026-12-24) (names the step)
+- in text: Step 08's review 1 choices (2026-12-24) (names the step)
 
 ## Step 09: Declarative rules and `clean`
 
@@ -712,11 +715,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 26: Groups on queries
 
-3 Decisions; 0 read, 3 in text.
+4 Decisions; 0 read, 4 in text.
 
 - in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0259)
 - in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0259)
 - in text: Step 08 built (2026-12-24) (names the step)
+- in text: Step 08's review 1 (2026-12-24) (IDs here: R-0281)
 
 ## Step 27: Transactional outbox
 
@@ -729,7 +733,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 28: Registration and `morm-mgr`
 
-19 Decisions; 0 read, 19 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Step 28 built (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's question (2026-12-24) (IDs here: R-0046)
@@ -745,6 +749,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 28's focused fix 5 (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's focused check 6 (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's check 6 choices (2026-12-24) (names the step)
+- in text: Step 28's focused fix 6 (2026-12-24) (IDs here: R-0046)
+- in text: Step 28's fix 6 questions (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0045, R-0046)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0046)
@@ -894,7 +900,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-55 Decisions; 0 read, 55 in text.
+57 Decisions; 0 read, 57 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -949,6 +955,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-0612, T-0220, T-0339)
 - in text: Step 07's review 2 (2026-12-24) (names the step)
 - in text: Step 28's focused check 5 (2026-12-24) (names the step)
+- in text: Step 08's review 1 (2026-12-24) (names the step)
+- in text: Step 08's review 1 choices (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 

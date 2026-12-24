@@ -215,3 +215,9 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S28-25** (morm-admin, choice 30): the code handles `dep?/feature` in `required-features`, but cargo rejects `?` there, so that branch never runs; drop it or note why it stays.
 
+### From step 08's review 1 (`reviews/step-08-review-1.md`, 2026-12-24), nits
+
+- **S8-8** (`groups()`): lists a model-level group that guards no field.
+- **S8-9** (README): doesn't say an app that only uses `sudo` still needs `morm::groups!();` and `G` in scope.
+- **S8-10** (PR #31's body): "step 06" should say step 04 (fixed in fix round 1 if touched).
+
