@@ -137,6 +137,67 @@ impl<T: DomainBase> DomainBase for Option<T> {
     const BASE: &'static str = T::BASE;
 }
 
+/// Whether `cast` is a list's: it ends in `[]`.
+pub const fn is_list_cast(cast: &str) -> bool {
+    let b = cast.as_bytes();
+    b.len() >= 2 && b[b.len() - 2] == b'[' && b[b.len() - 1] == b']'
+}
+
+/// R-1241, question 1 (a): what a result column of a `PgDomain` over `T` is
+/// read as. Postgres sends a scalar domain as its base type, so an inner
+/// type with a text form is read as `text` (`text[]` for a list), since its
+/// base may be a type morm doesn't map, such as `citext`, which the driver
+/// would look up; any other inner type as it reads itself.
+pub const fn domain_read_as<T: crate::SqlType + ?Sized>() -> &'static str {
+    if T::TEXT_FORM {
+        if is_list_cast(T::CAST) {
+            "text[]"
+        } else {
+            "text"
+        }
+    } else {
+        T::READ_AS
+    }
+}
+
+/// The same for a list of the domain (S56-3): `text[]` for an inner type
+/// with a text form, else the inner type's own list read cast, else its
+/// list cast, its base type's array, never the inner domain's own array.
+pub const fn domain_read_as_list<T: crate::SqlType + ?Sized>() -> &'static str {
+    if T::TEXT_FORM && !is_list_cast(T::CAST) {
+        "text[]"
+    } else if T::READ_AS_LIST.is_empty() {
+        T::CAST_LIST
+    } else {
+        T::READ_AS_LIST
+    }
+}
+
+/// Whether a `PgDomain` over `T` would leave the driver a base type to look
+/// up: `T` has no text form and no read cast, and its type isn't a Postgres
+/// built-in. `#[derive(PgDomain)]` makes it a compile error naming the base.
+pub const fn domain_base_unknown<T: crate::SqlType + ?Sized>() -> bool {
+    !T::TEXT_FORM && T::READ_AS.is_empty() && !morm_core::cast::is_built_in(T::CAST)
+}
+
+/// [`domain_base_unknown`] for a type that isn't a `PgDomain`: a domain's
+/// own derive checked its base, so `Probe`'s inherent const says `false` for
+/// one, and this trait, which `#[derive(PgDomain)]` brings into scope,
+/// answers for every other type.
+pub trait NotPgDomain {
+    /// Whether a `PgDomain` over the type would leave a base to look up.
+    const DOMAIN_BASE_UNKNOWN: bool;
+}
+
+impl<T: crate::SqlType + ?Sized> NotPgDomain for crate::decode::Probe<T> {
+    const DOMAIN_BASE_UNKNOWN: bool = domain_base_unknown::<T>();
+}
+
+impl<T: DomainBase + ?Sized> crate::decode::Probe<T> {
+    /// A domain's base was checked by its own derive.
+    pub const DOMAIN_BASE_UNKNOWN: bool = false;
+}
+
 // ---- Text forms ----
 
 /// A value's text form inside a composite, or an array inside one.

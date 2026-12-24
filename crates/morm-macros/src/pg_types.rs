@@ -714,6 +714,8 @@ fn domain(input: &DeriveInput) -> syn::Result<TokenStream> {
         None => syn::Member::Unnamed(syn::Index::from(0)),
     };
     let inner = &field.ty;
+    let rust_name = ident.to_string();
+    let inner_name = quote!(#inner).to_string().replace(' ', "");
     let (written, quoted) = type_name(input)?;
     let own = own_name_consts(&written, &quoted);
     let p = quote!(::morm::__private);
@@ -732,16 +734,32 @@ fn domain(input: &DeriveInput) -> syn::Result<TokenStream> {
                 #own
                 const CARRIER: #ty = <#inner as ::morm::SqlType>::CARRIER;
                 const LIST_CARRIER: #ty = <#inner as ::morm::SqlType>::LIST_CARRIER;
-                // R-1241: a domain over an enum or a composite reads as text;
-                // a list of one over a built-in type as its base's array.
-                const READ_AS: &'static str = <#inner as ::morm::SqlType>::READ_AS;
-                const READ_AS_LIST: &'static str =
-                    if <#inner as ::morm::SqlType>::READ_AS.is_empty() {
-                        <#inner as ::morm::SqlType>::CAST_LIST
-                    } else {
-                        <#inner as ::morm::SqlType>::READ_AS_LIST
-                    };
+                // R-1241: a domain over an enum, a composite or a type with a
+                // text form reads as text; a list of one over a built-in type
+                // as its base's array, through a nested domain too.
+                const READ_AS: &'static str = #p::domain_read_as::<#inner>();
+                const READ_AS_LIST: &'static str = #p::domain_read_as_list::<#inner>();
             }
+
+            // Question 1 (a): a base the driver would look up, with no text
+            // form to read it as, is a compile error naming it.
+            const _: () = {
+                const PARTS: &[&str] = &[
+                    "`", #rust_name, "` is a `PgDomain` over `", #inner_name,
+                    "`, whose type `", <#inner as ::morm::SqlType>::CAST,
+                    "` isn't a Postgres built-in and has no text form, so a column of the \
+                     domain would come back as that type, which the driver looks up by OID, \
+                     the lookup morm never lets happen (R-1241). Use an inner type with a \
+                     text form, such as `String`, or one of morm's derived types",
+                ];
+                const LEN: usize = #p::join_len(PARTS);
+                const BYTES: &[u8] = &#p::join::<LEN>(PARTS);
+                #[allow(unused_imports)]
+                use #p::NotPgDomain as _;
+                if #p::Probe::<#inner>::DOMAIN_BASE_UNKNOWN {
+                    ::core::panic!("{}", #p::utf8(BYTES));
+                }
+            };
 
             #common
 

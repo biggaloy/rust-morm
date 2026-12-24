@@ -61,6 +61,29 @@ pub struct DState(pub OrderState);
 #[pg_type(name = "user_id")]
 pub struct UserId(pub i64);
 
+/// Domains over domains, two and three deep (S56-3).
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "smallpos")]
+pub struct SmallPos(pub PosInt);
+
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "tinypos")]
+pub struct TinyPos(pub SmallPos);
+
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "d_state2")]
+pub struct DState2(pub DState);
+
+/// A domain over `citext`, with a `String` inside (question 1 (a)), and a
+/// domain over it.
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "ci_email")]
+pub struct CiEmail(pub String);
+
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "work_email")]
+pub struct WorkEmail(pub CiEmail);
+
 #[derive(PgComposite, Clone, Debug, Default, PartialEq)]
 pub struct Address {
     pub street: String,
@@ -94,6 +117,12 @@ pub struct Kinds56 {
     #[col(sql = "ltree[]")]
     pub trees: Vec<String>,
     pub ints: Vec<PosInt>,
+    pub smalls: Vec<SmallPos>,
+    pub tinys: Vec<TinyPos>,
+    pub dstates2: Vec<DState2>,
+    pub email: CiEmail,
+    pub emails: Vec<WorkEmail>,
+    pub small: TinyPos,
     pub text: String,
     pub pos: PosInt,
     pub status: Status,
@@ -323,6 +352,12 @@ fn a_models_and_a_views_column_lists_read_these_types_as_text() {
         "\"tree\"::text",
         "\"trees\"::text[]",
         "\"ints\"::int4[]",
+        "\"smalls\"::int4[]",
+        "\"tinys\"::int4[]",
+        "\"dstates2\"::text[]",
+        "\"email\"::text",
+        "\"emails\"::text[]",
+        "\"small\"",
         "\"text\"",
         "\"pos\"",
         "\"status\"",
@@ -360,7 +395,40 @@ fn a_models_and_a_views_column_lists_read_these_types_as_text() {
     );
     assert_eq!((DState::READ_AS, DState::READ_AS_LIST), ("text", "text[]"));
     assert_eq!((PosInt::READ_AS, PosInt::READ_AS_LIST), ("", "int4[]"));
-    assert_eq!((Email::READ_AS, Email::READ_AS_LIST), ("", "text[]"));
+    // S56-3: a list of a domain over a domain reads as the base's array,
+    // never the inner domain's own, two and three deep.
+    assert_eq!((SmallPos::READ_AS, SmallPos::READ_AS_LIST), ("", "int4[]"));
+    assert_eq!((TinyPos::READ_AS, TinyPos::READ_AS_LIST), ("", "int4[]"));
+    assert_eq!(<Vec<TinyPos> as SqlType>::READ_AS, "int4[]");
+    assert_eq!(<Vec<TinyPos> as SqlType>::CAST, "\"tinypos\"[]");
+    assert_eq!(
+        (DState2::READ_AS, DState2::READ_AS_LIST),
+        ("text", "text[]")
+    );
+    // Question 1 (a): a domain whose inner type has a text form reads as
+    // text, so a base morm doesn't map, such as citext, is never looked up;
+    // over a list, as text[].
+    assert_eq!((Email::READ_AS, Email::READ_AS_LIST), ("text", "text[]"));
+    assert_eq!(
+        (CiEmail::READ_AS, CiEmail::READ_AS_LIST),
+        ("text", "text[]")
+    );
+    assert_eq!(
+        (WorkEmail::READ_AS, WorkEmail::READ_AS_LIST),
+        ("text", "text[]")
+    );
+    // An inner type with no text form on a built-in base needs no cast.
+    assert_eq!((UserId::READ_AS, UserId::READ_AS_LIST), ("", "int8[]"));
+    const { assert!(!crate::__private::domain_base_unknown::<i64>()) };
+    const { assert!(crate::__private::domain_base_unknown::<PosInt>()) };
+    // ...but a domain's own base was checked by its derive, so a domain over
+    // it is fine.
+    use crate::__private::NotPgDomain as _;
+    const { assert!(!crate::__private::Probe::<PosInt>::DOMAIN_BASE_UNKNOWN) };
+    const { assert!(!crate::__private::Probe::<TinyPos>::DOMAIN_BASE_UNKNOWN) };
+    const { assert!(!crate::__private::Probe::<String>::DOMAIN_BASE_UNKNOWN) };
+    const { assert!(!crate::__private::domain_base_unknown::<OrderState>()) };
+    const { assert!(!crate::__private::domain_base_unknown::<Vec<u8>>()) };
     assert_eq!((Status::READ_AS, Status::READ_AS_LIST), ("", ""));
     assert_eq!(<i32 as SqlType>::READ_AS, "");
 }

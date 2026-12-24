@@ -13,8 +13,8 @@ use morm::{
     SqlType, TextEnum,
 };
 use morm_tests::{connect, endpoints, simple_rows, target};
-use tokio_postgres::{Client, Row};
 use tokio_postgres::types::{FromSql, ToSql, Type};
+use tokio_postgres::{Client, Row};
 
 type BoxError = Box<dyn std::error::Error + Sync + Send>;
 
@@ -184,10 +184,7 @@ async fn held_in(name: &str) -> (morm::Db, morm::Held) {
         .split_whitespace()
         .find_map(|kv| kv.strip_prefix("dbname="))
         .unwrap_or("postgres");
-    let url = format!(
-        "postgres://{}@{host}:{port}/{db}?sslmode=disable",
-        e.user
-    );
+    let url = format!("postgres://{}@{host}:{port}/{db}?sslmode=disable", e.user);
     let pool = morm::Db::connect_to(&url).await.unwrap();
     let held = pool.hold().await.unwrap();
     run_on(&held, &format!("SET search_path TO {name}, public"), &())
@@ -379,6 +376,177 @@ async fn domains_and_composites_round_trip_through_columns_and_parameters() {
         bad.code(),
         Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
     );
+}
+
+// ---- T-0141 and T-0301: domains over domains, and a domain over citext ----
+
+/// Two and three domains deep, over `posint` (S56-3).
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "smallpos")]
+pub struct SmallPos(pub PosInt);
+
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "tinypos")]
+pub struct TinyPos(pub SmallPos);
+
+/// A domain over `citext`, a base morm doesn't map, with a `String` inside,
+/// and a domain over that one (question 1 (a)).
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "ci_email")]
+pub struct CiEmail(pub String);
+
+#[derive(PgDomain, Clone, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "work_email")]
+pub struct WorkEmail(pub CiEmail);
+
+#[morm::model(table = "nested", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct Nested {
+    #[col(pk)]
+    pub id: i32,
+    pub small: SmallPos,
+    pub smalls: Vec<SmallPos>,
+    pub tiny: TinyPos,
+    pub tinys: Vec<TinyPos>,
+    pub ci: CiEmail,
+    pub cis: Vec<CiEmail>,
+    pub work: Option<WorkEmail>,
+    pub works: Vec<WorkEmail>,
+}
+
+const NESTED: &str = "
+    CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
+    CREATE DOMAIN posint AS integer CHECK (VALUE > 0);
+    CREATE DOMAIN smallpos AS posint CHECK (VALUE < 1000);
+    CREATE DOMAIN tinypos AS smallpos CHECK (VALUE < 100);
+    CREATE DOMAIN ci_email AS citext CHECK (VALUE LIKE '%@%');
+    CREATE DOMAIN work_email AS ci_email CHECK (VALUE LIKE '%@work%');
+    CREATE TABLE nested (
+        id int4 PRIMARY KEY, small smallpos, smalls smallpos[], tiny tinypos, tinys tinypos[],
+        ci ci_email, cis ci_email[], work work_email, works work_email[]
+    );";
+
+// covers: T-0141, T-0301, R-1241, R-0961
+#[tokio::test]
+async fn domains_over_domains_and_over_citext_read_with_no_lookup() {
+    let client = connect().await;
+    schema(&client, "e56_nested").await;
+    run(&client, NESTED).await;
+    // Every column the model reads comes back as a built-in type, so the
+    // driver looks nothing up: a list of a domain over a domain as its
+    // base's array, two and three deep, and a domain over citext as text.
+    assert_eq!(
+        Nested::SELECT,
+        "\"id\", \"small\", \"smalls\"::int4[], \"tiny\", \"tinys\"::int4[], \"ci\"::text, \
+         \"cis\"::text[], \"work\"::text, \"works\"::text[]"
+    );
+    let select = format!("SELECT {} FROM nested ORDER BY id", Nested::SELECT);
+    let st = client.prepare(&select).await.unwrap();
+    let types: Vec<Type> = st.columns().iter().map(|c| c.type_().clone()).collect();
+    assert_eq!(
+        types,
+        [
+            Type::INT4,
+            Type::INT4,
+            Type::INT4_ARRAY,
+            Type::INT4,
+            Type::INT4_ARRAY,
+            Type::TEXT,
+            Type::TEXT_ARRAY,
+            Type::TEXT,
+            Type::TEXT_ARRAY,
+        ]
+    );
+    // Without the casts, Postgres sends each list as its domain's own array
+    // type and the citext domain as citext, none built in: what the casts
+    // keep from the driver.
+    let raw = client
+        .prepare("SELECT smalls, tinys, ci, cis FROM nested")
+        .await
+        .unwrap();
+    for c in raw.columns() {
+        assert!(c.type_().oid() >= 16384, "{}: {}", c.name(), c.type_());
+    }
+    // Round trips through parameters, each cast to its own domain, and the
+    // model's column list.
+    let rows: Vec<Nested> = (1..=3)
+        .map(|n| Nested {
+            id: n,
+            small: SmallPos(PosInt(n * 100)),
+            smalls: vec![SmallPos(PosInt(n)), SmallPos(PosInt(999))],
+            tiny: TinyPos(SmallPos(PosInt(n * 10))),
+            tinys: vec![TinyPos(SmallPos(PosInt(n))), TinyPos(SmallPos(PosInt(99)))],
+            ci: CiEmail(format!("Mixed{n}@Case")),
+            cis: vec![CiEmail("a@b".into()), CiEmail(format!("x,\"y\"{n}@z"))],
+            work: (n != 2).then(|| WorkEmail(CiEmail(format!("me{n}@Work")))),
+            works: vec![WorkEmail(CiEmail("you@work".into()))],
+        })
+        .collect();
+    let insert = format!(
+        "INSERT INTO nested VALUES (($1::int4), ($2::{}), ($3::{}), ($4::{}), ($5::{}), \
+         ($6::{}), ($7::{}), ($8::{}), ($9::{}))",
+        SmallPos::CAST,
+        <Vec<SmallPos> as SqlType>::CAST,
+        TinyPos::CAST,
+        <Vec<TinyPos> as SqlType>::CAST,
+        CiEmail::CAST,
+        <Vec<CiEmail> as SqlType>::CAST,
+        WorkEmail::CAST,
+        <Vec<WorkEmail> as SqlType>::CAST,
+    );
+    for r in &rows {
+        client
+            .query_typed(
+                &insert,
+                &[
+                    (&r.id, Type::INT4),
+                    p(&r.small),
+                    pl(&r.smalls),
+                    p(&r.tiny),
+                    pl(&r.tinys),
+                    p(&r.ci),
+                    pl(&r.cis),
+                    (&r.work, WorkEmail::CARRIER),
+                    pl(&r.works),
+                ],
+            )
+            .await
+            .unwrap();
+    }
+    let got: Vec<Nested> = client
+        .query(&st, &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| Nested::from_row(r).unwrap())
+        .collect();
+    assert!(got == rows, "{got:?}");
+    // Each domain's constraint holds, the innermost's too.
+    for (sql, value) in [
+        (format!("SELECT ($1::{})", TinyPos::CAST), 100),
+        (format!("SELECT ($1::{})", TinyPos::CAST), 0),
+        (format!("SELECT ($1::{})", SmallPos::CAST), 1000),
+    ] {
+        let e = client
+            .query_typed(&sql, &[(&value, Type::INT4)])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e.code(),
+            Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION),
+            "{sql} {value}"
+        );
+    }
+    // citext compares without case, through the domain's cast.
+    let found = client
+        .query_typed(
+            &format!("SELECT id FROM nested WHERE ci = ($1::{})", CiEmail::CAST),
+            &[p(&CiEmail("MIXED2@case".into()))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].get::<_, i32>(0), 2);
 }
 
 // ---- T-0142: a plain String on a text domain ----

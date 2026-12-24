@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `Tags` is a `PgDomain` over `Hstore`, whose type `hstore` isn't a Postgres built-in and has no text form, so a column of the domain would come back as that type, which the driver looks up by OID, the lookup morm never lets happen (R-1241). Use an inner type with a text form, such as `String`, or one of morm's derived types
+  --> ui/fail/pg_domain_unknown_base.rs:40:10
+   |
+40 | #[derive(PgDomain, Clone, Debug, Default)]
+   |          ^^^^^^^^ evaluation of `_::_` failed here
