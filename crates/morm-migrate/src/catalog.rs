@@ -96,7 +96,12 @@ pub async fn read(client: &mut Client) -> Result<Schema> {
 ///   precision` constant prints in its shortest exact form;
 /// - `bytea_output`: `hex`, for `bytea` constants;
 /// - `lc_monetary`: `C`, for `money` constants, whose currency sign and
-///   separators otherwise follow the locale.
+///   separators otherwise follow the locale;
+/// - `client_encoding`: `UTF8`, so every name and text arrives as UTF-8. In
+///   another encoding a non-ASCII name's bytes can happen to be UTF-8 for
+///   other text (`Ã©` in `LATIN1` arrives as the bytes of `é`), so it would
+///   read wrong with no error. It is set before the others are read, so
+///   their values, put back afterwards, are read in UTF-8 too.
 pub const PINNED: &[(&str, &str)] = &[
     ("search_path", ""),
     ("quote_all_identifiers", "off"),
@@ -107,7 +112,11 @@ pub const PINNED: &[(&str, &str)] = &[
     ("extra_float_digits", "1"),
     ("bytea_output", "hex"),
     ("lc_monetary", "C"),
+    ("client_encoding", "UTF8"),
 ];
+
+/// The setting in [`PINNED`] that [`read_in`] sets first.
+const ENCODING: &str = "client_encoding";
 
 /// Reads the database inside a transaction the caller has open, such as a
 /// migration's before it commits, where a fingerprint is read (R-0986).
@@ -121,17 +130,35 @@ pub const PINNED: &[(&str, &str)] = &[
 /// it ends, so a caller that cancels it rolls `tx` back instead of carrying
 /// on in it.
 ///
-/// Text the server sends that isn't UTF-8, as a non-ASCII name is when the
-/// session has set its own `client_encoding` to something else, is
-/// `Error::Postgres`, never a panic.
+/// A session that set its own `client_encoding` reads the same, since
+/// `client_encoding` is pinned to `UTF8` too. As a second guard, text the
+/// server sends that isn't UTF-8 is `Error::Postgres`, never a panic.
 pub async fn read_in(tx: &Transaction<'_>) -> Result<Schema> {
-    let before = settings(tx).await?;
-    set(tx, PINNED.iter().map(|(name, value)| (*name, *value))).await?;
+    let encoding = settings(tx, |name| name == ENCODING).await?;
+    set(tx, PINNED.iter().filter(|(name, _)| *name == ENCODING).copied()).await?;
+    let read = read_pinned(tx).await;
+    let restored = set(
+        tx,
+        std::iter::once(ENCODING).zip(encoding.iter().map(String::as_str)),
+    )
+    .await;
+    let schema = read?;
+    restored?;
+    Ok(schema)
+}
+
+/// Pins every setting in [`PINNED`] but `client_encoding`, which
+/// [`read_in`] has set already, reads, and puts them back.
+async fn read_pinned(tx: &Transaction<'_>) -> Result<Schema> {
+    let others = |name: &str| name != ENCODING;
+    let before = settings(tx, others).await?;
+    set(tx, PINNED.iter().filter(|(name, _)| others(name)).copied()).await?;
     let read = Reader { tx }.read().await;
     let restored = set(
         tx,
         PINNED
             .iter()
+            .filter(|(name, _)| others(name))
             .zip(&before)
             .map(|((name, _), value)| (*name, value.as_str())),
     )
@@ -141,17 +168,19 @@ pub async fn read_in(tx: &Transaction<'_>) -> Result<Schema> {
     Ok(schema)
 }
 
-/// The current values of the settings in [`PINNED`], in its order.
-async fn settings(tx: &Transaction<'_>) -> Result<Vec<String>> {
+/// The current values of the settings in [`PINNED`] that `which` picks, in
+/// its order.
+async fn settings(tx: &Transaction<'_>, which: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     let columns: Vec<String> = PINNED
         .iter()
+        .filter(|(name, _)| which(name))
         .map(|(name, _)| format!("pg_catalog.current_setting('{name}')"))
         .collect();
     let row = tx
         .query_one(&format!("SELECT {}", columns.join(", ")), &[])
         .await?;
     checked(std::slice::from_ref(&row))?;
-    Ok((0..PINNED.len()).map(|i| row.get(i)).collect())
+    Ok((0..columns.len()).map(|i| row.get(i)).collect())
 }
 
 /// Sets each `(name, value)` for the transaction alone, in one statement,
@@ -185,9 +214,9 @@ async fn set<'v>(
 }
 
 /// Checks that every text value in `rows`, arrays of text included, is
-/// UTF-8, so the reader's `row.get` calls never panic. A session that set
-/// its own `client_encoding` to something else gets a non-ASCII name in
-/// that encoding, which is then `Error::Postgres` naming the column.
+/// UTF-8, so the reader's `row.get` calls never panic. With
+/// `client_encoding` pinned it always is; this is a second guard, so text
+/// that somehow isn't is `Error::Postgres` naming the column.
 fn checked(rows: &[Row]) -> Result<()> {
     for row in rows {
         for i in 0..row.len() {

@@ -14,7 +14,8 @@
 //! A cancel or a panic leaves its drop to a task, which [`Scratch::finish`]
 //! waits for, so a caller that awaits `finish` before it exits, on every
 //! path, leaves nothing (R-0543). A process killed where no destructor runs
-//! can't drop its database; [`Scratch::sweep`] drops such leftovers later,
+//! can't drop its database, a drop the server refuses leaves it, and so does
+//! a run that doesn't await `finish`; [`Scratch::sweep`] drops such leftovers later,
 //! once no session is on them and they're over an hour old.
 
 use std::collections::BTreeSet;
@@ -247,7 +248,9 @@ impl Scratch {
     /// Drops this role's temporary databases that no session is on and
     /// that are older than [`SWEEP_AGE`], by the server's clock and the
     /// time in their names, and returns their names, sorted. They're what a
-    /// process killed where no destructor runs (SIGKILL, a power cut) leaves:
+    /// killed process (SIGKILL, a power cut), a drop that failed, or a run
+    /// that didn't await [`Scratch::finish`] (a panic outside the task it
+    /// waits on) leaves:
     /// a run holds a session on its database from just after it's made until
     /// it's dropped, so this never takes a concurrent run's. A session that
     /// connects between the check and the drop keeps it, since the drop is

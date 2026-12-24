@@ -1089,6 +1089,7 @@ CREATE TABLE printed (
   r real DEFAULT 1.1,
   b bytea DEFAULT '\x0102ff',
   m money DEFAULT '1234.56',
+  e text DEFAULT 'Ã©',
   CONSTRAINT printed_d CHECK (d > '2000-01-01'::date AND i < '10 days'::interval),
   CONSTRAINT printed_s CHECK (s <> E'x\\y' AND m > '0.50'::money)
 );
@@ -1104,7 +1105,8 @@ CREATE MATERIALIZED VIEW printed_mat AS SELECT d, '3 hours'::interval AS h FROM 
 
 /// Every setting the reader pins, set otherwise. The locale is one whose
 /// `money` prints otherwise than `C`'s; ci.yml builds it in the server's
-/// container.
+/// container. `LATIN9` has the locale's `€`, and sends `Ã©` as the bytes of
+/// `é`.
 const OTHERWISE: &[(&str, &str)] = &[
     ("search_path", "public"),
     ("quote_all_identifiers", "on"),
@@ -1115,6 +1117,7 @@ const OTHERWISE: &[(&str, &str)] = &[
     ("extra_float_digits", "-3"),
     ("bytea_output", "escape"),
     ("lc_monetary", "de_DE.UTF-8"),
+    ("client_encoding", "LATIN9"),
 ];
 
 /// The settings `client` has now, in `OTHERWISE`'s order.
@@ -1168,9 +1171,10 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
         default("f")
     );
     assert!(default("m").contains("$1,234.56"), "{}", default("m"));
+    assert_eq!(default("e"), "'Ã©'::text");
 
     // A role whose sessions start with every one set otherwise, but
-    // TimeZone, which the connector sets at startup.
+    // TimeZone and client_encoding, which the connector sets at startup.
     const ROLE: &str = "morm_s29_printing_reader";
     common::role(ROLE, "LOGIN").await;
     let admin = common::admin().await;
@@ -1195,9 +1199,9 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
     // The session sets TimeZone itself, as a session can set anything, and
     // as a pooler that drops the startup option leaves it to the role.
     run(session.client(), "SET TimeZone = 'Asia/Kathmandu'").await;
-    let before = shown(session.client()).await;
-    for ((name, value), now) in OTHERWISE.iter().zip(&before) {
-        if *name != "lc_monetary" {
+    let shown_now = shown(session.client()).await;
+    for ((name, value), now) in OTHERWISE.iter().zip(&shown_now) {
+        if *name != "lc_monetary" && *name != "client_encoding" {
             assert_eq!(now, value, "{name}");
         }
     }
@@ -1232,6 +1236,25 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
         .unwrap()
         .get(0);
     assert!(s.contains(r"a\\b"), "{s}");
+    // client_encoding last, since the test's own reads of `€` above need
+    // UTF8: under LATIN9, `Ã©` arrives as the bytes of `é`, with no error.
+    run(c, "SET client_encoding = 'LATIN9'").await;
+    let e: String = c
+        .query_one(
+            "SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef \
+                    WHERE adrelid = 'public.printed'::regclass AND adnum = 10",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(e, "'é'::text");
+    let before = shown(session.client()).await;
+    for ((name, value), now) in OTHERWISE.iter().zip(&before) {
+        if *name != "lc_monetary" {
+            assert_eq!(now, value, "{name}");
+        }
+    }
 
     // read, in a transaction of its own.
     let read = morm_migrate::catalog::read(session.client_mut())
@@ -1274,6 +1297,7 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
         .await;
     }
     let mut session = connector.open().await.unwrap();
+    run(session.client(), "SET client_encoding = 'LATIN9'").await;
     let ds: String = session
         .client()
         .query_one("SHOW DateStyle", &[])
@@ -1291,18 +1315,43 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
 
 // covers: R-0546
 #[tokio::test]
-async fn a_session_that_sets_its_own_client_encoding_gets_an_error_not_a_panic() {
-    let mut db = database("CREATE SCHEMA \"café\"; CREATE TABLE \"café\".t (a int);").await;
-    assert!(db.read().await.unwrap().schemas.contains_key("café"));
+async fn a_session_in_another_client_encoding_reads_every_name_right() {
+    // In LATIN1, `café`'s bytes aren't UTF-8, and `Ã©`'s are UTF-8 for `é`.
+    let mut db = database(
+        "CREATE SCHEMA \"café\"; CREATE TABLE \"café\".t (a int); \
+         CREATE SCHEMA \"Ã©\"; CREATE TABLE \"Ã©\".t (a int);",
+    )
+    .await;
+    let expected = db.read().await.unwrap();
+    assert!(expected.schemas.contains_key("café"));
+    assert!(expected.schemas.contains_key("Ã©"));
     run(db.session().client(), "SET client_encoding = 'LATIN1'").await;
-    let read = morm_migrate::catalog::read(db.session_mut().client_mut()).await;
-    match read {
-        Err(morm_migrate::Error::Postgres(e)) => {
-            assert!(e.to_string().contains("deserializing"), "{e}")
-        }
-        other => panic!("expected Error::Postgres, got {other:?}"),
-    }
+    let read = morm_migrate::catalog::read(db.session_mut().client_mut())
+        .await
+        .unwrap();
+    assert_eq!(read, expected);
+    assert_eq!(shown_encoding(db.session().client()).await, "LATIN1");
+    // read_in, in the caller's transaction, puts it back for the rest of it.
+    let tx = db.session_mut().client_mut().transaction().await.unwrap();
+    let inside = morm_migrate::catalog::read_in(&tx).await.unwrap();
+    assert_eq!(inside, expected);
+    let now: String = tx
+        .query_one("SHOW client_encoding", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(now, "LATIN1");
+    tx.commit().await.unwrap();
+    assert_eq!(shown_encoding(db.session().client()).await, "LATIN1");
     run(db.session().client(), "SET client_encoding = 'UTF8'").await;
-    assert!(db.read().await.unwrap().schemas.contains_key("café"));
     db.drop().await.unwrap();
+}
+
+/// `client`'s `client_encoding` now.
+async fn shown_encoding(client: &tokio_postgres::Client) -> String {
+    client
+        .query_one("SHOW client_encoding", &[])
+        .await
+        .unwrap()
+        .get(0)
 }
