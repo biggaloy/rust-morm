@@ -1181,7 +1181,7 @@ async fn every_printing_setting_set_otherwise_reads_the_same() {
     assert!(
         has_locale.is_ok(),
         "the server finds no {locale} locale: build it where the server runs, as ci.yml \
-         does (localedef -i de_DE -f UTF-8 de_DE.UTF-8): {has_locale:?}"
+         does (localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8): {has_locale:?}"
     );
     for (name, value) in OTHERWISE {
         run(&admin, &format!("ALTER ROLE {ROLE} SET {name} = '{value}'")).await;

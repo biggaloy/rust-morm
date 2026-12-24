@@ -409,7 +409,8 @@ const SPACE_LOCALE: &str = "docker exec -i \"$SERVER\" sh -s /usr/lib/locale/mor
 /// Step 29's reader test: a locale in the server's container whose `money`
 /// prints otherwise than `C`'s, for `lc_monetary`; the image builds only
 /// `en_US`, whose `money` prints as `C`'s does.
-const MONEY_LOCALE: &str = "docker exec \"$SERVER\" localedef -i de_DE -f UTF-8 de_DE.UTF-8";
+const MONEY_LOCALE: &str =
+    "docker exec \"$SERVER\" localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8";
 
 /// What step 10's tests need beside `MORM_TEST_DSN`, in every job that runs
 /// them: the server's socket and a second server's, and the variables naming
