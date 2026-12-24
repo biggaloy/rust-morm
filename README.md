@@ -111,8 +111,8 @@ use morm as _;
 > **`#[pg_enum(unknown)]` and `#[text_enum(unknown)]` turn off the error for a value the binary doesn't know.** Without them, a stored enum value your enum has no variant for is `Error::UnknownEnumValue`, naming the type and the value, for each row that holds it. With one on a unit variant, every such value decodes to that variant instead, with no error.
 >
 > - **When it's right:** a binary that must keep reading rows while a newer release adds values it doesn't have yet, such as during a rolling deploy, and that can treat every new value alike.
-> - **What you give up:** the value itself: every unknown value reads as the same variant, so a row read and written back can't keep it, and writing that variant returns `Error::Validation`, since it has no label.
-> - **How to proceed:** match the fallback variant where you read the field, and don't write it back; once every binary knows the new value, add its variant.
+> - **What you give up:** the value itself: every unknown value reads as the same variant, so a row read and written back can't keep it, and writing that variant returns `Error::Validation`, since it has no label. Serializing that variant fails too, with "`Other`'s `unknown` variant has no label", so a row read through the fallback can't be returned as JSON as it is: the whole response's serialization fails. (Step 23, which owns JSON formats, may change this.)
+> - **How to proceed:** match the fallback variant where you read the field, and don't write it back; before serializing a row, map the variant to a value of your own, or return a view without the field; once every binary knows the new value, add its variant.
 >
 > Use this when a running binary must read values a newer release adds: `#[pg_enum(unknown)] Other` or `#[text_enum(unknown)] Other`.
 
