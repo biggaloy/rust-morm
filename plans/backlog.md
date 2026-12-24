@@ -221,3 +221,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S8-9** (README): doesn't say an app that only uses `sudo` still needs `morm::groups!();` and `G` in scope.
 - **S8-10** (PR #31's body): "step 06" should say step 04 (fixed in fix round 1 if touched).
 
+### From step 28's focused check 7 (`reviews/step-28-check-7.md`, 2026-12-24), nits
+
+- **S28-28** (PR #29's body): says incompatible exact requirements stop "with choice 37's hint"; they stop in the featureless `cargo metadata` run, with the crate-lines hint (which doesn't mislead, since cargo names the member).
+- **S28-29** (`crates/morm-admin/src/mgr.rs`, comments on `same_decl()` and `required_features()`): say cargo "unifies those to one version or stops"; a semver-incompatible pair builds both versions (the README is right).
+
