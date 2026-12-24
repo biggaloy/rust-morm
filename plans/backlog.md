@@ -237,3 +237,12 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S56-8** (PgDomain message): the refused-carrier message says "sent only as text", though a domain is sent as its base type.
 - **S56-9** (PgComposite): a struct with no fields compiles but can't be read back; a raw-identifier field serializes as `r#name`.
 
+### From step 29's review 2 (`reviews/step-29-review-2.md`, 2026-12-24), nit
+
+- **S29-16** (`default_text.rs`): treats a vertical tab as whitespace when continuing a string, as Postgres 17 and 18 do; 15 and 16 don't, where such a default only fails with a syntax error (nothing reaches past its column).
+
+### From step 56's review 2 (`reviews/step-56-review-2.md`, 2026-12-24), nits
+
+- **S56-13** (`contracts.md` `SqlType`): doesn't say `CAST_LIST` can hold a refusal message; add when step 41's budget has room.
+- **S56-14** (`decisions_by_step.md`): regenerate after PR #33 merges, since main's "Step 56's focused fix 2" entry names IDs only on the branch.
+
