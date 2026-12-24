@@ -16,7 +16,7 @@ Besides `../rules.md`, `../contracts.md` and this file, a session for this step,
 - `../proofs.md` › Owner decisions on step 02
 - `12-hold-pooler.md`
 - `14-statements.md` › Managed enums
-- `29-schema-ir.md`
+- `29-schema-ir.md` › Managed enums
 - `30-schema-diff.md`
 - `32-proof-files.md`
 - `33-execution.md`

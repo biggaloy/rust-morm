@@ -10,9 +10,11 @@ Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" 
 
 ## Reads
 
-Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these sections, each from the heading that starts as named to the next heading, or for an INDEX Decisions entry, that entry:
+Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these: each section from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
 
-- nothing else
+- `29-schema-ir.md` › Migrations / Source of truth
+- `33-execution.md` › Migrations / Commands
+- `33-execution.md` › Migrations / Runtime guarantees
 
 Every other owner decision in INDEX's Decisions that binds this step is already written into this file's text (`tools/decisions_by_step.md` shows how that was checked).
 
@@ -92,6 +94,8 @@ morm-migrations/
     └── meta.json   # format, id, parent, phase, pg_major, schema_before, schema_after,
                     # checksum, decisions, data_effect
 ```
+
+`makemigrations` reads `morm-migrations/`, splits each `up.sql` at its markers and replays the chain into database A through step 29's replay, each `tx` step in a transaction of its own and each `no-tx` step on its own. `schema_before` and `schema_after` are fingerprints of database A before and after `up`, built as step 33 says.
 
 **R-0596** `format` is a version number, so future tools can read old files. Generated files are byte-identical for the same models: tables, columns and operations are sorted explicitly, and macro registration order is never used. `id` is permanent and `parent` forms a chain, so merged branches are detected (`diverged`) and fixed with `rebase-chain`. The directory number is cosmetic. Ledger, in its own `_morm` schema:
 
