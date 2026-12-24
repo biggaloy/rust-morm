@@ -198,6 +198,10 @@ jobs:
       # covers: R-0049
       - name: chrono's types on Postgres, with the chrono feature
         run: cargo test --locked -p morm-tests --features chrono --test types
+      # Step 56: chrono's types inside a composite, with the same feature.
+      # covers: R-1308, T-0343
+      - name: chrono's types inside a composite, with the chrono feature
+        run: cargo test --locked -p morm-tests --features chrono --test enum_types
       # Step 29's reader test sets lc_monetary to a locale whose money
       # prints otherwise than C's; the image builds only en_US. It's a
       # directory, not in the locale archive, which the running server read

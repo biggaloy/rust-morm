@@ -1,6 +1,6 @@
 # Brief: step 08, fix round 1 (review 1 and the owner's answers)
 
-Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-08-groups` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `7bca89d`, CI green, T-0336 changed, 2026-12-24. Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-08-groups` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

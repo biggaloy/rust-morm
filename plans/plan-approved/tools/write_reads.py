@@ -111,6 +111,10 @@ READS = {
 CONTRACTS = {
     "14": ["Contracts", "Crates", "Conventions", "Shared types", "Defined in step 03", "Approved key decisions",
            "Goals (in priority order)", "Key decisions"],
+    # Step 41, to make room for step 08's section (INDEX Decisions, "Step 08's review 1 choices (2026-12-24)").
+    "41": ["Contracts", "Crates", "Conventions", "Shared types", "Defined in step 03",
+           "Between `morm-mgr` and `morm-admin`", "Approved key decisions", "Goals (in priority order)",
+           "Key decisions"],
 }
 
 # step number -> the sections of contracts.md it skips, each with why, for every step in CONTRACTS. The list
@@ -124,7 +128,13 @@ SKIPS = {
     "14": {"Between `morm-mgr` and `morm-admin`": "the manifest between the two tools, which this step's text doesn't use",
            "`morm-admin` layout": "the admin tool's dispatcher, which this step's text doesn't use",
            "(untitled, after Approved key decisions)": "what morm is, its repo, crates, Postgres versions and "
-                                                       "prefix, which Crates and Conventions state too"},
+                                                       "prefix, which Crates and Conventions state too",
+           "Groups (step 08)": "groups and masks, which this step's text doesn't use"},
+    # Step 41 skips three: group masks, the admin tool's dispatcher (it adds no command) and the untitled
+    # heading, as step 14 does.
+    "41": {"Groups (step 08)": "groups, unused here",
+           "`morm-admin` layout": "the dispatcher; no command added",
+           "(untitled, after Approved key decisions)": "in Crates and Conventions too"},
 }
 
 # Parts of step 50's README section, which its subheadings group so a step reads only the notices it relies

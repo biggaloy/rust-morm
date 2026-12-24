@@ -1,0 +1,31 @@
+error[E0609]: no field `staf` on type `G`
+  --> ui/fail/group_unknown_names.rs:12:48
+   |
+12 | #[model(table = "a", base = "common", groups = "staf")]
+   |                                                ^^^^^^ unknown field
+   |
+help: a field with a similar name exists
+   |
+12 - #[model(table = "a", base = "common", groups = "staf")]
+12 + #[model(table = "a", base = "common", groups = staff)]
+   |
+
+error[E0609]: no field `admnin` on type `G`
+  --> ui/fail/group_unknown_names.rs:14:20
+   |
+14 |     #[col(groups = "admin, admnin")]
+   |                    ^^^^^^^^^^^^^^^ unknown field
+   |
+help: a field with a similar name exists
+   |
+14 -     #[col(groups = "admin, admnin")]
+14 +     #[col(groups = admin)]
+   |
+
+error[E0609]: no field `billng` on type `G`
+  --> ui/fail/group_unknown_names.rs:20:28
+   |
+20 | #[view(pub BView, groups = "billng")]
+   |                            ^^^^^^^^ unknown field
+   |
+   = note: available fields are: `sudo`, `admin`, `staff`

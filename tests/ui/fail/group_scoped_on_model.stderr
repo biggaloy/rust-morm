@@ -1,0 +1,5 @@
+error: `#[model(groups = ..)]` takes only global groups, but `billing` is one of this model's `scoped_groups`, which apply to its fields only: write `#[col(groups = "billing")]` on each field it guards
+  --> ui/fail/group_scoped_on_model.rs:11:84
+   |
+11 | #[model(table = "a", base = "common", scoped_groups = "billing, support", groups = "staff, billing")]
+   |                                                                                    ^^^^^^^^^^^^^^^^

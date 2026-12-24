@@ -91,8 +91,9 @@ pub(crate) const SET_KEYS: &[&str] = &[
 ];
 
 /// The `#[col]` keys a `#[col(flatten)]` field takes: `name`, its columns'
-/// prefix, and `was`, the prefix it had (S4-14).
-const FLATTEN_KEYS: &[&str] = &["flatten", "name", "was"];
+/// prefix, `was`, the prefix it had (S4-14), and step 08's `groups` and
+/// `sudo`, which put the whole field in groups.
+const FLATTEN_KEYS: &[&str] = &["flatten", "name", "was", "groups", "sudo"];
 
 /// Postgres's limit on a name, in bytes: a longer one is silently cut.
 const MAX_NAME_BYTES: usize = morm_core::names::MAX_NAME_BYTES;
@@ -1430,7 +1431,7 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
                 ok = false;
                 errors.push(syn::Error::new_spanned(
                     meta,
-                    "`flatten` takes only `name` and `was` beside it: the set's columns take \
+                    "`flatten` takes only `name`, `was`, `groups` and `sudo` beside it: the set's columns take \
                      their options on the `#[morm::columns]` struct's fields",
                 ));
             } else if k.is_some_and(|k| k == "flatten") && !matches!(meta, Meta::Path(_)) {
@@ -1657,8 +1658,18 @@ fn result_column(sql: &mut Sql, col: &ColDef) {
             sql.text(&quote_ident(&col.name));
         }
     }
-    sql.constant(quote!(::morm::__private::cast_sep(#t::READ_AS)))
-        .constant(quote!(#t::READ_AS));
+    // R-1241: a type with a text form on a column type that isn't a
+    // Postgres built-in, such as `citext`, `ltree` or a domain, is read as
+    // text too, so the driver never looks the type up.
+    let read_as = match col.sql.as_deref().map(column_type) {
+        Some(ct) if !morm_core::cast::is_built_in(&ct.element) => {
+            let text = if ct.list { "text[]" } else { "text" };
+            quote!(if #t::TEXT_FORM { #text } else { #t::READ_AS })
+        }
+        _ => quote!(#t::READ_AS),
+    };
+    sql.constant(quote!(::morm::__private::cast_sep(#read_as)))
+        .constant(read_as);
     if col.expr.is_some() {
         sql.text(&format!(" AS {}", quote_ident(&col.name)));
     }
@@ -2218,7 +2229,17 @@ pub(crate) fn column_sql_tokens(c: &ColDef) -> TokenStream {
             };
             quote!(#compared)
         }
-        None => inferred_column(c),
+        // R-0961: a `PgDomain` compares as its base type.
+        None => {
+            let ty = value_ty(c);
+            let column = inferred_column(c);
+            quote!({
+                #[allow(unused_imports)]
+                use ::morm::__private::NotDomain as _;
+                const DOMAIN: &str = ::morm::__private::Probe::<#ty>::COMPARED;
+                if DOMAIN.is_empty() { #column } else { DOMAIN }
+            })
+        }
     }
 }
 
@@ -2404,14 +2425,21 @@ pub(crate) fn column_value(c: &ColDef) -> TokenStream {
         const COLUMN: &#ty = #column_carrier;
         const CARRIER: &#ty = if #t::TEXT_FORM { OWN } else { COLUMN };
         const LIST_COLUMN: &#ty = #column_list_carrier;
-        const LIST_CARRIER: &#ty = if #probe::IS_LIST {
+        const LIST_CARRIER: &#ty = if #probe::LIST_CAST.is_empty() {
             #probe::LIST_CARRIER
         } else if #t::TEXT_FORM {
             &::morm::__private::tokio_postgres::types::Type::TEXT_ARRAY
         } else {
             LIST_COLUMN
         };
-        const LIST_CAST: &str = if #probe::IS_LIST { "" } else { #list_cast };
+        // No list cast where the field's own has none: a list field, and a
+        // `PgDomain` over a list, whose refused list `ListOf` turns into ""
+        // (R-1241, S56-11).
+        const LIST_CAST: &str = if #probe::LIST_CAST.is_empty() {
+            ""
+        } else {
+            #list_cast
+        };
         ::morm::Column::new(#name, #cast, LIST_CAST, CARRIER, LIST_CARRIER)
     })
 }
@@ -2617,6 +2645,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column), true);
     let meta = metadata(ir, &def);
     let row = quote!(::morm::__private::tokio_postgres::Row);
+    // Step 08: the group masks' types, from the model's groups.
+    let (global_ty, scoped_ty) = crate::groups::mask_types(ir);
 
     out.extend(quote!(
         #[doc(hidden)]
@@ -2674,8 +2704,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
 
         impl ::morm::Model for #ident {
             type Pk = #pk_ty;
-            type Global = ();
-            type Scoped = ();
+            type Global = #global_ty;
+            type Scoped = #scoped_ty;
             const TABLE: &'static str = #table_quoted;
             const SELECT: &'static str = #ident::SELECT;
 

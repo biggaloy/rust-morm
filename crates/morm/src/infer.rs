@@ -455,6 +455,83 @@ impl<T: SqlType + ?Sized> NotRanged for Probe<T> {
     const COLUMN: &'static str = T::CAST;
 }
 
+/// A `TextEnum` field's CHECK, `__CHK_{table}_{column}_enum__` (R-1055):
+/// its labels, and whether the field is a list and lets `NULL` elements
+/// through, from the type's [`TextEnumCheck`](crate::pg_types::TextEnumCheck).
+impl<T: crate::pg_types::TextEnumCheck> Probe<T> {
+    /// The labels as SQL literals, joined.
+    pub const ENUM_IN: &'static str = T::IN_LIST;
+    /// A list.
+    pub const ENUM_LIST: bool = T::LIST;
+    /// An `Option`, or a list of them.
+    pub const ENUM_OPTION: bool = T::OPTION;
+}
+
+/// [`Probe`]'s `TextEnum` consts for any other type: no CHECK. `#[model]`
+/// brings it into scope, and the inherent consts come first.
+pub trait NotTextEnum {
+    /// No labels.
+    const ENUM_IN: &'static str = "";
+    /// Not a list.
+    const ENUM_LIST: bool = false;
+    /// Not an `Option`.
+    const ENUM_OPTION: bool = false;
+}
+
+impl<T: ?Sized> NotTextEnum for Probe<T> {}
+
+/// A `PgDomain` field's column as a foreign key compares it: its base
+/// type's (R-0961).
+impl<T: crate::pg_types::DomainBase> Probe<T> {
+    /// The base type's column.
+    pub const COMPARED: &'static str = T::BASE;
+}
+
+/// [`Probe`]'s `COMPARED` for a type that isn't a domain: `""`, so the
+/// column the type maps to is compared. `#[model]` brings it into scope.
+pub trait NotDomain {
+    /// None.
+    const COMPARED: &'static str = "";
+}
+
+impl<T: ?Sized> NotDomain for Probe<T> {}
+
+/// The `TextEnum` CHECK's text for the column `q`, quoted as an identifier
+/// (R-1055): `CHECK ("c" IN ('A', 'B'))`, or for a list `CHECK ("c"::text[]
+/// <@ ARRAY['A', 'B'])`, every element one of the labels, and for a list of
+/// `Option`s `CHECK (array_remove("c"::text[], NULL) <@ ARRAY['A', 'B'])`;
+/// none when `labels` is empty, a type that isn't a `TextEnum`.
+pub const fn enum_text(
+    labels: &'static str,
+    list: bool,
+    nulls: bool,
+    q: &'static str,
+) -> CheckText {
+    let t = CheckText {
+        parts: [""; 24],
+        len: 0,
+    };
+    if labels.is_empty() {
+        return t;
+    }
+    if !list {
+        return t
+            .push("CHECK (")
+            .push(q)
+            .push(" IN (")
+            .push(labels)
+            .push("))");
+    }
+    let t = if nulls {
+        t.push("CHECK (array_remove(")
+            .push(q)
+            .push("::text[], NULL)")
+    } else {
+        t.push("CHECK (").push(q).push("::text[]")
+    };
+    t.push(" <@ ARRAY[").push(labels).push("])")
+}
+
 /// The list cast and list carrier `F` gives a list field's column: none,
 /// since a list of lists isn't a parameter (`SqlType`'s list constants refuse
 /// one at compile time), so a list field compiles and its column only binds
@@ -523,7 +600,13 @@ pub trait ListOf {
 }
 
 impl<T: SqlType + ?Sized> ListOf for Probe<T> {
-    const LIST_CAST: &'static str = T::CAST_LIST;
+    // R-1241: a `PgDomain` over a list has no list, as a list field has
+    // none, so its column gets the same empty list cast.
+    const LIST_CAST: &'static str = if crate::pg_types::list_refused(T::CAST_LIST) {
+        ""
+    } else {
+        T::CAST_LIST
+    };
     const LIST_CARRIER: &'static Type = &T::LIST_CARRIER;
 }
 
@@ -629,6 +712,13 @@ pub const fn fit(kind: Kind, column: SqlColumn) -> Fit {
         _ if !fits => Fit::Narrower,
         _ => Fit::Ok,
     }
+}
+
+/// Whether `kind` is an integer type, or a list of one, on a `uuid`
+/// `column`: refused in a composite, where an integer is written as decimal
+/// text and `uuid` reads hex digits (S56-15).
+pub const fn int_on_uuid(kind: Kind, column: SqlColumn) -> bool {
+    matches!(kind, Kind::Int(_) | Kind::IntList(_)) && matches!(column.int, IntColumn::Uuid)
 }
 
 /// The column a field of `kind` maps to with no `sql`.

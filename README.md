@@ -108,6 +108,28 @@ use morm as _;
 >
 > Use `#[model(deserialize)]` when a model's rows round-trip through storage you control, such as a cache.
 
+> **`#[pg_enum(unknown)]` and `#[text_enum(unknown)]` turn off the error for a value the binary doesn't know.** Without them, a stored enum value your enum has no variant for is `Error::UnknownEnumValue`, naming the type and the value, for each row that holds it. With one on a unit variant, every such value decodes to that variant instead, with no error.
+>
+> - **When it's right:** a binary that must keep reading rows while a newer release adds values it doesn't have yet, such as during a rolling deploy, and that can treat every new value alike.
+> - **What you give up:** the value itself: every unknown value reads as the same variant, so a row read and written back can't keep it, and writing that variant returns `Error::Validation`, since it has no label. Serializing that variant fails too, with "`Mood`'s `unknown` variant has no label" for an enum `Mood`, so a row read through the fallback can't be returned as JSON as it is: the whole response's serialization fails. (Step 23, which owns JSON formats, may change this.)
+> - **How to proceed:** match the fallback variant where you read the field, and don't write it back; before serializing a row, map the variant to a value of your own, or return a view without the field; once every binary knows the new value, add its variant.
+>
+> Use this when a running binary must read values a newer release adds: `#[pg_enum(unknown)] Other` or `#[text_enum(unknown)] Other`.
+
+> **A session whose `DateStyle` isn't `ISO` can't read a composite holding a time.** Inside a composite, Postgres sends a time as text in the session's `DateStyle`, and morm reads only `ISO`, Postgres's default: `2024-01-02 03:04:05.5+00`. If a role, database or server setting (`ALTER ROLE .. SET DateStyle`, `ALTER DATABASE .. SET DateStyle`, `datestyle` in `postgresql.conf`), or a `SET` on a held connection, gives the session another style, such as `SQL, DMY`, every read of a `PgComposite` with a time field (a `morm::Timestamp`, the `time` crate's or chrono's types, or an `Option` or a `Vec` of one) fails with an error naming `DateStyle`, never a misread value. morm doesn't set `DateStyle` for you. Writing such a composite, and times in their own columns, which travel in binary, work in any `DateStyle`.
+>
+> - **When it's right:** always; `22/01/2024` and `01/22/2024` can't be told apart without knowing the style, so refusing is the only safe read.
+> - **What you give up:** composites holding times on a server, database or role set to another `DateStyle`.
+> - **How to proceed:** set `DateStyle` to `ISO` for the app's role, `ALTER ROLE app SET DateStyle = 'ISO, MDY'` (or the database, `ALTER DATABASE app SET DateStyle = 'ISO, MDY'`), and don't `SET DateStyle` on a held connection; `SHOW DateStyle` in the app's session should start with `ISO`.
+
+> **Nothing checks a `PgComposite` field against its attribute unless the field names one.** morm never reads a composite's attribute types (that would be a type lookup, which it never does), so a field's Rust type is compared with nothing: you match each field to its attribute yourself, or give it `#[pg_composite(sql = "..")]`. A mismatched time loses part of its value when it's written, with no error: an instant or naive time on a `date` attribute keeps only the date, on a `time` attribute only the time of day, and a `time` on a `timetz` attribute takes the session's offset. Reading that row back then fails, but the stored value has already changed. An `f64` on a `real` attribute is rounded the same way, with no error. Inside a composite every value is written as text, so a type a column of that attribute's type would take can still be wrong: a `u128` on a `uuid` attribute is written as decimal digits, which `uuid` reads as hex, so a value of exactly 32 digits is stored as another UUID with no error and any other fails the write; an `f32` on a `double precision` attribute is stored as the `double precision` nearest its decimal text, `0.1`, not the `f32`'s own value, `0.10000000149011612`. A `PgDomain` field is written as its inner type's text, and nothing checks a domain's base type, with `sql` or without, so the same holds for a domain over `uuid` or `double precision` holding an integer or an `f32`. Postgres refuses most other mismatches with an error on the write, such as a value too large for an `int4` attribute or too long for a `varchar(3)` one (checked on Postgres 18.6).
+>
+> - **When it's right:** leaving a field unchecked is right only when its type is one its attribute maps to inside a composite: `timestamptz` to an instant (`morm::Timestamp`, `OffsetDateTime`, `DateTime<Utc>`) or a naive time, `timestamp` to a naive time (`PrimitiveDateTime`, `NaiveDateTime`) or an instant, `date` to a date, `time` to a time, `uuid` only to `Uuid` (never an integer, as a column's `u128` is), `double precision` only to `f64` and `real` only to `f32`, and a domain only to a `PgDomain` whose inner type is one its base type maps to; `timetz` has no Rust type in morm.
+> - **What you give up:** without `sql`, the compile-time guard a model field's `sql` gives: a type that narrows its attribute compiles, and data is cut on the write.
+> - **How to proceed:** write the attribute's type on each field, as the attribute was created, `#[pg_composite(sql = "timestamptz")] at: morm::Timestamp`. It's checked at compile time as a model field's `sql` is, and for a composite's text form too: a type its attribute can't hold whole (`i64` on `int4`), one whose `SqlType` doesn't carry the attribute's type (an instant on `date`), one whose text form the attribute reads as another value (an integer on `uuid`, an `f32` on `double precision`), or the wrong shape, is a compile error naming the field. An `sql` other than the attribute's own type makes the check pass while the attribute still loses data, and a field without `sql` isn't checked at all.
+>
+> Use `#[pg_composite(sql = "..")]` when a composite has time fields, or any field whose attribute type you want checked at compile time.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
@@ -124,6 +146,39 @@ Use this when:
 - `#[view(pub V, patch = "..")]`: an endpoint takes a partial update, where a missing field must be left as it is and `null` must clear a nullable one.
 - `#[view(pub V, read_hide = "..", write_hide = "..")]`: internal code needs every column but a few, such as a password it may set but never read back.
 - `#[col(secret)]`: a field must never appear in JSON or logs, such as a password hash or an API token.
+
+## Groups
+
+> **Groups aren't enforced yet.** `#[col(groups = ..)]`, `#[col(sudo)]` and `#[model(groups = ..)]` record which groups may reach a field, but no query checks them in this version: every query, through `db` or anything else, reads and writes every field. The checks arrive with `db.groups(mask)` handles, and even then plain `db` is trusted server code that never checks.
+>
+> - **When it's right:** declaring groups now is safe; the declarations, masks and group views are what the checks will use.
+> - **What you give up:** a grouped field is as open as any other to every query until then.
+> - **How to proceed:** give each endpoint a view with only the fields its callers may see, such as `#[view(pub Moderator, groups = "moderator")]`, and check the caller's groups in your own code before a write, with `mask.contains(G.admin)`.
+
+- Declare the app's global groups once, in plain Rust: `morm::groups!(admin, staff, moderator);` in `src/groups.rs`, then `use crate::groups::G;` beside each model. `sudo` is always there, at bit 0, without being listed. When models span several crates, put the call in a crate they all depend on.
+- `#[col(groups = "admin, moderator")]` puts a field in groups; a caller needs one of them, and a field with none is open to everyone. `#[col(sudo)]` is `groups = "sudo"`. A name listed in `#[model(scoped_groups = "billing")]` is that model's own group, `UserAdmin::G.billing`, for its fields only; any other name is a field of `G`, so a typo doesn't compile, and neither does a scoped group with a global group's name. A model with scoped groups checks them against `G`, so it needs `G` in scope too.
+- `#[model(groups = "staff")]` and `#[model(sudo)]` put every field without groups of its own in those global groups.
+- **Store group names, never masks.** Bit numbers follow the order groups are listed, so they change when the list does. Convert stored names at run time with `Mask::from_names` (or `G::from_names`, the same call), which refuses a name that isn't a group.
+- `G.admin | G.staff` is the app's mask holding both, and `G.staff | User::G.billing` is a `Mask<User>`. On a model with scoped groups but no global one, a global group taken by `with` or `|` sets nothing, as its name does in `Mask::<Model>::from_names`: the model has no global bits, so it grants nothing. A model with no groups at all takes a global group of any `groups!` in `with` and `|` and sets nothing too, but its `from_names` refuses every name but `sudo` (the notice below).
+
+> **On a model with no groups, `Mask::<Model>::from_names` knows only `sudo`.** A model that names no group needs no `G`, so it can't tell the app's group names from typos: it takes `sudo` and refuses every other name with `UnknownGroup`, whose message says the model has no groups.
+>
+> - **When it's right:** always; refusing an unknown name is what keeps a typo from being ignored.
+> - **What you give up:** generic code that converts a user's names per model, over `M: Model`, fails on such a model for a user with any group but `sudo`.
+> - **How to proceed:** check stored names once with the app's `Mask::from_names`, and convert per model only for models with groups.
+
+Use this when:
+
+- `morm::groups!(..)`: fields or whole models are only for some callers, such as staff or admins, the same groups on every model.
+- `#[model(scoped_groups = "..")]`: a group means something on one model only, such as `billing` on users.
+- `#[col(groups = "..")]` and `#[col(sudo)]`: one field is only for callers in those groups.
+- `#[model(groups = "..")]` and `#[model(sudo)]`: a whole model, such as an audit log, is only for those groups.
+- `#[view(pub V, groups = "..")]`: an endpoint for one group returns the open fields and that group's, checked at compile time.
+- `Mask::from_names(names)`, `G::from_names(names)` and `Mask::<Model>::from_names(names)`: a user's groups are stored as names, in the database or a token.
+- `Mask::new().with(G.admin)` and `Mask::<Model>::new().with(Model::G.billing)`, or `G.admin | Model::G.billing`: code builds a mask from groups it names.
+- `mask.contains(G.admin)`: code branches on whether a caller, given the app's mask, is in one group.
+- `mask.intersects(&other)` on two `Mask<Model>`s: code asks whether a caller shares any group with a set of groups, such as a field's.
+- `Model::groups()` and `Model::group_fields("billing")`: an admin screen or a test lists what a group can reach.
 
 ## Shutdown and held connections
 
@@ -148,6 +203,28 @@ Use this when:
 Use this when:
 
 - `catalog::read_in(&tx)`: the schema must be read in the same transaction as other work, such as a migration's before it commits; roll `tx` back if the read is cancelled. Otherwise use `catalog::read(&mut client)`, which reads in a transaction of its own.
+
+## Enums, domains and composites
+
+- `#[derive(morm::TextEnum)]` stores each variant's Rust spelling, `Pending` as `Pending`, in a `text` or `varchar` column with a CHECK listing them, so adding or removing a value is an ordinary migration. Prefer it to a Postgres enum.
+- `#[derive(morm::PgEnum)]`, `#[derive(morm::PgDomain)]` and `#[derive(morm::PgComposite)]` bind to a Postgres enum, domain or composite type that already exists; morm doesn't create or change it. The type's name is the snake_case of the Rust name, `OrderState` as `order_state`, or `#[pg_type(name = "billing.order_state")]`. A `PgEnum` label is the snake_case of the variant, or `#[pg_enum(value = "..")]`; `#[pg_enum(was = "old")]` reads an old label as the variant too, after a rename.
+- Each value is sent as `text`, or a domain as its base type, cast to the type's name, and each enum and composite column is read as `::text`, so no type OID is ever looked up or sent: an `ADD VALUE` or a type swapped by hand doesn't break a running binary, and reads work behind PgBouncer with no prepared statements. A `String` field on a type morm doesn't know, such as `citext`, `ltree` or a domain, is read as `::text` for the same reason.
+- A plain `String` field or parameter binds to a column of a domain over `text`, as text, and Postgres checks the domain's constraints when it's stored. A `PgDomain` field names the domain in every cast, so a free value is checked against the domain too, and a foreign key compares it as its base type.
+- A `PgComposite` field may be an integer other than `u8`, a float, `bool`, `String`, `Box<str>`, `Decimal`, `morm::Numeric`, `Uuid`, `morm::Timestamp`, the `time` crate's `OffsetDateTime`, `PrimitiveDateTime`, `Date` and `Time` (and chrono's `DateTime<Utc>`, `NaiveDateTime`, `NaiveDate` and `NaiveTime` with the `chrono` feature), another derived type, or an `Option` or a `Vec` of one. A byte list, such as `Vec<u8>`, can't be one, since morm maps it to `bytea`, which a composite's text form can't hold: it's a compile error naming the field. Nothing checks a field's type against its attribute's unless the field has `#[pg_composite(sql = "..")]`, so give each a type its attribute maps to inside a composite: as elsewhere in morm, except that `uuid` takes only `Uuid` and `double precision` only `f64`, since a value inside a composite is written as text. A time on a narrower attribute loses the rest of its value on the write, and a `u128` on `uuid` is stored as another UUID (see the notice above).
+- A time inside a composite is read from Postgres's text form with `DateStyle` `ISO`, Postgres's default, to the microsecond, and written in the same form with `+00`: an instant as UTC, a naive time as that wall time in UTC, so a `timestamptz` attribute stores the same value whatever the session's `TimeZone`. A session with another `DateStyle` makes reading such a composite fail with an error naming `DateStyle`, never a misread value; `infinity` is `Error::OutOfRange`, as in a column.
+- A `PgDomain` whose inner type has a text form, such as `String`, is read as `::text`, so a domain over a type morm doesn't map, such as `citext`, never makes the driver look a type up; a list of a domain over another domain is read as its base type's array.
+- A `PgDomain` may be over a list type, such as `pub struct Tags(pub Vec<String>);` on `CREATE DOMAIN tags AS text[]`, as a field of its own: it's sent as its base's array cast to the domain and read as an array, NULL elements, empty lists and quoting kept exactly. A list of one, such as `Vec<Tags>`, would be a list of lists, which isn't a field or parameter type: it's a compile error naming the domain.
+
+Use this when:
+
+- `#[derive(morm::TextEnum)]`: a column holds one of a fixed set of values, and you want adding or removing one to be an ordinary migration.
+- `#[derive(morm::PgEnum)]`: an existing table already uses a Postgres enum type.
+- `#[derive(morm::PgDomain)]`: an existing column uses a domain, such as `email` over `text`, and you want its constraints checked on every value you send.
+- `#[derive(morm::PgComposite)]`: an existing column uses a composite type.
+- `#[pg_type(name = "..")]`: the Postgres type's name isn't the snake_case of the Rust name, or it lives in another schema.
+- `#[pg_composite(sql = "..")]`: you want a composite field's type checked against its attribute's type at compile time, such as a time field.
+- `#[pg_enum(value = "..")]`: a label isn't the snake_case of the variant's name.
+- `#[pg_enum(was = "..")]`: a label was renamed, and rows may still hold the old one.
 
 ## Requirements
 

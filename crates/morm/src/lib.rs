@@ -23,12 +23,14 @@ mod model;
 mod model_support;
 mod numeric;
 mod param;
+mod pg_types;
 mod pool;
 pub mod query;
 mod rules;
 mod schema_support;
 mod sqltext;
 mod stats;
+mod text_time;
 #[cfg(feature = "time")]
 mod time_types;
 #[cfg(feature = "tls")]
@@ -43,6 +45,8 @@ extern crate self as morm;
 mod model_tests;
 #[cfg(all(test, feature = "uuid"))]
 mod model_types_tests;
+#[cfg(test)]
+mod pg_types_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
@@ -74,6 +78,13 @@ pub use morm_macros::base;
 /// Declares a view of a model, below `#[model]` on the model's struct: see
 /// the `morm-macros` crate.
 pub use morm_macros::view;
+#[doc(inline)]
+pub use morm_macros::{PgComposite, PgDomain, PgEnum, TextEnum};
+
+/// Declares the app's global groups, once per app: `morm::groups!(admin,
+/// staff);` emits the constant `G`, one field per group, and the app's mask
+/// type, `Mask`: see the `morm-macros` crate.
+pub use morm_macros::groups;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -81,7 +92,7 @@ pub use conn::{
     TxOptions,
 };
 pub use error::{Error, FieldError, Result, SchemaFinding, ValidationErrors};
-pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo};
+pub use groups::{Bits, GlobalGroup, GlobalGroups, GroupMask, Mask, MaskBits, Sudo, UnknownGroup};
 pub use hold::{Held, HoldOptions, Notification};
 pub use hooks::{Change, Changes, Committed, Condition, Hook, Hooks, Overrides, Target, Upserted};
 pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
@@ -112,11 +123,16 @@ pub mod __private {
     pub use crate::decode::{
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
+    pub use crate::groups::{
+        IsGlobal, MaskOps, ModelGroups, NotGlobal, ScopedNameFree, TakesGlobal, field_open,
+        mask_from_names, scoped_name_free,
+    };
     pub use crate::hooks::overrides;
     pub use crate::infer::{
-        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotNullable,
-        NotRanged, Ranged, SqlColumn, TextColumn, carries, check, check_text, checks, count_checks,
-        fit, identity_column, max_text, min_text, own_column, shape_text,
+        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotDomain,
+        NotNullable, NotRanged, NotTextEnum, Ranged, SqlColumn, TextColumn, carries, check,
+        check_text, checks, count_checks, enum_text, fit, identity_column, int_on_uuid, max_text,
+        min_text, own_column, shape_text,
     };
     pub use crate::mgr::mgr_main;
     #[cfg(morm_mgr)]
@@ -127,6 +143,11 @@ pub mod __private {
         int_default_fits, keeps_text, rounds_as_column, same_text, takes_decimal, takes_int,
     };
     pub use crate::numeric::DecimalError;
+    pub use crate::pg_types::{
+        DomainBase, DomainList, EnumLabels, NotPgDomain, RecordReader, RecordWriter, TextEnumCheck,
+        TextValue, domain_base_unknown, domain_read_as, domain_read_as_list, get_label,
+        list_refused, put_label, read_record, refused_carrier, text_value, utf8 as text_utf8,
+    };
     pub use crate::pool::Pooled;
     pub use crate::rules::{
         BaseClean, CleanNow, Cleaned, FieldRules, NotScaled, RuleBound, RuleLen, RuleText, Ruled,
@@ -153,8 +174,13 @@ pub mod __private {
     }
 
     /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
+    /// One of morm's own errors an encoder or decoder returned comes back as
+    /// itself, such as `Error::UnknownEnumValue` (R-0979).
     pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {
-        crate::Error::Postgres(Box::new(e))
+        match crate::pg_types::own_error(&e) {
+            Some(own) => own,
+            None => crate::Error::Postgres(Box::new(e)),
+        }
     }
 }
 

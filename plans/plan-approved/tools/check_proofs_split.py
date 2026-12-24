@@ -28,6 +28,9 @@ REWORDED = {   # old sentence -> (new sentence, the review that corrected it)
         ("The table is frozen as it stood when step 55 merged (`0bcad8d`): the step text is the source, and no "
          "later round updates it (corrected in place by the context-budget PR's first review, CB10, which found "
          "the rule that one did in a file no step or review reads).", "CB10"),
+    "A model that names no global group gets `type Global = ()`, 0 bytes, and needs no `G` in scope.":
+        ("A model that names no global group gets `type Global = ()`, 0 bytes.",
+         "step 08's fix round 1, the owner's answer 1 (a) to step 08's questions"),
 }
 LEAD = re.compile(r"^\s*(?:#+\s+|[-*]\s+|\d+\.\s+)?")
 CODE = re.compile(r"(`+)(.+?)\1")

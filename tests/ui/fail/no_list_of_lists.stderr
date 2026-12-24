@@ -13,8 +13,8 @@ error[E0080]: evaluation panicked: a list of lists isn't a parameter or field ty
 note: erroneous constant encountered
  --> $WORKSPACE/crates/morm/src/param.rs
   |
-  |             const CAST: &'static str = T::CAST_LIST;
-  |                                        ^^^^^^^^^^^^
+  |             const CAST: &'static str = list_cast_of(T::CAST_LIST);
+  |                                                     ^^^^^^^^^^^^
 ...
   | list_sql_type!(Vec<T>);
   | ---------------------- in this macro invocation

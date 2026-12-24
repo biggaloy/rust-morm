@@ -23,6 +23,7 @@ Besides `../rules.md` and this file, a session for this step, and its review, re
 - `../contracts.md` › Between `morm-mgr` and `morm-admin` (skipped: the manifest between the two tools, which this step's text doesn't use)
 - `../contracts.md` › `morm-admin` layout (skipped: the admin tool's dispatcher, which this step's text doesn't use)
 - `../contracts.md` › (untitled, after Approved key decisions) (skipped: what morm is, its repo, crates, Postgres versions and prefix, which Crates and Conventions state too)
+- `../contracts.md` › Groups (step 08) (skipped: groups and masks, which this step's text doesn't use)
 - `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
 - `../proofs.md` › Step 55: proofs 13 to 18
 - `../proofs.md` › 13. Enum and composite binding with no OID: pass, with an owner-approved change (EA)
