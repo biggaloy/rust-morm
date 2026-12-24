@@ -9,3 +9,51 @@ repository.workspace = true
 
 [dependencies]
 morm-core.workspace = true
+# The driver every connection the engine opens uses: the scratch databases,
+# the live database the catalog reader reads (R-0546). runtime: Config::connect
+# for a socket or TCP host, one host at a time, each with its own sslmode, as
+# morm's own connections do (R-1277).
+tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime"] }
+# Runs each connection's socket task, and bounds connect_timeout over the
+# whole open, TLS and login included. Already in Cargo.lock through
+# tokio-postgres.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time"] }
+# TLS, always, with no feature that leaves it out (R-1286): every build of
+# morm-migrate, --no-default-features included, carries rustls, so sslmode's
+# default, require, works for every TCP connection it opens. The connector
+# and its certificates load only for a connection whose sslmode asks for TLS
+# on a TCP host, so a run that reaches Postgres only through a socket pays in
+# binary size and build time alone. The same provider and protocol versions
+# as morm's tls feature: aws-lc-rs, TLS 1.2 and 1.3, no logging.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[dev-dependencies]
+# The Postgres server the integration tests target, found or started as
+# morm's own integration tests find it (MORM_TEST_DSN, MORM_TEST_TCP,
+# MORM_TEST_SOCKET). A dev-dependency only: morm-migrate's library doesn't
+# depend on morm, and `cargo tree -e normal` shows none.
+morm-tests = { path = "../../tests" }
+# Makes the throwaway CA and server certificate T-0327's TLS server loads, at
+# run time, so no key is ever committed.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
+tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+
+[features]
+# The integration tests on a real Postgres (T-0259, T-0265, T-0327, R-0545,
+# the end-to-end check), which ci.yml's integration job runs with its
+# servers; the unit job, which has none, leaves them out. It adds nothing to
+# the library: rustls is in every build, with or without it.
+postgres-tests = []
+
+[[test]]
+name = "scratch"
+required-features = ["postgres-tests"]
+
+[[test]]
+name = "catalog"
+required-features = ["postgres-tests"]
+
+[[test]]
+name = "tls"
+required-features = ["postgres-tests"]

@@ -202,8 +202,30 @@ jobs:
       # covers: R-1308, T-0343
       - name: chrono's types inside a composite, with the chrono feature
         run: cargo test --locked -p morm-tests --features chrono --test enum_types
+      # Step 29's reader test sets lc_monetary to a locale whose money
+      # prints otherwise than C's; the image builds only en_US. It's a
+      # directory, not in the locale archive, which the running server read
+      # at its start.
+      - name: A German locale, for money, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec "$SERVER" localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8
+      # Step 29: morm-migrate on its own, through its library entry point,
+      # with its default features and again with none: the catalog reader,
+      # the scratch databases and TLS, which every build of it carries, so a
+      # TCP connection gets TLS with sslmode set nowhere (T-0327). The TLS
+      # test turns this server's ssl on and off itself.
+      # covers: T-0327, R-1286
       - name: Migration suite
-        run: cargo test --locked -p morm-migrate --all-features
+        run: |
+          cargo test --locked -p morm-migrate --all-features
+          cargo test --locked -p morm-migrate --no-default-features --features postgres-tests
+      # covers: T-0327, R-1286
+      - name: morm-migrate's normal dependencies list rustls with no features
+        shell: bash
+        run: |
+          cargo tree --locked -p morm-migrate --no-default-features -e normal | tee migrate-tree.out
+          grep -q "rustls v" migrate-tree.out
 
   # Every supported PgBouncer, 1.20.1, 1.22 and 1.26.1, and 1.19.1 for the
   # refusal of options, in transaction mode in front of each of Postgres 15 to

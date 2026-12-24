@@ -49,7 +49,19 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("morm-core", &["toml"]),
     // Step 03: the proc-macro toolkit for the field IR.
     ("morm-macros", &["morm-core", "proc-macro2", "quote", "syn"]),
-    ("morm-migrate", &["morm-core", "tokio-postgres"]),
+    // Step 29: tokio runs each connection's socket task and bounds
+    // connect_timeout; rustls and tokio-rustls are always built in, so
+    // sslmode's default works for every TCP connection it opens (R-1286).
+    (
+        "morm-migrate",
+        &[
+            "morm-core",
+            "tokio-postgres",
+            "tokio",
+            "rustls",
+            "tokio-rustls",
+        ],
+    ),
     ("morm-admin", &["morm-core", "morm-migrate"]),
 ];
 

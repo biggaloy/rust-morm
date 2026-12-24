@@ -75,6 +75,18 @@ jobs:
       # covers: R-0049
       - name: chrono's types on Postgres, with the chrono feature
         run: cargo test --locked -p morm-tests --features chrono --test types
+      # Step 29's reader test sets lc_monetary to a locale whose money
+      # prints otherwise than C's; the image builds only en_US. It's a
+      # directory, not in the locale archive, which the running server read
+      # at its start.
+      - name: A German locale, for money, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec "$SERVER" localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8
+      # Step 29: morm-migrate's tests on Postgres, behind their feature, as
+      # in ci.yml's integration job.
+      - name: Migration suite
+        run: cargo test --locked -p morm-migrate --features postgres-tests
 
   fuzz:
     runs-on: ubuntu-24.04
@@ -114,6 +126,9 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
+        # Step 29's tests reach the server over TCP and its socket.
+        volumes:
+          - /tmp/morm-pg:/var/run/postgresql
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 2s
@@ -122,11 +137,21 @@ jobs:
     env:
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
+      MORM_TEST_TCP: 127.0.0.1:5432
+      MORM_TEST_SOCKET: /tmp/morm-pg:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
+      # Step 29's reader test sets lc_monetary to a locale whose money
+      # prints otherwise than C's; the image builds only en_US. It's a
+      # directory, not in the locale archive, which the running server read
+      # at its start.
+      - name: A German locale, for money, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec "$SERVER" localedef --no-archive -i de_DE -f UTF-8 de_DE.UTF-8
       - run: cargo test --locked -p morm-migrate --all-features
 
   audit:
