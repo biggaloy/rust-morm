@@ -101,6 +101,24 @@ Use this when:
 - `#[view(pub V, read_hide = "..", write_hide = "..")]`: internal code needs every column but a few, such as a password it may set but never read back.
 - `#[col(secret)]`: a field must never appear in JSON or logs, such as a password hash or an API token.
 
+## Groups
+
+- Declare the app's global groups once, in plain Rust: `morm::groups!(admin, staff, moderator);` in `src/groups.rs`, then `use crate::groups::G;` beside each model. `sudo` is always there, at bit 0, without being listed. When models span several crates, put the call in a crate they all depend on.
+- `#[col(groups = "admin, moderator")]` puts a field in groups; a caller needs one of them, and a field with none is open to everyone. `#[col(sudo)]` is `groups = "sudo"`. A name listed in `#[model(scoped_groups = "billing")]` is that model's own group, `UserAdmin::G.billing`, for its fields only; any other name is a field of `G`, so a typo doesn't compile, and neither does a scoped group with a global group's name. A model with scoped groups checks them against `G`, so it needs `G` in scope too.
+- `#[model(groups = "staff")]` and `#[model(sudo)]` put every field without groups of its own in those global groups.
+- **Store group names, never masks.** Bit numbers follow the order groups are listed, so they change when the list does. Convert stored names at run time with `Mask::from_names`, which refuses a name that isn't a group.
+
+Use this when:
+
+- `morm::groups!(..)`: fields or whole models are only for some callers, such as staff or admins, the same groups on every model.
+- `#[model(scoped_groups = "..")]`: a group means something on one model only, such as `billing` on users.
+- `#[col(groups = "..")]` and `#[col(sudo)]`: one field is only for callers in those groups.
+- `#[model(groups = "..")]` and `#[model(sudo)]`: a whole model, such as an audit log, is only for those groups.
+- `#[view(pub V, groups = "..")]`: an endpoint for one group returns the open fields and that group's, checked at compile time.
+- `Mask::from_names(names)` and `Mask::<Model>::from_names(names)`: a user's groups are stored as names, in the database or a token.
+- `Mask::new().with(G.admin)` and `Mask::<Model>::new().with(Model::G.billing)`: code builds a mask from groups it names.
+- `Model::groups()` and `Model::group_fields("billing")`: an admin screen or a test lists what a group can reach.
+
 ## Shutdown and held connections
 
 - After `db.close()`, every checkout and `db.hold()` returns `Error::PoolClosed`, which never clears: end the loop that got it instead of retrying it, as you would `Error::PoolBusy`.

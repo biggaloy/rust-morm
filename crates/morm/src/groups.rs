@@ -418,6 +418,22 @@ mod tests {
         assert_eq!(size_of::<()>(), 0);
     }
 
+    // covers: R-0282
+    #[test]
+    fn a_check_ands_the_arrays_word_by_word() {
+        // Bit n is bit n % 64 of word n / 64.
+        let m = Bits::<3>::__from_bits(&[1, 64, 130]);
+        assert_eq!(m.0, [1 << 1, 1, 1 << 2]);
+        // Two masks share a group only when one word ANDs to non-zero.
+        let other = Bits::<3>::__from_bits(&[0, 65, 129]);
+        assert!(!m.intersects(&other));
+        assert!(m.intersects(&Bits::<3>::__from_bits(&[129, 130])));
+        let mut u = m;
+        u.union(&other);
+        assert_eq!(u.0, [0b11, 0b11, 0b110]);
+        assert!(!().intersects(&()));
+    }
+
     #[test]
     fn the_unit_mask_has_no_bit() {
         assert!(!().has(0));
