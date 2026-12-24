@@ -363,6 +363,8 @@ fn ci_runs_every_check_the_plan_names() {
                 // Step 13: chrono's types on Postgres, with its opt-in
                 // feature; time's ran in the default run above.
                 "cargo test --locked -p morm-tests --features chrono --test types",
+                // Step 56: chrono's types inside a composite.
+                "cargo test --locked -p morm-tests --features chrono --test enum_types",
                 "cargo test --locked -p morm-migrate --all-features",
             ],
         ),

@@ -194,11 +194,14 @@ jobs:
         run: cargo test --locked -p morm-tests --features tls --test config
       # Step 13: the time crate's types, morm's default, round-trip through
       # Postgres in the run above (tests/time_types.rs); chrono's, behind its
-      # opt-in feature, in tests/types.rs here, and inside a composite in
-      # tests/enum_types.rs.
-      # covers: R-0049, R-1308, T-0343
+      # opt-in feature, in tests/types.rs here.
+      # covers: R-0049
       - name: chrono's types on Postgres, with the chrono feature
-        run: cargo test --locked -p morm-tests --features chrono --test types --test enum_types
+        run: cargo test --locked -p morm-tests --features chrono --test types
+      # Step 56: chrono's types inside a composite, with the same feature.
+      # covers: R-1308, T-0343
+      - name: chrono's types inside a composite, with the chrono feature
+        run: cargo test --locked -p morm-tests --features chrono --test enum_types
       - name: Migration suite
         run: cargo test --locked -p morm-migrate --all-features
 
