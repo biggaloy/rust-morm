@@ -218,7 +218,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 08: Group declarations and masks
 
-8 Decisions; 0 read, 8 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 08 built (2026-12-24) (names the step)
@@ -228,6 +228,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 08's fix round 1 (2026-12-24) (names the step)
 - in text: Step 08's review 2 (2026-12-24) (names the step)
 - in text: Step 08's review 2 choice (2026-12-24) (names the step)
+- in text: Step 08's focused fix 2 (2026-12-24) (names the step)
 
 ## Step 09: Declarative rules and `clean`
 
@@ -910,7 +911,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-59 Decisions; 0 read, 59 in text.
+60 Decisions; 0 read, 60 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -969,6 +970,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 08's review 1 choices (2026-12-24) (names the step)
 - in text: Step 08's fix round 1 (2026-12-24) (names the step)
 - in text: Step 08's review 2 (2026-12-24) (names the step)
+- in text: Step 08's focused fix 2 (2026-12-24) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
