@@ -34,7 +34,7 @@ error: two columns are named `shipping_city`: `shipping_city` and `shipping.city
 33 |     pub shipping: Address,
    |         ^^^^^^^^
 
-error: `flatten` takes only `name` and `was` beside it: the set's columns take their options on the `#[morm::columns]` struct's fields
+error: `flatten` takes only `name`, `was`, `groups` and `sudo` beside it: the set's columns take their options on the `#[morm::columns]` struct's fields
   --> ui/fail/model_flatten_names_are_checked.rs:40:20
    |
 40 |     #[col(flatten, sql = "text")]

@@ -297,7 +297,9 @@ fn listed(args: &[syn::Meta], k: &str, errors: &mut Errors) -> Vec<(String, Span
         if name.is_empty() {
             errors.push(syn::Error::new(
                 span,
-                format!("`{k}` lists group names, separated by commas, as in `{k} = \"admin, staff\"`"),
+                format!(
+                    "`{k}` lists group names, separated by commas, as in `{k} = \"admin, staff\"`"
+                ),
             ));
             return out;
         }
@@ -362,11 +364,7 @@ impl Groups {
         g.model = model;
         for field in &ir.fields {
             let own = g.names(&field.col, errors);
-            let groups = if own.is_empty() {
-                g.model.clone()
-            } else {
-                own
-            };
+            let groups = if own.is_empty() { g.model.clone() } else { own };
             g.fields.push((bare(&field.ident), groups));
         }
         g.uses_global = g
@@ -435,7 +433,11 @@ impl Groups {
     /// first written, then its scoped ones.
     fn all(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for n in self.model.iter().chain(self.fields.iter().flat_map(|(_, n)| n)) {
+        for n in self
+            .model
+            .iter()
+            .chain(self.fields.iter().flat_map(|(_, n)| n))
+        {
             if n.scoped.is_none() && !out.contains(&n.name) {
                 out.push(n.name.clone());
             }
@@ -447,13 +449,10 @@ impl Groups {
     /// A `Mask<owner>` constant holding `names`.
     fn mask(&self, owner: &Ident, names: &[&Name]) -> TokenStream {
         let global = if self.uses_global {
-            let bits = names
-                .iter()
-                .filter(|n| n.scoped.is_none())
-                .map(|n| {
-                    let g = n.global();
-                    quote!(#g.bit())
-                });
+            let bits = names.iter().filter(|n| n.scoped.is_none()).map(|n| {
+                let g = n.global();
+                quote!(#g.bit())
+            });
             quote!(G.__morm_mask(&[#(#bits),*]))
         } else {
             quote!(())
@@ -472,12 +471,19 @@ impl Groups {
     /// fields are `fields` (names, in order): the group table, `groups()`,
     /// `group_fields(..)`, and with scoped groups `owner::G` (R-0220,
     /// R-0280, R-0286, R-0287).
-    pub(crate) fn owner_items(&self, owner: &Ident, vis: &syn::Visibility, fields: &[String], view: bool) -> TokenStream {
+    pub(crate) fn owner_items(
+        &self,
+        owner: &Ident,
+        vis: &syn::Visibility,
+        fields: &[String],
+        view: bool,
+    ) -> TokenStream {
         let mine: Vec<&(String, Vec<Name>)> = fields
             .iter()
             .filter_map(|f| self.fields.iter().find(|(n, _)| n == f))
             .collect();
-        let grouped: Vec<&&(String, Vec<Name>)> = mine.iter().filter(|(_, g)| !g.is_empty()).collect();
+        let grouped: Vec<&&(String, Vec<Name>)> =
+            mine.iter().filter(|(_, g)| !g.is_empty()).collect();
         let grouped_names = grouped.iter().map(|(n, _)| n);
         let masks = grouped.iter().map(|(_, g)| {
             let names: Vec<&Name> = g.iter().collect();
@@ -521,7 +527,10 @@ impl Groups {
                 .iter()
                 .map(|(s, span)| Ident::new(s, *span))
                 .collect();
-            let docs = self.scoped.iter().map(|(s, _)| format!("The `{s}` scoped group."));
+            let docs = self
+                .scoped
+                .iter()
+                .map(|(s, _)| format!("The `{s}` scoped group."));
             let values = self.scoped.iter().map(|(s, span)| {
                 let n = self.resolve(s.clone(), *span);
                 self.mask(owner, &[&n])
@@ -585,7 +594,10 @@ impl Groups {
     /// A `groups` view's check: each global name it lists is a field of
     /// `G`, so a typo fails (R-0272, R-0275).
     pub(crate) fn view_checks(&self, names: &[Name]) -> TokenStream {
-        let globals = names.iter().filter(|n| n.scoped.is_none()).map(Name::global);
+        let globals = names
+            .iter()
+            .filter(|n| n.scoped.is_none())
+            .map(Name::global);
         quote!(
             #[allow(dead_code)]
             const _: () = {

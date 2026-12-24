@@ -91,8 +91,9 @@ pub(crate) const SET_KEYS: &[&str] = &[
 ];
 
 /// The `#[col]` keys a `#[col(flatten)]` field takes: `name`, its columns'
-/// prefix, and `was`, the prefix it had (S4-14).
-const FLATTEN_KEYS: &[&str] = &["flatten", "name", "was"];
+/// prefix, `was`, the prefix it had (S4-14), and step 08's `groups` and
+/// `sudo`, which put the whole field in groups.
+const FLATTEN_KEYS: &[&str] = &["flatten", "name", "was", "groups", "sudo"];
 
 /// Postgres's limit on a name, in bytes: a longer one is silently cut.
 const MAX_NAME_BYTES: usize = morm_core::names::MAX_NAME_BYTES;
@@ -1430,7 +1431,7 @@ pub(crate) fn parse(ir: &StructIr) -> syn::Result<ModelDef> {
                 ok = false;
                 errors.push(syn::Error::new_spanned(
                     meta,
-                    "`flatten` takes only `name` and `was` beside it: the set's columns take \
+                    "`flatten` takes only `name`, `was`, `groups` and `sudo` beside it: the set's columns take \
                      their options on the `#[morm::columns]` struct's fields",
                 ));
             } else if k.is_some_and(|k| k == "flatten") && !matches!(meta, Meta::Path(_)) {

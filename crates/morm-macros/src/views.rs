@@ -414,7 +414,10 @@ fn group_view(
             return None;
         }
         if names.iter().any(|n| n.name == name) {
-            errors.push(syn::Error::new(span, format!("`groups` lists `{name}` twice")));
+            errors.push(syn::Error::new(
+                span,
+                format!("`groups` lists `{name}` twice"),
+            ));
             continue;
         }
         names.push(groups.resolve(name.to_owned(), span));
@@ -425,7 +428,8 @@ fn group_view(
         .filter(|item| {
             let name = item_name(def, **item);
             groups.fields.iter().any(|(f, gs)| {
-                *f == name && (gs.is_empty() || gs.iter().any(|g| names.iter().any(|n| n.name == g.name)))
+                *f == name
+                    && (gs.is_empty() || gs.iter().any(|g| names.iter().any(|n| n.name == g.name)))
             })
         })
         .map(|item| ViewField {
@@ -944,11 +948,7 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     let (global_ty, scoped_ty) = crate::groups::mask_types(model);
     let group_items = {
         let groups = Groups::read(model, &mut Errors::default());
-        let names: Vec<String> = v
-            .fields
-            .iter()
-            .map(|f| item_name(def, f.item))
-            .collect();
+        let names: Vec<String> = v.fields.iter().map(|f| item_name(def, f.item)).collect();
         let mut items = groups.owner_items(ident, vis, &names, true);
         if !v.groups.is_empty() {
             items.extend(groups.view_checks(&v.groups));

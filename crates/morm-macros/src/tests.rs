@@ -1779,7 +1779,7 @@ fn flattened_names_are_checked_like_any_other() {
                     shipping: Address,
                 }
             ),
-            "`flatten` takes only `name` and `was` beside it",
+            "`flatten` takes only `name`, `was`, `groups` and `sudo` beside it",
         ),
         (
             quote!(__flatten(shipping, #a)),
@@ -1789,7 +1789,7 @@ fn flattened_names_are_checked_like_any_other() {
                     shipping: Address,
                 }
             ),
-            "`flatten` takes only `name` and `was` beside it",
+            "`flatten` takes only `name`, `was`, `groups` and `sudo` beside it",
         ),
         (
             quote!(),

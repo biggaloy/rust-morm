@@ -107,6 +107,30 @@ pub struct Narrow {
     pub last: i32,
 }
 
+/// A base whose field is grouped: the group resolves where the model is.
+#[morm::base]
+pub struct Owned {
+    #[col(groups = "admin")]
+    pub owner: i64,
+}
+
+/// A flattened set.
+#[morm::columns]
+pub struct Address {
+    pub city: String,
+}
+
+/// A base's grouped field, and a flattened field in a group, its columns
+/// with it.
+#[model(table = "shops", base = Owned, groups = "staff")]
+#[view(pub ShopPublic, groups = "moderator")]
+pub struct Shop {
+    #[col(flatten, groups = "moderator")]
+    pub address: Address,
+    #[col(sudo)]
+    pub vault: String,
+}
+
 /// A model of another app, the one with 200 groups.
 mod many {
     use morm::model;
@@ -130,10 +154,7 @@ mod many {
 fn groups_counts_its_groups_and_numbers_them_in_order() {
     // sudo is bit 0 with no declaration; the rest in the order listed.
     assert_eq!(G.sudo.bit(), 0);
-    assert_eq!(
-        (G.admin.bit(), G.staff.bit(), G.moderator.bit()),
-        (1, 2, 3)
-    );
+    assert_eq!((G.admin.bit(), G.staff.bit(), G.moderator.bit()), (1, 2, 3));
     assert_eq!((G.g063.bit(), G.g064.bit(), G.g066.bit()), (63, 64, 66));
     assert_eq!(app::only_sudo::G.sudo.bit(), 0);
     // The fewest words that fit: 64 entries in one, 65 in two (R-0283).
@@ -224,10 +245,22 @@ fn a_grouped_field_needs_one_of_its_groups() {
     assert!(!UserAdmin::GROUPED_FIELDS.contains(&"name"));
     assert_eq!(
         UserAdmin::GROUPED_FIELDS,
-        ["subscriptions", "card_token", "notes", "password", "archive"]
+        [
+            "subscriptions",
+            "card_token",
+            "notes",
+            "password",
+            "archive"
+        ]
     );
     assert!(Plain::GROUPED_FIELDS.is_empty() && Plain::GROUPED_MASKS.is_empty());
-    for f in ["subscriptions", "card_token", "notes", "password", "archive"] {
+    for f in [
+        "subscriptions",
+        "card_token",
+        "notes",
+        "password",
+        "archive",
+    ] {
         assert!(!field_open(&none, f), "{f}");
     }
     // One of a field's groups is enough.
@@ -255,11 +288,17 @@ fn a_whole_model_group_takes_the_fields_without_their_own() {
     // own admin takes priority.
     let staff = Mask::<AuditLog>::new().with(G.staff);
     let admin = Mask::<AuditLog>::new().with(G.admin);
-    assert_eq!(AuditLog::GROUPED_FIELDS, ["id", "created_at", "updated_at", "action", "detail"]);
+    assert_eq!(
+        AuditLog::GROUPED_FIELDS,
+        ["id", "created_at", "updated_at", "action", "detail"]
+    );
     assert!(field_open(&staff, "action") && field_open(&staff, "id"));
     assert!(!field_open(&staff, "detail"));
     assert!(field_open(&admin, "detail") && !field_open(&admin, "action"));
-    assert_eq!(AuditLog::group_fields("staff"), ["id", "created_at", "updated_at", "action"]);
+    assert_eq!(
+        AuditLog::group_fields("staff"),
+        ["id", "created_at", "updated_at", "action"]
+    );
     // #[model(sudo)] does the same with sudo.
     let sudo = Mask::<Secret>::new().with(G.sudo);
     assert!(field_open(&sudo, "value") && !field_open(&sudo, "rotation"));
@@ -272,7 +311,15 @@ fn a_whole_model_group_takes_the_fields_without_their_own() {
 fn a_model_lists_its_groups_and_their_fields() {
     assert_eq!(
         UserAdmin::groups(),
-        ["admin", "moderator", "staff", "sudo", "g066", "billing", "support"]
+        [
+            "admin",
+            "moderator",
+            "staff",
+            "sudo",
+            "g066",
+            "billing",
+            "support"
+        ]
     );
     assert_eq!(UserAdmin::group_fields("moderator"), ["subscriptions"]);
     assert_eq!(UserAdmin::group_fields("billing"), ["card_token"]);
@@ -351,15 +398,7 @@ fn masks_are_words_held_by_value() {
 async fn group_views_hold_the_ungrouped_fields_and_their_groups() {
     // An exhaustive pattern names every field, so a field too many or too
     // few fails to compile.
-    let admin = || {
-        UserAdmin::new(
-            vec![1],
-            "tok".into(),
-            "n".into(),
-            "h".into(),
-            "Ann".into(),
-        )
-    };
+    let admin = || UserAdmin::new(vec![1], "tok".into(), "n".into(), "h".into(), "Ann".into());
     let Moderator {
         id: _,
         created_at: _,
@@ -430,4 +469,27 @@ async fn group_views_hold_the_ungrouped_fields_and_their_groups() {
     );
     assert!(!BillingDesk::SELECT.contains("notes"));
     simple_rows(&client, "DROP SCHEMA morm_step08 CASCADE").await;
+}
+
+// covers: R-0174, R-0274, R-0275
+#[test]
+fn base_fields_and_flattened_fields_take_groups() {
+    assert_eq!(Shop::GROUPED_FIELDS, ["owner", "address", "vault"]);
+    assert_eq!(Shop::groups(), ["staff", "admin", "moderator", "sudo"]);
+    assert_eq!(Shop::group_fields("admin"), ["owner"]);
+    assert_eq!(Shop::group_fields("moderator"), ["address"]);
+    // Every field has groups of its own, so the model's staff takes none.
+    assert!(Shop::group_fields("staff").is_empty());
+    let moderator = Mask::<Shop>::new().with(G.moderator);
+    assert!(field_open(&moderator, "address") && !field_open(&moderator, "owner"));
+    // The group view: no field is ungrouped, so it holds moderator's only.
+    let ShopPublic { address } = ShopPublic::from(Shop::new(
+        7,
+        Address {
+            city: "Oslo".into(),
+        },
+        "v".into(),
+    ));
+    assert_eq!(address.city, "Oslo");
+    assert_eq!(ShopPublic::GROUPED_FIELDS, ["address"]);
 }
