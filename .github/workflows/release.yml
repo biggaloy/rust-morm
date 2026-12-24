@@ -86,6 +86,10 @@ jobs:
       # covers: R-0049
       - name: chrono's types on Postgres, with the chrono feature
         run: cargo test --locked -p morm-tests --features chrono --test types
+      # Step 29: morm-migrate's tests on Postgres, behind their feature, as
+      # in ci.yml's integration job.
+      - name: Migration suite
+        run: cargo test --locked -p morm-migrate --features postgres-tests
 
   binaries:
     name: binaries (${{ matrix.target }})
