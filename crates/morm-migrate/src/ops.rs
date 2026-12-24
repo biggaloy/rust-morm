@@ -534,6 +534,13 @@ impl Op {
         self
     }
 
+    /// Sets its mode, so the planner's tests can plan a `no-tx` or `batch`
+    /// op before a kind of either exists.
+    #[cfg(test)]
+    pub(crate) fn set_mode(&mut self, mode: TxMode) {
+        self.mode = mode;
+    }
+
     /// What it does.
     pub fn kind(&self) -> &OpKind {
         &self.kind
@@ -1917,7 +1924,7 @@ fn replace_default_sql(s: &IdentitySwap) -> Vec<String> {
   END IF;
   EXECUTE format('ALTER TABLE %s ALTER COLUMN %I ADD GENERATED {kind} AS IDENTITY (%s{})', tbl, col,
     CASE WHEN owned IS NOT NULL THEN 'SEQUENCE NAME ' || owned_seq || ' ' ELSE '' END);
-  -- The identity's own sequence, never through pg_get_serial_sequence.
+  -- The identity's own sequence, found through pg_depend.
   {} INTO STRICT ident, ident_seq, ident_inc;
   EXECUTE format('SELECT max(%I)::numeric FROM %s', col, tbl) INTO hi;
   IF hi IS NOT NULL THEN
