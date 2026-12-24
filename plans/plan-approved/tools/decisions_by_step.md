@@ -450,7 +450,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-87 Decisions; 0 read, 87 in text.
+88 Decisions; 0 read, 88 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -537,6 +537,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's fix round 5 landed (2026-12-16) (names the step; spans: 2 here)
 - in text: Step 08's fix round 1 (2026-12-24) (names the step)
 - in text: Step 08's review 2 (2026-12-24) (names the step)
+- in text: Step 56's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 2 here; `--fast` in 39, 52, 59)
 
@@ -770,7 +771,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -792,6 +793,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 29's review 3 (2026-12-24) (IDs here: R-0543)
 - in text: Step 29's review 3 choice (2026-12-24) (names the step)
 - in text: Step 29's focused fix 3 (2026-12-24) (IDs here: R-0543)
+- in text: Step 56's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 29's focused check 4 (2026-12-24) (names the step)
 - in text: Step 29's check 4 choices (2026-12-24) (IDs here: R-0546)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
@@ -1248,7 +1250,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 56: Enums, domains and composite types in Rust
 
-27 Decisions; 0 read, 27 in text.
+29 Decisions; 0 read, 29 in text.
 
 - in text: Third review corrections (IDs here: R-0961, R-0979, R-0980, R-1055, R-1056, T-0150, T-0180, T-0182; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Fourth review corrections (IDs here: R-1055; spans: 1 here; `down_map` in 51, 58)
@@ -1276,7 +1278,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 56's fix round 3 (2026-12-24) (IDs here: R-1241, R-1308, T-0343, T-0344, T-0346)
 - in text: Step 56's review 3 (2026-12-24) (names the step)
 - in text: Step 56's review 3 choice (2026-12-24) (names the step)
-- in text: Step 56's focused fix 4 (2026-12-24) (names the step)
+- in text: Step 56's focused fix 4 (2026-12-24) (IDs here: R-1308, T-0343, T-0346)
+- in text: Step 56's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 57: Managed objects: enums, domains, composite types and sequences
