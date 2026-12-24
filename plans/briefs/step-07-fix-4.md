@@ -1,6 +1,6 @@
 # Brief: step 07, focused fix 4 (check 4's S7-12, step 17's text)
 
-Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-07-views` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `6fe5b27`, CI green, R-1301 and T-0337 changed, 2026-12-24. Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-07-views` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

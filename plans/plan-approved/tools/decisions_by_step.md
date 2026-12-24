@@ -192,7 +192,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-13 Decisions; 0 read, 13 in text.
+14 Decisions; 0 read, 14 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -207,6 +207,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's focused fix 3 (2026-12-24) (names the step)
 - in text: Step 07's focused check 4 (2026-12-24) (names the step)
 - in text: Step 07's check 4 choice (2026-12-24) (names the step)
+- in text: Step 07's focused fix 4 (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
@@ -549,7 +550,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-21 Decisions; 0 read, 21 in text.
+22 Decisions; 0 read, 22 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -572,6 +573,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's focused fix 3 (2026-12-24) (names the step)
 - in text: Step 07's focused check 4 (2026-12-24) (IDs here: R-1301, T-0337)
 - in text: Step 07's check 4 choice (2026-12-24) (IDs here: R-1301, T-0337)
+- in text: Step 07's focused fix 4 (2026-12-24) (IDs here: R-1301, T-0337)
 
 ## Step 18: Updates and deletes
 
