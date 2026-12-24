@@ -32,6 +32,12 @@ pub struct Stamps {
     pub name: String,
     #[pg_composite(sql = "order_state")]
     pub state: OrderState,
+    #[pg_composite(sql = "numeric")]
+    pub big: u128,
+    #[pg_composite(sql = "float4")]
+    pub small: f32,
+    #[pg_composite(sql = "float8")]
+    pub ratio: f64,
     pub free: i16,
 }
 

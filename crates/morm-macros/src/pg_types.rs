@@ -919,8 +919,11 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
     // S56-12: `#[pg_composite(sql = "..")]` names a field's attribute type,
     // checked against the field's type as a model field's `sql` is (step
     // 05's and step 13's rules), so a time on a narrower attribute, which
-    // Postgres would cut with no error, doesn't compile. morm never reads a
-    // composite's attributes, so a field without one isn't checked.
+    // Postgres would cut with no error, doesn't compile; with the composite
+    // flag, a type whose text form the attribute reads as another value is
+    // refused too, and the messages are worded for an attribute (S56-15,
+    // S56-16). morm never reads a composite's attributes, so a field without
+    // one isn't checked.
     if let Some((_, _, span)) = items(&input.attrs, "pg_composite")?.first() {
         return Err(err(
             *span,
@@ -957,6 +960,7 @@ fn composite(input: &DeriveInput) -> syn::Result<TokenStream> {
                 fty,
                 &sql,
                 fty.span(),
+                true,
             ));
         }
     }

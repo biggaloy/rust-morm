@@ -131,8 +131,8 @@ pub mod __private {
     pub use crate::infer::{
         Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotDomain,
         NotNullable, NotRanged, NotTextEnum, Ranged, SqlColumn, TextColumn, carries, check,
-        check_text, checks, count_checks, enum_text, fit, identity_column, max_text, min_text,
-        own_column, shape_text,
+        check_text, checks, count_checks, enum_text, fit, identity_column, int_on_uuid, max_text,
+        min_text, own_column, shape_text,
     };
     pub use crate::mgr::mgr_main;
     #[cfg(morm_mgr)]

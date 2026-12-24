@@ -714,6 +714,13 @@ pub const fn fit(kind: Kind, column: SqlColumn) -> Fit {
     }
 }
 
+/// Whether `kind` is an integer type, or a list of one, on a `uuid`
+/// `column`: refused in a composite, where an integer is written as decimal
+/// text and `uuid` reads hex digits (S56-15).
+pub const fn int_on_uuid(kind: Kind, column: SqlColumn) -> bool {
+    matches!(kind, Kind::Int(_) | Kind::IntList(_)) && matches!(column.int, IntColumn::Uuid)
+}
+
 /// The column a field of `kind` maps to with no `sql`.
 pub const fn own_column(kind: Kind) -> SqlColumn {
     let (int, text, list) = match kind {
