@@ -28,6 +28,9 @@ pub fn push_tag(out: &mut String, tag: &'static str) {
 /// How many built texts the map keeps per process, the oldest dropped.
 pub const BUILT_MAX: usize = 1024;
 
+/// A built text's key: the model, the statement kind and the column bitmask.
+type Shape = (TypeId, u32, [u64; 2]);
+
 /// Built SQL text, kept by model and column bitmask, so a repeated shape
 /// doesn't rebuild its string (R-0715): a small bounded map, its text with
 /// every cast written in (R-1220). One per process; a lookup takes one short
@@ -38,7 +41,7 @@ pub struct BuiltSql {
 
 #[derive(Default)]
 struct Built {
-    texts: HashMap<(TypeId, u32, [u64; 2]), (Arc<str>, u64)>,
+    texts: HashMap<Shape, (Arc<str>, u64)>,
     tick: u64,
 }
 

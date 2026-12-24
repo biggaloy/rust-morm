@@ -339,6 +339,8 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm --lib --no-default-features --features time",
                 "cargo test --locked -p morm --lib --features chrono",
                 "cargo test --locked -p morm --doc --no-default-features --features time,decimal",
+                // Step 14: the stale-session machine under loom.
+                "cargo test --locked -p morm --lib stale::loom",
                 "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
                 "grep -q \"test result: ok. 2 passed\" model_meta.out",
                 "cargo install --locked --path crates/morm-admin --root \"$RUNNER_TEMP/install\"",
@@ -354,6 +356,7 @@ fn ci_runs_every_check_the_plan_names() {
             "integration",
             &[
                 SPACE_LOCALE,
+                MESSAGE_LOCALES,
                 "cargo test --locked -p morm-tests",
                 // Step 06: tables built from the schema metadata.
                 "cargo test --locked -p morm-tests --features mgr --test schema 2>&1 | tee \
@@ -397,6 +400,11 @@ fn ci_runs_every_check_the_plan_names() {
 /// `isspace()` counts 0x85 and 0xA0 as spaces.
 const SPACE_LOCALE: &str = "docker exec -i \"$SERVER\" sh -s /usr/lib/locale/morm_space.ISO-8859-1 \
      < .github/scripts/space_locale.sh";
+
+/// Step 14's stale-session tests: German and Spanish locales in the server's
+/// container, for `lc_messages`.
+const MESSAGE_LOCALES: &str =
+    "docker exec -i \"$SERVER\" sh -s < .github/scripts/message_locales.sh";
 
 /// What step 10's tests need beside `MORM_TEST_DSN`, in every job that runs
 /// them: the server's socket and a second server's, and the variables naming
@@ -1212,6 +1220,7 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
         "property",
         &[
             SPACE_LOCALE,
+            MESSAGE_LOCALES,
             "cargo test --locked --workspace",
             "cargo test --locked -p morm-tests --features chrono --test types",
         ],
@@ -1919,6 +1928,7 @@ fn release_tests_publishes_and_builds_binaries_on_a_tag() {
         "test",
         &[
             SPACE_LOCALE,
+            MESSAGE_LOCALES,
             "cargo test --locked --workspace",
             "cargo test --locked -p morm-tests --features chrono --test types",
         ],

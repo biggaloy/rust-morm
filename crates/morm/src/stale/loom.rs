@@ -17,10 +17,18 @@ use loom::thread;
 
 use super::atomics::{Orders, SeqLock, Strict, Weak, WindowEnd, Word, word};
 
+/// Every interleaving with up to three preemptions, `loom`'s usual bound,
+/// which keeps a model of three threads to seconds.
+fn model(f: impl Fn() + Sync + Send + 'static) {
+    let mut builder = loom::model::Builder::new();
+    builder.preemption_bound = Some(3);
+    builder.check(f);
+}
+
 /// A thread that reads the raised generation reads that marker or a newer
 /// one, whole.
 fn marker_then_generation<O: Orders>() {
-    loom::model(|| {
+    model(|| {
         let state = Arc::new((Word::<O>::new(), SeqLock::<2, O>::new([1, 0])));
         let step = {
             let state = Arc::clone(&state);
@@ -44,7 +52,7 @@ fn marker_then_generation<O: Orders>() {
 /// A prepare reading the marker while a step changes it gets a marker some
 /// step wrote, never half of one.
 fn marker_whole<O: Orders>() {
-    loom::model(|| {
+    model(|| {
         let marker = Arc::new(SeqLock::<2, O>::new([1, 0]));
         let step = {
             let marker = Arc::clone(&marker);
@@ -59,7 +67,7 @@ fn marker_whole<O: Orders>() {
 /// A pending lookup racing `end_confirm`, or the slot's reuse for another
 /// text, gets the slot as some step left it.
 fn slot_whole<O: Orders>() {
-    loom::model(|| {
+    model(|| {
         let slot = Arc::new(SeqLock::<3, O>::new([42, 7, 0]));
         let step = {
             let slot = Arc::clone(&slot);
@@ -80,7 +88,7 @@ fn slot_whole<O: Orders>() {
 /// A checkout that reads due bits reads the window's end they wait for, and
 /// at most one checkout wins the take.
 fn window_then_due<O: Orders>() {
-    loom::model(|| {
+    model(|| {
         let state = Arc::new((Word::<O>::new(), WindowEnd::<O>::new()));
         state.1.store(5);
         let step = {

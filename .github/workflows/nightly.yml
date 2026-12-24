@@ -62,6 +62,11 @@ jobs:
         env:
           SERVER: ${{ job.services.postgres.id }}
         run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
+      # Step 14's stale-session tests set lc_messages to German and Spanish.
+      - name: German and Spanish locales, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$SERVER" sh -s < .github/scripts/message_locales.sh
       # Steps 11 and 12 restart the server (the pool's and a hold's restart
       # checks): the service container, whose data survives a restart, as in
       # ci.yml's integration job.
