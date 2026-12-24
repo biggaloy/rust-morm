@@ -1,6 +1,6 @@
 # Brief: step 56, focused fix 4 (review 3's S56-15, S56-16)
 
-Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-56-enum-types` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `4e62008`, CI green, R-1308, T-0343, T-0346 changed, 2026-12-24. Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-56-enum-types` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
