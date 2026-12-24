@@ -16,8 +16,7 @@ use syn::{Attribute, Fields, Ident, ItemStruct, Meta, Token, Type, Visibility};
 pub(crate) enum Kind {
     /// `#[model]`: a table's row type.
     Model,
-    /// `#[view]`: a view of a model.
-    #[cfg_attr(not(test), expect(dead_code, reason = "step 07 adds #[view]"))]
+    /// `#[view]`: a view of a model, declared on the model's struct.
     View,
     /// `#[morm::columns]`: a reusable set of columns a model flattens.
     Columns,
@@ -45,6 +44,9 @@ pub(crate) struct StructIr {
     pub(crate) args: Vec<Meta>,
     /// The struct's other attributes, kept as written.
     pub(crate) attrs: Vec<Attribute>,
+    /// A model's `#[view(..)]` attributes, taken out of `attrs`, in order
+    /// (step 07): each declares a view of the model.
+    pub(crate) views: Vec<Attribute>,
     /// The struct's visibility.
     pub(crate) vis: Visibility,
     /// The struct's name.
@@ -95,16 +97,30 @@ impl StructIr {
                 ));
             }
         };
+        let (views, attrs) = match kind {
+            Kind::Model => item.attrs.into_iter().partition(is_view),
+            _ => (Vec::new(), item.attrs),
+        };
         Ok(StructIr {
             kind,
             args: args.into_iter().collect(),
-            attrs: item.attrs,
+            attrs,
+            views,
             vis: item.vis,
             ident: item.ident,
             generics: item.generics,
             fields: fields_ir(named)?,
         })
     }
+}
+
+/// Whether `attr` is `#[view(..)]` or `#[morm::view(..)]`.
+pub(crate) fn is_view(attr: &Attribute) -> bool {
+    let path = attr.path();
+    path.is_ident("view")
+        || (path.segments.len() == 2
+            && path.segments[0].ident == "morm"
+            && path.segments[1].ident == "view")
 }
 
 /// Named fields, each with its `#[col(..)]` arguments taken out.

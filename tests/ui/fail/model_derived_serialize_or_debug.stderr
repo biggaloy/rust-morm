@@ -1,0 +1,36 @@
+error: #[model] generates `Debug` and `Serialize` itself, so a `#[col(secret)]` field prints as `***` and is never serialized: a derived one could expose it. Remove it from the derive
+ --> ui/fail/model_derived_serialize_or_debug.rs:9:17
+  |
+9 | #[derive(Clone, Debug, serde::Serialize)]
+  |                 ^^^^^
+
+error: #[model] generates `Debug` and `Serialize` itself, so a `#[col(secret)]` field prints as `***` and is never serialized: a derived one could expose it. Remove it from the derive
+ --> ui/fail/model_derived_serialize_or_debug.rs:9:24
+  |
+9 | #[derive(Clone, Debug, serde::Serialize)]
+  |                        ^^^^^^^^^^^^^^^^
+
+error[E0433]: cannot find `Serialize` in `serde`
+ --> ui/fail/model_derived_serialize_or_debug.rs:9:31
+  |
+9 | #[derive(Clone, Debug, serde::Serialize)]
+  |                               ^^^^^^^^^ could not find `Serialize` in `serde`
+  |
+note: found an item that was configured out
+ --> $CARGO/serde-$VERSION/src/lib.rs
+  |
+  | #[cfg(feature = "serde_derive")]
+  |       ------------------------ the item is gated behind the `serde_derive` feature
+  | #[cfg_attr(docsrs, doc(cfg(feature = "derive")))]
+  | pub use serde_derive::{Deserialize, Serialize};
+  |                                     ^^^^^^^^^
+
+error[E0119]: conflicting implementations of trait `Debug` for type `ApiKey`
+  --> ui/fail/model_derived_serialize_or_debug.rs:18:1
+   |
+17 | #[derive(Debug)]
+   |          ----- first implementation here
+18 | #[model(table = "keys")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ conflicting implementation for `ApiKey`
+   |
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)

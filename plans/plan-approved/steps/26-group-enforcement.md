@@ -38,7 +38,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Views and groups / Public input and output
 
-- **R-0259** It never appears in `Serialize`, `to_json`, `to_json_for`, `fetch_json`, `stream_json` or `json_schema`, not even with `sudo`.
+- **R-0259** It never appears in `Serialize`, `to_json`, `to_json_for`, `fetch_json`, `stream_json` or a response schema (`json_schema(Down)`), not even with `sudo`. The only schema that lists it is an `input` or `patch` view's request schema (its `json_schema(Up)` and `utoipa` schema), with `writeOnly: true` and no value; a model's schema and the schemas of every other view never do.
 
 ### Views and groups / Groups: granular field access
 

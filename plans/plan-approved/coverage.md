@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1306 requirements, 340 test obligations.
+Totals: 1307 requirements, 342 test obligations.
 
 ## Requirements
 
@@ -184,7 +184,7 @@ Totals: 1306 requirements, 340 test obligations.
 | R-0172 | code | 18 | 400 | \| `version` \| optimistic locking; a stale update fails with `Conflict` (section 8) \| |
 | R-0173 | code | 04 | 401 | \| `deprecated` \| removes the field from reads and writes while the column remains (rolli… |
 | R-0174 | code | 08 | 402 | \| `groups`, `sudo` \| field access groups (section 5) \| |
-| R-0175 | code | 07 | 403 | \| `secret` \| never in JSON or schemas, redacted in `Debug` (section 5) \| |
+| R-0175 | code | 07 | 403 | \| `secret` \| never in JSON output or a response schema, listed only in an `input` or `patc… |
 | R-0176 | code | 09 | 404 | \| `min`, `max`, `len`, `choices`, `clean`, `blocking`, `db_check` \| validation (section … |
 | R-0177 | code | 23 | 405 | \| `skip_json_if` \| omit a value from JSON output when a function returns true \| |
 | R-0178 | code | 23 | 406 | \| `json_string` \| write an integer as a JSON string (section 8) \| |
@@ -1316,6 +1316,7 @@ Totals: 1306 requirements, 340 test obligations.
 | R-1304 | code | 12 | 0 | - **A closed pool says so.** After `db.close()`, a checkout or `db.hold()` returns `PoolCl… |
 | R-1305 | code | 41 | 0 | **The startup check refuses a type of Postgres's own that morm doesn't list.** morm-core'… |
 | R-1306 | code | 50 | 0 | **A new Postgres major is supported only once CI runs it.** Before a release, its README … |
+| R-1307 | code | 07 | 0 | - **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, whi… |
 
 ## Test obligations
 
@@ -1661,3 +1662,5 @@ Totals: 1306 requirements, 340 test obligations.
 | T-0338 | integration | 13 | **Reading on an explicit `sql`, on Postgres 15–18:** with the session's `TimeZone` not UTC… |
 | T-0339 | integration | 41 | **A type of Postgres's own that morm doesn't list, at startup, on Postgres 15–18:** with … |
 | T-0340 | suite | 50 | **Supported Postgres majors match CI:** a check in `ci` reads the README's requirements a… |
+| T-0341 | suite | 23 | **A secret only in a request schema:** for a model with a `#[col(secret)]` field and its `… |
+| T-0342 | trybuild | 18 | **`version` in a view:** a model with a `#[col(version)]` column, and an `input` view and … |

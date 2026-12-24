@@ -19,6 +19,7 @@ mod model_types;
 mod rules;
 mod schema;
 mod sql_type;
+mod views;
 
 use proc_macro::TokenStream;
 
@@ -42,13 +43,13 @@ use crate::ir::{Kind, StructIr};
 /// Model options: `table`, `schema`, `base`, `keep_case`, `ordering`,
 /// `was`, `no_default`, `indexes(index(..), ..)`, `checks(name = "..", sql
 /// = "..")` (or `constraint = ".."`, the whole name, in place of `name`),
-/// `storage`, `extensions`. Field options, in `#[col(..)]`: `sql`,
+/// `storage`, `extensions`, `deserialize`. Field options, in `#[col(..)]`: `sql`,
 /// `sql_base` (the built-in type a domain in `sql` is over, which a foreign
 /// key compares it as), `default`, `pk`, `not_null`, `expr`, `generated`, `identity`,
 /// `deprecated`, `help`, `auto_now`, `db_set`, `name`, `keep_case`, `was`,
 /// `unique`, `index`, `index = "hash,btree"`, `index(..)`, `deferrable`,
 /// `fk = Model::field` with `on_delete`, `on_update` and `fk_name`, `check`
-/// with `check_name`, and `flatten` for a [`macro@columns`] set. A `///` doc comment on the model
+/// with `check_name`, `secret`, and `flatten` for a [`macro@columns`] set. A `///` doc comment on the model
 /// or a field is its table's or column's comment.
 ///
 /// `index(..)` takes `cols` (each column with `ASC`/`DESC` and `NULLS
@@ -86,9 +87,96 @@ use crate::ir::{Kind, StructIr};
 /// in any spelling of the type. A float takes a literal in its range, by
 /// value. A `morm::WriteOnly<T>` field is a compile
 /// error: a model reads every field, so a write-only one belongs in a view.
+///
+/// **Secrets.** `#[col(secret)]` marks a field, such as a password hash,
+/// that `Debug` prints as `***` and `Serialize` never writes, on every
+/// model, with or without views. Code can still read it, so a login can
+/// check a hash: keep such a model private with Rust visibility. `Debug`
+/// and `Serialize` are generated, so deriving either on a model is a
+/// compile error, and so is deriving `Deserialize`.
+///
+/// **Deserialize.** A model has no `Deserialize`, so a request body can't be
+/// parsed into it and set every column (mass assignment): parse requests
+/// into a view with `input` or `patch`. `#[model(deserialize)]` opts the
+/// full model in, **for trusted data only, such as a cache or a file;
+/// never for a request body**, since a client could then set any column,
+/// `is_admin` included. It refuses unknown fields, reads a missing `Option`
+/// as `None`, and fills a `deprecated` field as `Default` does.
+///
+/// Wherever a body is parsed (an `input` or `patch` view, or
+/// `#[model(deserialize)]`), an error for a `secret` field names the field
+/// and never shows what was sent; a `Decimal` takes a string, read exactly,
+/// or an integer, and refuses a JSON float, which may already have been
+/// rounded; and a flattened `#[morm::columns]` set is a nested object.
+///
+/// **Views.** `#[view(..)]` attributes below `#[model]` declare restricted
+/// models over the same table, each a plain struct of its own beside the
+/// model. Return a view from public endpoints, never a full model:
+///
+/// ```text
+/// #[morm::model(table = "users", base = "common")]
+/// #[view(pub User, read_hide = "password, expires", write_hide = "expires")]
+/// #[view(pub UserOut, fields = "id, name, email")]        // response body
+/// #[view(pub UserIn, input = "name, email, password")]    // request body
+/// #[view(pub UserPatch, patch = "name, email, bio")]      // partial update
+/// pub(in crate::auth) struct UserAdmin {
+///     pub name: String,
+///     pub email: String,
+///     #[col(secret)]
+///     pub password: String,
+///     pub bio: Option<String>,
+///     pub expires: Option<i64>,
+/// }
+/// ```
+///
+/// A view takes its visibility and name, then one of:
+///
+/// - `read_hide` and `write_hide`, either or both, or neither: every field
+///   but those both hide. A field only `read_hide` hides is a
+///   `morm::WriteOnly<T>`: set, never read, printed or serialized. A field
+///   `write_hide` hides has no `.set()` through the view's `F`.
+/// - `fields`: an allow-list for reads, so a column added later stays out
+///   until it's listed.
+/// - `input`: an allow-list for request bodies. The view has `Deserialize`,
+///   taking only those fields and refusing any other; a `secret` field is a
+///   `WriteOnly<T>` in it, and a flattened set is parsed whole.
+/// - `patch`: an allow-list for partial updates, each field a
+///   `morm::Patch<T>`: a missing key is `Missing`, a value `Set(v)`, and
+///   `null` is `Set(None)` on a nullable column and refused on a `NOT NULL`
+///   one, a `#[col(not_null)] Option<T>` field included, which is a
+///   `Patch<T>`. A `secret` field is a `Patch<WriteOnly<T>>`. A flattened
+///   set is a `Patch<Set>`: missing, or sent whole, every key present.
+///
+/// `input` and `patch` can't list a primary key, identity, generated,
+/// `expr`, `version`, `auto_now` or `deprecated` column, or `created_at` or
+/// `updated_at`, nor a flattened set whose column is one. Each view has its own `F`, typed by the
+/// view, so a hidden field is absent from both the struct and `F`; its own
+/// `SELECT` and decoders, which read rows by position or by name and ignore
+/// columns the view lacks; `Debug`, `Serialize` (a `secret` field never),
+/// `morm::Model` and `morm::HasPk` as the model has them, and
+/// `From<Model>`, with nothing the other way.
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
     attribute(Kind::Model, args.into(), item.into()).into()
+}
+
+/// Declares a view of a model: written below `#[model]` on the model's own
+/// struct, which reads it, since an attribute macro can't read another
+/// struct's fields. See [`macro@model`]. Anywhere else, it's a compile
+/// error saying so.
+#[proc_macro_attribute]
+pub fn view(args: TokenStream, item: TokenStream) -> TokenStream {
+    let _ = args;
+    let mut out = proc_macro2::TokenStream::from(item);
+    out.extend(
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "#[view(..)] goes below #[model] on the model's struct, which writes the view: \
+             #[model(..)] first, then each #[view(..)]",
+        )
+        .to_compile_error(),
+    );
+    out.into()
 }
 
 /// Makes a plain struct a base: fields, indexes and an `ordering` that
@@ -151,10 +239,12 @@ pub fn base(args: TokenStream, item: TokenStream) -> TokenStream {
 /// gives the columns another prefix than the field's name, and `was = ".."`
 /// the prefix they had, a rename hint for each column. A set's fields take
 /// `sql`,
-/// `default`, `not_null`, `name`, `keep_case`, `help` and `was`. It
-/// generates `Debug` and `Serialize` for the set, and a hidden constructor
-/// the model builds it with, so its fields' types and visibility are the
-/// set's own business.
+/// `default`, `not_null`, `name`, `keep_case`, `help` and `was`, and never
+/// `secret`, so a secret is always a model's own field. It generates
+/// `Debug`, `Serialize` and `Deserialize` for the set, the last refusing
+/// unknown fields and holding only where every field's type has
+/// `Deserialize`, and a hidden constructor the model builds it with, so its
+/// fields' types and visibility are the set's own business.
 #[proc_macro_attribute]
 pub fn columns(args: TokenStream, item: TokenStream) -> TokenStream {
     let site = proc_macro::Span::call_site();

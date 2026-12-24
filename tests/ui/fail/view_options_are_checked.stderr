@@ -1,0 +1,73 @@
+error: a `#[morm::columns]` set's field can't be `secret`: a set has no hidden form, so its `Debug`, `Serialize` and schemas would show it. Make the secret a field of the model itself, where `Debug` prints `***` and JSON output leaves it out
+  --> ui/fail/view_options_are_checked.rs:20:11
+   |
+20 |     #[col(secret)]
+   |           ^^^^^^
+
+error: #[view(..)] goes below #[model] on the model's struct, which writes the view: #[model(..)] first, then each #[view(..)]
+  --> ui/fail/view_options_are_checked.rs:44:1
+   |
+44 | #[view(pub Above, fields = "id")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `view` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `fields` names `nmae`, which isn't a field of `UserAdmin`: its fields are `id`, `name`, `home`
+  --> ui/fail/view_options_are_checked.rs:25:27
+   |
+25 | #[view(pub Typo, fields = "id, nmae")]
+   |                           ^^^^^^^^^^
+
+error: `fields` lists `id` twice
+  --> ui/fail/view_options_are_checked.rs:26:28
+   |
+26 | #[view(pub Twice, fields = "id, name, id")]
+   |                            ^^^^^^^^^^^^^^
+
+error: a view takes one of `fields`, `input` and `patch`, or `read_hide` and `write_hide`: an allow-list and a hide list can't be mixed, and each allow-list makes a view of its own
+  --> ui/fail/view_options_are_checked.rs:27:12
+   |
+27 | #[view(pub Mixed, fields = "id", read_hide = "name")]
+   |            ^^^^^
+
+error: a view takes one of `fields`, `input` and `patch`, or `read_hide` and `write_hide`: an allow-list and a hide list can't be mixed, and each allow-list makes a view of its own
+  --> ui/fail/view_options_are_checked.rs:28:12
+   |
+28 | #[view(pub TwoLists, fields = "id", input = "name")]
+   |            ^^^^^^^^
+
+error: #[view] doesn't take this argument: it takes `read_hide`, `write_hide`, `fields`, `input` and `patch`
+  --> ui/fail/view_options_are_checked.rs:29:19
+   |
+29 | #[view(pub Staff, groups = "staff")]
+   |                   ^^^^^^^^^^^^^^^^
+
+error: `fields` can't be empty
+  --> ui/fail/view_options_are_checked.rs:30:28
+   |
+30 | #[view(pub Empty, fields = "")]
+   |                            ^^
+
+error: this view hides every field: a view needs at least one
+  --> ui/fail/view_options_are_checked.rs:31:12
+   |
+31 | #[view(pub Nothing, read_hide = "id, name, home", write_hide = "id, name, home")]
+   |            ^^^^^^^
+
+error: a view needs a name of its own, not the model's
+  --> ui/fail/view_options_are_checked.rs:33:12
+   |
+33 | #[view(pub UserAdmin)]
+   |            ^^^^^^^^^
+
+error: two views are named `User`
+  --> ui/fail/view_options_are_checked.rs:34:12
+   |
+34 | #[view(pub User)]
+   |            ^^^^
+
+error: expected `,`: `#[view]` takes the view's visibility and name first, then its options, as in `#[view(pub User, read_hide = "password")]`
+  --> ui/fail/view_options_are_checked.rs:35:17
+   |
+35 | #[view(Headless = "x")]
+   |                 ^

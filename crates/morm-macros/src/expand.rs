@@ -96,6 +96,7 @@ pub(crate) const FEATURES: &[Feature] = &[
     crate::model_types::FEATURE,
     crate::schema::FEATURE,
     crate::rules::FEATURE,
+    crate::views::FEATURE,
 ];
 
 /// The whole expansion of `ir`.
@@ -198,11 +199,17 @@ mod tests {
     };
 
     #[test]
-    fn steps_04_05_and_09_register_their_features() {
+    fn steps_04_05_06_07_and_09_register_their_features() {
         let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
         assert_eq!(
             names,
-            ["model core", "model types", "bases and indexes", "rules"]
+            [
+                "model core",
+                "model types",
+                "bases and indexes",
+                "rules",
+                "views"
+            ]
         );
         // S5-7: one feature owns the reader; constraints come from each.
         let readers: Vec<_> = FEATURES

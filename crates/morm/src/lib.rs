@@ -44,6 +44,8 @@ mod model_tests;
 mod model_types_tests;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(test)]
+mod views_tests;
 // Its models use the UUID bases, which need the `uuid` feature.
 #[cfg(all(test, feature = "uuid"))]
 mod schema_tests;
@@ -67,6 +69,10 @@ pub use morm_macros::columns;
 /// Makes a plain struct a base, whose fields, indexes and `ordering` models
 /// take as their own with `#[model(base = ..)]`: see the `morm-macros` crate.
 pub use morm_macros::base;
+
+/// Declares a view of a model, below `#[model]` on the model's struct: see
+/// the `morm-macros` crate.
+pub use morm_macros::view;
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -127,6 +133,12 @@ pub mod __private {
         same_column_type, same_str,
     };
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
+    pub use crate::values::{
+        Body, DeserializeProbe, FieldSeed, NoDeserialize, NotNullOption, PlainBody, PlainSeed,
+        Redacted, RedactedPatch, SecretSeed, SetPatch, SetPatchSeed, missing_field,
+    };
+    #[cfg(feature = "decimal")]
+    pub use crate::values::{ExactDecimal, ExactSeed, ExactShape, bypasses_exact};
 
     /// The built-in bases, by the names `base = ".."` takes.
     pub mod bases {

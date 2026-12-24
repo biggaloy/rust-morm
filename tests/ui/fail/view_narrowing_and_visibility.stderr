@@ -1,0 +1,26 @@
+error[E0603]: struct `UserAdmin` is private
+  --> ui/fail/view_narrowing_and_visibility.rs:31:19
+   |
+31 |     let _ = auth::UserAdmin::new(1, "a".into(), "b".into());
+   |                   ^^^^^^^^^ private struct
+   |
+note: the struct `UserAdmin` is defined here
+  --> ui/fail/view_narrowing_and_visibility.rs:9:5
+   |
+ 9 |     #[model(table = "users")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `UserAdmin: From<User>` is not satisfied
+  --> ui/fail/view_narrowing_and_visibility.rs:24:33
+   |
+24 |         let _: UserAdmin = user.into();
+   |                                 ^^^^ unsatisfied trait bound
+   |
+help: the trait `From<User>` is not implemented for `UserAdmin`
+  --> ui/fail/view_narrowing_and_visibility.rs:9:5
+   |
+ 9 |     #[model(table = "users")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `User` to implement `Into<UserAdmin>`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
