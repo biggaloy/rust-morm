@@ -1,6 +1,6 @@
 # Brief: step 28, review 3 (fix round 3)
 
-Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-28-review-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-28-review-3.md` at `af998cd`, S28-16 to S28-19 block, three nits, 2026-12-24. Started 2026-12-24 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-28-review-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 

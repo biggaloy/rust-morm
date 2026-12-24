@@ -202,3 +202,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S7-9** (PR #30's body; tests): claims a derive written above `#[model]` is caught; true by the same mechanism, but no test compiles such a derive (the tests crate's serde has no derive feature).
 - **S7-10** (PR #30's body): the probe claim needs S7-5's caveat.
 
+### From step 28's review 3 (`reviews/step-28-review-3.md`, 2026-12-24), nits
+
+- **S28-20** (morm-admin's second-morm message): shows identical versions when the two morms differ only in source; name the sources too.
+- **S28-21** (morm-admin): a dependency that is only a `dylib` builds, then fails at run time with a cryptic loader error; refuse it before building, naming it.
+
