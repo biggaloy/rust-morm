@@ -1,0 +1,142 @@
+error[E0308]: mismatched types
+  --> ui/fail/group_mask_on_another_model.rs:27:26
+   |
+27 |     let _: Mask<Order> = User::G.billing;
+   |            -----------   ^^^^^^^^^^^^^^^ expected `Mask<Order>`, found `Mask<User>`
+   |            |
+   |            expected due to this
+   |
+   = note: expected struct `Mask<Order>`
+              found struct `Mask<User>`
+
+error[E0277]: the trait bound `morm::Mask<Order>: From<morm::Mask<User>>` is not satisfied
+  --> ui/fail/group_mask_on_another_model.rs:28:39
+   |
+28 |     let _ = Mask::<Order>::new().with(User::G.billing);
+   |                                  ---- ^^^^^^^^^^^^^^^ the trait `From<morm::Mask<User>>` is not implemented for `morm::Mask<Order>`
+   |                                  |
+   |                                  required by a bound introduced by this call
+   |
+help: the trait `From<morm::Mask<User>>` is not implemented for `morm::Mask<Order>`
+      but trait `From<GlobalGroup<groups::Mask>>` is implemented for it
+  --> $WORKSPACE/crates/morm/src/groups.rs
+   |
+   | / impl<M: Model, K: MaskBits> From<GlobalGroup<K>> for Mask<M>
+   | | where
+   | |     M::Global: TakesGlobal<K>,
+   | |______________________________^
+   = help: for that trait implementation, expected `GlobalGroup<groups::Mask>`, found `morm::Mask<User>`
+   = note: required for `morm::Mask<User>` to implement `Into<morm::Mask<Order>>`
+note: required by a bound in `morm::Mask::<M>::with`
+  --> $WORKSPACE/crates/morm/src/groups.rs
+   |
+   |     pub fn with(mut self, group: impl Into<Self>) -> Self {
+   |                                       ^^^^^^^^^^ required by this bound in `Mask::<M>::with`
+
+error[E0308]: mismatched types
+  --> ui/fail/group_mask_on_another_model.rs:29:38
+   |
+29 |     let _ = groups::Mask::new().with(groups::other::G.admin);
+   |                                 ---- ^^^^^^^^^^^^^^^^^^^^^^ expected `groups::Mask`, found `other::Mask`
+   |                                 |
+   |                                 arguments to this method are incorrect
+   |
+   = note: `other::Mask` and `groups::Mask` have similar names, but are actually distinct types
+note: `other::Mask` is defined in module `crate::groups::other` of the current crate
+  --> ui/fail/group_mask_on_another_model.rs:7:9
+   |
+ 7 |         morm::groups!(admin);
+   |         ^^^^^^^^^^^^^^^^^^^^
+note: `groups::Mask` is defined in module `crate::groups` of the current crate
+  --> ui/fail/group_mask_on_another_model.rs:5:5
+   |
+ 5 |     morm::groups!(admin);
+   |     ^^^^^^^^^^^^^^^^^^^^
+note: method defined here
+  --> ui/fail/group_mask_on_another_model.rs:5:5
+   |
+ 5 |     morm::groups!(admin);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `morm::groups` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `other::Mask` is another `morm::groups!`'s mask, not this model's global groups
+  --> ui/fail/group_mask_on_another_model.rs:30:38
+   |
+30 |     let _ = Mask::<User>::new().with(groups::other::G.admin);
+   |                                 ---- ^^^^^^^^^^^^^^^^^^^^^^ a group of another `morm::groups!`
+   |                                 |
+   |                                 required by a bound introduced by this call
+   |
+   = note: use the `G` of the `morm::groups!` this model's groups come from
+help: the trait `TakesGlobal<other::Mask>` is not implemented for `groups::Mask`
+      but trait `TakesGlobal<groups::Mask>` is implemented for it
+  --> ui/fail/group_mask_on_another_model.rs:5:5
+   |
+ 5 |     morm::groups!(admin);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `groups::Mask`, found `other::Mask`
+   = note: required for `morm::Mask<User>` to implement `From<GlobalGroup<other::Mask>>`
+   = note: required for `GlobalGroup<other::Mask>` to implement `Into<morm::Mask<User>>`
+note: required by a bound in `morm::Mask::<M>::with`
+  --> $WORKSPACE/crates/morm/src/groups.rs
+   |
+   |     pub fn with(mut self, group: impl Into<Self>) -> Self {
+   |                                       ^^^^^^^^^^ required by this bound in `Mask::<M>::with`
+   = note: this error originates in the macro `morm::groups` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `other::Mask` is another `morm::groups!`'s mask, not this model's global groups
+  --> ui/fail/group_mask_on_another_model.rs:31:36
+   |
+31 |     let _ = groups::other::G.admin | User::G.billing;
+   |                                    ^ a group of another `morm::groups!`
+   |
+   = note: use the `G` of the `morm::groups!` this model's groups come from
+help: the trait `TakesGlobal<other::Mask>` is not implemented for `groups::Mask`
+      but trait `TakesGlobal<groups::Mask>` is implemented for it
+  --> ui/fail/group_mask_on_another_model.rs:5:5
+   |
+ 5 |     morm::groups!(admin);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `groups::Mask`, found `other::Mask`
+   = note: required for `GlobalGroup<other::Mask>` to implement `BitOr<morm::Mask<User>>`
+   = note: this error originates in the macro `morm::groups` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `other::Mask` is another `morm::groups!`'s mask, not this model's global groups
+  --> ui/fail/group_mask_on_another_model.rs:32:29
+   |
+32 |     let _ = User::G.billing | groups::other::G.admin;
+   |                             ^ a group of another `morm::groups!`
+   |
+   = note: use the `G` of the `morm::groups!` this model's groups come from
+help: the trait `TakesGlobal<other::Mask>` is not implemented for `groups::Mask`
+      but trait `TakesGlobal<groups::Mask>` is implemented for it
+  --> ui/fail/group_mask_on_another_model.rs:5:5
+   |
+ 5 |     morm::groups!(admin);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `groups::Mask`, found `other::Mask`
+   = note: required for `morm::Mask<User>` to implement `From<GlobalGroup<other::Mask>>`
+   = note: required for `GlobalGroup<other::Mask>` to implement `Into<morm::Mask<User>>`
+   = note: required for `morm::Mask<User>` to implement `BitOr<GlobalGroup<other::Mask>>`
+   = note: this error originates in the macro `morm::groups` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `other::Mask` is another `morm::groups!`'s mask, not this model's global groups
+  --> ui/fail/group_mask_on_another_model.rs:33:69
+   |
+33 |     let _ = groups::other::Mask::new().with(groups::other::G.admin) | User::G.billing;
+   |                                                                     ^ a group of another `morm::groups!`
+   |
+   = note: use the `G` of the `morm::groups!` this model's groups come from
+help: the trait `TakesGlobal<other::Mask>` is not implemented for `groups::Mask`
+      but trait `TakesGlobal<groups::Mask>` is implemented for it
+  --> ui/fail/group_mask_on_another_model.rs:5:5
+   |
+ 5 |     morm::groups!(admin);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `groups::Mask`, found `other::Mask`
+note: required for `other::Mask` to implement `BitOr<morm::Mask<User>>`
+  --> ui/fail/group_mask_on_another_model.rs:7:9
+   |
+ 7 |         morm::groups!(admin);
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `morm::groups` (in Nightly builds, run with -Z macro-backtrace for more info)

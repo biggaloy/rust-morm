@@ -226,3 +226,14 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S28-28** (PR #29's body): says incompatible exact requirements stop "with choice 37's hint"; they stop in the featureless `cargo metadata` run, with the crate-lines hint (which doesn't mislead, since cargo names the member).
 - **S28-29** (`crates/morm-admin/src/mgr.rs`, comments on `same_decl()` and `required_features()`): say cargo "unifies those to one version or stops"; a semver-incompatible pair builds both versions (the README is right).
 
+### From step 08's focused check 3 (`reviews/step-08-check-3.md`, 2026-12-24), nit
+
+- **S8-13** (README "Groups" bullet): says a model with no groups takes a global group "of any `groups!`" but not that a scoped-only model does too; "as its name does in `from_names`" holds only for the app's own groups. Say "of any `groups!`" in the scoped-only sentence too.
+
+### From step 56's review 1 (`reviews/step-56-review-1.md`, 2026-12-24), nits
+
+- **S56-6** (TextEnum CHECK): an `Option<Vec<TextEnum>>` field gets the `array_remove` form, which choice 3 reserves for lists of `Option`s; harmless, as step 05's shape CHECK refuses NULL elements.
+- **S56-7** (pg_types errors): bad composite text and the `unknown`-variant write error name no field; naming one would be a contract change.
+- **S56-8** (PgDomain message): the refused-carrier message says "sent only as text", though a domain is sent as its base type.
+- **S56-9** (PgComposite): a struct with no fields compiles but can't be read back; a raw-identifier field serializes as `r#name`.
+

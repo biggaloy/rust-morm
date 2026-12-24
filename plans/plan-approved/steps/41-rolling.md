@@ -6,12 +6,24 @@
 - **Crates:** `morm-migrate`, `morm-admin`, `morm`, `morm-macros`, `morm-core`
 - **PR approval:** CI and an independent review
 
-Read `../rules.md`, `../contracts.md`, this file and the sections under "Reads" first, and nothing else. Everything needed for this step is in those.
+Read `../rules.md`, this file and the sections under "Reads", those of `../contracts.md` among them, first, and nothing else. Everything needed for this step is in those.
 
 ## Reads
 
-Besides `../rules.md`, `../contracts.md` and this file, a session for this step, and its review, reads only these: each section from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading:
+Besides `../rules.md` and this file, a session for this step, and its review, reads only these: each section, of `../contracts.md` too, from the heading that starts as named to the next heading; an INDEX Decisions entry, that entry; and another step's file, the whole of it, or where a part is named, that part, from its heading to the next heading. It reads none of a section of `../contracts.md` marked skipped; every heading of that file is listed, read or skipped, which `tools/budget.py` checks:
 
+- `../contracts.md` › Contracts
+- `../contracts.md` › Crates
+- `../contracts.md` › Conventions
+- `../contracts.md` › Shared types
+- `../contracts.md` › Defined in step 03
+- `../contracts.md` › Between `morm-mgr` and `morm-admin`
+- `../contracts.md` › Approved key decisions
+- `../contracts.md` › Goals (in priority order)
+- `../contracts.md` › Key decisions
+- `../contracts.md` › Groups (step 08) (skipped: groups, unused here)
+- `../contracts.md` › `morm-admin` layout (skipped: the dispatcher; no command added)
+- `../contracts.md` › (untitled, after Approved key decisions) (skipped: in Crates and Conventions too)
 - `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
 - `../proofs.md` › Owner decisions on step 02
 - `12-hold-pooler.md`

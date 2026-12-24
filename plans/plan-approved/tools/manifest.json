@@ -12810,7 +12810,7 @@
 "step": "model-core",
 "kind": "trybuild",
 "line": 0,
-"text": "**`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside an option other than `name` and `was`, a `name` prefix with an uppercase letter, and a type that isn't a `#[morm::columns]` struct each fail; `flatten` with `name = \"<prefix>\"` and `was = \"<old field>\"` compiles, its columns named `<prefix>_<column>`, each with `<old field>_<column>` among its previous names"
+"text": "**`flatten`:** one `#[morm::columns]` struct flattened twice into a model, and from another crate, compiles, each embedding's columns named `<field>_<column>` and each its own type in `F`; a prefixed name over 63 bytes, one with an uppercase letter, one equal to another column's name, `flatten` beside an option other than `name`, `was`, `groups` and `sudo`, a `name` prefix with an uppercase letter, and a type that isn't a `#[morm::columns]` struct each fail; `flatten` with `name = \"<prefix>\"` and `was = \"<old field>\"` compiles, its columns named `<prefix>_<column>`, each with `<old field>_<column>` among its previous names"
 },
 {
 "id": "T-0337",

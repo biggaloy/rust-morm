@@ -13,6 +13,7 @@
 
 mod bases;
 mod expand;
+mod groups;
 mod ir;
 mod model_core;
 mod model_types;
@@ -156,6 +157,26 @@ use crate::ir::{Kind, StructIr};
 /// columns the view lacks; `Debug`, `Serialize` (a `secret` field never),
 /// `morm::Model` and `morm::HasPk` as the model has them, and
 /// `From<Model>`, with nothing the other way.
+///
+/// **Groups.** A field with `#[col(groups = "admin, billing")]` needs the
+/// caller to be in one of those groups; a field with none is open to
+/// everyone. `#[col(sudo)]` is `groups = "sudo"`. A name listed in
+/// `#[model(scoped_groups = "billing, support")]` is this model's own group,
+/// for its fields only, as `Model::G.billing`; any other name is a global
+/// group, a field of the `G` that [`groups!`] emits, found through a plain
+/// `use crate::groups::G;`, so a typo is a compile error, and a scoped
+/// group with a global group's name is one too. A model with scoped groups
+/// checks them against `G`, so it needs `G` in scope. `#[model(groups =
+/// "staff")]` and `#[model(sudo)]` put every field without groups of its own
+/// into those global groups. `#[view(pub Moderator, groups = "moderator")]`
+/// is a view of the ungrouped fields and that group's, of either kind.
+/// `Model::groups()` lists the model's groups and
+/// `Model::group_fields("billing")` a group's fields.
+#[proc_macro_attribute]
+pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
+    attribute(Kind::Model, args.into(), item.into()).into()
+}
+
 /// Maps a Rust enum to `text` with a CHECK constraint: the recommended form
 /// of an enum column, because adding or removing a value is an ordinary
 /// migration (R-0187).
@@ -251,11 +272,6 @@ pub fn derive_pg_composite(input: TokenStream) -> TokenStream {
     pg_types::derive(pg_types::Derive::PgComposite, input.into()).into()
 }
 
-#[proc_macro_attribute]
-pub fn model(args: TokenStream, item: TokenStream) -> TokenStream {
-    attribute(Kind::Model, args.into(), item.into()).into()
-}
-
 /// Declares a view of a model: written below `#[model]` on the model's own
 /// struct, which reads it, since an attribute macro can't read another
 /// struct's fields. See [`macro@model`]. Anywhere else, it's a compile
@@ -273,6 +289,27 @@ pub fn view(args: TokenStream, item: TokenStream) -> TokenStream {
         .to_compile_error(),
     );
     out.into()
+}
+
+/// Declares the app's global groups: call it once per app, in any module,
+/// and in a crate every model's crate depends on when models span several.
+///
+/// ```text
+/// // src/groups.rs
+/// morm::groups!(admin, staff, moderator);   // sudo is always included
+///
+/// // src/users/mod.rs
+/// use crate::groups::G;
+/// ```
+///
+/// It emits `G`, a constant with one `morm::GlobalGroup<Mask>` field per
+/// group, numbered in the order listed with `sudo` as bit 0, and `Mask`,
+/// the app's mask, holding the fewest 64-bit words that fit the groups. Bit
+/// numbers change when the list does, so store group names and convert
+/// them with `Mask::from_names`, where an unknown name is an error.
+#[proc_macro]
+pub fn groups(input: TokenStream) -> TokenStream {
+    groups::global_groups(input.into()).into()
 }
 
 /// Makes a plain struct a base: fields, indexes and an `ordering` that
