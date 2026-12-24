@@ -771,7 +771,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-25 Decisions; 0 read, 25 in text.
+26 Decisions; 0 read, 26 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -797,11 +797,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 29's focused check 4 (2026-12-24) (names the step)
 - in text: Step 29's check 4 choices (2026-12-24) (IDs here: R-0546)
 - in text: Step 29's focused fix 4 (2026-12-25) (IDs here: R-0546)
+- in text: Step 29's focused check 5 and merge (2026-12-25) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 30: Diff and typed ops
 
-7 Decisions; 0 read, 7 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -810,6 +811,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's review 1 choices (2026-12-18) (names the step)
 - in text: Step 06's fix round 1 (2026-12-23) (IDs here: R-0547)
 - in text: Step 06's review 2 choices (2026-12-23) (names the step; spans: 1 here)
+- in text: Step 29's focused check 5 and merge (2026-12-25) (names the step)
 
 ## Step 31: `lint`
 
