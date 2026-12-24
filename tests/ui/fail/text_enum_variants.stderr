@@ -1,0 +1,11 @@
+error: two `unknown` variants, `One` and `Two`: an enum has at most one
+  --> ui/fail/text_enum_variants.rs:11:5
+   |
+11 |     #[text_enum(unknown)]
+   |     ^
+
+error: variant `Mood` has fields: a `TextEnum` has only unit variants, one per label
+  --> ui/fail/text_enum_variants.rs:18:5
+   |
+18 |     Mood { level: u8 },
+   |     ^^^^

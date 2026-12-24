@@ -100,6 +100,11 @@ pub struct Kinds56 {
     pub statuses: Option<Vec<Option<Status>>>,
     #[col(sql = "varchar(20)")]
     pub vstatus: Option<Status>,
+    // Each sits on its own type, named in `sql` too.
+    #[col(sql = "order_state")]
+    pub named: OrderState,
+    #[col(sql = "\"billing\".\"ShipState\"[]")]
+    pub ships: Vec<ShipState>,
 }
 
 /// A user keyed by a domain over `bigint`, and a row pointing at it with a
@@ -150,7 +155,7 @@ fn each_derive_is_cast_to_its_name_with_its_carrier() {
     assert_eq!(OrderState::LIST_CARRIER, Type::TEXT_ARRAY);
     assert_eq!(OrderState::CARRIES, ["order_state"]);
     assert_eq!(OrderState::CARRIES_LIST, ["order_state[]"]);
-    assert_eq!(ShipState::CARRIES, ["\"billing\".\"ShipState\""]);
+    assert_eq!(ShipState::CARRIES, ["billing.ShipState"]);
     assert_eq!(Address::CARRIER, Type::TEXT);
     assert_eq!(PosInt::CARRIER, Type::INT4);
     assert_eq!(PosInt::LIST_CARRIER, Type::INT4_ARRAY);
@@ -306,6 +311,8 @@ fn a_models_and_a_views_column_lists_read_these_types_as_text() {
         "\"status\"",
         "\"statuses\"",
         "\"vstatus\"",
+        "\"named\"::text",
+        "\"ships\"::text[]",
     ];
     assert_eq!(columns(Kinds56::SELECT), want);
     // The same in the view's; both are compile-time constants.

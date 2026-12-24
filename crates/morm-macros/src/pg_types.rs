@@ -9,7 +9,6 @@
 //! its carrier, cast to its name, so no OID is looked up or sent (R-0961,
 //! R-0978).
 
-use morm_core::cast::type_key;
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::parse::Parser;
@@ -18,6 +17,7 @@ use syn::spanned::Spanned;
 use syn::{Attribute, Expr, ExprLit, Fields, Ident, Item, Lit, Meta, Token};
 
 use crate::model_core::{quote_ident, snake_case};
+use crate::sql_type::column_type;
 
 /// Which derive.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -184,21 +184,21 @@ fn type_name(input: &DeriveInput) -> syn::Result<(String, String)> {
     Ok((written, quoted))
 }
 
-/// The ways a field's `sql` may spell the type, as `CARRIES` compares them:
-/// the quoted name's key, and the name as written when it's lowercase
-/// identifiers, so `sql = "billing.order_state"` and `sql =
-/// "\"billing\".\"order_state\""` both match.
-fn carries(written: &str, quoted: &str) -> Vec<String> {
-    let mut out = vec![type_key(quoted).into_owned()];
-    let plain = |s: &str| {
-        s.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-            && s.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-    };
-    if written.split('.').all(plain) {
-        let key = type_key(written).into_owned();
+/// The ways a field's `sql` may spell the type, as `CARRIES` compares them
+/// (the key `#[model]`'s column check reads from the `sql`), for the type
+/// itself or, with `list`, an array of it: from the quoted name, and from the
+/// name as written when Postgres wouldn't fold it, so `sql =
+/// "billing.order_state"` and `sql = "\"billing\".\"order_state\""` both
+/// match; a name with a capital is the type only when quoted.
+fn carries(written: &str, quoted: &str, list: bool) -> Vec<String> {
+    let suffix = if list { "[]" } else { "" };
+    let mut out: Vec<String> = Vec::new();
+    let folds = written.chars().any(|c| c.is_uppercase());
+    for name in [quoted, written] {
+        if folds && name == written {
+            continue;
+        }
+        let key = column_type(&format!("{name}{suffix}")).key();
         if !out.contains(&key) {
             out.push(key);
         }
@@ -472,8 +472,8 @@ fn common(ident: &Ident, accepts: &TokenStream, encode: &TokenStream) -> TokenSt
 /// The `SqlType` constants for a type cast to its own name, `quoted`.
 fn own_name_consts(written: &str, quoted: &str) -> TokenStream {
     let cast_list = format!("{quoted}[]");
-    let keys = carries(written, quoted);
-    let keys_list: Vec<String> = keys.iter().map(|k| format!("{k}[]")).collect();
+    let keys = carries(written, quoted, false);
+    let keys_list = carries(written, quoted, true);
     quote!(
         const CAST: &'static str = #quoted;
         const CAST_LIST: &'static str = #cast_list;
