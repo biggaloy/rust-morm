@@ -549,7 +549,7 @@ async fn domains_over_domains_and_over_citext_read_with_no_lookup() {
     assert_eq!(found[0].get::<_, i32>(0), 2);
 }
 
-// ---- R-1309: a domain over a list type, as a scalar field ----
+// ---- T-0344: a domain over a list type, as a scalar field ----
 
 /// A domain over `text[]`, one over `text[]` whose elements may be NULL,
 /// one over `int4[]` and one over an enum's array (fix 1's question 2 (a)).
@@ -590,7 +590,7 @@ const TAGGED: &str = "
         states states NOT NULL
     );";
 
-// covers: R-1309, T-0344
+// covers: T-0344, R-1241, R-0961
 #[tokio::test]
 async fn a_domain_over_a_list_type_round_trips_as_a_scalar_field() {
     let client = connect().await;

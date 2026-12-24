@@ -99,7 +99,7 @@ impl<T: SqlType> SqlType for Option<T> {
 
 const NO_NESTED_LISTS: &str = "a list of lists isn't a parameter or field type: bind one flat list";
 
-/// R-1309: `T::CAST_LIST`, or a compile error with its message when it's
+/// R-1241: `T::CAST_LIST`, or a compile error with its message when it's
 /// the message refusing a list of `T`, as a `PgDomain` over a list writes.
 const fn list_cast_of(cast_list: &'static str) -> &'static str {
     if crate::pg_types::list_refused(cast_list) {

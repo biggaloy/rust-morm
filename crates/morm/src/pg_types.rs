@@ -198,14 +198,14 @@ impl<T: DomainBase + ?Sized> crate::decode::Probe<T> {
     pub const DOMAIN_BASE_UNKNOWN: bool = false;
 }
 
-/// R-1309: whether `cast_list`, a type's `SqlType::CAST_LIST`, is the
+/// R-1241: whether `cast_list`, a type's `SqlType::CAST_LIST`, is the
 /// message refusing a list of it, which a `PgDomain` over a list type
 /// writes there. No cast starts with a backtick, and the message does.
 pub const fn list_refused(cast_list: &str) -> bool {
     matches!(cast_list.as_bytes().first(), Some(b'`'))
 }
 
-/// R-1309: what a `PgDomain` over `T` takes for its list constants. A list
+/// R-1241: what a `PgDomain` over `T` takes for its list constants. A list
 /// of lists has none, and naming `Vec<E>`'s own would fail to compile even
 /// in a branch not taken, so `Probe`'s inherent consts on a list answer
 /// first, and this trait, which `#[derive(PgDomain)]` brings into scope,

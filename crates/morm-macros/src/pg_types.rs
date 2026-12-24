@@ -730,7 +730,7 @@ fn domain(input: &DeriveInput) -> syn::Result<TokenStream> {
     let encode = quote!(<#inner as ::morm::Fits<#inner>>::encode(&self.#member, carrier, out));
     let accepts = quote!(*ty == <#inner as ::morm::SqlType>::CARRIER);
     let common = common(ident, &accepts, &encode);
-    // R-1309: the message refusing a list of a domain over a list. It starts
+    // R-1241: the message refusing a list of a domain over a list. It starts
     // with a backtick, which no cast does, so `Vec<T>` tells it from a cast.
     let no_list = format!(
         "`{rust_name}` is a `PgDomain` over a list, `{inner_name}`, so a list of `{rust_name}` \
@@ -744,7 +744,7 @@ fn domain(input: &DeriveInput) -> syn::Result<TokenStream> {
 
             impl ::morm::SqlType for #ident {
                 const CAST: &'static str = #quoted;
-                // R-1309: a domain over a list type, such as `text[]`, is a
+                // R-1241: a domain over a list type, such as `text[]`, is a
                 // scalar field; a list of it is refused by name.
                 const CAST_LIST: &'static str = if #p::Probe::<#inner>::DOMAIN_LISTED {
                     #no_list
