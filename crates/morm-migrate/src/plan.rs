@@ -6,11 +6,12 @@
 //! The order is a topological sort of what the ops need of each other:
 //! every drop comes before every create, so a name or a column is free
 //! before something takes it; within the drops, foreign keys go first, then
-//! what is on a table, then its columns, the table, extensions and schemas;
-//! within the creates, schemas and extensions first, then tables, their
-//! columns, what is on them, and foreign keys last, after every table, key
-//! and column they reference exists, so a cycle of foreign keys needs no
-//! order among its tables. Ops of one rank are ordered by their table's
+//! what is on a table, then its columns, the table and extensions; within
+//! the creates, schemas and extensions first, then tables, their columns,
+//! what is on them, and foreign keys last, after every table, key and
+//! column they reference exists, so a cycle of foreign keys needs no order
+//! among its tables. Comments follow, and a schema is dropped last, once
+//! everything in it has been dropped or moved out. Ops of one rank are ordered by their table's
 //! name, then their own, so the same diff always plans the same way.
 
 use std::collections::BTreeMap;
@@ -80,7 +81,6 @@ fn rank(op: &Op) -> u8 {
         OpKind::DropColumn { .. } => 5,
         OpKind::DropTable { .. } => 6,
         OpKind::DropExtension { .. } => 7,
-        OpKind::DropSchema { .. } => 8,
         OpKind::CreateSchema { .. } => 9,
         OpKind::CreateExtension { .. } | OpKind::SetExtensionSchema { .. } => 10,
         OpKind::CreateTable { .. } => 11,
@@ -105,9 +105,12 @@ fn rank(op: &Op) -> u8 {
         | OpKind::SetTableOptions { .. }
         | OpKind::SetRowSecurity { .. } => 17,
         OpKind::SetComment { .. } => 19,
+        // Last, once everything in it has gone or moved out, an extension
+        // moved to another schema among them.
+        OpKind::DropSchema { .. } => 20,
         // A kind a later step adds plans after everything here.
         #[allow(unreachable_patterns, reason = "OpKind is non_exhaustive")]
-        _ => 20,
+        _ => 21,
     }
 }
 

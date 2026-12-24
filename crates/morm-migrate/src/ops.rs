@@ -1143,7 +1143,7 @@ impl OpKind {
                         to.definition
                     ));
                 }
-                if from.comment != to.comment || from.name != to.name {
+                if from.comment != to.comment {
                     out.push(comment_sql(
                         &CommentTarget::Constraint(table.clone(), to.name.clone()),
                         to.comment.as_deref(),
@@ -1430,13 +1430,17 @@ impl OpKind {
             | OpKind::SetExtensionSchema { .. }
             | OpKind::CreateTable { .. } => plain(Vec::new()),
             OpKind::DropTable { name, .. } => plain(on(name, AccessExclusive)),
-            OpKind::AddColumn { table, column, .. } => Locks {
-                tables: on(table, AccessExclusive),
-                rewrite: column.identity.is_some()
+            OpKind::AddColumn { table, column, .. } => {
+                // A rewrite reads every row to write it again.
+                let rewrite = column.identity.is_some()
                     || column.generated.as_ref().is_some_and(|g| g.stored)
-                    || column.default.as_deref().is_some_and(|d| !constant_default(d)),
-                scan: false,
-            },
+                    || column.default.as_deref().is_some_and(|d| !constant_default(d));
+                Locks {
+                    tables: on(table, AccessExclusive),
+                    rewrite,
+                    scan: rewrite,
+                }
+            }
             OpKind::DropColumn { table, .. } => plain(on(table, AccessExclusive)),
             OpKind::SetType {
                 table, from, to, ..
@@ -1493,9 +1497,8 @@ impl OpKind {
             OpKind::DropConstraint {
                 table, constraint, ..
             } => match references(constraint) {
-                Some(target) => {
-                    plain(both(table, &target, AccessExclusive, ShareRowExclusive))
-                }
+                // Dropping a foreign key drops its triggers on both tables.
+                Some(target) => plain(both(table, &target, AccessExclusive, AccessExclusive)),
                 None => plain(on(table, AccessExclusive)),
             },
             OpKind::ValidateConstraint {
@@ -1511,7 +1514,7 @@ impl OpKind {
             OpKind::InvalidateConstraint {
                 table, constraint, ..
             } => plain(match references(constraint) {
-                Some(target) => both(table, &target, AccessExclusive, ShareRowExclusive),
+                Some(target) => both(table, &target, AccessExclusive, AccessExclusive),
                 None => on(table, AccessExclusive),
             }),
             OpKind::CreateIndex { table, .. } => Locks {
@@ -1524,9 +1527,11 @@ impl OpKind {
             OpKind::SetRowSecurity { table, .. } => plain(on(table, AccessExclusive)),
             OpKind::SetComment { target, .. } => match target {
                 CommentTarget::Schema(_) => plain(Vec::new()),
-                CommentTarget::Table(t)
-                | CommentTarget::Column(t, _)
-                | CommentTarget::Constraint(t, _) => plain(on(t, ShareUpdateExclusive)),
+                CommentTarget::Table(t) | CommentTarget::Column(t, _) => {
+                    plain(on(t, ShareUpdateExclusive))
+                }
+                // A comment on a constraint reads its table to find it.
+                CommentTarget::Constraint(t, _) => plain(on(t, AccessShare)),
                 // A comment on an index locks the index, not its table.
                 CommentTarget::Index(..) => plain(Vec::new()),
             },

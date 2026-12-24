@@ -218,11 +218,28 @@ fn level(mode: &str) -> LockLevel {
     *LEVELS.iter().find(|l| l.pg_locks_mode() == mode).unwrap()
 }
 
+/// Each table's sequential scans as this backend counts them. A backend's
+/// counts can hold earlier transactions' not yet flushed, so what an op did
+/// is the difference across it, in its own transaction.
+async fn scans(client: &Client) -> BTreeMap<QualifiedName, i64> {
+    client
+        .query(
+            "SELECT schemaname::text, relname::text, seq_scan FROM pg_stat_xact_user_tables",
+            &[],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (QualifiedName::new(r.get::<_, String>(0), r.get::<_, String>(1)), r.get(2)))
+        .collect()
+}
+
 /// Runs `op` alone in a transaction on `client` and reads, before it
 /// commits, the strongest lock it holds on each table that existed before
 /// it, which of them got new storage and which were read in full.
 async fn observe(client: &Client, op: &Op) -> Observed {
-    let files = "SELECT n.nspname::text, c.relname::text, c.relfilenode::bigint FROM pg_class c \
+    let files = "SELECT n.nspname::text, c.relname::text, c.relfilenode::bigint, \
+                 c.oid::bigint FROM pg_class c \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', \
                  'information_schema') AND n.nspname NOT LIKE 'pg_toast%'";
@@ -231,53 +248,52 @@ async fn observe(client: &Client, op: &Op) -> Observed {
             .map(|r| {
                 (
                     QualifiedName::new(r.get::<_, String>(0), r.get::<_, String>(1)),
-                    r.get::<_, i64>(2),
+                    (r.get::<_, i64>(2), r.get::<_, i64>(3)),
                 )
             })
             .collect::<BTreeMap<_, _>>()
     };
     run(client, "BEGIN").await;
     let before = read(client.query(files, &[]).await.unwrap());
+    let scans_before = scans(client).await;
     for s in op.sql() {
         run(client, &s).await;
     }
     let after = read(client.query(files, &[]).await.unwrap());
+    // By OID, so a table the op dropped still shows its lock.
+    let names: BTreeMap<i64, &QualifiedName> = before.iter().map(|(n, (_, oid))| (*oid, n)).collect();
     let mut locks = BTreeMap::new();
     for r in client
         .query(
-            "SELECT n.nspname::text, c.relname::text, l.mode FROM pg_locks l \
-             JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND c.relkind IN ('r', 'p')",
+            "SELECT l.relation::bigint, l.mode FROM pg_locks l \
+             WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' \
+             AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())",
             &[],
         )
         .await
         .unwrap()
     {
-        let name = QualifiedName::new(r.get::<_, String>(0), r.get::<_, String>(1));
-        if !before.contains_key(&name) {
+        let Some(name) = names.get(&r.get::<_, i64>(0)) else {
             continue;
-        }
-        let mode: String = r.get(2);
-        let e = locks.entry(name).or_insert_with(|| mode.clone());
+        };
+        let mode: String = r.get(1);
+        let e = locks.entry((*name).clone()).or_insert_with(|| mode.clone());
         if level(&mode) > level(e) {
             *e = mode;
         }
     }
-    let scanned = client
-        .query(
-            "SELECT schemaname::text, relname::text FROM pg_stat_xact_user_tables \
-             WHERE seq_scan > 0",
-            &[],
-        )
-        .await
-        .unwrap()
+    let scans_after = scans(client).await;
+    let scanned = scans_after
         .into_iter()
-        .map(|r| QualifiedName::new(r.get::<_, String>(0), r.get::<_, String>(1)))
+        .filter(|(n, count)| {
+            before.contains_key(n) && scans_before.get(n).is_none_or(|b| b < count)
+        })
+        .map(|(n, _)| n)
         .collect();
     run(client, "COMMIT").await;
     let rewritten = before
         .iter()
-        .filter(|(n, file)| after.get(*n).is_some_and(|f| f != *file))
+        .filter(|(n, (file, _))| after.get(*n).is_some_and(|(f, _)| f != file))
         .map(|(n, _)| n.clone())
         .collect();
     Observed {
@@ -458,7 +474,7 @@ async fn a_rewrite_and_a_scan_are_declared_where_postgres_does_them() {
                 assert!(declared.scan && seen.scanned.contains(&table));
             }
             morm_migrate::ops::OpKind::SetNotNull { to: false, .. } => {
-                assert!(!declared.scan && seen.scanned.is_empty());
+                assert!(!declared.scan && seen.scanned.is_empty(), "{:?}", seen.scanned);
             }
             _ => {}
         }
