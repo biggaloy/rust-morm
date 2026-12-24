@@ -192,13 +192,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-5 Decisions; 0 read, 5 in text.
+7 Decisions; 0 read, 7 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
 - in text: Step 07's questions (2026-12-24) (IDs here: R-0175, R-0243)
 - in text: Step 07's review 1 (2026-12-24) (IDs here: R-0243)
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
+- in text: Step 07's fix round 1 (2026-12-24) (names the step)
+- in text: Step 07's fix 1 questions (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
@@ -541,7 +543,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-17 Decisions; 0 read, 17 in text.
+18 Decisions; 0 read, 18 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -560,10 +562,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07 built (2026-12-24) (names the step)
 - in text: Step 07's review 1 (2026-12-24) (names the step)
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
+- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-1301, T-0337)
 
 ## Step 18: Updates and deletes
 
-8 Decisions; 0 read, 8 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Step 02 third review, DJ3 (IDs here: T-0286; spans: 15 here)
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0381, R-0384; spans: 3 here)
@@ -573,6 +576,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 6 landed (2026-12-09) (IDs here: T-0332; spans: 1 here)
 - in text: Step 07's review 1 (2026-12-24) (names the step)
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
+- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0362)
 
 ## Step 19: Upsert
 
@@ -667,8 +671,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 23: JSON output and schemas
 
-0 Decisions; 0 read, 0 in text.
+2 Decisions; 0 read, 2 in text.
 
+- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0483)
+- in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0483)
 
 ## Step 24: Hooks and write ordering
 
@@ -685,8 +691,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 26: Groups on queries
 
-0 Decisions; 0 read, 0 in text.
+1 Decisions; 0 read, 1 in text.
 
+- in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0259)
 
 ## Step 27: Transactional outbox
 
@@ -699,12 +706,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 28: Registration and `morm-mgr`
 
-4 Decisions; 0 read, 4 in text.
+6 Decisions; 0 read, 6 in text.
 
 - in text: Step 28 built (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's question (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's review 1 (2026-12-24) (names the step)
 - in text: Step 28's review 1 choices (2026-12-24) (names the step)
+- in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0045, R-0046)
+- in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 
 ## Step 29: Schema IR, catalog and scratch
 
@@ -777,12 +786,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 35: Managed objects: declarations
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Third review corrections (IDs here: R-0964, R-0990; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: How `plpgsql_check` runs (IDs here: R-1065, T-0191; spans: 4 here; `PERFORM 'PRAGMA:...'` in 50, 55, 59; `makemigrations` in 38, 50, 55, 59; `plpgsql_check` in 38, 50, 55, 59; `plpgsql_check.mode` in 55, 59)
 - in text: Step 28 built (2026-12-24) (names the step)
 - in text: Step 28's question (2026-12-24) (names the step)
+- in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0530)
 
 ## Step 36: Managed objects: catalog and ops
 
@@ -848,7 +858,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-51 Decisions; 0 read, 51 in text.
+52 Decisions; 0 read, 52 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -901,16 +911,18 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's focused check 5 (2026-12-23) (IDs here: R-1305)
 - in text: Step 13's check 5 choices (2026-12-23) (IDs here: T-0339)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-0612, T-0220, T-0339)
+- in text: Step 28's fix round 1 (2026-12-24) (names the step)
 
 ## Step 42: `morm-admin init` and project setup
 
-5 Decisions; 0 read, 5 in text.
+6 Decisions; 0 read, 6 in text.
 
 - in text: Per-transaction `search_path` (EQ2) (names the step; spans: 19 here)
 - in text: `init` writes a found socket loudly (ER2) (IDs here: R-0107, R-1280, R-1281, T-0324; spans: 15 here)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1281, R-1287, T-0328; spans: 9 here)
 - in text: `morm-mgr` is a member of the app's workspace (IDs here: R-0058, R-1287, T-0328; spans: 11 here; 1 explained below)
 - in text: Fifteenth review fixed (ES1 to ES5) (IDs here: R-1280; spans: 6 here; `shape_cache = 0` in 10, 14, 20, 41, 50; `statement_cache = 0` in 10, 14, 20, 41, 50; 1 explained below)
+- in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0058)
 
 ## Step 43: `morm-admin doctor`
 
@@ -929,12 +941,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 45: `sql!`, `check-sql`, test support and the loop detector
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Step 02's proofs, DA to DE (names the step; spans: 12 here; `db.transaction(f).retry(n)` in 02; `spikes/` in 02)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0431, T-0296; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1243, T-0303; spans: 4 here; `purge` in 14, 20, 38, 41, 44, 50, 52, 55, 59; 3 explained below)
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1243; spans: 4 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `purge` in 14, 20, 38, 39, 50, 52, 55, 59; `standard_conforming_strings` in 14, 39, 50, 59; `standard_conforming_strings = on` in 14, 39, 59)
+- in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 
 ## Step 46: `morm-admin size`
 
