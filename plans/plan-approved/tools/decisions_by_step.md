@@ -192,7 +192,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-7 Decisions; 0 read, 7 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -201,6 +201,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
 - in text: Step 07's fix round 1 (2026-12-24) (names the step)
 - in text: Step 07's fix 1 questions (2026-12-24) (names the step)
+- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0175)
 
 ## Step 08: Group declarations and masks
 
@@ -671,10 +672,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 23: JSON output and schemas
 
-2 Decisions; 0 read, 2 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0483)
 - in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0483)
+- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0483)
 
 ## Step 24: Hooks and write ordering
 
@@ -691,9 +693,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 26: Groups on queries
 
-1 Decisions; 0 read, 1 in text.
+2 Decisions; 0 read, 2 in text.
 
 - in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0259)
+- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0259)
 
 ## Step 27: Transactional outbox
 
