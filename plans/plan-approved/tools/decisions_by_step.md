@@ -709,7 +709,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 28: Registration and `morm-mgr`
 
-7 Decisions; 0 read, 7 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Step 28 built (2026-12-24) (IDs here: R-0046)
 - in text: Step 28's question (2026-12-24) (IDs here: R-0046)
@@ -718,6 +718,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 28's fix round 1 (2026-12-24) (IDs here: R-0045, R-0046)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0046)
+- in text: Step 28's review 2 (2026-12-24) (names the step)
+- in text: Step 28's review 2 choices (2026-12-24) (names the step)
 
 ## Step 29: Schema IR, catalog and scratch
 
