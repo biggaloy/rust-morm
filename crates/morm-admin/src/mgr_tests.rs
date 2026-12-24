@@ -1232,6 +1232,156 @@ fn required_features_count_and_a_proc_macros_dependencies_dont() {
     );
 }
 
+// S28-23: cargo turns a required `dep/feature` on for every member with a
+// dependency of that key. When another member's dependency of that key is a
+// different crate, plain or optional, it's refused before cargo runs, naming
+// both members, the key and the crates; the same crate under that key is
+// fine. A failure of `cargo metadata` with the required features on doesn't
+// carry the hint about morm-mgr's marker lines.
+// covers: R-0046
+#[test]
+fn a_required_feature_of_a_key_another_member_uses_for_another_crate_is_refused() {
+    let dir = fixture("required-key");
+    exclude(&dir, &["rx", "other"]);
+    package(
+        &dir.join("rx"),
+        "morm-mgr-rx",
+        &morm_dep(),
+        "[workspace]\n\n[features]\nextra = []\n",
+        &format!("#[cfg(feature = \"extra\")]\n{}", model_lib("rx_extra")),
+    );
+    package(
+        &dir.join("other"),
+        "morm-mgr-other",
+        &morm_dep(),
+        "[workspace]\n\n[features]\nextra = []\n",
+        &model_lib("other_t"),
+    );
+    append(
+        &dir.join("app/Cargo.toml"),
+        "rx = { package = \"morm-mgr-rx\", path = \"../rx\" }\n\n\
+         [[example]]\nname = \"demo\"\nrequired-features = [\"rx/extra\"]\n",
+    );
+    write(&dir.join("app/examples/demo.rs"), "fn main() {}\n");
+    let shop = dir.join("shop/Cargo.toml");
+    let shop_toml = read(&shop);
+    let env = clean_env();
+
+    // The same crate under the same key in another member: fine.
+    write(
+        &shop,
+        &format!("{shop_toml}rx = {{ package = \"morm-mgr-rx\", path = \"../rx\" }}\n"),
+    );
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    assert!(tables(&m).contains(&"rx_extra"), "{:?}", tables(&m));
+
+    // Another crate under that key, plainly and optionally: refused, before
+    // cargo could stop on its resolver error or turn the optional one on.
+    for (how, decl) in [
+        (
+            "plain",
+            "rx = { package = \"morm-mgr-other\", path = \"../other\" }\n",
+        ),
+        (
+            "optional",
+            "rx = { package = \"morm-mgr-other\", path = \"../other\", optional = true }\n",
+        ),
+    ] {
+        write(&shop, &format!("{shop_toml}{decl}"));
+        let e = manifest_with(&dir, &env).unwrap_err().to_string();
+        assert!(
+            e.starts_with(
+                "morm-mgr-app's example demo requires `rx/extra`, a feature of its dependency \
+                 `rx` (morm-mgr-rx at "
+            ) && e.contains("but morm-mgr-shop also has a dependency `rx`, on morm-mgr-other at ")
+                && e.contains("Give the dependency another key in ")
+                && !e.contains(CRATES_BEGIN),
+            "{how}: {e}"
+        );
+    }
+    // The fix the message names: another key in the example's package.
+    write(
+        &shop,
+        &format!("{shop_toml}rx = {{ package = \"morm-mgr-other\", path = \"../other\" }}\n"),
+    );
+    let app = dir.join("app/Cargo.toml");
+    write(
+        &app,
+        &read(&app)
+            .replace("rx = { package", "rx2 = { package")
+            .replace("\"rx/extra\"", "\"rx2/extra\""),
+    );
+    let m = manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+    let t = tables(&m);
+    assert!(t.contains(&"rx_extra") && t.contains(&"other_t"), "{t:?}");
+
+    // cargo's own error with the features on: no hint about the markers.
+    write(
+        &app,
+        &read(&app).replace("\"rx2/extra\"", "\"rx2/missing\""),
+    );
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with("cargo metadata --features ")
+            && e.contains("for every workspace member with a dependency of that key")
+            && !e.contains(CRATES_BEGIN),
+        "{e}"
+    );
+}
+
+// S28-24, choice 35: a member whose morm dependency only a required feature
+// turns on has its binary built under the cfg with that feature, so a model
+// in it stops the manifest build with the binary-crate error instead of
+// being left out.
+// covers: R-0046
+#[test]
+fn a_model_in_a_binary_whose_morm_only_a_required_feature_turns_on_stops_the_build() {
+    let dir = fixture("required-orm");
+    let ws = read(&dir.join("Cargo.toml")).replace("\"shop\"]", "\"shop\", \"opt\"]");
+    write(&dir.join("Cargo.toml"), &ws);
+    package(
+        &dir.join("opt"),
+        "morm-mgr-opt",
+        "morm = { workspace = true, optional = true }",
+        "[features]\norm = [\"dep:morm\"]\n\n\
+         [[bin]]\nname = \"ormtool\"\npath = \"src/ormtool.rs\"\nrequired-features = [\"orm\"]\n",
+        "",
+    );
+    let tool = dir.join("opt/src/ormtool.rs");
+    write(&tool, "fn main() {}\n");
+    let env = clean_env();
+    manifest_with(&dir, &env).unwrap_or_else(|e| panic!("{e}"));
+
+    write(
+        &tool,
+        "#[morm::model(table = \"in_ormtool\")]\npub struct M {\n    pub x: i64,\n}\n\n\
+         fn main() {}\n",
+    );
+    let e = manifest_with(&dir, &env).unwrap_err().to_string();
+    assert!(
+        e.starts_with(
+            "building morm-mgr-opt's binary ormtool with its required features (orm) and --cfg \
+             morm_mgr"
+        ),
+        "{e}"
+    );
+    let stderr = build_stderr(
+        &dir,
+        &[
+            "-p",
+            "morm-mgr-opt",
+            "--bin",
+            "ormtool",
+            "--features",
+            "orm",
+        ],
+    );
+    assert!(
+        stderr.contains("model `M` is in a binary crate"),
+        "{stderr}"
+    );
+}
+
 // A crate from a git repository is written with its own source and
 // reference, so cargo resolves the one crate the workspace uses, not a
 // second copy. On the small workspace, with its stand-in morm moved into
@@ -1332,7 +1482,7 @@ fn each_source_is_written_as_cargo_resolves_it() {
         example: false,
         required: Vec::new(),
         proc_macro: false,
-        dep_keys: Vec::new(),
+        deps: Vec::new(),
     };
     let mgr = Path::new("/w/morm-mgr");
     assert_eq!(

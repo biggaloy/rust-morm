@@ -189,12 +189,24 @@ fn metadata_run(
              binaries and examples)"
         )
     };
+    // The first run has no features: a stale line between the markers stops
+    // it there. A later run fails on what the features turn on, which the
+    // markers' hint wouldn't fix.
     let out = stdout_of(cmd, &what).map_err(|e| {
-        err(format!(
-            "{e}. If cargo names a dependency of {PACKAGE} between its `{CRATES_BEGIN}` and \
-             `{CRATES_END}` lines that no longer exists, delete the lines between those two; \
-             morm-admin writes them again"
-        ))
+        if features.is_empty() {
+            err(format!(
+                "{e}. If cargo names a dependency of {PACKAGE} between its `{CRATES_BEGIN}` \
+                 and `{CRATES_END}` lines that no longer exists, delete the lines between \
+                 those two; morm-admin writes them again"
+            ))
+        } else {
+            err(format!(
+                "{e}. Cargo turns each of these on for every workspace member with a \
+                 dependency of that key, not only the binary's or example's package; if \
+                 cargo names another member, give the dependency another key in the \
+                 binary's or example's package"
+            ))
+        }
     })?;
     json::parse(&out).map_err(|e| err(format!("cargo metadata: {e}")))
 }
@@ -248,9 +260,23 @@ struct Package<'v> {
     required: Vec<(Kind, &'v str, Vec<&'v str>)>,
     /// Its library is a proc-macro, compiled for the compiler.
     proc_macro: bool,
-    /// Its dependencies as its `Cargo.toml` declares them: (key, package
-    /// name).
-    dep_keys: Vec<(&'v str, &'v str)>,
+    /// Its dependencies of every kind and platform, as its `Cargo.toml`
+    /// declares them.
+    deps: Vec<Dep<'v>>,
+}
+
+/// A dependency as a package's `Cargo.toml` declares it.
+struct Dep<'v> {
+    /// The key it's declared under.
+    key: &'v str,
+    /// Its package's name.
+    name: &'v str,
+    /// Its source (a registry or git), when it isn't a path.
+    source: Option<&'v str>,
+    /// Its path, when it is one.
+    path: Option<&'v str>,
+    /// Its version requirement.
+    req: &'v str,
 }
 
 /// A package's node in `cargo metadata`'s resolved graph.
@@ -683,9 +709,14 @@ fn platform_only(all: &Graph<'_>, id: &str, from: &str, to: &str, triple: &str) 
 /// Every member binary's and example's `required-features`, as one
 /// `cargo metadata --features` list: a feature of its own package as
 /// `<package>/<feature>`, a dependency's as written, which cargo applies
-/// to every member with a dependency of that name. A dependency named like
-/// another member, but not that member, is refused: cargo would take the
-/// feature for that member's.
+/// to every member with a dependency of that key. So two refusals, before
+/// cargo runs: a dependency keyed like another member but not that member,
+/// since cargo would take the feature for that member's; and a dependency
+/// whose key another member uses for a different crate, since cargo would
+/// turn the feature on there too, stopping with a resolver error or adding
+/// a crate the app never builds. A dependency counts as the same when it's
+/// declared the same way (package, source or path, version requirement) or
+/// cargo resolves both to one package.
 fn required_features(meta: &Value) -> Result<Vec<String>, MgrError> {
     let g = Graph::of(meta)?;
     let members: Vec<&Package<'_>> = members(meta)?
@@ -702,7 +733,7 @@ fn required_features(meta: &Value) -> Result<Vec<String>, MgrError> {
                 };
                 let dep = dep.trim_end_matches('?');
                 let other = members.iter().any(|m| m.name == dep)
-                    && p.dep_keys.iter().any(|(k, n)| *k == dep && *n != dep);
+                    && p.deps.iter().any(|d| d.key == dep && d.name != dep);
                 if other {
                     return Err(err(format!(
                         "{}'s {} {target} requires `{f}`, a feature of its dependency `{dep}`, \
@@ -714,11 +745,71 @@ fn required_features(meta: &Value) -> Result<Vec<String>, MgrError> {
                         p.dir.join("Cargo.toml").display()
                     )));
                 }
+                let own: Vec<&Dep<'_>> = p.deps.iter().filter(|d| d.key == dep).collect();
+                for m in members.iter().filter(|m| m.id != p.id) {
+                    let Some(theirs) = m.deps.iter().find(|t| {
+                        t.key == dep
+                            && !own.iter().any(|o| {
+                                same_decl(o, t)
+                                    || resolved(meta, p.id, dep)
+                                        .is_some_and(|id| resolved(meta, m.id, dep) == Some(id))
+                            })
+                    }) else {
+                        continue;
+                    };
+                    return Err(err(format!(
+                        "{}'s {} {target} requires `{f}`, a feature of its dependency `{dep}` \
+                         ({}), but {} also has a dependency `{dep}`, on {}, and cargo turns \
+                         `{f}` on for every member's dependency of that key: the manifest \
+                         build would stop on cargo's resolver error, or build a crate the app \
+                         doesn't. Give the dependency another key in {}",
+                        p.name,
+                        kind.noun(),
+                        own.first().map_or_else(|| "?".to_owned(), |o| describe(o)),
+                        m.name,
+                        describe(theirs),
+                        p.dir.join("Cargo.toml").display()
+                    )));
+                }
                 out.insert((*f).to_owned());
             }
         }
     }
     Ok(out.into_iter().collect())
+}
+
+/// The package id cargo resolves member `id`'s dependency `key` to, of any
+/// kind, when the graph has it (an optional dependency that's off doesn't).
+fn resolved<'v>(meta: &'v Value, id: &str, key: &str) -> Option<&'v str> {
+    let code = key.replace('-', "_");
+    list(meta.get("resolve")?, "nodes")
+        .ok()?
+        .iter()
+        .find(|n| n.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(|n| list(n, "deps").ok())?
+        .iter()
+        .find(|d| d.get("name").and_then(Value::as_str) == Some(code.as_str()))
+        .and_then(|d| d.get("pkg").and_then(Value::as_str))
+}
+
+/// Two dependencies declared on the same crate: the same package from the
+/// same path, or from the same source with the same version requirement.
+fn same_decl(a: &Dep<'_>, b: &Dep<'_>) -> bool {
+    a.name == b.name
+        && match (a.path, b.path) {
+            (Some(x), Some(y)) => x == y,
+            (None, None) => a.source == b.source && a.req == b.req,
+            _ => false,
+        }
+}
+
+/// A dependency's crate, for a message: its package and where it comes from.
+fn describe(d: &Dep<'_>) -> String {
+    match (d.path, d.source) {
+        (Some(path), _) => format!("{} at {path}", d.name),
+        (None, Some(source)) => format!("{} {} from {source}", d.name, d.req),
+        (None, None) => format!("{} {}", d.name, d.req),
+    }
 }
 
 /// One package of `cargo metadata`'s `packages`.
@@ -761,11 +852,16 @@ fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
             .and_then(Value::as_array)
             .is_some_and(|k| k.iter().any(|k| k.as_str() == Some("proc-macro")))
     });
-    let mut dep_keys = Vec::new();
+    let mut deps = Vec::new();
     for d in list(p, "dependencies")? {
         let name = text(d, "name")?;
-        let key = d.get("rename").and_then(Value::as_str).unwrap_or(name);
-        dep_keys.push((key, name));
+        deps.push(Dep {
+            key: d.get("rename").and_then(Value::as_str).unwrap_or(name),
+            name,
+            source: d.get("source").and_then(Value::as_str),
+            path: d.get("path").and_then(Value::as_str),
+            req: d.get("req").and_then(Value::as_str).unwrap_or(""),
+        });
     }
     Ok(Package {
         id: text(p, "id")?,
@@ -779,7 +875,7 @@ fn package_of(p: &Value) -> Result<Package<'_>, MgrError> {
         example,
         required,
         proc_macro,
-        dep_keys,
+        deps,
     })
 }
 
