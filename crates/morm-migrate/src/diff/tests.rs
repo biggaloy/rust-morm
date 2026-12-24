@@ -406,6 +406,10 @@ fn every_kind() -> Vec<Op> {
             from: false,
             to: true,
         },
+        OpKind::ValidateNotNull {
+            table: t.clone(),
+            column: "a".into(),
+        },
         OpKind::SetDefault {
             table: t.clone(),
             column: "a".into(),

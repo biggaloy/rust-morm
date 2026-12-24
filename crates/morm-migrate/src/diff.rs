@@ -504,6 +504,20 @@ fn column_ops(
             from: was.not_null,
             to: col.not_null,
         });
+    } else if col.not_null && was.not_null_validated != col.not_null_validated {
+        // Postgres 18's NOT NULL ... NOT VALID, on one side (R-0528).
+        let kind = if col.not_null_validated {
+            OpKind::ValidateNotNull {
+                table: table.clone(),
+                column: name.to_owned(),
+            }
+        } else {
+            OpKind::InvalidateNotNull {
+                table: table.clone(),
+                column: name.to_owned(),
+            }
+        };
+        push(kind);
     }
     match (&was.identity, &col.identity) {
         (None, Some(identity)) => {

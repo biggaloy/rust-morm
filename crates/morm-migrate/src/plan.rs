@@ -77,7 +77,7 @@ fn rank(op: &Op) -> u8 {
         | OpKind::DropIndex { .. } => 1,
         OpKind::DropIdentity { .. } | OpKind::ReplaceIdentityWithDefault(_) => 2,
         OpKind::SetDefault { to: None, .. } => 3,
-        OpKind::SetNotNull { to: false, .. } => 4,
+        OpKind::SetNotNull { to: false, .. } | OpKind::InvalidateNotNull { .. } => 4,
         OpKind::DropColumn { .. } => 5,
         OpKind::DropTable { .. } => 6,
         OpKind::DropExtension { .. } => 7,
@@ -87,7 +87,7 @@ fn rank(op: &Op) -> u8 {
         OpKind::AddColumn { .. } => 12,
         OpKind::SetType { .. } => 13,
         OpKind::SetDefault { .. } => 14,
-        OpKind::SetNotNull { .. } => 15,
+        OpKind::SetNotNull { .. } | OpKind::ValidateNotNull { .. } => 15,
         OpKind::AddIdentity { .. }
         | OpKind::SetIdentity { .. }
         | OpKind::ReplaceDefaultWithIdentity(_) => 16,
@@ -132,6 +132,8 @@ fn object(op: &Op) -> String {
         | OpKind::DropIndex { name, .. } => name.clone(),
         OpKind::SetType { column, .. }
         | OpKind::SetNotNull { column, .. }
+        | OpKind::ValidateNotNull { column, .. }
+        | OpKind::InvalidateNotNull { column, .. }
         | OpKind::SetDefault { column, .. }
         | OpKind::AddIdentity { column, .. }
         | OpKind::DropIdentity { column, .. }

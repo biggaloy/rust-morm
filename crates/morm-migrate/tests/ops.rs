@@ -456,7 +456,15 @@ async fn every_op_and_its_inverse_move_a_database_between_both_states() {
     let missing: Vec<&str> = KINDS
         .iter()
         .copied()
-        .filter(|k| !exercised.contains(k) && *k != "change_primary_key")
+        .filter(|k| {
+            !exercised.contains(k)
+                && !matches!(
+                    *k,
+                    // Exercised by the tests below: a partition's held key,
+                    // and Postgres 18's NOT NULL ... NOT VALID.
+                    "change_primary_key" | "validate_not_null" | "invalidate_not_null"
+                )
+        })
         .collect();
     assert!(missing.is_empty(), "no case exercises {missing:?}");
 }
@@ -703,4 +711,46 @@ async fn what_a_child_or_a_partition_holds_yields_one_op_on_the_parent() {
     assert_eq!(a.read().await.unwrap(), live);
     m.drop().await.unwrap();
     a.drop().await.unwrap();
+}
+
+// Postgres 18's NOT NULL ... NOT VALID: a column whose NOT NULL isn't
+// validated gives one op that validates it, and its inverse puts it back
+// NOT VALID, each moving the database between both states exactly. Before
+// 18 the server refuses the form, so the state can't arise there.
+// covers: T-0119, R-0553
+#[tokio::test]
+async fn a_not_valid_not_null_is_validated_and_back() {
+    let probe = database("").await;
+    let major = common::major(probe.session().client()).await;
+    let refused = probe
+        .session()
+        .client()
+        .batch_execute("CREATE TABLE x (v integer); ALTER TABLE x ADD CONSTRAINT x_v_not_null NOT NULL v NOT VALID;")
+        .await
+        .is_err();
+    probe.drop().await.unwrap();
+    if major < 18 {
+        assert!(refused, "Postgres {major} took NOT NULL ... NOT VALID");
+        return;
+    }
+    let case = Case {
+        name: "not valid",
+        before: "CREATE TABLE nv (id integer, v integer); INSERT INTO nv VALUES (1, 1); \
+                 ALTER TABLE nv ADD CONSTRAINT nv_v_not_null NOT NULL v NOT VALID;",
+        after: "CREATE TABLE nv (id integer, v integer NOT NULL);",
+        rows: "INSERT INTO nv VALUES (2, 2);",
+        kinds: &["validate_not_null"],
+    };
+    let (mut db, before, after) = sides(&case).await;
+    let up = plan(diff(&before, &after));
+    let names: Vec<&str> = up.ops().map(Op::name).collect();
+    assert_eq!(names, ["validate_not_null"]);
+    run(db.session().client(), case.rows).await;
+    check_ops(db.session().client(), &up, case.name).await;
+    assert_eq!(db.read().await.unwrap(), after);
+    check_ops(db.session().client(), &up.inverse(), case.name).await;
+    assert_eq!(db.read().await.unwrap(), before);
+    apply(db.session().client(), &up).await;
+    assert_eq!(db.read().await.unwrap(), after);
+    db.drop().await.unwrap();
 }

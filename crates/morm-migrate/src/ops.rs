@@ -131,6 +131,24 @@ pub enum OpKind {
         /// Whether it's `NOT NULL` after.
         to: bool,
     },
+    /// `SET NOT NULL` on a column whose Postgres 18 `NOT NULL ... NOT
+    /// VALID` isn't validated, which validates it (R-0528).
+    ValidateNotNull {
+        /// The table.
+        table: QualifiedName,
+        /// The column.
+        column: String,
+    },
+    /// A validated `NOT NULL` dropped and added back `NOT VALID`, on
+    /// Postgres 18: [`OpKind::ValidateNotNull`]'s inverse. It's named
+    /// `<table>_<column>_not_null`, the name Postgres gives one; the IR
+    /// holds a column's nullability, not its name.
+    InvalidateNotNull {
+        /// The table.
+        table: QualifiedName,
+        /// The column.
+        column: String,
+    },
     /// `SET DEFAULT` or `DROP DEFAULT`.
     SetDefault {
         /// The table.
@@ -621,6 +639,8 @@ pub const KINDS: &[&str] = &[
     "drop_column",
     "set_type",
     "set_not_null",
+    "validate_not_null",
+    "invalidate_not_null",
     "set_default",
     "add_identity",
     "drop_identity",
@@ -838,6 +858,14 @@ fn attribute(table: &QualifiedName, column: &str) -> String {
     )
 }
 
+/// Whether the column `a` has a Postgres 18 `NOT NULL ... NOT VALID` not
+/// validated since.
+fn invalid_not_null() -> String {
+    "EXISTS (SELECT 1 FROM pg_constraint n WHERE n.conrelid = a.attrelid AND n.contype = 'n' \
+     AND n.conkey = ARRAY[a.attnum] AND NOT n.convalidated)"
+        .to_owned()
+}
+
 /// The SQL reading a constraint's `pg_constraint` row, as `k`, in a `FROM`.
 fn constraint_row(table: &QualifiedName, name: &str) -> String {
     format!(
@@ -906,6 +934,8 @@ impl OpKind {
             OpKind::DropColumn { .. } => "drop_column",
             OpKind::SetType { .. } => "set_type",
             OpKind::SetNotNull { .. } => "set_not_null",
+            OpKind::ValidateNotNull { .. } => "validate_not_null",
+            OpKind::InvalidateNotNull { .. } => "invalidate_not_null",
             OpKind::SetDefault { .. } => "set_default",
             OpKind::AddIdentity { .. } => "add_identity",
             OpKind::DropIdentity { .. } => "drop_identity",
@@ -939,6 +969,8 @@ impl OpKind {
             | OpKind::DropColumn { table, .. }
             | OpKind::SetType { table, .. }
             | OpKind::SetNotNull { table, .. }
+            | OpKind::ValidateNotNull { table, .. }
+            | OpKind::InvalidateNotNull { table, .. }
             | OpKind::SetDefault { table, .. }
             | OpKind::AddIdentity { table, .. }
             | OpKind::DropIdentity { table, .. }
@@ -1068,6 +1100,27 @@ impl OpKind {
                 quote(column),
                 if *to { "SET" } else { "DROP" }
             )],
+            OpKind::ValidateNotNull { table, column } => vec![format!(
+                "{} ALTER COLUMN {} SET NOT NULL",
+                alter(table),
+                quote(column)
+            )],
+            OpKind::InvalidateNotNull { table, column } => vec![
+                format!(
+                    "{} ALTER COLUMN {} DROP NOT NULL",
+                    alter(table),
+                    quote(column)
+                ),
+                format!(
+                    "{} ADD CONSTRAINT {} NOT NULL {} NOT VALID",
+                    alter(table),
+                    quote(&morm_core::names::fit_name(&format!(
+                        "{}_{column}_not_null",
+                        table.name
+                    ))),
+                    quote(column)
+                ),
+            ],
             OpKind::SetDefault {
                 table, column, to, ..
             } => vec![match to {
@@ -1320,6 +1373,12 @@ impl OpKind {
                 from: to,
                 to: from,
             },
+            OpKind::ValidateNotNull { table, column } => {
+                OpKind::InvalidateNotNull { table, column }
+            }
+            OpKind::InvalidateNotNull { table, column } => {
+                OpKind::ValidateNotNull { table, column }
+            }
             OpKind::SetDefault {
                 table,
                 column,
@@ -1468,6 +1527,12 @@ impl OpKind {
                 rewrite: false,
                 scan: *to,
             },
+            OpKind::ValidateNotNull { table, .. } => Locks {
+                tables: on(table, AccessExclusive),
+                rewrite: false,
+                scan: true,
+            },
+            OpKind::InvalidateNotNull { table, .. } => plain(on(table, AccessExclusive)),
             OpKind::SetDefault { table, .. } => plain(on(table, AccessExclusive)),
             OpKind::AddIdentity { table, .. }
             | OpKind::ReplaceDefaultWithIdentity(IdentitySwap { table, .. })
@@ -1639,6 +1704,16 @@ impl OpKind {
             OpKind::SetNotNull {
                 table, column, to, ..
             } => column_has(table, column, &format!("a.attnotnull = {to}")),
+            // Postgres 18's NOT NULL rows: none before 18, so a validated
+            // column reads as validated on every version.
+            OpKind::ValidateNotNull { table, column } => column_has(
+                table,
+                column,
+                &format!("a.attnotnull AND NOT {}", invalid_not_null()),
+            ),
+            OpKind::InvalidateNotNull { table, column } => {
+                column_has(table, column, &invalid_not_null())
+            }
             OpKind::SetDefault {
                 table, column, to, ..
             } => default_is(table, column, to),
