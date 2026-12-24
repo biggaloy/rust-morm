@@ -138,7 +138,7 @@ pub mod __private {
         Redacted, RedactedPatch, SecretSeed, SetPatch, SetPatchSeed, missing_field,
     };
     #[cfg(feature = "decimal")]
-    pub use crate::values::{ExactDecimal, ExactSeed, ExactShape};
+    pub use crate::values::{ExactDecimal, ExactSeed, ExactShape, bypasses_exact};
 
     /// The built-in bases, by the names `base = ".."` takes.
     pub mod bases {

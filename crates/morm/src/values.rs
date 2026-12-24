@@ -193,8 +193,44 @@ impl<'de, T: serde::Deserialize<'de>> serde::de::DeserializeSeed<'de> for PlainS
     type Value = T;
 
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
+        #[cfg(feature = "decimal")]
+        if bypasses_exact(core::any::type_name::<T>()) {
+            return Err(<D::Error as serde::de::Error>::custom(format_args!(
+                "morm can't parse a `{}` exactly: it holds a Decimal that morm's strict \
+                 parsing doesn't cover, so it's refused rather than rounded; this is a morm \
+                 bug, please report it",
+                core::any::type_name::<T>()
+            )));
+        }
         T::deserialize(d)
     }
+}
+
+/// The guard behind [`PlainSeed`] (S7-11): whether a type, by its name,
+/// is built only from the standard library's, morm's and rust_decimal's
+/// types and holds a `Decimal`. Such a type should have taken
+/// [`ExactSeed`]; reaching rust_decimal's own `Deserialize` would take a
+/// JSON float and round it, so it's refused instead. A type of the
+/// application's own, such as `Money(Decimal)`, has its own `Deserialize`
+/// and is left to it.
+#[cfg(feature = "decimal")]
+#[doc(hidden)]
+pub fn bypasses_exact(name: &str) -> bool {
+    let mut holds = false;
+    for path in name
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+        .filter(|p| p.contains("::"))
+    {
+        let root = path.split("::").next().unwrap_or("");
+        if !matches!(
+            root,
+            "core" | "alloc" | "std" | "morm" | "morm_core" | "rust_decimal"
+        ) {
+            return false;
+        }
+        holds |= root == "rust_decimal" && path.ends_with("::Decimal");
+    }
+    holds
 }
 
 /// [`Body`]'s `SEED` for a type with nothing to parse strictly.
@@ -291,15 +327,15 @@ impl<T: ExactShape> ExactShape for Vec<T> {
 }
 
 #[cfg(feature = "decimal")]
-impl ExactShape for crate::types::Range<rust_decimal::Decimal> {
-    type Via = crate::types::Range<ExactDecimal>;
+impl<T: ExactShape> ExactShape for crate::types::Range<T> {
+    type Via = crate::types::Range<T::Via>;
     fn from_via(v: Self::Via) -> Self {
         use crate::types::Range;
         match v {
             Range::Empty => Range::Empty,
             Range::Bounds { lower, upper } => Range::Bounds {
-                lower: lower.map(|d| d.0),
-                upper: upper.map(|d| d.0),
+                lower: lower.map(T::from_via),
+                upper: upper.map(T::from_via),
             },
         }
     }
@@ -322,28 +358,16 @@ where
     }
 }
 
-macro_rules! exact_body {
-    ($($ty:ty),*) => {$(
-        #[cfg(feature = "decimal")]
-        impl Body<$ty> {
-            /// Parses the value strictly: no JSON float.
-            pub const SEED: ExactSeed<$ty> = ExactSeed(PhantomData);
-        }
-    )*};
+// Every `ExactShape`, whatever its depth of `Option`, `Vec` and `Range`,
+// takes the strict `SEED`, by this one generic impl rather than a list of
+// shapes, so no shape that holds a `Decimal` falls back to rust_decimal's
+// own `Deserialize` (S7-11). A type that isn't an `ExactShape` doesn't meet
+// the bound, so `Body::<T>::SEED` resolves to `PlainBody`'s.
+#[cfg(feature = "decimal")]
+impl<T: ExactShape> Body<T> {
+    /// Parses the value strictly: no JSON float.
+    pub const SEED: ExactSeed<T> = ExactSeed(PhantomData);
 }
-
-exact_body!(
-    rust_decimal::Decimal,
-    Option<rust_decimal::Decimal>,
-    Vec<rust_decimal::Decimal>,
-    Vec<Option<rust_decimal::Decimal>>,
-    Option<Vec<rust_decimal::Decimal>>,
-    Option<Vec<Option<rust_decimal::Decimal>>>,
-    crate::types::Range<rust_decimal::Decimal>,
-    Option<crate::types::Range<rust_decimal::Decimal>>,
-    Vec<crate::types::Range<rust_decimal::Decimal>>,
-    Option<Vec<crate::types::Range<rust_decimal::Decimal>>>
-);
 
 /// A `#[morm::columns]` set as a `patch` view parses it: whole, and on a
 /// `not_null` `Option` field, whose column can't hold NULL, `null` and a
