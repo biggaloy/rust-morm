@@ -17,7 +17,7 @@ use crate::groups::{GroupMask, Sudo};
 use crate::hooks::Hooks;
 use crate::model::{HasPk, Model};
 use crate::param::{Fits, Param, Params};
-use crate::pool::{ConnInfo, Pool, Pooled, Rule};
+use crate::pool::{ConnInfo, Pool, Rule};
 use crate::query::{
     AsSql, Delete, DeleteAll, DeleteBy, DeleteIds, DeleteQ, DeleteWhere, GetAllBy, GetQ, Insert,
     InsertMany, InsertStream, IntoKey, KeyArg, LoadRelated, Lock, Raw, Select, SetColumns,
@@ -647,15 +647,6 @@ impl Db {
         self.pool.opened()
     }
 
-    /// A connection checked out of the pool, through the internal query
-    /// entry point, returned when it drops. Not public API: a hidden accessor
-    /// for morm's tests to read a session's settings, which `contracts.md`
-    /// records under `impl Db` with what later steps do with it.
-    #[doc(hidden)]
-    pub async fn __client(&self) -> Result<Pooled<'_>> {
-        self.pool.checkout().await
-    }
-
     /// `min` and `max` as the pool runs them: `"auto"` worked out, and
     /// lowered to the connection budget. Not public API: for morm's tests.
     #[doc(hidden)]
@@ -835,13 +826,19 @@ impl Conn for Db {
         None
     }
 
-    #[expect(unused_variables, reason = "step 14 implements it")]
+    /// Takes one connection for one statement, runs it through the
+    /// connection's statement caches, and hands each row to `sink` while the
+    /// connection is held; the connection goes back to the pool after. A
+    /// stale statement or session outside a transaction is repaired here, by
+    /// the stale-session machine's rows A1 to A4, C1 and C2, and every error
+    /// is mapped through `__private::pg_error` (R-0434).
     async fn run<P, S>(&self, query: Query<'_, P>, sink: S) -> Result<S::Output>
     where
         P: Params + ?Sized,
         S: RowSink,
     {
-        unimplemented!("step 14")
+        let mut conn = self.pool.checkout().await?;
+        crate::exec::run(&mut conn, query, sink).await
     }
 }
 

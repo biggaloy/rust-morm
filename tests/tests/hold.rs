@@ -18,9 +18,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use morm::__private::Pooled;
 use morm::{Conn, Db, Error, Held, Query, RowSink};
 use morm_core::warn::Capture;
+use morm_tests::session;
 use morm_tests::{connect, endpoints, restart_server, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::{Client, Row};
@@ -144,9 +144,8 @@ async fn pid(conn: &impl Conn) -> i32 {
 }
 
 /// A pooled connection's backend pid.
-async fn pooled_pid(c: &mut Pooled<'_>) -> i32 {
-    let result = c.start().query_one("SELECT pg_backend_pid()", &[]).await;
-    c.finished(result).unwrap().get(0)
+async fn pooled_pid(db: &Db) -> i32 {
+    session::pid(db).await
 }
 
 async fn one(client: &Client, sql: &str) -> String {
@@ -311,45 +310,49 @@ async fn a_released_connection_is_closed_never_reused_and_its_slot_is_free_at_on
         .unwrap();
     held.listen("held_orders").await.unwrap();
     exec(&held, "SELECT pg_advisory_lock(1210)").await.unwrap();
-    // Holds count against max: with one held and one checked out, the pool
-    // is full.
-    let busy = db.__client().await.unwrap();
-    assert!(matches!(db.__client().await, Err(Error::PoolBusy)));
-    assert_eq!(db.pool_stats().size, 2);
-    held.release().await;
-    // The slot is free at once: the pool has one connection less, and a
-    // checkout gets a new one without waiting.
-    assert_eq!(db.pool_stats().size, 1);
-    let start = Instant::now();
-    let mut next = db.__client().await.unwrap();
-    assert!(start.elapsed() < Duration::from_millis(250));
-    drop(busy);
-    assert_ne!(pooled_pid(&mut next).await, held_pid);
-    drop(next);
+    // Holds count against max: with one held and one busy with a statement,
+    // the pool is full.
+    let sleeping = session::rows(&db, "SELECT pg_sleep(1.5)");
+    let checks = async {
+        let start = Instant::now();
+        while db.pool_stats().size < 2 {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(matches!(
+            session::rows(&db, "SELECT 1").await,
+            Err(Error::PoolBusy)
+        ));
+        assert_eq!(db.pool_stats().size, 2);
+        held.release().await;
+        // The slot is free at once: the pool has one connection less, and a
+        // checkout gets a new one without waiting.
+        assert_eq!(db.pool_stats().size, 1);
+        let start = Instant::now();
+        let next = pooled_pid(&db).await;
+        assert!(start.elapsed() < Duration::from_millis(250));
+        assert_ne!(next, held_pid);
+    };
+    let (slept, ()) = tokio::join!(sleeping, checks);
+    slept.unwrap();
     gone(&admin, held_pid, 1210, Duration::from_secs(5)).await;
     // Never reused: no connection the pool hands out is that session, and
-    // none carries its state.
-    let mut all = Vec::new();
-    for _ in 0..2 {
-        all.push(db.__client().await.unwrap());
-    }
-    for c in &mut all {
-        assert_ne!(pooled_pid(c).await, held_pid);
-        let result = c.start().query_one("SHOW work_mem", &[]).await;
-        assert_ne!(c.finished(result).unwrap().get::<_, String>(0), "7MB");
-        let result = c
-            .start()
-            .query_one("SELECT count(*) FROM pg_listening_channels()", &[])
-            .await;
-        assert_eq!(c.finished(result).unwrap().get::<_, i64>(0), 0);
-        let result = c
-            .start()
-            .query_one("SELECT to_regclass('pg_temp.held_scratch')::text", &[])
-            .await;
-        assert_eq!(
-            c.finished(result).unwrap().get::<_, Option<String>>(0),
-            None
-        );
+    // none carries its state: two statements at once, on both connections.
+    let rows = futures_util::future::join_all((0..2).map(|_| {
+        session::rows(
+            &db,
+            "SELECT pg_backend_pid(), current_setting('work_mem'), \
+             (SELECT count(*) FROM pg_listening_channels()), \
+             to_regclass('pg_temp.held_scratch')::text FROM pg_sleep(0.2)",
+        )
+    }))
+    .await;
+    for rows in rows {
+        let row = &rows.unwrap()[0];
+        assert_ne!(row.get::<_, i32>(0), held_pid);
+        assert_ne!(row.get::<_, String>(1), "7MB");
+        assert_eq!(row.get::<_, i64>(2), 0);
+        assert_eq!(row.get::<_, Option<String>>(3), None);
     }
 }
 
@@ -391,9 +394,7 @@ async fn max_holds_caps_holds_at_a_quarter_of_max_by_default() {
         "refused at once, not after a wait"
     );
     // Queries still get connections.
-    let mut c = db.__client().await.unwrap();
-    pooled_pid(&mut c).await;
-    drop(c);
+    pooled_pid(&db).await;
     a.release().await;
     let c = db.hold().await.unwrap();
     drop((b, c));
@@ -414,9 +415,12 @@ async fn max_holds_caps_holds_at_a_quarter_of_max_by_default() {
         db.hold().await.unwrap(),
     ];
     assert!(matches!(db.hold().await, Err(Error::PoolBusy)));
-    assert!(matches!(db.__client().await, Err(Error::PoolBusy)));
+    assert!(matches!(
+        session::rows(&db, "SELECT 1").await,
+        Err(Error::PoolBusy)
+    ));
     drop(held);
-    db.__client().await.unwrap();
+    session::rows(&db, "SELECT 1").await.unwrap();
 }
 
 // covers: T-0046, R-0697
@@ -745,7 +749,10 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
     );
     assert!(close >= released);
     assert!(matches!(db.hold().await, Err(Error::PoolClosed)));
-    assert!(matches!(db.__client().await, Err(Error::PoolClosed)));
+    assert!(matches!(
+        session::rows(&db, "SELECT 1").await,
+        Err(Error::PoolClosed)
+    ));
     drop(db);
 
     // A hold still open when shutdown_timeout runs out is closed.
@@ -804,24 +811,21 @@ async fn lose(admin: &Client, held: &Held) {
 /// `work_mem`, a `LISTEN`, the server keepalive or user timeout a hold over
 /// TCP sets, or a failed transaction.
 async fn pool_is_clean(db: &Db, n: usize, context: &str) {
-    let mut all = Vec::new();
-    for _ in 0..n {
-        all.push(db.__client().await.unwrap());
-    }
-    for c in &mut all {
-        let result = c
-            .start()
-            .query_one(
-                "SELECT current_setting('work_mem'), \
-                 (SELECT count(*) FROM pg_listening_channels())::int, \
-                 current_setting('tcp_keepalives_idle'), \
-                 current_setting('tcp_user_timeout')",
-                &[],
-            )
-            .await;
-        let row = c
-            .finished(result)
-            .unwrap_or_else(|e| panic!("{context}: {e}"));
+    // n statements at once, each holding its connection a while, so every
+    // connection the pool has runs one.
+    let all = futures_util::future::join_all((0..n).map(|_| {
+        session::rows(
+            db,
+            "SELECT current_setting('work_mem'), \
+             (SELECT count(*) FROM pg_listening_channels())::int, \
+             current_setting('tcp_keepalives_idle'), \
+             current_setting('tcp_user_timeout') FROM pg_sleep(0.2)",
+        )
+    }))
+    .await;
+    for rows in all {
+        let rows = rows.unwrap_or_else(|e| panic!("{context}: {e}"));
+        let row = &rows[0];
         assert_ne!(
             row.get::<_, String>(0),
             "9MB",
@@ -1276,9 +1280,7 @@ async fn a_listener_that_reconnects_then_reloads_then_reads_misses_nothing() {
     // Sent before the reload: kept.
     simple_rows(&admin, "NOTIFY orders, 'during the reload'").await;
     // Then reload what the listener serves, here through the pool.
-    let mut c = db.__client().await.unwrap();
-    pooled_pid(&mut c).await;
-    drop(c);
+    pooled_pid(&db).await;
     // Then read: nothing sent after the reconnect is missed.
     assert_eq!(next(&held).await.unwrap().payload, "during the reload");
     // listen() left the statements' report: the hold's first statement is
@@ -1499,11 +1501,13 @@ async fn a_hold_whose_on_connect_abandons_a_statement_never_puts_the_pool_over_m
             most
         },
         async {
-            let (a, b) = tokio::join!(db.__client(), db.__client());
-            let (mut a, mut b) = (a.unwrap(), b.unwrap());
-            pooled_pid(&mut a).await;
-            pooled_pid(&mut b).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Two statements at once, each holding its connection 300 ms.
+            let (a, b) = tokio::join!(
+                session::rows(&db, "SELECT pg_backend_pid() FROM pg_sleep(0.3)"),
+                session::rows(&db, "SELECT pg_backend_pid() FROM pg_sleep(0.3)")
+            );
+            a.unwrap();
+            b.unwrap();
         }
     );
     assert!(most <= 2, "{most} backends on a pool of max = 2");
@@ -1546,13 +1550,12 @@ async fn server_notices_are_logged_at_info_from_pooled_and_held_connections() {
     let db = s.db("max = 4\n").await;
     let _ = log::set_logger(&LOGGED);
     log::set_max_level(log::LevelFilter::Info);
-    let mut c = db.__client().await.unwrap();
-    let result = c
-        .start()
-        .batch_execute("DO $$ BEGIN RAISE WARNING 'morm notice from the pool'; END $$")
-        .await;
-    c.finished(result).unwrap();
-    drop(c);
+    session::rows(
+        &db,
+        "DO $$ BEGIN RAISE WARNING 'morm notice from the pool'; END $$",
+    )
+    .await
+    .unwrap();
     let held = db.hold().await.unwrap();
     exec(
         &held,

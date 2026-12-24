@@ -83,6 +83,13 @@ inventory = { version = "0.3.25", default-features = false }
 # #[tokio::test], and an in-memory server for a Db that runs nothing.
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }
 
+# The stale-session machine's loom test (T-0318): checks every interleaving
+# of its lock-free words under the weaker orderings Rust's memory model
+# allows, which real threads on x86-64 never show. Only under
+# `--cfg morm_loom`, its own cfg because tokio reads `--cfg loom`.
+[target.'cfg(morm_loom)'.dev-dependencies]
+loom = { version = "0.7.2", default-features = false }
+
 [features]
 # R-0049, R-0050, R-0052: time's timestamp types, Uuid and UUIDv7, and
 # Decimal, each on by default. chrono's timestamp types are opt-in: chrono
@@ -103,4 +110,4 @@ outbox = []
 [lints.rust]
 # morm-mgr builds morm with `--cfg morm_mgr`, which turns models' schema
 # metadata on (R-0223, proof 10).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(morm_mgr)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(morm_mgr)", "cfg(morm_loom)"] }

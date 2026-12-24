@@ -108,29 +108,21 @@ async fn every_session_shows_the_binarys_name_and_reports_utc_with_the_role_in_b
     );
     let mut backends = BTreeSet::new();
     for _ in 0..10 {
-        let mut held = Vec::new();
-        for _ in 0..3 {
-            held.push(db.__client().await.unwrap());
-        }
-        // At once, so PgBouncer gives each client its own server session.
-        let rows = futures_util::future::join_all(held.iter_mut().map(|c| async move {
-            let result = c
-                .start()
-                .simple_query(
-                    "SELECT current_setting('TimeZone'), a.application_name, a.pid::text FROM \
-                     pg_stat_activity a, pg_sleep(0.05) WHERE a.pid = pg_backend_pid()",
-                )
-                .await;
-            c.finished(result).unwrap()
+        // Three at once, through Conn::run, so PgBouncer gives each client
+        // its own server session.
+        let rows = futures_util::future::join_all((0..3).map(|_| {
+            morm_tests::session::rows(
+                &db,
+                "SELECT current_setting('TimeZone'), a.application_name::text, a.pid::text FROM \
+                 pg_stat_activity a, pg_sleep(0.05) WHERE a.pid = pg_backend_pid()",
+            )
         }))
         .await;
         for rows in rows {
-            let tokio_postgres::SimpleQueryMessage::Row(row) = &rows[1] else {
-                panic!("one row");
-            };
-            assert_eq!(row.get(0), Some("UTC"));
-            assert_eq!(row.get(1), Some(name.as_str()));
-            backends.insert(row.get(2).unwrap().to_owned());
+            let row = &rows.unwrap()[0];
+            assert_eq!(row.get::<_, &str>(0), "UTC");
+            assert_eq!(row.get::<_, &str>(1), name.as_str());
+            backends.insert(row.get::<_, String>(2));
         }
     }
     assert!(

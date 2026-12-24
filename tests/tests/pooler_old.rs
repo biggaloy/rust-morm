@@ -108,15 +108,9 @@ async fn with_options_ignored_the_role_at_utc_starts_the_pool_in_utc() {
     ));
     let db = Db::connect().await.unwrap();
     for _ in 0..10 {
-        let mut c = db.__client().await.unwrap();
-        let result = c
-            .start()
-            .simple_query("SELECT current_setting('TimeZone')")
-            .await;
-        let rows = c.finished(result).unwrap();
-        let tokio_postgres::SimpleQueryMessage::Row(row) = &rows[1] else {
-            panic!("one row");
-        };
-        assert_eq!(row.get(0), Some("UTC"));
+        assert_eq!(
+            morm_tests::session::one(&db, "SELECT current_setting('TimeZone')").await,
+            "UTC"
+        );
     }
 }

@@ -28,6 +28,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::connect::{Connector, Watch};
+use crate::stale::{self, Checkout, ConnState, Counters, Machine, OpenedUnder, Read};
 use crate::stats::{HoldStat, PoolStats};
 use crate::{Error, Result};
 
@@ -63,22 +64,31 @@ pub(crate) struct Slot {
     pub(crate) watch: Arc<Watch>,
     /// Its entry in [`Tasks`], removed when it drops.
     _entry: TaskEntry,
-    /// The pool's statement generation when it opened (R-0975).
-    generation: u64,
+    /// Its two statement caches and shape table (R-0703, R-0707).
+    pub(crate) caches: crate::exec::Caches,
+    /// What the stale-session machine keeps for it: when it opened, what
+    /// it opened under, and the two generations it last saw (R-1270).
+    pub(crate) stale: ConnState,
+    /// R-0981's read at open, in a pool that reaches several servers, which
+    /// on the pool's first connection is its start read too.
+    pub(crate) open_read: Option<Read>,
     /// The queries it has run, through [`Pooled::finished`].
     queries: u64,
     /// When it last returned to the pool, or opened, for idle shrinking.
     returned: Instant,
     /// Set by a failover error: closed when it returns, never reused.
-    discard: bool,
+    pub(crate) discard: bool,
 }
 
 /// morm's connection manager for `deadpool`.
 pub(crate) struct Manager {
     connector: Connector,
-    /// The statement generation (R-0975): one atomic word, read once per
-    /// checkout, with no lock.
-    generation: AtomicU64,
+    /// The stale-session machine, whose generation word holds the statement
+    /// and connection generations (R-0975, R-1270): read once per checkout,
+    /// with no lock.
+    pub(crate) machine: Arc<Machine>,
+    /// `statement_cache` and `shape_cache`.
+    caches: (u32, u32),
     /// How long a new connection keeps retrying "too many clients".
     wait_timeout: Duration,
     /// The total time tasks waited for a connection, in nanoseconds.
@@ -148,31 +158,7 @@ impl managed::Manager for Manager {
     /// is the real limit, it retries with a short backoff, within the pool's
     /// `wait_timeout`, before returning the error (R-0653).
     async fn create(&self) -> Result<Slot> {
-        let start = Instant::now();
-        let mut pause = FIRST_PAUSE;
-        loop {
-            match self.connector.open().await {
-                Ok(link) => {
-                    return Ok(Slot {
-                        client: Some(link.client),
-                        _entry: self.tasks.add(&link.task),
-                        task: link.task,
-                        tls: link.tls,
-                        tcp: link.tcp,
-                        watch: link.watch,
-                        generation: self.generation.load(Ordering::Acquire),
-                        queries: 0,
-                        returned: Instant::now(),
-                        discard: false,
-                    });
-                }
-                Err(e) if too_many_clients(&e) && start.elapsed() + pause < self.wait_timeout => {
-                    tokio::time::sleep(pause).await;
-                    pause = (pause * 2).min(MAX_PAUSE);
-                }
-                Err(e) => return Err(e),
-            }
-        }
+        self.open_slot(true).await
     }
 
     /// The health check at checkout: `client.is_closed()`, with no query, so
@@ -183,13 +169,83 @@ impl managed::Manager for Manager {
         if slot.client.as_ref().is_none_or(Client::is_closed) {
             return Err(RecycleError::message("closed"));
         }
-        if slot.generation < self.generation.load(Ordering::Acquire) {
-            self.replaced_stale_generation
-                .fetch_add(1, Ordering::Relaxed);
-            return Err(RecycleError::message("behind the statement generation"));
+        match self.machine.checkout(&mut slot.stale) {
+            Checkout::Replace => {
+                self.replaced_stale_generation
+                    .fetch_add(1, Ordering::Relaxed);
+                return Err(RecycleError::message("behind the connection generation"));
+            }
+            Checkout::Clear => slot.caches.clear(),
+            Checkout::Keep => {}
         }
         Ok(())
     }
+}
+
+impl Manager {
+    /// Opens a connection. With `retry`, when the server has no slot left
+    /// ("too many clients", `53300`) it retries with a short backoff, within
+    /// the pool's `wait_timeout` (R-0653); without, as for a replacement
+    /// beside an old connection, `53300` returns at once (R-0981). In a pool
+    /// that reaches several servers straight to Postgres it reads `<n>` on
+    /// the connection before any call runs on it, R-0981's read at open, and
+    /// the open fails if that read does.
+    pub(crate) async fn open_slot(&self, retry: bool) -> Result<Slot> {
+        let start = Instant::now();
+        let mut pause = FIRST_PAUSE;
+        let link = loop {
+            match self.connector.open().await {
+                Ok(link) => break link,
+                Err(e)
+                    if retry
+                        && too_many_clients(&e)
+                        && start.elapsed() + pause < self.wait_timeout =>
+                {
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(MAX_PAUSE);
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let cfg = &self.machine.cfg;
+        let open_read = if cfg.several && !cfg.pooled {
+            Some(read_or_error(&link.client).await?)
+        } else {
+            None
+        };
+        let under = open_read.as_ref().map(OpenedUnder::from_read);
+        Ok(Slot {
+            client: Some(link.client),
+            _entry: self.tasks.add(&link.task),
+            task: link.task,
+            tls: link.tls,
+            tcp: link.tcp,
+            watch: link.watch,
+            caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
+            stale: self.machine.conn_state(under),
+            open_read,
+            queries: 0,
+            returned: Instant::now(),
+            discard: false,
+        })
+    }
+}
+
+/// Reads `<n>` on a connection, R-0981's one statement, or its error.
+async fn read_or_error(client: &Client) -> Result<Read> {
+    let messages = client
+        .simple_query(stale::READ_N)
+        .await
+        .map_err(crate::__private::pg_error)?;
+    Ok(messages
+        .iter()
+        .find_map(|m| match m {
+            SimpleQueryMessage::Row(row) => {
+                Some(Read::parse(row.get(0), row.get(1), row.get(2), row.get(3)))
+            }
+            _ => None,
+        })
+        .unwrap_or(Read::parse(None, None, None, None)))
 }
 
 impl Slot {
@@ -200,7 +256,7 @@ impl Slot {
 
 /// Whether opening failed because the server, or the role, has no
 /// connection slot left.
-fn too_many_clients(e: &Error) -> bool {
+pub(crate) fn too_many_clients(e: &Error) -> bool {
     matches!(e, Error::Connect(e) if e.code() == Some(&SqlState::TOO_MANY_CONNECTIONS))
 }
 
@@ -340,9 +396,27 @@ impl Pool {
     pub(crate) fn build(opened: Opened, config: Arc<Config>, rule: Option<Rule>) -> Result<Pool> {
         let limits = limits(&opened)?;
         let connector = Connector::new(opened.connection.clone())?;
+        let settings = &opened.pool;
+        let pooled = opened.connection.pooler == Pooler::Transaction;
+        let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
+        let machine = Arc::new(Machine::new(stale::Cfg {
+            pooled,
+            marker: pooled && caches_on,
+            several: stale::several(
+                settings.servers,
+                settings.read_only,
+                opened.connection.hosts.len(),
+                opened.connection.target_session_attrs,
+            ),
+            cooldown: settings.stale_cooldown,
+            cooldown_max: settings.stale_cooldown_max as usize,
+            pending_expiry: settings.stale_pending_expiry,
+            pending_max: settings.stale_pending_max as usize,
+        }));
         let manager = Manager {
             connector,
-            generation: AtomicU64::new(0),
+            machine,
+            caches: (settings.statement_cache, settings.shape_cache),
             wait_timeout: opened.pool.wait_timeout,
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
@@ -377,7 +451,21 @@ impl Pool {
     }
 
     async fn start(mut self) -> Result<Pool> {
-        let first = self.deadpool.get().await.map_err(pool_error)?;
+        let mut first = self.deadpool.get().await.map_err(pool_error)?;
+        // The start read of <n>, on the first connection, in both modes and
+        // with the caches on or off, before any call reaches the gate; one
+        // that fails fails the pool's start with its error (R-1270, R-1246).
+        // Step 41 folds it into its startup statement; in a pool that
+        // reaches several servers it's that connection's read at open.
+        {
+            let machine = &self.deadpool.manager().machine;
+            let ticket = machine.ticket();
+            let read = match first.open_read.take() {
+                Some(r) => r,
+                None => read_or_error(first.client()).await?,
+            };
+            machine.arrive(ticket, Some(&read));
+        }
         let (min, max) = if self.opened.connection.pooler == Pooler::Transaction {
             // Behind PgBouncer, max_connections is Postgres's limit, not the
             // real one, PgBouncer's pool size, which morm can't see: the
@@ -509,8 +597,8 @@ impl Pool {
         }
         self.deadpool
             .manager()
-            .generation
-            .fetch_add(1, Ordering::AcqRel);
+            .machine
+            .raise_connection_generation();
     }
 
     /// The pool's counters now: plain atomics and `deadpool`'s status,
@@ -519,6 +607,8 @@ impl Pool {
         let status = self.deadpool.status();
         let manager = self.deadpool.manager();
         let settings = &self.opened.pool;
+        let c = &manager.machine.counters;
+        let (pending_entries, cool_down_entries) = manager.machine.table_sizes();
         PoolStats {
             wait_time: Duration::from_nanos(manager.wait_nanos.load(Ordering::Relaxed)),
             busy: status.size - status.available,
@@ -527,6 +617,18 @@ impl Pool {
             size: status.size,
             holds: self.shared.hold_stats(),
             replaced_stale_generation: manager.replaced_stale_generation.load(Ordering::Relaxed),
+            stale_statements: Counters::get(&c.stale_statements),
+            pending_unnamed_direct: Counters::get(&c.pending_unnamed_direct),
+            pending_unnamed_pooler: Counters::get(&c.pending_unnamed_pooler),
+            stale_epochs: Counters::get(&c.stale_epochs),
+            stale_replacements: Counters::get(&c.stale_replacements),
+            pool_actions_taken: Counters::get(&c.actions_taken),
+            pool_actions_deferred: Counters::get(&c.actions_deferred),
+            salts_added: Counters::get(&c.salts_added),
+            markers_adopted: Counters::get(&c.markers_adopted),
+            pending_entries,
+            cool_down_entries,
+            marker: manager.machine.marker_stat(),
             stale_cooldown: settings.stale_cooldown,
             stale_cooldown_max: settings.stale_cooldown_max as usize,
             stale_pending_expiry: settings.stale_pending_expiry,
@@ -920,6 +1022,8 @@ struct Entry {
     server: ServerId,
     id: u64,
     max: u32,
+    /// The process's budget on that server, `per_process`.
+    budget: u32,
     /// Set on the one pool per server that may keep 1 connection over a
     /// used-up budget: what to call it in a refusal.
     over: Option<String>,
@@ -928,6 +1032,22 @@ struct Entry {
 /// A pool's part of the budget, given back when it drops.
 pub(crate) struct Share {
     id: u64,
+}
+
+impl Share {
+    /// Whether the process's budget on this pool's server has room for one
+    /// more connection beside every pool's `max`: R-0981's momentary extra.
+    pub(crate) fn room(&self) -> bool {
+        let shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(me) = shares.iter().find(|e| e.id == self.id) else {
+            return false;
+        };
+        let used = shares
+            .iter()
+            .filter(|e| e.server == me.server)
+            .fold(0_u32, |sum, e| sum.saturating_add(e.max));
+        used < me.budget
+    }
 }
 
 impl Drop for Share {
@@ -1019,6 +1139,7 @@ fn fit(
         server: server.id,
         id,
         max: new_max,
+        budget: budget.per_process,
         over: over.then(|| match name {
             Some(name) => format!("pool `{name}`"),
             None => "a pool with no name".to_owned(),
@@ -1098,6 +1219,14 @@ impl Drop for Pooled<'_> {
     /// reached (R-0636, R-0637, R-0639, R-0640). One with a statement still
     /// running is cancelled and closed by a task of its own (R-0629).
     fn drop(&mut self) {
+        self.give_back();
+    }
+}
+
+impl Pooled<'_> {
+    /// Returns the connection to the pool, or closes it when it must go, as
+    /// its drop does.
+    fn give_back(&mut self) {
         let Some(mut object) = self.object.take() else {
             return;
         };
@@ -1134,6 +1263,68 @@ impl Drop for Pooled<'_> {
         }
         // Out of the pool for good; dropping the client closes it.
         drop(Object::take(object));
+    }
+}
+
+impl crate::exec::Hand for Pooled<'_> {
+    fn slot(&mut self) -> &mut Slot {
+        self.object.as_mut().expect("held until drop")
+    }
+
+    fn object(&mut self) -> &mut Object<Manager> {
+        self.object.as_mut().expect("held until drop")
+    }
+
+    fn core(&self) -> &managed::Pool<Manager> {
+        &self.pool.deadpool
+    }
+
+    fn held(&self) -> bool {
+        false
+    }
+
+    fn budget_room(&self) -> bool {
+        self.pool.share.as_ref().is_some_and(|s| s.room())
+    }
+
+    fn in_flight(&mut self, on: bool) {
+        self.in_flight = on;
+    }
+
+    fn finished(&mut self, error: Option<&tokio_postgres::Error>) {
+        let read_only = self.pool.opened.pool.read_only;
+        let slot = Pooled::slot(self);
+        slot.queries += 1;
+        if error.is_some_and(|e| must_discard(e, read_only)) {
+            slot.discard = true;
+        }
+    }
+
+    /// Gives the connection back first, to the first call waiting for one,
+    /// then checks out as any call does, at the end of the queue and up to
+    /// `wait_timeout`, taking an idle connection other than the one it gave
+    /// back when there is one (R-1246's row C2). No call waits for a
+    /// connection while it holds one.
+    async fn checkout_again(&mut self) -> Result<()> {
+        let gave = self.object.as_ref().map(|o| o.watch.id);
+        self.give_back();
+        let got = take(&self.pool.deadpool, &self.pool.shared).await?;
+        if Some(got.watch.id) == gave && self.pool.deadpool.status().available > 0 {
+            // Another is idle: take it without waiting, and give this one
+            // back.
+            let now = managed::Timeouts {
+                wait: Some(Duration::ZERO),
+                create: None,
+                recycle: None,
+            };
+            if let Ok(other) = self.pool.deadpool.timeout_get(&now).await {
+                drop(got);
+                self.object = Some(other);
+                return Ok(());
+            }
+        }
+        self.object = Some(got);
+        Ok(())
     }
 }
 
