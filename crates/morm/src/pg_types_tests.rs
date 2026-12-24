@@ -170,6 +170,23 @@ fn each_derive_is_cast_to_its_name_with_its_carrier() {
     assert_eq!(Mood::LABELS, ["Happy"]);
     assert_eq!(OrderState::LABELS, ["new", "awaiting_payment", "paid_up"]);
     assert!(Email::LABELS.is_empty() && Address::LABELS.is_empty());
+    // Each is a free parameter, with its cast and carrier (R-0961).
+    let free: [&dyn crate::Param; 4] = [
+        &OrderState::New,
+        &Status::Pending,
+        &PosInt(1),
+        &Address::default(),
+    ];
+    let casts: Vec<_> = free.iter().map(|p| (p.cast(), p.carrier())).collect();
+    assert_eq!(
+        casts,
+        [
+            ("\"order_state\"", Type::TEXT),
+            ("text", Type::TEXT),
+            ("\"posint\"", Type::INT4),
+            ("\"address\"", Type::TEXT),
+        ]
+    );
     // A list of a domain over an integer carries its own array.
     assert_eq!(<Vec<PosInt> as SqlType>::CAST, "\"posint\"[]");
     assert_eq!(<Vec<PosInt> as SqlType>::CARRIER, Type::INT4_ARRAY);
