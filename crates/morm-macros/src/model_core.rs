@@ -1657,8 +1657,18 @@ fn result_column(sql: &mut Sql, col: &ColDef) {
             sql.text(&quote_ident(&col.name));
         }
     }
-    sql.constant(quote!(::morm::__private::cast_sep(#t::READ_AS)))
-        .constant(quote!(#t::READ_AS));
+    // R-1241: a type with a text form on a column type that isn't a
+    // Postgres built-in, such as `citext`, `ltree` or a domain, is read as
+    // text too, so the driver never looks the type up.
+    let read_as = match col.sql.as_deref().map(column_type) {
+        Some(ct) if !morm_core::cast::is_built_in(&ct.element) => {
+            let text = if ct.list { "text[]" } else { "text" };
+            quote!(if #t::TEXT_FORM { #text } else { #t::READ_AS })
+        }
+        _ => quote!(#t::READ_AS),
+    };
+    sql.constant(quote!(::morm::__private::cast_sep(#read_as)))
+        .constant(read_as);
     if col.expr.is_some() {
         sql.text(&format!(" AS {}", quote_ident(&col.name)));
     }
@@ -2218,7 +2228,17 @@ pub(crate) fn column_sql_tokens(c: &ColDef) -> TokenStream {
             };
             quote!(#compared)
         }
-        None => inferred_column(c),
+        // R-0961: a `PgDomain` compares as its base type.
+        None => {
+            let ty = value_ty(c);
+            let column = inferred_column(c);
+            quote!({
+                #[allow(unused_imports)]
+                use ::morm::__private::NotDomain as _;
+                const DOMAIN: &str = ::morm::__private::Probe::<#ty>::COMPARED;
+                if DOMAIN.is_empty() { #column } else { DOMAIN }
+            })
+        }
     }
 }
 

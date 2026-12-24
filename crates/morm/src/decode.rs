@@ -192,7 +192,7 @@ pub fn read_error(e: tokio_postgres::Error, column: &'static str) -> Error {
         Some(s) if s.is::<DecimalError>() => Error::Decimal {
             field: Some(column),
         },
-        _ => Error::Postgres(Box::new(e)),
+        _ => crate::__private::pg_error(e),
     }
 }
 
@@ -277,7 +277,7 @@ impl<T> ReadFromSql<T> for Probe<T> {
         T: FromSql<'r>,
     {
         let _ = column;
-        row.try_get(idx).map_err(|e| Error::Postgres(Box::new(e)))
+        row.try_get(idx).map_err(crate::__private::pg_error)
     }
 
     #[inline]

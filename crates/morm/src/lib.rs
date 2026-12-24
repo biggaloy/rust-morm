@@ -23,6 +23,7 @@ mod model;
 mod model_support;
 mod numeric;
 mod param;
+mod pg_types;
 mod pool;
 pub mod query;
 mod rules;
@@ -74,6 +75,8 @@ pub use morm_macros::base;
 /// Declares a view of a model, below `#[model]` on the model's struct: see
 /// the `morm-macros` crate.
 pub use morm_macros::view;
+#[doc(inline)]
+pub use morm_macros::{PgComposite, PgDomain, PgEnum, TextEnum};
 
 pub use column::{Column, Key, UniqueKey, cap};
 pub use conn::{
@@ -114,9 +117,10 @@ pub mod __private {
     };
     pub use crate::hooks::overrides;
     pub use crate::infer::{
-        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotNullable,
-        NotRanged, Ranged, SqlColumn, TextColumn, carries, check, check_text, checks, count_checks,
-        fit, identity_column, max_text, min_text, own_column, shape_text,
+        Check, CheckText, Fit, IntColumn, IntInfo, Kind, ListOf, NotDecimal, NotDomain,
+        NotNullable, NotRanged, NotTextEnum, Ranged, SqlColumn, TextColumn, carries, check,
+        check_text, checks, count_checks, enum_text, fit, identity_column, max_text, min_text,
+        own_column, shape_text,
     };
     pub use crate::mgr::mgr_main;
     #[cfg(morm_mgr)]
@@ -127,6 +131,10 @@ pub mod __private {
         int_default_fits, keeps_text, rounds_as_column, same_text, takes_decimal, takes_int,
     };
     pub use crate::numeric::DecimalError;
+    pub use crate::pg_types::{
+        DomainBase, EnumLabels, RecordReader, RecordWriter, TextEnumCheck, TextValue, get_label,
+        put_label, read_record, refused_carrier, utf8 as text_utf8,
+    };
     pub use crate::pool::Pooled;
     pub use crate::rules::{
         BaseClean, CleanNow, Cleaned, FieldRules, NotScaled, RuleBound, RuleLen, RuleText, Ruled,
@@ -153,8 +161,13 @@ pub mod __private {
     }
 
     /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
+    /// One of morm's own errors an encoder or decoder returned comes back as
+    /// itself, such as `Error::UnknownEnumValue` (R-0979).
     pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {
-        crate::Error::Postgres(Box::new(e))
+        match crate::pg_types::own_error(&e) {
+            Some(own) => own,
+            None => crate::Error::Postgres(Box::new(e)),
+        }
     }
 }
 

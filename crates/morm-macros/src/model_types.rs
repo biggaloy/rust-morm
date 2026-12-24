@@ -112,7 +112,13 @@ fn constraints(def: &ModelDef) -> Vec<TokenStream> {
     def.cols
         .iter()
         .filter(|c| c.stored())
-        .flat_map(|c| [range_check(&def.table, c), shape_check(&def.table, c)])
+        .flat_map(|c| {
+            [
+                range_check(&def.table, c),
+                shape_check(&def.table, c),
+                enum_check(&def.table, c),
+            ]
+        })
         .collect()
 }
 
@@ -158,6 +164,29 @@ fn shape_check(table: &str, col: &ColDef) -> TokenStream {
         const LIST: bool = #p::Probe::<#ty>::IS_LIST && #array;
         const TEXT: #p::CheckText =
             #p::shape_text(LIST, #p::Probe::<#ty>::NULL_ELEMS, #q);
+        #tail
+    })
+}
+
+/// A `TextEnum` field's CHECK, `__CHK_{table}_{column}_enum__` (R-1055),
+/// listing its labels, which it reads through its type's
+/// `morm::__private::TextEnumCheck`, as an `Option<ConstraintMeta>`
+/// expression: `None` for any other type.
+fn enum_check(table: &str, col: &ColDef) -> TokenStream {
+    let ty = value_ty(col);
+    let q = quote_ident(&col.name);
+    let name = format!("__CHK_{table}_{}_enum__", col.name);
+    let p = quote!(::morm::__private);
+    let tail = some_check(&name);
+    quote!({
+        #[allow(unused_imports)]
+        use #p::NotTextEnum as _;
+        const TEXT: #p::CheckText = #p::enum_text(
+            #p::Probe::<#ty>::ENUM_IN,
+            #p::Probe::<#ty>::ENUM_LIST,
+            #p::Probe::<#ty>::ENUM_OPTION,
+            #q,
+        );
         #tail
     })
 }
