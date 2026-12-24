@@ -363,7 +363,15 @@ fn ci_runs_every_check_the_plan_names() {
                 // Step 13: chrono's types on Postgres, with its opt-in
                 // feature; time's ran in the default run above.
                 "cargo test --locked -p morm-tests --features chrono --test types",
+                // Step 29: morm-migrate on its own, with its default
+                // features and with none, and rustls among its normal
+                // dependencies with no features (T-0327).
                 "cargo test --locked -p morm-migrate --all-features",
+                "cargo test --locked -p morm-migrate --no-default-features --features \
+                 postgres-tests",
+                "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \
+                 migrate-tree.out",
+                "grep -q \"rustls v\" migrate-tree.out",
             ],
         ),
         (
@@ -1212,6 +1220,8 @@ fn nightly_runs_daily_and_on_demand_with_every_long_check() {
             SPACE_LOCALE,
             "cargo test --locked --workspace",
             "cargo test --locked -p morm-tests --features chrono --test types",
+            // Step 29: morm-migrate's Postgres tests, behind their feature.
+            "cargo test --locked -p morm-migrate --features postgres-tests",
         ],
     );
     assert_commands(
@@ -1919,6 +1929,8 @@ fn release_tests_publishes_and_builds_binaries_on_a_tag() {
             SPACE_LOCALE,
             "cargo test --locked --workspace",
             "cargo test --locked -p morm-tests --features chrono --test types",
+            // Step 29: morm-migrate's Postgres tests, behind their feature.
+            "cargo test --locked -p morm-migrate --features postgres-tests",
         ],
     );
     assert_commands(&release, "publish", &["cargo publish --locked --workspace"]);
