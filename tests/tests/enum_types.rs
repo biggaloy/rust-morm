@@ -617,6 +617,240 @@ async fn a_plain_string_binds_to_a_text_domain_column() {
     );
 }
 
+// ---- T-0343: times and dates inside a composite ----
+
+/// A composite of every time type morm maps by default, as Postgres's ISO
+/// text holds them (R-1308).
+#[derive(PgComposite, Clone, Debug, PartialEq)]
+#[pg_type(name = "stamps")]
+pub struct Stamps {
+    pub at: morm::Timestamp,
+    pub odt: time::OffsetDateTime,
+    pub pdt: time::PrimitiveDateTime,
+    pub day: time::Date,
+    pub clock: time::Time,
+    pub maybe: Option<morm::Timestamp>,
+    pub days: Vec<time::Date>,
+}
+
+#[morm::model(table = "stamped", no_default)]
+#[derive(Clone, PartialEq)]
+pub struct Stamped {
+    #[col(pk)]
+    pub id: i32,
+    pub s: Option<Stamps>,
+    pub ss: Vec<Stamps>,
+}
+
+const STAMPED: &str = "
+    CREATE TYPE stamps AS (
+        at timestamptz, odt timestamptz, pdt timestamp, day date, clock time,
+        maybe timestamptz, days date[]
+    );
+    CREATE TABLE stamped (id int4 PRIMARY KEY, s stamps, ss stamps[]);";
+
+fn stamps() -> Vec<Stamps> {
+    use time::{Date, Month, PrimitiveDateTime, Time};
+    let date = |y, m, d| Date::from_calendar_date(y, Month::try_from(m).unwrap(), d).unwrap();
+    let when = [
+        // A fraction, nanoseconds past the microsecond dropped on the way.
+        (date(2024, 1, 2), Time::from_hms_nano(3, 4, 5, 123_456_789).unwrap()),
+        // Midnight, a whole second, a leap day.
+        (date(2024, 2, 29), Time::MIDNIGHT),
+        // Before year 1, printed with BC, and the last moment of a day.
+        (date(-43, 3, 15), Time::from_hms_micro(23, 59, 59, 999_999).unwrap()),
+        // The time crate's last year.
+        (date(9999, 12, 31), Time::from_hms_micro(0, 0, 0, 1).unwrap()),
+        (date(1, 1, 1), Time::from_hms(12, 0, 0).unwrap()),
+    ];
+    when.iter()
+        .enumerate()
+        .map(|(i, &(d, t))| {
+            let pdt = PrimitiveDateTime::new(d, t);
+            let odt = pdt.assume_utc();
+            let at = morm::Timestamp::from_unix_micros(
+                i64::try_from(odt.unix_timestamp_nanos().div_euclid(1000)).unwrap(),
+            );
+            Stamps {
+                at,
+                odt,
+                pdt,
+                day: d,
+                clock: t,
+                maybe: (i % 2 == 0).then_some(at),
+                days: vec![d, date(2000, 1, 1)],
+            }
+        })
+        .collect()
+}
+
+/// `s` as Postgres stores it: to the microsecond.
+fn stored(s: &Stamps) -> Stamps {
+    let micro = |t: time::Time| t.replace_nanosecond(t.nanosecond() / 1000 * 1000).unwrap();
+    Stamps {
+        odt: s.odt.replace_time(micro(s.odt.time())),
+        pdt: s.pdt.replace_time(micro(s.pdt.time())),
+        clock: micro(s.clock),
+        ..s.clone()
+    }
+}
+
+// covers: T-0343, R-1308, R-1241
+#[tokio::test]
+async fn times_and_dates_round_trip_inside_a_composite() {
+    let client = connect().await;
+    schema(&client, "e56_stamps").await;
+    run(&client, STAMPED).await;
+    let values = stamps();
+    let insert = format!(
+        "INSERT INTO stamped VALUES (($1::int4), ($2::{}), ($3::{}))",
+        Stamps::CAST,
+        <Vec<Stamps> as SqlType>::CAST
+    );
+    for (i, s) in values.iter().enumerate() {
+        let id = i32::try_from(i).unwrap();
+        let one = Some(s.clone());
+        let all = values.clone();
+        client
+            .query_typed(
+                &insert,
+                &[(&id, Type::INT4), (&one, Stamps::CARRIER), pl(&all)],
+            )
+            .await
+            .unwrap();
+    }
+    let want: Vec<Stamps> = values.iter().map(stored).collect();
+    let select = format!("SELECT {} FROM stamped ORDER BY id", Stamped::SELECT);
+    // Read in sessions in UTC and in another zone: an instant comes back
+    // with that zone's offset, `+05:30`, which is taken off.
+    for zone in ["UTC", "Asia/Kolkata"] {
+        run(&client, &format!("SET TimeZone = '{zone}'")).await;
+        let got: Vec<Stamped> = client
+            .query(&select, &[])
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| Stamped::from_row(r).unwrap())
+            .collect();
+        for (row, w) in got.iter().zip(&want) {
+            assert!(row.s.as_ref() == Some(w), "{zone}: {:?}", row.s);
+            assert!(row.ss == want, "{zone}: {:?}", row.ss);
+        }
+    }
+    // Postgres reads what morm writes as the same values it holds.
+    run(&client, "SET TimeZone = 'UTC'").await;
+    let printed = client
+        .query_one(
+            "SELECT (s).at::text, (s).pdt::text, (s).day::text, (s).clock::text \
+             FROM stamped WHERE id = 2",
+            &[],
+        )
+        .await
+        .unwrap();
+    let cols: Vec<&str> = (0..4).map(|i| printed.get(i)).collect();
+    assert_eq!(
+        cols,
+        [
+            "0044-03-15 23:59:59.999999+00 BC",
+            "0044-03-15 23:59:59.999999 BC",
+            "0044-03-15 BC",
+            "23:59:59.999999"
+        ]
+    );
+    // infinity is no value of a Rust time type: Error::OutOfRange, as for a
+    // time column.
+    run(
+        &client,
+        "INSERT INTO stamped VALUES (100, ROW('infinity', now(), now(), now(), '00:00', NULL, \
+         '{}')::stamps, '{}')",
+    )
+    .await;
+    let rows = client
+        .query(
+            &format!("SELECT {} FROM stamped WHERE id = 100", Stamped::SELECT),
+            &[],
+        )
+        .await
+        .unwrap();
+    let e = Stamped::from_row(&rows[0]).unwrap_err();
+    assert!(matches!(e, Error::OutOfRange { .. }), "{e:?}");
+    // Another DateStyle's text is refused loudly, never misread.
+    run(&client, "DELETE FROM stamped WHERE id = 100; SET DateStyle = 'SQL, DMY'").await;
+    let rows = client.query(&select, &[]).await.unwrap();
+    let e = Stamped::from_row(&rows[0]).unwrap_err();
+    let mut chain = e.to_string();
+    let mut cause = std::error::Error::source(&e);
+    while let Some(c) = cause {
+        chain = format!("{chain}: {c}");
+        cause = c.source();
+    }
+    assert!(chain.contains("DateStyle"), "{chain}");
+}
+
+#[cfg(feature = "chrono")]
+mod chrono_composite {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+
+    use super::*;
+
+    /// chrono's time types inside a composite, under its feature (R-1308).
+    #[derive(PgComposite, Clone, Debug, PartialEq)]
+    #[pg_type(name = "cstamps")]
+    pub struct CStamps {
+        pub at: DateTime<Utc>,
+        pub naive: NaiveDateTime,
+        pub day: NaiveDate,
+        pub clock: NaiveTime,
+        pub days: Vec<Option<NaiveDate>>,
+    }
+
+    // covers: T-0343, R-1308
+    #[tokio::test]
+    async fn chronos_times_round_trip_inside_a_composite() {
+        let client = connect().await;
+        schema(&client, "e56_cstamps").await;
+        run(
+            &client,
+            "CREATE TYPE cstamps AS (at timestamptz, naive timestamp, day date, clock time,
+                                     days date[]);",
+        )
+        .await;
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let values: Vec<CStamps> = [
+            (day(2024, 1, 2), NaiveTime::from_hms_micro_opt(3, 4, 5, 123_456).unwrap()),
+            (day(-43, 3, 15), NaiveTime::from_hms_opt(23, 59, 59).unwrap()),
+            (day(12345, 6, 7), NaiveTime::from_hms_micro_opt(0, 0, 0, 1).unwrap()),
+        ]
+        .into_iter()
+        .map(|(d, t)| {
+            let naive = d.and_time(t);
+            CStamps {
+                at: naive.and_utc(),
+                naive,
+                day: d,
+                clock: t,
+                days: vec![Some(d), None],
+            }
+        })
+        .collect();
+        for zone in ["UTC", "Asia/Kolkata"] {
+            run(&client, &format!("SET TimeZone = '{zone}'")).await;
+            for v in &values {
+                let row = client
+                    .query_typed(
+                        &format!("SELECT (($1::{}))::text", CStamps::CAST),
+                        &[(v, CStamps::CARRIER)],
+                    )
+                    .await
+                    .unwrap();
+                let text: &str = row[0].get(0);
+                let back = CStamps::from_sql(&Type::TEXT, text.as_bytes()).unwrap();
+                assert!(back == *v, "{zone}: {text}");
+            }
+        }
+    }
+}
+
 // ---- T-0148: enum binding survives type changes ----
 
 /// Binds and decodes `St` values and lists on `client` through

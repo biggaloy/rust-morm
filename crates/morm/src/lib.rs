@@ -30,6 +30,7 @@ mod rules;
 mod schema_support;
 mod sqltext;
 mod stats;
+mod text_time;
 #[cfg(feature = "time")]
 mod time_types;
 #[cfg(feature = "tls")]

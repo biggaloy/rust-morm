@@ -22,7 +22,7 @@ const POSTGRES_EPOCH_JULIAN: i32 = 2_451_545;
 
 /// Microseconds since 2000-01-01 of `t`, its nanoseconds past the
 /// microsecond dropped.
-fn micros(t: OffsetDateTime) -> Result<i64, BoxError> {
+pub(crate) fn micros(t: OffsetDateTime) -> Result<i64, BoxError> {
     let m = t.unix_timestamp_nanos().div_euclid(1000);
     i64::try_from(m)
         .ok()
@@ -31,7 +31,7 @@ fn micros(t: OffsetDateTime) -> Result<i64, BoxError> {
 }
 
 /// The instant `m` microseconds after 2000-01-01.
-fn instant(m: i64) -> Result<OffsetDateTime, BoxError> {
+pub(crate) fn instant(m: i64) -> Result<OffsetDateTime, BoxError> {
     if m == i64::MIN || m == i64::MAX {
         return Err(out_of_range());
     }
@@ -61,16 +61,34 @@ impl Put for Date {
     }
 }
 
+/// Days since 2000-01-01 of `d`.
+pub(crate) fn date_days(d: Date) -> i32 {
+    d.to_julian_day() - POSTGRES_EPOCH_JULIAN
+}
+
+/// Microseconds since midnight of `t`, its nanoseconds past the microsecond
+/// dropped.
+pub(crate) fn time_micros(t: Time) -> i64 {
+    let (h, m, s, n) = t.as_hms_nano();
+    (i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s)) * 1_000_000 + i64::from(n / 1000)
+}
+
+/// The time of day `m` microseconds after midnight: `24:00:00`, which
+/// Postgres holds, and anything outside a day are out of range.
+pub(crate) fn time_of_micros(m: i64) -> Result<Time, BoxError> {
+    let secs = m.div_euclid(1_000_000);
+    let micros = u32::try_from(m.rem_euclid(1_000_000)).map_err(|_| out_of_range())?;
+    let h = u8::try_from(secs / 3600).map_err(|_| out_of_range())?;
+    let mi = u8::try_from(secs / 60 % 60).map_err(|_| out_of_range())?;
+    let s = u8::try_from(secs % 60).map_err(|_| out_of_range())?;
+    // `24:00:00`, which Postgres holds, is no `Time`.
+    Time::from_hms_micro(h, mi, s, micros).map_err(|_| out_of_range())
+}
+
 impl Put for Time {
     fn put(&self, carrier: &Type, out: &mut BytesMut) -> EncodeResult {
         match *carrier {
-            Type::TIME => {
-                let (h, m, s, n) = self.as_hms_nano();
-                out.put_i64(
-                    (i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s)) * 1_000_000
-                        + i64::from(n / 1000),
-                );
-            }
+            Type::TIME => out.put_i64(time_micros(*self)),
             _ => return Err(refused("Time", carrier)),
         }
         Ok(IsNull::No)
@@ -131,14 +149,9 @@ impl Decode<'_> for Time {
     }
 
     fn decode(_: u32, _: &Type, raw: &[u8]) -> Result<Self, BoxError> {
-        let m = i64::from_be_bytes(raw.try_into().map_err(|_| "a time isn't 8 bytes")?);
-        let secs = m.div_euclid(1_000_000);
-        let micros = u32::try_from(m.rem_euclid(1_000_000)).map_err(|_| out_of_range())?;
-        let h = u8::try_from(secs / 3600).map_err(|_| out_of_range())?;
-        let mi = u8::try_from(secs / 60 % 60).map_err(|_| out_of_range())?;
-        let s = u8::try_from(secs % 60).map_err(|_| out_of_range())?;
-        // `24:00:00`, which Postgres holds, is no `Time`.
-        Time::from_hms_micro(h, mi, s, micros).map_err(|_| out_of_range())
+        time_of_micros(i64::from_be_bytes(
+            raw.try_into().map_err(|_| "a time isn't 8 bytes")?,
+        ))
     }
 }
 
@@ -178,7 +191,7 @@ crate::field_value!(Time);
 
 /// The date `days` after 2000-01-01: `infinity`, `-infinity` and a date past
 /// the `time` crate's range are out of range.
-fn date(days: i32) -> Result<Date, BoxError> {
+pub(crate) fn date(days: i32) -> Result<Date, BoxError> {
     if days == i32::MIN || days == i32::MAX {
         return Err(out_of_range());
     }

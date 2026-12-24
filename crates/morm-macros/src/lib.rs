@@ -251,7 +251,11 @@ pub fn derive_pg_enum(input: TokenStream) -> TokenStream {
 ///
 /// It's named as [`macro@PgEnum`]'s type is, with `#[pg_type(name = "..")]`.
 /// A value is sent as its base type's carrier cast to the domain's name, and
-/// read as its base type, as Postgres sends it. A foreign key compares the
+/// read as its base type, as Postgres sends it, or as `::text` when the inner
+/// type has a text form, so a base morm doesn't map, such as `citext`, is
+/// never looked up; an inner type with neither, on a base that isn't a
+/// Postgres built-in, is a compile error naming it. A list of a domain over
+/// another domain reads as the base's array. A foreign key compares the
 /// column as its base type, so a domain id over `bigint` may point at a
 /// `bigint` key. A plain `String` binds to a text domain's column too (T-0142),
 /// but a `PgDomain` field names the domain in every cast, so Postgres checks
@@ -268,9 +272,13 @@ pub fn derive_pg_domain(input: TokenStream) -> TokenStream {
 /// It's named as [`macro@PgEnum`]'s type is, with `#[pg_type(name = "..")]`.
 /// A value is sent as its text form, `(a,b)`, cast to the type's name, and a
 /// column is read as `::text` and parsed with no lookup (R-1241). A field may
-/// be an integer, a float, `bool`, `String`, `Box<str>`, `Decimal`,
-/// `morm::Numeric`, `Uuid`, another derived type, or an `Option` or a `Vec` of
-/// one.
+/// be an integer other than `u8`, a float, `bool`, `String`, `Box<str>`,
+/// `Decimal`, `morm::Numeric`, `Uuid`, `morm::Timestamp`, a `time` (or, with
+/// the `chrono` feature, chrono) date, time or timestamp, another derived
+/// type, or an `Option` or a `Vec` of one (R-1308). A byte list, such as
+/// `Vec<u8>`, is `bytea` everywhere else in morm and can't be a field: it's a
+/// compile error naming the field. A time is read from Postgres's ISO text,
+/// `DateStyle`'s default; another `DateStyle` is an error naming it.
 #[proc_macro_derive(PgComposite, attributes(pg_type))]
 pub fn derive_pg_composite(input: TokenStream) -> TokenStream {
     pg_types::derive(pg_types::Derive::PgComposite, input.into()).into()
