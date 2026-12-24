@@ -185,7 +185,9 @@ async fn held_in(name: &str) -> (morm::Db, morm::Held) {
         .find_map(|kv| kv.strip_prefix("dbname="))
         .unwrap_or("postgres");
     let url = format!("postgres://{}@{host}:{port}/{db}?sslmode=disable", e.user);
-    let pool = morm::Db::connect_to(&url).await.unwrap();
+    // A small pool, so the tests that hold one at once stay inside the
+    // process's connection budget.
+    let pool = morm::Db::options().max(4).connect_to(&url).await.unwrap();
     let held = pool.hold().await.unwrap();
     run_on(&held, &format!("SET search_path TO {name}, public"), &())
         .await
