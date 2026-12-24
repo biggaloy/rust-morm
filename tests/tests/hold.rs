@@ -933,10 +933,10 @@ async fn a_listen_that_fails_during_a_reconnect_leaves_the_hold_lost_and_the_nex
     lose(&admin, &held).await;
     poison.store(true, std::sync::atomic::Ordering::SeqCst);
     let size = db.pool_stats().size;
-    let Err(Error::Postgres(e)) = exec(&held, "SELECT 1").await else {
+    // Its 25P02, typed (step 14's R-0434).
+    let Err(Error::TransactionAborted) = exec(&held, "SELECT 1").await else {
         panic!("the reconnect's failed LISTEN comes back");
     };
-    assert_eq!(e.code().unwrap().code(), "25P02");
     // The hold is left with no connection, still counted, and the one that
     // failed is closed, not pooled.
     assert_eq!(db.pool_stats().holds.len(), 1);

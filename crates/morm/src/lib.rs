@@ -30,6 +30,7 @@ mod pool;
 pub mod query;
 mod rules;
 mod schema_support;
+mod shapes;
 mod sqltext;
 mod stale;
 mod stats;
@@ -163,6 +164,7 @@ pub mod __private {
         BaseField, BaseFk, ColumnSql, Fitted, column_sql, fit_all, fitted, no_shared_name,
         same_column_type, same_str,
     };
+    pub use crate::shapes::{BUILT, BuiltSql, push_tag};
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
     pub use crate::values::{
         Body, DeserializeProbe, FieldSeed, NoDeserialize, NotNullOption, PlainBody, PlainSeed,
@@ -170,6 +172,7 @@ pub mod __private {
     };
     #[cfg(feature = "decimal")]
     pub use crate::values::{ExactDecimal, ExactSeed, ExactShape, bypasses_exact};
+    pub use morm_core::scan::{ScanError, scan_fragment};
 
     /// The built-in bases, by the names `base = ".."` takes.
     pub mod bases {
