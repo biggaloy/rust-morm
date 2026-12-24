@@ -64,7 +64,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 04: `#[model]`, names and types
 
-40 Decisions; 0 read, 40 in text.
+41 Decisions; 0 read, 41 in text.
 
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0210; spans: 3 here)
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: T-0336)
@@ -106,6 +106,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's focused check 5 (2026-12-23) (IDs here: R-0367, R-0775)
 - in text: Step 06's focused fix 5 (2026-12-23) (IDs here: R-0367, R-0775)
 - in text: Workflow scope (2026-12-23) (names the step)
+- in text: Step 08 built (2026-12-24) (names the step)
 
 ## Step 05: Type inference and decoding
 
@@ -146,7 +147,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 06: Bases, indexes and constraint names
 
-41 Decisions; 0 read, 41 in text.
+42 Decisions; 0 read, 42 in text.
 
 - in text: Step 03 approved and merged (2026-12-09) (IDs here: R-1297)
 - in text: Step 04 built (2026-12-10) (IDs here: R-0127; spans: 3 here)
@@ -189,10 +190,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06 merged (2026-12-23) (names the step)
 - in text: Step 13's review 1 (2026-12-23) (names the step)
 - in text: Step 13's fix round 3 (2026-12-23) (names the step)
+- in text: Step 08 built (2026-12-24) (names the step)
 
 ## Step 07: Views, input, patch and secret
 
-16 Decisions; 0 read, 16 in text.
+17 Decisions; 0 read, 17 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -210,12 +212,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's focused fix 4 (2026-12-24) (names the step)
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 28's focused check 5 (2026-12-24) (names the step)
+- in text: Step 08 built (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
-1 Decisions; 0 read, 1 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
+- in text: Step 08 built (2026-12-24) (names the step)
+- in text: Step 08's questions (2026-12-24) (names the step)
 
 ## Step 09: Declarative rules and `clean`
 
@@ -707,10 +712,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 26: Groups on queries
 
-2 Decisions; 0 read, 2 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0259)
 - in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0259)
+- in text: Step 08 built (2026-12-24) (names the step)
 
 ## Step 27: Transactional outbox
 
