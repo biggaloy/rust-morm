@@ -207,3 +207,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S28-20** (morm-admin's second-morm message): shows identical versions when the two morms differ only in source; name the sources too.
 - **S28-21** (morm-admin): a dependency that is only a `dylib` builds, then fails at run time with a cryptic loader error; refuse it before building, naming it.
 
+### From step 07's focused check 5 (`reviews/step-07-check-5.md`, 2026-12-24), nit
+
+- **S7-13** (`contracts.md`): the comment above `OrDefault` doesn't say step 17 also makes it an `ExactShape`, and `Body`, `ExactShape` and `ExactSeed` aren't recorded in contracts at all; R-1301 states it plainly.
+

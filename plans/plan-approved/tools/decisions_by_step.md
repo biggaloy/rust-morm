@@ -192,27 +192,29 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
 - in text: Step 07's questions (2026-12-24) (IDs here: R-0175, R-0243)
 - in text: Step 07's review 1 (2026-12-24) (IDs here: R-0243)
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
-- in text: Step 07's fix round 1 (2026-12-24) (names the step)
+- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-1307)
 - in text: Step 07's fix 1 questions (2026-12-24) (names the step)
-- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0175)
+- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0175, R-1307)
 - in text: Step 07's review 2 (2026-12-24) (names the step)
 - in text: Step 07's review 2 choice (2026-12-24) (names the step)
 - in text: Step 07's focused fix 3 (2026-12-24) (names the step)
 - in text: Step 07's focused check 4 (2026-12-24) (names the step)
 - in text: Step 07's check 4 choice (2026-12-24) (names the step)
 - in text: Step 07's focused fix 4 (2026-12-24) (names the step)
+- in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 
 ## Step 08: Group declarations and masks
 
-0 Decisions; 0 read, 0 in text.
+1 Decisions; 0 read, 1 in text.
 
+- in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 
 ## Step 09: Declarative rules and `clean`
 
@@ -550,7 +552,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-22 Decisions; 0 read, 22 in text.
+23 Decisions; 0 read, 23 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -574,6 +576,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's focused check 4 (2026-12-24) (IDs here: R-1301, T-0337)
 - in text: Step 07's check 4 choice (2026-12-24) (IDs here: R-1301, T-0337)
 - in text: Step 07's focused fix 4 (2026-12-24) (IDs here: R-1301, T-0337)
+- in text: Step 07's focused check 5 and merge (2026-12-24) (IDs here: R-1301, T-0337)
 
 ## Step 18: Updates and deletes
 
@@ -587,7 +590,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 6 landed (2026-12-09) (IDs here: T-0332; spans: 1 here)
 - in text: Step 07's review 1 (2026-12-24) (names the step)
 - in text: Step 07's review 1 choices (2026-12-24) (names the step)
-- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0362)
+- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0362, T-0342)
 
 ## Step 19: Upsert
 
@@ -684,9 +687,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 3 Decisions; 0 read, 3 in text.
 
-- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0483)
+- in text: Step 07's fix round 1 (2026-12-24) (IDs here: R-0483, T-0341)
 - in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0483)
-- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0483)
+- in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0483, T-0341)
 
 ## Step 24: Hooks and write ordering
 
