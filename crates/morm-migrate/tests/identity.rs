@@ -1,0 +1,562 @@
+//! Step 30 on a real Postgres: identity added to a column that already has
+//! a default, such as `serial`'s, in one op that carries the old
+//! sequence's position, name, privileges and comment, and its inverse
+//! (R-1199); the preflight that refuses either while something else uses
+//! the sequence (R-1200); and a backend killed inside either (T-0274).
+
+mod common;
+
+use std::time::Duration;
+
+use common::{database, role, run};
+use morm_migrate::ops::{Op, OpKind};
+use morm_migrate::plan::{Plan, plan};
+use morm_migrate::scratch::ScratchDb;
+use morm_migrate::{Error, Schema, diff};
+use tokio_postgres::Client;
+
+const GRANTEE: &str = "morm_t0274";
+
+/// Runs each step of `plan` in one transaction.
+async fn apply(client: &Client, plan: &Plan) {
+    for step in &plan.steps {
+        run(client, "BEGIN").await;
+        for s in step.statements() {
+            run(client, &s).await;
+        }
+        run(client, "COMMIT").await;
+    }
+}
+
+/// The schema `sql` builds.
+async fn schema_of(sql: &str) -> Schema {
+    let mut db = database(sql).await;
+    let s = db.read().await.unwrap();
+    db.drop().await.unwrap();
+    s
+}
+
+/// The live database, built by `live`, and the plan to the schema `model`
+/// builds, which must be the one op of `kind`.
+async fn setup(live: &str, model: &str, kind: &str) -> (ScratchDb, Schema, Plan) {
+    let after = schema_of(model).await;
+    let mut db = database(live).await;
+    let before = db.read().await.unwrap();
+    let up = plan(diff(&before, &after));
+    let names: Vec<&str> = up.ops().map(Op::name).collect();
+    assert!(names.contains(&kind), "{names:?}");
+    (db, before, up)
+}
+
+async fn one<T: for<'a> tokio_postgres::types::FromSql<'a>>(client: &Client, sql: &str) -> T {
+    client
+        .query_one(sql, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+        .get(0)
+}
+
+async fn insert(client: &Client, table: &str) -> i64 {
+    one(
+        client,
+        &format!("INSERT INTO {table} (v) VALUES (0) RETURNING id::bigint"),
+    )
+    .await
+}
+
+/// The sequences in the database, by name.
+async fn sequences(client: &Client) -> Vec<String> {
+    client
+        .query(
+            "SELECT relname::text FROM pg_class WHERE relkind = 'S' ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.get(0))
+        .collect()
+}
+
+/// The sequence `table`'s `column` depends on with `deptype`.
+async fn dependent_sequence(client: &Client, table: &str, deptype: &str) -> Option<String> {
+    client
+        .query_opt(
+            &format!(
+                "SELECT d.objid::regclass::text FROM pg_depend d JOIN pg_attribute a \
+                 ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
+                 WHERE d.classid = 'pg_class'::regclass AND d.refobjid = '{table}'::regclass \
+                 AND a.attname = 'id' AND d.deptype = '{deptype}'"
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .map(|r| r.get(0))
+}
+
+/// The grant and the comment R-1199 carries, on `sequence`.
+async fn carried(client: &Client, sequence: &str) {
+    let ok: bool = one(
+        client,
+        &format!(
+            "SELECT has_sequence_privilege('{GRANTEE}', '{sequence}', 'SELECT') \
+             AND has_sequence_privilege('{GRANTEE}', '{sequence}', 'UPDATE') \
+             AND NOT has_sequence_privilege('{GRANTEE}', '{sequence}', 'USAGE')"
+        ),
+    )
+    .await;
+    assert!(ok, "{sequence} lost its grant");
+    let note: Option<String> = one(
+        client,
+        &format!("SELECT obj_description('{sequence}'::regclass, 'pg_class')"),
+    )
+    .await;
+    assert_eq!(note.as_deref(), Some("keys"));
+}
+
+// A serial key holding rows whose highest were deleted, with privileges and
+// a comment on its sequence: the op, under each kind, runs in one
+// transaction and leaves one sequence, the identity's, under the old name,
+// with the grant and the comment, which pg_get_serial_sequence returns, and
+// the next insert takes the value after the highest the old sequence gave.
+// The inverse rebuilds the old sequence under its name with its definition,
+// owner, privileges and comment, OWNED BY the column, puts the default back,
+// and the next insert again takes a key never given; the op run again
+// carries the position once more.
+// covers: T-0274, R-1199
+#[tokio::test]
+async fn a_serial_key_gets_identity_and_back_with_its_sequence() {
+    role(GRANTEE, "NOLOGIN").await;
+    for kind in ["BY DEFAULT", "ALWAYS"] {
+        let live = format!(
+            "CREATE TABLE t (id serial PRIMARY KEY, v integer); \
+             INSERT INTO t (v) SELECT g FROM generate_series(1, 5) g; \
+             DELETE FROM t WHERE id > 3; \
+             GRANT SELECT, UPDATE ON SEQUENCE t_id_seq TO {GRANTEE}; \
+             COMMENT ON SEQUENCE t_id_seq IS 'keys';"
+        );
+        let model = format!(
+            "CREATE TABLE t (id integer GENERATED {kind} AS IDENTITY PRIMARY KEY, v integer);"
+        );
+        let (mut db, before, up) = setup(&live, &model, "replace_default_with_identity").await;
+        assert_eq!(up.steps.len(), 1, "one transaction");
+        assert_eq!(up.ops().count(), 1);
+        let client = db.session().client();
+        apply(client, &up).await;
+        assert_eq!(sequences(client).await, ["t_id_seq"]);
+        assert_eq!(
+            dependent_sequence(client, "t", "i").await.as_deref(),
+            Some("t_id_seq")
+        );
+        let serial: String = one(client, "SELECT pg_get_serial_sequence('t', 'id')").await;
+        assert_eq!(serial, "public.t_id_seq");
+        carried(client, "t_id_seq").await;
+        assert_eq!(insert(client, "t").await, 6, "{kind}");
+
+        let down = up.inverse();
+        assert_eq!(down.steps.len(), 1);
+        apply(client, &down).await;
+        assert_eq!(
+            dependent_sequence(client, "t", "a").await.as_deref(),
+            Some("t_id_seq")
+        );
+        let default: String = one(
+            client,
+            "SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 't'::regclass",
+        )
+        .await;
+        assert_eq!(default, "nextval('t_id_seq'::regclass)");
+        carried(client, "t_id_seq").await;
+        let owner: bool = one(
+            client,
+            "SELECT c.relowner = t.relowner FROM pg_class c, pg_class t \
+             WHERE c.oid = 't_id_seq'::regclass AND t.oid = 't'::regclass",
+        )
+        .await;
+        assert!(owner);
+        assert_eq!(insert(client, "t").await, 7);
+        // Its definition, privileges and comment read as before.
+        let back = db.read().await.unwrap();
+        assert_eq!(back.sequences, before.sequences);
+        assert_eq!(back.grants, before.grants);
+        assert_eq!(back.tables, before.tables);
+        let client = db.session().client();
+        apply(client, &up).await;
+        assert_eq!(insert(client, "t").await, 8);
+        db.drop().await.unwrap();
+    }
+}
+
+// The same holds for a bigserial key whose sequence kept an old table's
+// name, under GENERATED ALWAYS; an unused sequence with its own start on an
+// empty table; a constant default, which comes back as it was; and a
+// default on a sequence the column doesn't own, which stays, and which the
+// inverse only moves forward.
+// covers: T-0274, R-1199
+#[tokio::test]
+async fn renamed_unused_constant_and_shared_sequences() {
+    // A bigserial key on a table renamed after its sequence was made.
+    let (mut db, before, up) = setup(
+        "CREATE TABLE t2old (id bigserial PRIMARY KEY, v integer); \
+         INSERT INTO t2old (v) VALUES (1), (2); ALTER TABLE t2old RENAME TO t2;",
+        "CREATE TABLE t2 (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v integer);",
+        "replace_default_with_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(sequences(client).await, ["t2old_id_seq"]);
+    assert_eq!(
+        dependent_sequence(client, "t2", "i").await.as_deref(),
+        Some("t2old_id_seq")
+    );
+    assert_eq!(insert(client, "t2").await, 3);
+    apply(client, &up.inverse()).await;
+    assert_eq!(sequences(client).await, ["t2old_id_seq"]);
+    assert_eq!(db.read().await.unwrap().sequences, before.sequences);
+    db.drop().await.unwrap();
+
+    // An unused sequence at START 1000 on an empty table.
+    let (db, _, up) = setup(
+        "CREATE SEQUENCE u_id_seq START 1000; \
+         CREATE TABLE u (id bigint NOT NULL DEFAULT nextval('u_id_seq'), v integer); \
+         ALTER SEQUENCE u_id_seq OWNED BY u.id;",
+        "CREATE TABLE u (id bigint GENERATED BY DEFAULT AS IDENTITY, v integer);",
+        "replace_default_with_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(insert(client, "u").await, 1000);
+    apply(client, &up.inverse()).await;
+    assert_eq!(insert(client, "u").await, 1001);
+    db.drop().await.unwrap();
+
+    // A constant default, which calls no sequence.
+    let (mut db, before, up) = setup(
+        "CREATE TABLE z (id bigint NOT NULL DEFAULT 0, v integer); \
+         INSERT INTO z VALUES (4, 1);",
+        "CREATE TABLE z (id bigint GENERATED BY DEFAULT AS IDENTITY, v integer);",
+        "replace_default_with_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(insert(client, "z").await, 5);
+    apply(client, &up.inverse()).await;
+    let default: String = one(
+        client,
+        "SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'z'::regclass",
+    )
+    .await;
+    assert_eq!(default, "0");
+    assert_eq!(db.read().await.unwrap(), before);
+    db.drop().await.unwrap();
+
+    // A sequence the column doesn't own: it stays, the identity starts
+    // after its last value, and the inverse only moves it forward.
+    let (db, _, up) = setup(
+        "CREATE SEQUENCE shared_seq; \
+         CREATE TABLE n (id bigint NOT NULL DEFAULT nextval('shared_seq'), v integer); \
+         SELECT setval('shared_seq', 50); INSERT INTO n (v) VALUES (1);",
+        "CREATE SEQUENCE shared_seq; \
+         CREATE TABLE n (id bigint GENERATED BY DEFAULT AS IDENTITY, v integer);",
+        "replace_default_with_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(sequences(client).await, ["n_id_seq", "shared_seq"]);
+    assert_eq!(insert(client, "n").await, 52);
+    run(client, "SELECT setval('shared_seq', 10)").await;
+    apply(client, &up.inverse()).await;
+    let next: i64 = one(client, "SELECT nextval('shared_seq')").await;
+    assert_eq!(next, 53);
+    // Never moved back: ahead of the column, it stays where it is.
+    run(client, "SELECT setval('shared_seq', 500)").await;
+    apply(client, &up).await;
+    apply(client, &up.inverse()).await;
+    let next: i64 = one(client, "SELECT nextval('shared_seq')").await;
+    assert_eq!(next, 501);
+    db.drop().await.unwrap();
+}
+
+// A model that goes back from identity to serial gets the inverse as a
+// forward op, and it moves the database to exactly the serial schema.
+// covers: T-0274, R-1199
+#[tokio::test]
+async fn a_model_back_to_serial_gets_the_inverse_as_a_forward_op() {
+    let after = schema_of("CREATE TABLE b (id serial PRIMARY KEY, v integer);").await;
+    let mut db = database(
+        "CREATE TABLE b (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, v integer); \
+         INSERT INTO b (v) VALUES (1), (2), (3);",
+    )
+    .await;
+    let before = db.read().await.unwrap();
+    let up = plan(diff(&before, &after));
+    let names: Vec<&str> = up.ops().map(Op::name).collect();
+    assert_eq!(names, ["replace_identity_with_default"]);
+    apply(db.session().client(), &up).await;
+    assert_eq!(db.read().await.unwrap(), after);
+    assert_eq!(insert(db.session().client(), "b").await, 4);
+    db.drop().await.unwrap();
+}
+
+// On a partitioned table with a partition made by PARTITION OF and one
+// attached with its own default on the parent's sequence, every partition
+// reads the parent's identity after the op, inserts through a partition and
+// through the parent get the carried values, and the default is back on all
+// three after the inverse.
+// covers: T-0274, R-1199
+#[tokio::test]
+async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
+    let live = "CREATE TABLE pt (id serial, k integer NOT NULL, v integer) PARTITION BY LIST (k); \
+                CREATE TABLE pa PARTITION OF pt FOR VALUES IN (1); \
+                CREATE TABLE pb (id integer NOT NULL DEFAULT nextval('pt_id_seq'), \
+                k integer NOT NULL, v integer); \
+                ALTER TABLE pt ATTACH PARTITION pb FOR VALUES IN (2); \
+                INSERT INTO pt (k, v) VALUES (1, 0), (2, 0); INSERT INTO pb (k, v) VALUES (2, 0);";
+    let model = "CREATE TABLE pt (id integer GENERATED BY DEFAULT AS IDENTITY, k integer NOT NULL, \
+                 v integer) PARTITION BY LIST (k); \
+                 CREATE TABLE pa PARTITION OF pt FOR VALUES IN (1); \
+                 CREATE TABLE pb (id integer NOT NULL, k integer NOT NULL, v integer); \
+                 ALTER TABLE pt ATTACH PARTITION pb FOR VALUES IN (2);";
+    let (mut db, before, up) = setup(live, model, "replace_default_with_identity").await;
+    let swaps: Vec<&str> = up
+        .ops()
+        .filter(|op| matches!(op.kind(), OpKind::ReplaceDefaultWithIdentity(_)))
+        .map(|op| op.table().unwrap().name.as_str())
+        .collect();
+    assert_eq!(swaps, ["pt"], "one op, on the parent");
+    let client = db.session().client();
+    for op in up.ops() {
+        for check in op.preflight() {
+            check.check(client).await.unwrap();
+        }
+    }
+    apply(client, &up).await;
+    let identity: Vec<String> = client
+        .query(
+            "SELECT c.relname::text || a.attidentity::text FROM pg_attribute a \
+             JOIN pg_class c ON c.oid = a.attrelid WHERE c.relname IN ('pt', 'pa', 'pb') \
+             AND a.attname = 'id' ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(identity, ["pad", "pbd", "ptd"]);
+    let defaults: i64 = one(
+        client,
+        "SELECT count(*) FROM pg_attrdef WHERE adrelid IN ('pt'::regclass, 'pa'::regclass, \
+         'pb'::regclass)",
+    )
+    .await;
+    assert_eq!(defaults, 0);
+    let through_partition: i64 = one(
+        client,
+        "INSERT INTO pa (k, v) VALUES (1, 0) RETURNING id::bigint",
+    )
+    .await;
+    assert_eq!(through_partition, 4);
+    let through_parent: i64 = one(
+        client,
+        "INSERT INTO pt (k, v) VALUES (2, 0) RETURNING id::bigint",
+    )
+    .await;
+    assert_eq!(through_parent, 5);
+    apply(client, &up.inverse()).await;
+    let defaults: i64 = one(
+        client,
+        "SELECT count(*) FROM pg_attrdef WHERE adrelid IN ('pt'::regclass, 'pa'::regclass, \
+         'pb'::regclass)",
+    )
+    .await;
+    assert_eq!(defaults, 3);
+    assert_eq!(db.read().await.unwrap(), before);
+    let next: i64 = one(client_of(&db), "INSERT INTO pb (k, v) VALUES (2, 0) RETURNING id::bigint").await;
+    assert_eq!(next, 6);
+    db.drop().await.unwrap();
+}
+
+fn client_of(db: &ScratchDb) -> &Client {
+    db.session().client()
+}
+
+/// A second connection to `db`.
+async fn second(db: &ScratchDb) -> Client {
+    morm_tests::connect_to(&format!("{} dbname={}", morm_tests::target().dsn, db.name())).await
+}
+
+/// Runs `plan`'s one step on a connection of its own, holds it inside the
+/// step by holding the lock `blocker` takes on another connection, kills
+/// the step's backend there, and returns once it's gone.
+async fn kill_inside(db: &ScratchDb, plan: &Plan, blocker: &str) {
+    let hold = second(db).await;
+    run(&hold, "BEGIN").await;
+    run(&hold, blocker).await;
+    let runner = second(db).await;
+    let pid: i32 = one(&runner, "SELECT pg_backend_pid()").await;
+    let mut sql = String::from("BEGIN;\n");
+    for s in plan.steps[0].statements() {
+        sql.push_str(&s);
+        sql.push_str(";\n");
+    }
+    sql.push_str("COMMIT;");
+    let task = tokio::spawn(async move { runner.batch_execute(&sql).await });
+    let watch = client_of(db);
+    loop {
+        let waiting: bool = one(
+            watch,
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = {pid} \
+                 AND wait_event_type = 'Lock')"
+            ),
+        )
+        .await;
+        if waiting {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let killed: bool = one(watch, &format!("SELECT pg_terminate_backend({pid})")).await;
+    assert!(killed);
+    assert!(task.await.unwrap().is_err(), "the step was killed");
+    run(&hold, "ROLLBACK").await;
+}
+
+// A backend killed inside the op, or inside the inverse, leaves the column
+// as it was: each is one transaction, and each waits, inside its DO block,
+// for a sequence another session holds, until it's killed.
+// covers: T-0274, R-1199
+#[tokio::test]
+async fn a_backend_killed_inside_the_op_or_its_inverse_leaves_the_column() {
+    let live = "CREATE TABLE t (id serial PRIMARY KEY, v integer); \
+                INSERT INTO t (v) VALUES (1), (2);";
+    let model = "CREATE TABLE t (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+                 v integer);";
+    let (mut db, before, up) = setup(live, model, "replace_default_with_identity").await;
+    kill_inside(&db, &up, "ALTER SEQUENCE t_id_seq INCREMENT BY 1").await;
+    assert_eq!(db.read().await.unwrap(), before, "the op left nothing");
+    apply(client_of(&db), &up).await;
+    let after = db.read().await.unwrap();
+    kill_inside(&db, &up.inverse(), "ALTER SEQUENCE t_id_seq INCREMENT BY 1").await;
+    assert_eq!(db.read().await.unwrap(), after, "the inverse left nothing");
+    apply(client_of(&db), &up.inverse()).await;
+    assert_eq!(db.read().await.unwrap(), before);
+    assert_eq!(insert(client_of(&db), "t").await, 3);
+    db.drop().await.unwrap();
+}
+
+/// Checks that each preflight of `plan`'s ops refuses on `client` with exit
+/// code 2, naming the sequence, the column and `dependent`, with nothing
+/// changed.
+async fn refused(db: &mut ScratchDb, plan: &Plan, sequence: &str, dependent: &str) {
+    let before = db.read().await.unwrap();
+    let client = db.session().client();
+    let mut refusals = 0;
+    for op in plan.ops() {
+        for check in op.preflight() {
+            let e = check.check(client).await.unwrap_err();
+            assert!(matches!(e, Error::Refused { .. }), "{e:?}");
+            assert_eq!(e.exit_code(), 2);
+            let message = e.to_string();
+            assert!(message.contains(sequence), "{message}");
+            assert!(message.contains("\"public\".\"t\".\"id\""), "{message}");
+            assert!(message.contains(dependent), "{message}: {dependent}");
+            refusals += 1;
+        }
+    }
+    assert_eq!(refusals, 1);
+    assert_eq!(db.read().await.unwrap(), before, "nothing changed");
+}
+
+// The op's preflight refuses it, with exit code 2, naming the sequence, the
+// column and each dependent, while anything depends on the sequence the
+// column owns other than its default on its table and partitions: another
+// table's default, an inheritance child's default, a view, a BEGIN ATOMIC
+// function. It reads whatever database it's given, scratch for
+// makemigrations and the live one for migrate. The inverse, and any op
+// that drops identity, is refused the same way while anything depends on
+// the identity's sequence, as rollback's preflight does.
+// covers: T-0274, R-1200
+#[tokio::test]
+async fn a_sequence_something_else_uses_is_refused() {
+    let base = "CREATE TABLE t (id serial PRIMARY KEY, v integer);";
+    let model = "CREATE TABLE t (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+                 v integer);";
+    for (extra, dependent) in [
+        (
+            "CREATE TABLE other (x integer DEFAULT nextval('t_id_seq'));",
+            "default value for column x of table other",
+        ),
+        (
+            "CREATE TABLE child (w integer) INHERITS (t);",
+            "default value for column id of table child",
+        ),
+        (
+            "CREATE VIEW peek AS SELECT nextval('t_id_seq') AS n;",
+            "rule _RETURN on view peek",
+        ),
+        (
+            "CREATE FUNCTION take() RETURNS bigint LANGUAGE sql \
+             BEGIN ATOMIC SELECT nextval('t_id_seq'); END;",
+            "function take()",
+        ),
+    ] {
+        let model = if extra.contains("INHERITS") {
+            format!("{model} CREATE TABLE child (w integer) INHERITS (t);")
+        } else {
+            model.to_owned()
+        };
+        let mut db = database(&format!("{base} {extra}")).await;
+        let before = db.read().await.unwrap();
+        let after = schema_of(&model).await;
+        let up = plan(
+            diff(&before, &after)
+                .into_iter()
+                .filter(|op| matches!(op.kind(), OpKind::ReplaceDefaultWithIdentity(_)))
+                .collect(),
+        );
+        refused(&mut db, &up, "t_id_seq", dependent).await;
+        db.drop().await.unwrap();
+    }
+
+    // The inverse, on identity's sequence.
+    for (extra, dependent) in [
+        (
+            "CREATE TABLE other (x integer DEFAULT nextval('t_id_seq'));",
+            "default value for column x of table other",
+        ),
+        (
+            "CREATE VIEW peek AS SELECT nextval('t_id_seq') AS n;",
+            "rule _RETURN on view peek",
+        ),
+    ] {
+        let mut db = database(&format!("{model} {extra}")).await;
+        let before = db.read().await.unwrap();
+        let after = schema_of(base).await;
+        let back = plan(
+            diff(&before, &after)
+                .into_iter()
+                .filter(|op| matches!(op.kind(), OpKind::ReplaceIdentityWithDefault(_)))
+                .collect(),
+        );
+        refused(&mut db, &back, "t_id_seq", dependent).await;
+        let plain = schema_of(
+            "CREATE TABLE t (id integer NOT NULL PRIMARY KEY, v integer);",
+        )
+        .await;
+        let drop = plan(
+            diff(&before, &plain)
+                .into_iter()
+                .filter(|op| op.name() == "drop_identity")
+                .collect(),
+        );
+        refused(&mut db, &drop, "t_id_seq", dependent).await;
+        db.drop().await.unwrap();
+    }
+}
