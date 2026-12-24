@@ -178,9 +178,9 @@ impl<'de, S: serde::de::DeserializeSeed<'de>> serde::de::DeserializeSeed<'de> fo
 
 /// How `#[model]`'s `Deserialize` parses a field of type `T`:
 /// `Body::<T>::SEED`. A type whose own `Deserialize` would change a value,
-/// `Decimal` and its `Option`, list and range shapes, has an inherent `SEED`
-/// that parses it strictly; any other takes [`PlainBody`]'s, its own
-/// `Deserialize`. The inherent constant wins where it exists, so a type
+/// `Decimal` in any nesting of `Option`, `Vec` and `Range` (an
+/// [`ExactShape`]), has an inherent `SEED` that parses it strictly; any
+/// other takes [`PlainBody`]'s, its own `Deserialize`. The inherent constant wins where it exists, so a type
 /// alias resolves to its real type.
 #[doc(hidden)]
 pub struct Body<T>(PhantomData<T>);
