@@ -139,6 +139,11 @@ Use this when:
 - Postgres stores microseconds and chrono and the `time` crate nanoseconds, so a value read from the clock can compare unequal to the same value read back. `morm::Timestamp::now()` truncates to the microsecond; compare stored values, not values read from the clock.
 - Timestamps are the `time` crate's (the `time` feature, on by default) or chrono's (the `chrono` feature, opt-in, since chrono is unmaintained upstream; see the notice above); `Uuid` and `Uuid::now_v7()` come with the `uuid` feature, on by default, and so do the `"common_uuid"` and `"pk_uuid_only"` bases, which without it are a compile error saying so.
 
+## The scratch server
+
+- `makemigrations` builds and reads temporary databases on a scratch server, `[migrations] scratch_url` or `MORM_SCRATCH_URL`: a Postgres where its role can `CREATE DATABASE`, never staging or production.
+- Each is named `morm_scratch_<hex>` and dropped when `makemigrations` is done with it, after an error, a timeout or Ctrl-C too. A `makemigrations` killed where it can't clean up (`kill -9`, a power cut) can leave one: it's safe to drop, and the next `makemigrations` as the same role drops it at start once no session is on it and it's over an hour old.
+
 ## Requirements
 
 - Rust 1.99.1 or later

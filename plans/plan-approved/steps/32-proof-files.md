@@ -95,7 +95,7 @@ morm-migrations/
                     # checksum, decisions, data_effect
 ```
 
-`makemigrations` reads `morm-migrations/`, splits each `up.sql` at its markers and replays the chain into database A through step 29's replay, each `tx` step in a transaction of its own and each `no-tx` step on its own. `schema_before` and `schema_after` are fingerprints of database A before and after `up`, built as step 33 says.
+`makemigrations` reads `morm-migrations/`, splits each `up.sql` at its markers and replays the chain into database A through step 29's replay, each `tx` step in a transaction of its own and each `no-tx` step on its own. `schema_before` and `schema_after` are fingerprints of database A before and after `up`, built as step 33 says. `makemigrations` runs step 29's sweep at start, and awaits step 29's scratch cleanup before it exits, on every path: an error, a timeout, and Ctrl-C, for which it installs a handler.
 
 **R-0596** `format` is a version number, so future tools can read old files. Generated files are byte-identical for the same models: tables, columns and operations are sorted explicitly, and macro registration order is never used. `id` is permanent and `parent` forms a chain, so merged branches are detected (`diverged`) and fixed with `rebase-chain`. The directory number is cosmetic. Ledger, in its own `_morm` schema:
 
