@@ -68,6 +68,15 @@ jobs:
           cargo test --locked -p morm --lib --no-default-features --features time
           cargo test --locked -p morm --lib --features chrono
           cargo test --locked -p morm --doc --no-default-features --features time,decimal
+      # Step 14: the stale-session machine's lock-free words under every
+      # interleaving loom finds, through their own atomics (cfg(morm_loom),
+      # since tokio reads --cfg loom for its own tests).
+      # covers: T-0318, R-1270
+      - name: The stale-session machine under loom
+        env:
+          RUSTFLAGS: --cfg morm_loom
+          CARGO_TARGET_DIR: target/morm-loom
+        run: cargo test --locked -p morm --lib stale::loom
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata, and every model registers itself with its enum labels
       # (step 28); ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
@@ -171,6 +180,12 @@ jobs:
         env:
           SERVER: ${{ job.services.postgres.id }}
         run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
+      # Step 14's stale-session tests set lc_messages to German and Spanish.
+      # covers: R-1245
+      - name: German and Spanish locales, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$SERVER" sh -s < .github/scripts/message_locales.sh
       # Step 11's end-to-end check restarts the server: the service container,
       # whose data survives a restart.
       - run: cargo test --locked -p morm-tests

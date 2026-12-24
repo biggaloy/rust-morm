@@ -1,0 +1,630 @@
+//! Step 14's stale statements and sessions straight to Postgres, outside a
+//! transaction, on a real server: rows A1 to A4, the pool-wide actions, the
+//! epoch, and every signal recognised in English and in German.
+//!
+//! Each case runs on a new database and a new pool whose connections ran its
+//! statements before the case's own change, so no pending entry or
+//! pool-wide action an earlier case made decides its outcome.
+
+use std::time::Duration;
+
+use morm::convert::Free;
+use morm::{Cache, Db, Error, Params};
+use morm_tests::scene::{Scene, scene};
+use morm_tests::session::{self, text};
+use tokio_postgres::Client;
+
+/// The languages each case runs in: the server's default, and German.
+const LANGS: [Option<&str>; 2] = [None, Some("de_DE.utf8")];
+
+async fn q<P: Params + ?Sized>(db: &Db, sql: &str, params: &P) -> morm::Result<String> {
+    let rows = session::query(db, sql, params, Cache::Statement).await?;
+    Ok(rows.first().map(|r| text(r, 0)).unwrap_or_default())
+}
+
+/// A test's database with `st` (`a`, `b`, `c`), a table `t` of it and a
+/// table `s` of text, the pool on it, and the case's name.
+async fn setup(name: &str, lang: Option<&str>, pool: &str) -> (Scene, Db) {
+    let tag = format!("{name}_{}", lang.map_or("en", |l| &l[..2]));
+    let s = scene(&tag, lang).await;
+    s.sql(
+        "CREATE TYPE st AS ENUM ('a', 'b', 'c'); \
+         CREATE TABLE t (id int PRIMARY KEY, s st, ss st[], n integer); \
+         INSERT INTO t VALUES (1, 'a', '{a,b}', 1), (2, 'b', '{b}', 2), (3, 'c', '{c}', 3); \
+         CREATE TABLE s (id int PRIMARY KEY, c text); \
+         INSERT INTO s VALUES (1, 'a'), (2, 'd')",
+    )
+    .await;
+    let db = s.db(pool).await;
+    (s, db)
+}
+
+/// SA's swap of `st`, by hand: renamed to a retired name, made again as
+/// `('c', 'b', 'a', 'd')`, `t`'s columns moved to it; `relabel` renames the
+/// kept type's labels; `reset` runs the reset and raises `<n>`, as a
+/// migration's `tx` step does; `keep` keeps the old type.
+async fn swap(client: &Client, keep: bool, relabel: bool, reset: bool) {
+    let r = "0123456789abcdef";
+    let old = if relabel { format!("_morm_retired_{r}_st") } else { "st_old".to_owned() };
+    let mut sql = format!(
+        "BEGIN; ALTER TYPE st RENAME TO {old}; \
+         CREATE TYPE st AS ENUM ('c', 'b', 'a', 'd'); \
+         ALTER TABLE t ALTER s TYPE st USING s::text::st, \
+           ALTER ss TYPE st[] USING ss::text[]::st[]; "
+    );
+    if relabel {
+        for label in ["a", "b", "c"] {
+            sql.push_str(&format!(
+                "ALTER TYPE {old} RENAME VALUE '{label}' TO \
+                 '_morm_retired_{r}_{label}'; "
+            ));
+        }
+    }
+    if !keep {
+        sql.push_str(&format!("DROP TYPE {old} CASCADE; "));
+    }
+    if reset {
+        sql.push_str(RESET);
+    }
+    sql.push_str("COMMIT");
+    morm_tests::simple_rows(client, &sql).await;
+}
+
+/// The reset every migration `tx` step ends with, and a raised `<n>`.
+const RESET: &str = "CREATE SCHEMA IF NOT EXISTS _morm; \
+     CREATE OPERATOR _morm.### (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq); \
+     DROP OPERATOR _morm.### (int4, int4); \
+     COMMENT ON SCHEMA _morm IS 'morm statement generation 2'; ";
+
+/// A statement prepared on a plain client: its error's SQLSTATE and routine
+/// after the change, as Postgres sends them, untranslated.
+async fn signal(client: &Client, stmt: &tokio_postgres::Statement, params: &[&(dyn tokio_postgres::types::ToSql + Sync)]) -> (String, String) {
+    let e = client.query(stmt, params).await.unwrap_err();
+    let db = e.as_db_error().unwrap_or_else(|| panic!("{e}"));
+    (db.code().code().to_owned(), db.routine().unwrap_or("").to_owned())
+}
+
+// ---------------------------------------------------------------------------
+// T-0151: stale statements.
+
+// covers: R-0718, R-1245, R-0764, R-0983, T-0151
+#[tokio::test]
+async fn after_a_swap_with_the_reset_and_relabel_cached_statements_give_the_new_answers() {
+    for lang in LANGS {
+        let (s, db) = setup("swap_reset", lang, "max = 2\n").await;
+        let order = "SELECT ((($1::text)::st) < (($2::text)::st))::text";
+        let constant = "SELECT ('a'::st < 'c'::st)::text";
+        let cast = "SELECT (($1::text)::st)::text";
+        let filter = "SELECT count(*) FROM t WHERE s = (($1::text)::st)";
+        let any = "SELECT count(*) FROM t WHERE s = ANY((($1::text[])::st[]))";
+        let insert = "INSERT INTO t (id, s) VALUES (($1::int4), (($2::text)::st))";
+        let update = "UPDATE t SET s = (($1::text)::st) WHERE id = ($2::int4)";
+        let column = "SELECT s FROM t WHERE id = ($1::int4)";
+        assert_eq!(q(&db, order, &(Free("a"), Free("c"))).await.unwrap(), "true");
+        assert_eq!(q(&db, constant, &()).await.unwrap(), "true");
+        q(&db, cast, &(Free("a"),)).await.unwrap();
+        q(&db, filter, &(Free("a"),)).await.unwrap();
+        q(&db, any, &(Free(&vec!["a".to_owned()]),)).await.unwrap();
+        q(&db, insert, &(Free(&10_i32), Free("a"))).await.unwrap();
+        q(&db, update, &(Free("b"), Free(&10_i32))).await.unwrap();
+        session::query(&db, column, &(Free(&1_i32),), Cache::Statement).await.unwrap();
+        swap(&s.client().await, true, true, true).await;
+        // The new type's answers, the new label included, with no error.
+        assert_eq!(q(&db, order, &(Free("a"), Free("c"))).await.unwrap(), "false");
+        assert_eq!(q(&db, constant, &()).await.unwrap(), "false");
+        assert_eq!(q(&db, cast, &(Free("d"),)).await.unwrap(), "d");
+        assert_eq!(q(&db, filter, &(Free("a"),)).await.unwrap(), "1");
+        assert_eq!(q(&db, any, &(Free(&vec!["d".to_owned(), "c".to_owned()]),)).await.unwrap(), "1");
+        q(&db, insert, &(Free(&11_i32), Free("d"))).await.unwrap();
+        q(&db, update, &(Free("d"), Free(&10_i32))).await.unwrap();
+        assert_eq!(q(&db, filter, &(Free("d"),)).await.unwrap(), "2");
+        // The statement returning the swapped column gets 0A000 and
+        // recovers by one fresh run.
+        let before = db.pool_stats().stale_statements;
+        session::query(&db, column, &(Free(&1_i32),), Cache::Statement).await.unwrap();
+        assert_eq!(db.pool_stats().stale_statements, before + 1, "{lang:?}");
+    }
+}
+
+// covers: R-0718, R-1245, R-0983, T-0151
+#[tokio::test]
+async fn without_the_reset_a_stale_statement_recovers_by_one_fresh_run_and_its_signal_is_read_untranslated() {
+    for lang in LANGS {
+        // The old type dropped: XX000, from getTypeInputInfo or
+        // getTypeOutputInfo, at every run of the old statement.
+        let (s, db) = setup("dropped", lang, "max = 1\n").await;
+        let cast = "SELECT (($1::text)::st)::text";
+        let raw = s.client().await;
+        let stmt = raw.prepare(cast).await.unwrap();
+        q(&db, cast, &(Free("a"),)).await.unwrap();
+        swap(&s.client().await, false, false, false).await;
+        let (code, routine) = signal(&raw, &stmt, &[&"a"]).await;
+        assert_eq!(code, "XX000", "{lang:?}");
+        assert!(routine.starts_with("getType"), "{routine}");
+        assert_eq!(q(&db, cast, &(Free("d"),)).await.unwrap(), "d");
+        assert_eq!(db.pool_stats().stale_statements, 1, "once");
+        assert_eq!(q(&db, cast, &(Free("a"),)).await.unwrap(), "a");
+        assert_eq!(db.pool_stats().stale_statements, 1, "the cache was cleared");
+        drop((s, db));
+        // The old type kept: 22P02 from enum_in naming the old type, then the
+        // fresh run; the order-sensitive and constant-only statements answer
+        // by the old type, silently, which is why the reset exists.
+        let (s, db) = setup("kept", lang, "max = 1\n").await;
+        let order = "SELECT ((($1::text)::st) < (($2::text)::st))::text";
+        let constant = "SELECT ('a'::st < 'c'::st)::text";
+        let raw = s.client().await;
+        let stmt = raw.prepare(cast).await.unwrap();
+        let col = raw.prepare("SELECT s FROM t WHERE id = 1").await.unwrap();
+        raw.query(&col, &[]).await.unwrap();
+        q(&db, cast, &(Free("a"),)).await.unwrap();
+        q(&db, order, &(Free("a"), Free("c"))).await.unwrap();
+        q(&db, constant, &()).await.unwrap();
+        swap(&s.client().await, true, false, false).await;
+        assert_eq!(signal(&raw, &stmt, &[&"d"]).await, ("22P02".into(), "enum_in".into()));
+        assert_eq!(
+            signal(&raw, &col, &[]).await,
+            ("0A000".into(), "RevalidateCachedQuery".into())
+        );
+        assert_eq!(q(&db, cast, &(Free("d"),)).await.unwrap(), "d");
+        drop((s, db));
+        // On a pool where nothing else ran, so no repair cleared its caches.
+        let (s, db) = setup("kept_silent", lang, "max = 1\n").await;
+        q(&db, order, &(Free("a"), Free("c"))).await.unwrap();
+        q(&db, constant, &()).await.unwrap();
+        swap(&s.client().await, true, false, false).await;
+        assert_eq!(q(&db, order, &(Free("a"), Free("c"))).await.unwrap(), "true", "silent");
+        assert_eq!(q(&db, constant, &()).await.unwrap(), "true", "silent");
+        drop((s, db));
+        // The relabel alone: the order-sensitive statement gets a 22P02
+        // naming the retired type and recovers; the constant one still
+        // answers by the old type.
+        let (s, db) = setup("relabel", lang, "max = 1\n").await;
+        q(&db, order, &(Free("a"), Free("c"))).await.unwrap();
+        q(&db, constant, &()).await.unwrap();
+        swap(&s.client().await, true, true, false).await;
+        assert_eq!(q(&db, order, &(Free("a"), Free("c"))).await.unwrap(), "false");
+        assert_eq!(q(&db, constant, &()).await.unwrap(), "true", "as proof 14 recorded");
+    }
+}
+
+// covers: R-0718, R-1245, T-0151
+#[tokio::test]
+async fn with_the_old_type_kept_and_no_reset_each_stale_conversion_recovers_outside_a_transaction() {
+    for lang in LANGS {
+        let (s, db) = setup("conversions", lang, "max = 1\n").await;
+        s.sql(
+            "CREATE TYPE kind AS ENUM ('x', 'y'); \
+             CREATE DOMAIN dst AS st; CREATE TYPE cst AS (v st)",
+        )
+        .await;
+        let cases: Vec<(&str, Vec<String>, &str)> = vec![
+            ("SELECT (($1::text)::st)::text", vec!["d".into()], "d"),
+            ("SELECT ((($1::text[])::st[]))::text", vec![], "{d,a}"),
+            ("SELECT (c::st)::text, (($1::text)::st)::text FROM s WHERE id = 2", vec!["a".into()], "d"),
+            ("SELECT (c::st)::text FROM s WHERE id = ($1::int4)", vec![], "d"),
+            ("SELECT string_agg(x::st::text, ',') FROM unnest(($1::text[])) x", vec![], "d,a"),
+            ("SELECT ((($1::text)::dst))::text", vec!["d".into()], "d"),
+            ("SELECT ((($1::text)::cst)).v::text", vec!["(d)".into()], "d"),
+        ];
+        let run = |i: usize| {
+            let (sql, args, _) = &cases[i];
+            let db = &db;
+            async move {
+                match (i, args.first()) {
+                    (1, _) | (4, _) => {
+                        q(db, sql, &(Free(&vec!["d".to_owned(), "a".to_owned()]),)).await
+                    }
+                    (3, _) => q(db, sql, &(Free(&2_i32),)).await,
+                    (_, Some(a)) => q(db, sql, &(Free(a.as_str()),)).await,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        // Cached before the swap, with labels both types have.
+        s.sql("UPDATE s SET c = 'b' WHERE id = 2").await;
+        for (i, (sql, _, _)) in cases.iter().enumerate() {
+            if i == 1 || i == 4 {
+                q(&db, sql, &(Free(&vec!["a".to_owned()]),)).await.unwrap();
+            } else if i == 3 {
+                q(&db, sql, &(Free(&2_i32),)).await.unwrap();
+            } else {
+                let a = if i == 6 { "(a)" } else { "a" };
+                q(&db, sql, &(Free(a),)).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+            }
+        }
+        // The swap keeps the old type, its domain and composite with it, and
+        // the column s.c then holds a label only the new type has.
+        let r = "0123456789abcdef";
+        s.sql(&format!(
+            "BEGIN; ALTER TYPE st RENAME TO st_old; \
+             ALTER DOMAIN dst RENAME TO dst_old; ALTER TYPE cst RENAME TO cst_old; \
+             CREATE TYPE st AS ENUM ('c', 'b', 'a', 'd'); \
+             CREATE DOMAIN dst AS st; CREATE TYPE cst AS (v st); \
+             ALTER TABLE t ALTER s TYPE st USING s::text::st, ALTER ss TYPE st[] USING ss::text[]::st[]; \
+             UPDATE s SET c = 'd' WHERE id = 2; COMMIT"
+        ))
+        .await;
+        for (i, (sql, _, expected)) in cases.iter().enumerate() {
+            let got = run(i).await.unwrap_or_else(|e| panic!("{lang:?} {sql}: {e}"));
+            assert_eq!(&got, expected, "{lang:?} {sql}");
+        }
+        assert!(db.pool_stats().stale_statements >= cases.len() as u64, "{lang:?}");
+    }
+    // Spanish, with an enum named after a word of its message.
+    let (s, db) = setup("entrada", Some("es_ES.utf8"), "max = 1\n").await;
+    s.sql("CREATE TYPE entrada AS ENUM ('a', 'b')").await;
+    let sql = "SELECT (($1::text)::entrada)::text";
+    q(&db, sql, &(Free("a"),)).await.unwrap();
+    s.sql(
+        "BEGIN; ALTER TYPE entrada RENAME TO entrada_old; \
+         CREATE TYPE entrada AS ENUM ('b', 'a', 'z'); COMMIT",
+    )
+    .await;
+    assert_eq!(q(&db, sql, &(Free("z"),)).await.unwrap(), "z");
+}
+
+// covers: R-0718, R-1245, R-0983, T-0151, T-0153
+#[tokio::test]
+async fn a_bad_label_with_nothing_changed_costs_one_more_run_and_nothing_pool_wide() {
+    for lang in LANGS {
+        let (s, db) = setup("bad_label", lang, "max = 1\n").await;
+        let cast = "SELECT (($1::text)::st)::text";
+        let stored = "SELECT (c::st)::text FROM s WHERE id = ($1::int4)";
+        q(&db, cast, &(Free("a"),)).await.unwrap();
+        let pid = session::pid(&db).await;
+        for label in ["zz", "st"] {
+            let before = db.pool_stats();
+            let e = q(&db, cast, &(Free(label),)).await.unwrap_err();
+            let Error::Postgres(pg) = &e else { panic!("{e:?}") };
+            assert_eq!(pg.code().unwrap().code(), "22P02", "{lang:?}");
+            let after = db.pool_stats();
+            assert_eq!(after.stale_statements, before.stale_statements + 1, "one more run");
+            assert_eq!(after.pool_actions_taken, before.pool_actions_taken, "nothing requested");
+            assert_eq!(after.stale_replacements, 0);
+        }
+        // Bad stored text a cached statement converts: the same.
+        let e = q(&db, stored, &(Free(&2_i32),)).await.unwrap_err();
+        assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+        assert_eq!(session::pid(&db).await, pid, "no connection opened or discarded");
+        // A client's label holding _morm_retired_: its 22P02 at once, with no
+        // fresh run, nothing discarded, opened or requested.
+        let before = db.pool_stats();
+        let e = q(&db, cast, &(Free("_morm_retired_x"),)).await.unwrap_err();
+        assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+        assert_eq!(db.pool_stats().stale_statements, before.stale_statements);
+        assert_eq!(session::pid(&db).await, pid);
+        drop(s);
+    }
+}
+
+// covers: R-0718, R-0981, R-0983, T-0153
+#[tokio::test]
+async fn no_false_recovery() {
+    let (s, db) = setup("no_false", None, "max = 1\n").await;
+    // 42883 from SQL that was never cached: not retried.
+    let e = session::rows(&db, "SELECT morm_no_such_function()").await.unwrap_err();
+    assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "42883"), "{e:?}");
+    assert_eq!(db.pool_stats().stale_statements, 0);
+    // A retried write applies once: a cached insert returning the column a
+    // hand-run change moved gets 0A000, and its fresh run writes one row.
+    let insert = "INSERT INTO t (id, s, n) VALUES (($1::int4), 'a', 1) RETURNING n";
+    q(&db, insert, &(Free(&20_i32),)).await.unwrap();
+    s.sql("ALTER TABLE t ALTER n TYPE bigint").await;
+    q(&db, insert, &(Free(&21_i32),)).await.unwrap();
+    assert_eq!(db.pool_stats().stale_statements, 1);
+    let count = session::one(&db, "SELECT count(*) FROM t WHERE id = 21").await;
+    assert_eq!(count, "1");
+    // A call binding _morm_retired_ text whose cached statement gets 0A000
+    // is answered by its fresh run: the parameter test takes only a 22P02.
+    let both = "SELECT n, (($1::text) || 'x') FROM t WHERE id = 1";
+    q(&db, both, &(Free("_morm_retired_x"),)).await.unwrap();
+    s.sql("ALTER TABLE t ALTER n TYPE integer").await;
+    q(&db, both, &(Free("_morm_retired_x"),)).await.unwrap();
+    // A cast left on a type a hand-made swap kept without a relabel, given a
+    // new label by a call whose other parameter's text holds
+    // _morm_retired_: answered by its fresh run; given _morm_retired_x
+    // itself: its 22P02 at once.
+    let two = "SELECT (($1::text)::st)::text, ($2::text)";
+    q(&db, two, &(Free("a"), Free("y"))).await.unwrap();
+    swap(&s.client().await, true, false, false).await;
+    assert_eq!(q(&db, two, &(Free("d"), Free("_morm_retired_x"))).await.unwrap(), "d");
+    let pid = session::pid(&db).await;
+    let before = db.pool_stats().stale_statements;
+    let e = q(&db, two, &(Free("_morm_retired_x"), Free("y"))).await.unwrap_err();
+    assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+    assert_eq!(session::pid(&db).await, pid);
+    let _ = before;
+    // A cached statement that casts no parameter, given bad stored text:
+    // its 22P02 after one more run, with no generation raised.
+    let (s, db) = setup("no_false_stored", None, "max = 1\n").await;
+    let stored = "SELECT (c::st)::text FROM s WHERE id = 1";
+    q(&db, stored, &()).await.unwrap();
+    s.sql("UPDATE s SET c = 'zz' WHERE id = 1").await;
+    let e = q(&db, stored, &()).await.unwrap_err();
+    assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+    assert_eq!(db.pool_stats().stale_statements, 1);
+    assert_eq!(db.pool_stats().pool_actions_taken, 0);
+}
+
+// ---------------------------------------------------------------------------
+// T-0152, T-0311, T-0314: stale sessions straight to Postgres.
+
+/// `n` connections, each of which runs `sql` once, so each has compiled
+/// what it calls; their backend pids.
+async fn warm(db: &Db, n: usize, sql: &str) -> Vec<i32> {
+    let wrapped = format!("SELECT pg_backend_pid(), ({sql}) IS NULL FROM pg_sleep(0.2)");
+    let rows = futures_util::future::join_all((0..n).map(|_| session::rows(db, &wrapped))).await;
+    let mut pids: Vec<i32> = rows.into_iter().map(|r| r.unwrap()[0].get(0)).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    assert_eq!(pids.len(), n);
+    pids
+}
+
+/// Runs a cached call, through `Cache::Statement`.
+async fn call(db: &Db, sql: &str) -> morm::Result<String> {
+    q(db, sql, &()).await
+}
+
+// covers: R-0981, R-0982, R-1245, R-0975, T-0152, T-0311
+#[tokio::test]
+async fn a_stale_session_is_replaced_once_and_the_replace_action_reaches_the_rest_of_the_pool() {
+    for lang in LANGS {
+        let (s, db) = setup("declare", lang, "max = 4\nmin = 4\n").await;
+        s.sql(
+            "CREATE FUNCTION f_declare(p text) RETURNS text LANGUAGE plpgsql AS \
+             $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
+        )
+        .await;
+        let f = "SELECT f_declare('a')";
+        let old = warm(&db, 4, f).await;
+        swap(&s.client().await, true, true, false).await;
+        // The first call after it is retried on a newly opened connection
+        // and succeeds; the replace action its run asks for replaces every
+        // connection opened before it, at its next checkout.
+        assert_eq!(call(&db, f).await.unwrap(), "a", "{lang:?}");
+        let stats = db.pool_stats();
+        assert_eq!(stats.stale_replacements, 1, "{stats:?}");
+        assert_eq!(stats.pool_actions_taken, 1, "{stats:?}");
+        let now = warm(&db, 4, f).await;
+        assert!(now.iter().all(|p| !old.contains(p)), "{old:?} {now:?}");
+        assert!(db.pool_stats().replaced_stale_generation >= 3);
+        // No error on any later call; at most one action per stale_cooldown.
+        for _ in 0..10 {
+            assert_eq!(call(&db, f).await.unwrap(), "a");
+        }
+        assert_eq!(db.pool_stats().pool_actions_taken, 1);
+        // A call whose own text holds _morm_retired_x gets its 22P02 as it
+        // is, on the same connection, with nothing opened or requested.
+        let pid = session::pid(&db).await;
+        let e = q(&db, "SELECT f_declare(($1::text))", &(Free("_morm_retired_x"),))
+            .await
+            .unwrap_err();
+        assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+        assert_eq!(session::pid(&db).await, pid);
+        assert_eq!(db.pool_stats().pool_actions_taken, 1);
+    }
+}
+
+// covers: R-0981, R-1245, R-0983, T-0152
+#[tokio::test]
+async fn a_trigger_and_a_rowtype_function_compiled_before_a_change_are_answered_on_a_new_session() {
+    for lang in LANGS {
+        let (s, db) = setup("trigger", lang, "max = 3\nmin = 3\n").await;
+        s.sql(
+            "CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN IF NEW.s IS DISTINCT FROM OLD.s THEN NEW.n := NEW.n + 1; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER t_upd BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION trg(); \
+             CREATE FUNCTION rowtype(i int) RETURNS text LANGUAGE plpgsql AS \
+             $$ DECLARE r t%ROWTYPE; BEGIN SELECT * INTO r FROM t WHERE id = i; RETURN r.n::text; END $$",
+        )
+        .await;
+        let write = "UPDATE t SET s = 'b' WHERE id = 3";
+        let rowtype = "SELECT rowtype(1)";
+        warm(&db, 3, &format!("SELECT (SELECT 1 FROM (SELECT rowtype(1)) x) + 0 FROM (SELECT 1) y WHERE ({rowtype}) IS NOT NULL")).await;
+        // Each connection fires the trigger once, too.
+        let rows = futures_util::future::join_all((0..3).map(|_| {
+            session::rows(&db, "WITH u AS (UPDATE t SET s = 'c' WHERE id = 3 RETURNING 1) SELECT pg_sleep(0.2)")
+        }))
+        .await;
+        rows.into_iter().for_each(|r| drop(r.unwrap()));
+        call(&db, write).await.unwrap();
+        call(&db, rowtype).await.unwrap();
+        // A column type change by hand: the %ROWTYPE function's 42804.
+        s.sql("ALTER TABLE t ALTER n TYPE bigint").await;
+        let e = morm_tests::simple_rows(&s.client().await, rowtype).await;
+        drop(e);
+        assert_eq!(call(&db, rowtype).await.unwrap(), "1", "{lang:?}");
+        assert!(db.pool_stats().stale_replacements >= 1);
+        // The swap dropping the old type: the trigger's XX000 on every
+        // write, answered once on a new connection.
+        let (s, db) = setup("trigger_drop", lang, "max = 3\nmin = 3\n").await;
+        s.sql(
+            "CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN IF NEW.s IS DISTINCT FROM OLD.s THEN NEW.n := NEW.n + 1; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER t_upd BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION trg()",
+        )
+        .await;
+        call(&db, "UPDATE t SET s = 'b' WHERE id = 3").await.unwrap();
+        swap(&s.client().await, false, false, false).await;
+        call(&db, "UPDATE t SET s = 'a' WHERE id = 3").await.unwrap();
+        let stats = db.pool_stats();
+        assert!(stats.stale_replacements >= 1, "{stats:?}");
+        assert!(stats.pool_actions_taken >= 1, "XX000 requests replace at the failure");
+        assert_eq!(session::one(&db, "SELECT s::text FROM t WHERE id = 3").await, "a");
+    }
+}
+
+// covers: R-0981, T-0152, T-0311
+#[tokio::test]
+async fn on_a_held_connection_a_stale_session_returns_schema_changed() {
+    let (s, db) = setup("held", None, "max = 4\nmax_holds = 2\n").await;
+    s.sql(
+        "CREATE FUNCTION f_declare(p text) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
+    )
+    .await;
+    let held = db.hold().await.unwrap();
+    let f = "SELECT f_declare('a')";
+    session::query(&held, f, &(), Cache::Statement).await.unwrap();
+    swap(&s.client().await, true, true, false).await;
+    let e = session::query(&held, f, &(), Cache::Statement).await.unwrap_err();
+    assert!(matches!(e, Error::SchemaChanged), "{e:?}");
+    assert_eq!(db.pool_stats().stale_replacements, 1, "replaced on release");
+    held.release().await;
+    // A held connection opened since the epoch's start: as it is.
+    let held = db.hold().await.unwrap();
+    let e = session::query(&held, "SELECT f_declare(($1::text))", &(Free("_morm_retired_x"),), Cache::Statement)
+        .await
+        .unwrap_err();
+    assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+    held.release().await;
+}
+
+// covers: R-0981, R-1262, T-0311, T-0314
+#[tokio::test]
+async fn an_epoch_replaces_each_old_connection_once_and_then_returns_the_error_until_it_ends() {
+    let (s, db) = setup("epoch", None, "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n").await;
+    s.sql(
+        "CREATE TABLE bad (v text); INSERT INTO bad VALUES ('_morm_retired_x'); \
+         CREATE FUNCTION f_bad() RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN SELECT b.v INTO v FROM bad b; RETURN v::text; END $$",
+    )
+    .await;
+    let f = "SELECT f_bad()";
+    let old = warm(&db, 4, "SELECT 1").await;
+    // Stored text holding _morm_retired_x: each failure on a connection
+    // open at the epoch's start replaces it once; its run on the new
+    // connection fails too, so nothing is requested.
+    let mut errors = 0;
+    for _ in 0..12 {
+        if call(&db, f).await.is_err() {
+            errors += 1;
+        }
+    }
+    assert_eq!(errors, 12, "stored text fails everywhere");
+    let stats = db.pool_stats();
+    assert!(stats.stale_replacements <= 4, "{stats:?}");
+    assert_eq!(stats.pool_actions_taken, 0, "{stats:?}");
+    let pids = warm(&db, 4, "SELECT 1").await;
+    assert!(pids.iter().filter(|p| old.contains(p)).count() <= 4 - stats.stale_replacements as usize);
+    // Within that epoch no more connections are opened for it.
+    let replaced = db.pool_stats().stale_replacements;
+    for _ in 0..8 {
+        call(&db, f).await.unwrap_err();
+    }
+    assert_eq!(db.pool_stats().stale_replacements, replaced, "nothing more this epoch");
+    // Once the epoch ends, connections opened before the next epoch's start
+    // are old again.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    call(&db, f).await.unwrap_err();
+    assert_eq!(db.pool_stats().stale_replacements, replaced + 1);
+    // A raised <n>, as a migration's tx step raises it, read at the next
+    // failure, starts a new epoch at once.
+    s.sql(RESET).await;
+    for _ in 0..4 {
+        call(&db, f).await.unwrap_err();
+    }
+    assert!(db.pool_stats().stale_epochs >= 3, "{:?}", db.pool_stats());
+}
+
+// covers: R-0981, T-0311
+#[tokio::test]
+async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_open_suspends_the_epoch() {
+    let (s, db) = setup("limit", None, "max = 2\nmin = 2\nstale_cooldown = \"1s\"\n").await;
+    s.sql(
+        "CREATE FUNCTION f_declare(p text) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
+    )
+    .await;
+    let user = morm_tests::endpoints().user.clone();
+    let f = "SELECT f_declare('a')";
+    warm(&db, 2, f).await;
+    let admin = morm_tests::connect().await;
+    let changer = s.client().await;
+    // Refuse every new connection: the call gets its 22P02, the epoch is
+    // suspended, and further calls make no connection attempt.
+    morm_tests::simple_rows(&admin, &format!("ALTER DATABASE {} ALLOW_CONNECTIONS false", s.name)).await;
+    swap(&changer, true, true, false).await;
+    let e = call(&db, f).await.unwrap_err();
+    assert!(matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"), "{e:?}");
+    let replaced = db.pool_stats().stale_replacements;
+    call(&db, f).await.unwrap_err();
+    assert_eq!(db.pool_stats().stale_replacements, replaced);
+    morm_tests::simple_rows(&admin, &format!("ALTER DATABASE {} ALLOW_CONNECTIONS true", s.name)).await;
+    let _ = user;
+    // With connections allowed again, once the epoch ends, the next call's
+    // connection is replaced and the call succeeds.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(call(&db, f).await.unwrap(), "a");
+}
+
+// ---------------------------------------------------------------------------
+// T-0317: the stale-session settings.
+
+// covers: R-1262, T-0317
+#[tokio::test]
+async fn the_stale_session_settings_default_override_and_refuse_out_of_bounds_values() {
+    let s = scene("settings", None).await;
+    let db = s.db("").await;
+    let st = db.pool_stats();
+    assert_eq!(st.stale_cooldown, Duration::from_secs(60));
+    assert_eq!(st.stale_cooldown_max, 64);
+    assert_eq!(st.stale_pending_expiry, Some(Duration::from_secs(60)));
+    assert_eq!(st.stale_pending_max, 64);
+    drop(db);
+    let set = "stale_cooldown = \"10m\"\nstale_cooldown_max = 4096\nstale_pending_expiry = \
+               \"10m\"\nstale_pending_max = 4096\n";
+    let st = s.db(set).await.pool_stats();
+    assert_eq!(st.stale_cooldown, Duration::from_secs(600));
+    assert_eq!((st.stale_cooldown_max, st.stale_pending_max), (4096, 4096));
+    // Overridden in a profile, and by MORM_POOL_* for the startup pool.
+    s.file(&format!(
+        "{}\n[pools.jobs]\nstale_cooldown = \"2s\"\n",
+        s.config("stale_cooldown = \"3s\"\n")
+    ));
+    assert_eq!(Db::connect().await.unwrap().pool_stats().stale_cooldown, Duration::from_secs(3));
+    assert_eq!(
+        Db::connect_as("jobs").await.unwrap().pool_stats().stale_cooldown,
+        Duration::from_secs(2)
+    );
+    // SAFETY: the scene holds its lock while the environment changes.
+    unsafe { std::env::set_var("MORM_POOL_STALE_COOLDOWN", "4s") };
+    let st = Db::connect().await.unwrap().pool_stats();
+    unsafe { std::env::remove_var("MORM_POOL_STALE_COOLDOWN") };
+    assert_eq!(st.stale_cooldown, Duration::from_secs(4));
+    for off in ["stale_pending_expiry = \"off\"", "stale_pending_expiry = \"0s\"", "stale_pending_max = 0"] {
+        s.file(&s.config(&format!("{off}\n")));
+        let db = Db::connect().await.unwrap();
+        let st = db.pool_stats();
+        assert!(st.stale_pending_expiry.is_none() || st.stale_pending_max == 0, "{off}");
+    }
+    s.file(&s.config("stale_cooldown_max = 1\n"));
+    Db::connect().await.unwrap();
+    for (bad, key) in [
+        ("stale_cooldown = \"500ms\"", "stale_cooldown"),
+        ("stale_cooldown = \"0s\"", "stale_cooldown"),
+        ("stale_cooldown = 0", "stale_cooldown"),
+        ("stale_cooldown = \"off\"", "stale_cooldown"),
+        ("stale_cooldown = \"11m\"", "stale_cooldown"),
+        ("stale_cooldown_max = 0", "stale_cooldown_max"),
+        ("stale_cooldown_max = 4097", "stale_cooldown_max"),
+        ("stale_pending_max = 4097", "stale_pending_max"),
+        ("stale_pending_expiry = \"11m\"", "stale_pending_expiry"),
+        ("stale_pending_expiry = 0", "stale_pending_expiry"),
+        ("stale_pending_expiry = \"0\"", "stale_pending_expiry"),
+        ("stale_cooldown = 60", "stale_cooldown"),
+        ("stale_first_failure_max = 64", "stale_first_failure_max"),
+    ] {
+        s.file(&s.config(&format!("{bad}\n")));
+        let Err(Error::Config { message }) = Db::connect().await else {
+            panic!("{bad}: refused");
+        };
+        assert!(message.contains(key), "{bad}: {message}");
+    }
+    s.file(&format!("{}\n[pools.jobs]\nstale_first_failure_max = 64\n", s.config("")));
+    let Err(Error::Config { message }) = Db::connect_as("jobs").await else {
+        panic!("refused in a profile");
+    };
+    assert!(message.contains("stale_first_failure_max") && message.contains("removed"), "{message}");
+}
