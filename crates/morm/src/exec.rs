@@ -326,6 +326,12 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
         slot.caches.lru(q.cache).expect("on").remove(hash);
     }
     let cached = prepared && mode == Mode::Cached;
+    if h.core().manager().runs.get().is_some() {
+        let id = h.slot().watch.id;
+        if let Some(runs) = h.core().manager().runs.get() {
+            runs.lock().unwrap_or_else(|e| e.into_inner()).push(id);
+        }
+    }
     h.in_flight(true);
     let result = if prepared {
         prepared_run(h, machine, q, sink, hash).await

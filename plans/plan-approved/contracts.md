@@ -432,6 +432,8 @@ impl Db {
     pub fn __limits(&self) -> (u32, u32);                   // step 11: min and max as the pool runs them
     #[doc(hidden)]
     pub fn __raise_generation(&self);                       // step 11: what step 14's replace action does
+    #[doc(hidden)]
+    pub fn __runs(&self) -> Vec<u64>;                       // step 14: the connection each run used since the last call
 }
 pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
 impl ConnectOptions {                         // and min, max and the verbs (step 10)

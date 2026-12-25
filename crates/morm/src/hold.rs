@@ -484,7 +484,8 @@ impl Held {
     }
 
     /// The error for a failed statement: `ConnectionLost` when the session is
-    /// gone, freeing its slot; morm's own error when an encoder or a decoder
+    /// gone, freeing its slot, or `TransactionTimeout` when
+    /// `transaction_timeout` ended it; morm's own error when an encoder or a decoder
     /// returned one, such as `Error::Validation` for writing an enum's
     /// `unknown` variant (R-0979, R-1056); otherwise the server's error.
     async fn failed(&self, inner: &mut Inner, e: tokio_postgres::Error, by: By) -> Error {
@@ -521,7 +522,14 @@ impl Held {
         drop(slot.client.take());
         let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
         // Only a use holding the hold's lock, as this one does, clears it.
-        self.report(inner, by).unwrap_or_else(|| lost.error())
+        let reported = self.report(inner, by).unwrap_or_else(|| lost.error());
+        // A session transaction_timeout ended returns TransactionTimeout, as
+        // on the pool, with its slot freed all the same (R-0697, Q7); the
+        // listener is still told of the loss.
+        if e.is_some_and(ended_by_timeout) && matches!(by, By::Statement) {
+            return Error::TransactionTimeout;
+        }
+        reported
     }
 
     /// A loss not yet returned, cleared here, in the poll that returns it:
@@ -768,6 +776,13 @@ fn is_fatal(db: &DbError) -> bool {
         db.parsed_severity(),
         Some(Severity::Fatal | Severity::Panic)
     )
+}
+
+/// Whether `transaction_timeout` ended the session: `FATAL` with SQLSTATE
+/// `25P04`, Postgres 17 and later.
+fn ended_by_timeout(e: &tokio_postgres::Error) -> bool {
+    e.as_db_error()
+        .is_some_and(|db| is_fatal(db) && db.code().code() == "25P04")
 }
 
 /// Whether a hot standby's replay ended the session over a recovery

@@ -704,7 +704,7 @@ async fn database_errors_come_back_typed() {
     let _ = pid;
 }
 
-// covers: R-0434, R-0642
+// covers: R-0434, R-0642, R-0697
 #[tokio::test]
 async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
     let s = scene("transaction_timeout").await;
@@ -743,6 +743,31 @@ async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
     // Each failed session was discarded, not reused (R-0642): the pool goes
     // on, on a new one.
     assert_eq!(session::one(&db, "SELECT 1").await, "1");
+
+    // On a held connection the same FATAL 25P04 is TransactionTimeout too,
+    // not ConnectionLost, and its slot is freed (R-0697, the part 2
+    // questions' Q7): the next use opens a new session.
+    let held = db.hold().await.unwrap();
+    let pid = session::one(&held, "SELECT pg_backend_pid()").await;
+    let size = db.pool_stats().size;
+    for cache in [Cache::None, Cache::Statement] {
+        let e = session::query(
+            &held,
+            "SELECT pg_sleep(($1::float8))",
+            &(Free(&2.0_f64),),
+            cache,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(e, Error::TransactionTimeout),
+            "held {cache:?}: {e:?}"
+        );
+    }
+    assert_eq!(db.pool_stats().size, size - 1, "the slot is freed");
+    assert_eq!(db.pool_stats().holds.len(), 1, "the hold still counts");
+    assert_ne!(session::one(&held, "SELECT pg_backend_pid()").await, pid);
+    held.release().await;
 }
 
 /// R-0434's model: a unique field, a unique pair and a unique expression.

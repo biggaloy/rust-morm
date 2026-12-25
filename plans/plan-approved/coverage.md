@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1312 requirements, 347 test obligations.
+Totals: 1313 requirements, 347 test obligations.
 
 ## Requirements
 
@@ -1322,6 +1322,7 @@ Totals: 1312 requirements, 347 test obligations.
 | R-1310 | code | 17 | 0 | - **A unique violation names its field.** Every insert, `insert_many` and `insert_stream` … |
 | R-1311 | code | 18 | 0 | - **A unique violation names its field.** Every update form, `.apply()` and `update_each` … |
 | R-1312 | code | 19 | 0 | - **A unique violation names its field.** Every `upsert` and `upsert_many` maps its statem… |
+| R-1313 | code | 17 | 0 | - **Returned rows decode by the column's real type.** The rows `RETURNING` sends back, to … |
 
 ## Test obligations
 

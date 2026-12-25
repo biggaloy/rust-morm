@@ -95,6 +95,9 @@ pub(crate) struct Manager {
     wait_nanos: AtomicU64,
     /// Connections replaced at checkout for a stale generation.
     replaced_stale_generation: AtomicU64,
+    /// The connection each run used, by its id, once a test asked through
+    /// `Db::__runs()`: unset otherwise, so a run checks one pointer.
+    pub(crate) runs: std::sync::OnceLock<Mutex<Vec<u64>>>,
     /// The task of every connection open now, so `db.close()` can end the
     /// ones still busy when `shutdown_timeout` runs out.
     tasks: Arc<Tasks>,
@@ -435,6 +438,7 @@ impl Pool {
             wait_timeout: opened.pool.wait_timeout,
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
+            runs: std::sync::OnceLock::new(),
             tasks: Arc::default(),
         };
         let shared = Arc::new(Shared {
@@ -665,6 +669,19 @@ impl Pool {
     /// `min` and `max` as it runs them.
     pub(crate) fn limits(&self) -> (u32, u32) {
         self.limits
+    }
+
+    /// The connection each run used since the last call, by its id, oldest
+    /// first; the first call starts the record and returns none.
+    pub(crate) fn runs(&self) -> Vec<u64> {
+        let manager = self.deadpool.manager();
+        match manager.runs.get() {
+            Some(runs) => std::mem::take(&mut *runs.lock().unwrap_or_else(|e| e.into_inner())),
+            None => {
+                let _ = manager.runs.set(Mutex::new(Vec::new()));
+                Vec::new()
+            }
+        }
     }
 }
 

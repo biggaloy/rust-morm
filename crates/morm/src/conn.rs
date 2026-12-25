@@ -661,6 +661,16 @@ impl Db {
     pub fn __raise_generation(&self) {
         self.pool.raise_generation();
     }
+
+    /// The connection each run of a statement used since the last call, by
+    /// an id no other connection of the pool has, oldest first, on the pool
+    /// and its held connections: a stale call's second run shows here on
+    /// another connection or its own (T-0306). The first call starts the
+    /// record and returns none. Not public API: for morm's tests.
+    #[doc(hidden)]
+    pub fn __runs(&self) -> Vec<u64> {
+        self.pool.runs()
+    }
 }
 
 /// `Db::options()`: a pool's options set in code, before it opens.
