@@ -398,7 +398,8 @@ fn ci_runs_every_check_the_plan_names() {
             "standby",
             &[
                 "bash .github/scripts/start_standby.sh",
-                "cargo test --locked -p morm-tests --features standby --test standby",
+                "bash .github/scripts/start_wrapped.sh",
+                "cargo test --locked -p morm-tests --features standby --test standby --test standby_stale",
             ],
         ),
         ("msrv", &["cargo build --locked --workspace --all-targets"]),

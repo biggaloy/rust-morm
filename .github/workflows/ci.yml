@@ -346,6 +346,8 @@ jobs:
       MORM_TEST_STANDBY: 127.0.0.1:5433
       # Step 14's tests count the standby's reads of <n> in its log.
       MORM_TEST_STANDBY_LOG: docker logs morm-standby
+      # Step 14: a second primary and standby, their xid counter wrapped.
+      MORM_TEST_WRAPPED: 127.0.0.1:5434,127.0.0.1:5435
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -356,6 +358,10 @@ jobs:
           SERVER: ${{ job.services.postgres.id }}
           PG_MAJOR: ${{ matrix.pg }}
         run: bash .github/scripts/start_standby.sh
+      - name: Start the wrapped primary and standby
+        env:
+          PG_MAJOR: ${{ matrix.pg }}
+        run: bash .github/scripts/start_wrapped.sh
       - run: cargo test --locked -p morm-tests --features standby --test standby --test standby_stale
 
   # R-0603 on a real server below 15: Db::connect() refuses it.

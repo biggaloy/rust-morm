@@ -627,3 +627,100 @@ async fn with_no_comment_row_a_migration_and_drop_schema_morm_still_replace_the_
 async fn with_no_comment_row_a_migration_and_comment_is_null_still_replace_the_connection() {
     no_comment_case("comment_null", "COMMENT ON SCHEMA _morm IS NULL").await;
 }
+
+// covers: R-0981, T-0311
+#[tokio::test]
+async fn after_xid_wraparound_a_lowering_and_a_migration_back_with_the_same_32_bits_still_replace_the_connection()
+ {
+    // `.github/scripts/wrapped_cluster.sh`'s primary and standby, whose xid
+    // counter pg_resetwal moved round: the primary's next xid is E - 1,
+    // E = 2^32 + X, X the comment's xmin.
+    let wrapped = std::env::var("MORM_TEST_WRAPPED").expect(
+        "MORM_TEST_WRAPPED must be the wrapped primary's and standby's host:port, comma-separated",
+    );
+    let (p, s) = wrapped.split_once(',').expect("primary,standby");
+    let dsn = |hp: &str| {
+        let (host, port) = hp.rsplit_once(':').expect("host:port");
+        format!("host={host} port={port} user=postgres dbname=wrap")
+    };
+    let _serial = SERIAL.lock().await;
+    let primary = connect_to(&dsn(p)).await;
+    let x: u64 = one(
+        &primary,
+        "SELECT xmin::text FROM pg_description WHERE objoid = '_morm'::regnamespace \
+         AND classoid = 'pg_namespace'::regclass",
+    )
+    .await
+    .parse()
+    .unwrap();
+    let e = (1_u64 << 32) + x;
+    let next = "SELECT pg_snapshot_xmax(pg_current_snapshot())::text";
+    assert_eq!(
+        one(&primary, next).await,
+        (e - 1).to_string(),
+        "the primary's next xid must be E - 1 (wrapped_cluster.sh), and nothing may have taken an xid since"
+    );
+    let dir = std::env::temp_dir().join(format!("morm-sb-wrapped-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (host, port) = s.rsplit_once(':').expect("host:port");
+    let path = dir.join("morm.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "[database]\nhost = \"{host}\"\nport = {port}\nuser = \"postgres\"\nname = \
+             \"wrap\"\nsslmode = \"disable\"\n\n[pool]\nmin = 1\n\n[pools.replica]\nread_only = \
+             true\nmin = 1\nmax = 1\nstale_cooldown = \"60s\"\n"
+        ),
+    )
+    .unwrap();
+    // SAFETY: SERIAL is held.
+    unsafe { std::env::set_var("MORM_CONFIG", &path) };
+    let db = Db::connect_as("replica").await.unwrap();
+    unsafe { std::env::remove_var("MORM_CONFIG") };
+    let _ = std::fs::remove_dir_all(&dir);
+    // An epoch in force under <n> 2, by a failure on stored text, so the
+    // replacement opened since is old only by what its server's read shows.
+    let err = call(&db, BAD).await.unwrap_err();
+    assert!(retired_22p02(&err), "{err:?}");
+    assert_eq!(db.pool_stats().stale_replacements, 1);
+    // The replacement opened under <n> 2, the comment's 32-bit xmin X, and
+    // C = E, the first full xid at or after its lowest running xid, E - 1,
+    // whose low 32 bits are X.
+    let opens = db.__opens();
+    let under = opens.last().and_then(|o| o.1);
+    assert_eq!(under, Some((2, Some(x as u32), e)), "{opens:?}");
+    assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
+    // A lowering by hand takes E - 1, and a migration back takes E, so its
+    // comment row has the 32 bits the connection opened under.
+    simple_rows(&primary, &comment(1)).await;
+    simple_rows(&primary, &migration(2, "00000000000000f1")).await;
+    assert_eq!(
+        one(
+            &primary,
+            "SELECT xmin::text FROM pg_description WHERE objoid = '_morm'::regnamespace \
+             AND classoid = 'pg_namespace'::regclass"
+        )
+        .await,
+        x.to_string(),
+        "the migration back wrote the same 32-bit xmin"
+    );
+    let standby = connect_to(&dsn(s)).await;
+    let lsn = one(&primary, "SELECT pg_current_wal_lsn()::text").await;
+    let start = Instant::now();
+    while one(
+        &standby,
+        &format!("SELECT pg_last_wal_replay_lsn() >= '{lsn}'::pg_lsn"),
+    )
+    .await
+        != "t"
+    {
+        assert!(start.elapsed() < Duration::from_secs(30), "not replayed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Its read finds the <n> and xmin it opened under and a next xid above
+    // its C: it's replaced and the call succeeds.
+    assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
+    let stats = db.pool_stats();
+    assert_eq!(stats.stale_replacements, 2, "{stats:?}");
+    assert_eq!(stats.stale_epochs, 1, "the same epoch: {stats:?}");
+}
