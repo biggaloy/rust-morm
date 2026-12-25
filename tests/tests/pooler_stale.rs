@@ -264,7 +264,26 @@ async fn reconnect() {
         connect_to(&std::env::var("MORM_TEST_PGBOUNCER_ADMIN_DSN").expect("the admin console"))
             .await;
     simple_rows(&admin, "RECONNECT postgres").await;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // PgBouncer may answer a login with the reconnect's cached error for a
+    // moment: wait until a server session answers again.
+    let start = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let (client, connection) = tokio_postgres::connect(&target().dsn, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        let task = tokio::spawn(connection);
+        let ok = client.simple_query("SELECT 1").await.is_ok();
+        drop(client);
+        let _ = task.await;
+        if ok {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "PgBouncer answers again after RECONNECT"
+        );
+    }
 }
 
 /// A plain client through this PgBouncer.
@@ -729,5 +748,65 @@ async fn a_stale_trigger_and_a_0a000_whose_unnamed_run_meets_a_stale_function_ar
         let v = qt(&db, column, &[]).await.unwrap();
         assert!(v.starts_with('1'), "{v}");
     }
+    simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
+}
+
+// covers: R-1246, R-0982, T-0306
+#[tokio::test]
+async fn a_cast_stale_in_one_server_session_adds_at_most_one_salt_per_window_over_ten() {
+    if !caches_on() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let direct = direct().await;
+    setup(&direct).await;
+    let db = pool(6).await;
+    let sql = "SELECT (($1::text)::p14.st)::text";
+    // Prepared on every client connection; then new server sessions, on
+    // one of which one call prepares it again before the swap, so it's
+    // stale there only, and PgBouncer prepares it fresh on the others.
+    for _ in 0..2 {
+        let r = futures_util::future::join_all((0..6).map(|_| qt(&db, sql, &["b"]))).await;
+        r.into_iter().for_each(|r| drop(r.unwrap()));
+    }
+    reconnect().await;
+    qt(&db, sql, &["b"]).await.unwrap();
+    simple_rows(
+        &direct,
+        "BEGIN; ALTER TYPE p14.st RENAME TO st_old; \
+         CREATE TYPE p14.st AS ENUM ('c', 'b', 'a', 'd'); \
+         ALTER TABLE p14.t ALTER s TYPE p14.st USING s::text::p14.st; \
+         DROP TYPE p14.st_old; COMMIT",
+    )
+    .await;
+    let start = std::time::Instant::now();
+    let mut samples = Vec::new();
+    while start.elapsed() < std::time::Duration::from_millis(10_500) {
+        let r = futures_util::future::join_all((0..6).map(|_| qt(&db, sql, &["b"]))).await;
+        for v in r {
+            assert_eq!(v.unwrap(), "b", "answered right");
+        }
+        samples.push((start.elapsed(), db.pool_stats().salts_added));
+    }
+    let window = std::time::Duration::from_millis(950);
+    let most = samples
+        .iter()
+        .map(|&(t, v)| {
+            samples
+                .iter()
+                .filter(|&&(u, _)| u >= t && u - t <= window)
+                .map(|&(_, w)| w - v)
+                .max()
+                .unwrap_or(0)
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(most <= 1, "at most one salt per window: {samples:?}");
+    let stats = db.pool_stats();
+    assert!(stats.salts_added <= 11, "{stats:?}");
+    assert!(
+        stats.stale_statements >= 1 && stats.salts_added >= 1,
+        "the stale session was met: {stats:?}"
+    );
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }
