@@ -53,10 +53,16 @@ fn mgr_dispatches_its_commands_by_name() {
     );
     let (code, _, err) = admin(&["nope"]);
     assert_eq!(code, Some(1));
-    assert!(err.contains("unknown command `nope`; the commands are: mgr"), "{err}");
+    assert!(
+        err.contains("unknown command `nope`; the commands are: mgr"),
+        "{err}"
+    );
     let (code, out, _) = admin(&["mgr", "lint", "--help"]);
     assert_eq!(code, Some(0));
-    assert!(out.starts_with("usage: morm-admin mgr lint [--url <url>]"), "{out}");
+    assert!(
+        out.starts_with("usage: morm-admin mgr lint [--url <url>]"),
+        "{out}"
+    );
     let (code, _, err) = admin(&["mgr", "lint", "--fast"]);
     assert_eq!(code, Some(1));
     assert!(err.contains("unknown argument `--fast`"), "{err}");
