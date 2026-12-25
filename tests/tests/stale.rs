@@ -1634,3 +1634,88 @@ async fn the_stale_session_settings_default_override_and_refuse_out_of_bounds_va
         "{message}"
     );
 }
+
+/// Where `pid`'s first line holding `what` is in the server's log, by its
+/// `[pid]` prefix, which the default `log_line_prefix` writes.
+fn log_at(log: &str, pid: i32, what: &str) -> Option<usize> {
+    let tag = format!("[{pid}]");
+    log.lines()
+        .position(|l| l.contains(&tag) && l.contains(what))
+}
+
+/// The per-process budget's numerator on the target: `max_connections`
+/// less the reserved slots and the margin of five.
+async fn budget_numerator() -> u32 {
+    let admin = morm_tests::connect().await;
+    let rows = morm_tests::simple_rows(
+        &admin,
+        "SELECT current_setting('max_connections')::int \
+         - current_setting('superuser_reserved_connections')::int \
+         - coalesce(current_setting('reserved_connections', true), '0')::int - 5",
+    )
+    .await;
+    rows[0].get(0).unwrap().parse().unwrap()
+}
+
+// covers: R-0981, T-0311
+#[tokio::test]
+async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_and_in_the_slot_once_it_is_full()
+ {
+    morm_tests::log_connections().await;
+    let admin = morm_tests::connect().await;
+    morm_tests::simple_rows(&admin, "ALTER SYSTEM SET log_disconnections = on").await;
+    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let f = "SELECT f_declare('a') || ':' || pg_backend_pid()";
+    // The pool at its max of one; then the budget at one too, by `processes`
+    // set to the budget's numerator, so no extra fits beside it.
+    let whole = budget_numerator().await;
+    for (name, pool, room) in [
+        ("slot_room", "max = 1\nmin = 1\n".to_owned(), true),
+        (
+            "slot_full",
+            format!("max = 1\nmin = 1\nprocesses = {whole}\n"),
+            false,
+        ),
+    ] {
+        let (s, db) = setup(name, None, &pool).await;
+        assert_eq!(db.__limits().1, 1, "{name}");
+        s.sql(F_DECLARE).await;
+        let first = call(&db, f).await.unwrap();
+        let old: i32 = first.split(':').nth(1).unwrap().parse().unwrap();
+        swap(&s.client().await, true, true, false).await;
+        let answer = call(&db, f).await.unwrap();
+        let (label, new) = answer.split_once(':').unwrap();
+        let new: i32 = new.parse().unwrap();
+        assert_eq!(label, "a", "{name}");
+        assert_ne!(new, old, "{name}: answered on a new connection");
+        let stats = db.pool_stats();
+        assert_eq!(stats.stale_replacements, 1, "{name}: {stats:?}");
+        assert_eq!(stats.size, 1, "{name}: the slots stay at max");
+        // The order in the log: beside the old connection, the new one is
+        // authorized before the old one disconnects; in its slot, after.
+        let start = std::time::Instant::now();
+        let (opened, closed) = loop {
+            let log = morm_tests::server_log();
+            if let (Some(o), Some(c)) = (
+                log_at(&log, new, "connection authorized"),
+                log_at(&log, old, "disconnection"),
+            ) {
+                break (o, c);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "{name}: no log of {old}'s end or {new}'s start"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert_eq!(
+            opened < closed,
+            room,
+            "{name}: opened at line {opened}, closed at line {closed}"
+        );
+        drop((db, s));
+    }
+    morm_tests::simple_rows(&admin, "ALTER SYSTEM RESET log_disconnections").await;
+    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
+}
