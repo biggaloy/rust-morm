@@ -46,7 +46,7 @@ async fn pool(max: u32) -> Db {
     };
     let text = format!(
         "[database]\nhost = \"{}\"\nport = {}\nuser = \"postgres\"\nname = \"postgres\"\n\
-         sslmode = \"disable\"\npooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = {max}\n{caches}",
+         sslmode = \"disable\"\npooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = {max}\nstale_cooldown = \"1s\"\n{caches}",
         field("host="),
         field("port=")
     );
@@ -155,6 +155,16 @@ async fn a_migrations_raised_generation_is_adopted_and_a_hand_made_change_is_sal
         .await
         .unwrap();
     assert_eq!(rows[0].get::<_, i32>(0), 1);
+    // The adoption started a window, so the salt is due, not taken, until
+    // it ends; the first checkout after that takes it.
+    let stats = db.pool_stats();
+    assert_eq!(
+        (stats.salts_added, stats.pool_actions_deferred),
+        (0, 1),
+        "{stats:?}"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    everywhere(&db, column, 6, 2).await;
     let stats = db.pool_stats();
     assert_eq!(stats.salts_added, 1, "{stats:?}");
     let marker = stats.marker.unwrap();
