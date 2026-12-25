@@ -505,11 +505,14 @@ impl Pool {
             // real one, PgBouncer's pool size, which morm can't see: the
             // startup adjustment is skipped, and max was set explicitly
             // (R-0675).
-            check_zone(&read_zone(first.client()).await?, &self.opened)?;
+            let (zone, strings) = read_zone(first.client()).await?;
+            check_zone(&zone, &self.opened)?;
+            check_strings(&strings, &self.opened)?;
             self.limits
         } else {
             let server = Server::read(first.client()).await?;
             check_zone(&server.zone, &self.opened)?;
+            check_strings(&server.strings, &self.opened)?;
             let (min, max) = self.limits;
             let (min, max, share) =
                 fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
@@ -847,6 +850,9 @@ struct Server {
     id: ServerId,
     /// The session's `TimeZone`, read in the same statement (R-0670).
     zone: String,
+    /// The session's `standard_conforming_strings`, read in the same
+    /// statement (R-1221).
+    strings: String,
 }
 
 /// A server as the budget tells it apart: its `system_identifier`, which
@@ -878,7 +884,8 @@ impl Server {
                  COALESCE(pg_catalog.current_setting('reserved_connections', true), '0'), \
                  (pg_catalog.pg_control_system()).system_identifier, \
                  pg_catalog.pg_is_in_recovery(), \
-                 pg_catalog.current_setting('TimeZone')",
+                 pg_catalog.current_setting('TimeZone'), \
+                 pg_catalog.current_setting('standard_conforming_strings')",
             )
             .await;
         let messages = match messages {
@@ -900,25 +907,60 @@ impl Server {
                 in_recovery: field(4) == Some("t"),
             },
             zone: field(5).unwrap_or_default().to_owned(),
+            strings: field(6).unwrap_or_default().to_owned(),
         })
     }
 }
 
-/// Reads the session's `TimeZone` behind a pooler, where the budget
-/// statement doesn't run (R-0675): over the simple protocol, which PgBouncer
-/// in transaction mode accepts.
-async fn read_zone(client: &Client) -> Result<String> {
+/// Reads the session's `TimeZone` and `standard_conforming_strings` behind a
+/// pooler, where the budget statement doesn't run (R-0675): over the simple
+/// protocol, which PgBouncer in transaction mode accepts.
+async fn read_zone(client: &Client) -> Result<(String, String)> {
     let messages = client
-        .simple_query("SELECT pg_catalog.current_setting('TimeZone')")
+        .simple_query(
+            "SELECT pg_catalog.current_setting('TimeZone'), \
+             pg_catalog.current_setting('standard_conforming_strings')",
+        )
         .await
         .map_err(|e| Error::Postgres(Box::new(e)))?;
-    Ok(messages
-        .iter()
-        .find_map(|m| match m {
-            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
-            _ => None,
-        })
-        .unwrap_or_default())
+    let field = |i: usize| -> String {
+        messages
+            .iter()
+            .find_map(|m| match m {
+                SimpleQueryMessage::Row(row) => row.get(i).map(str::to_owned),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    Ok((field(0), field(1)))
+}
+
+/// Refuses a pool whose sessions report `standard_conforming_strings` other
+/// than `on` (R-1221): something between morm and Postgres dropped the
+/// `standard_conforming_strings=on` morm sends at startup, as PgBouncer does
+/// with it in `ignore_startup_parameters`, and the role or database has it
+/// off. The fragment scanner reads `'..'` as `on` reads it, so with it off a
+/// backslash before a quote would hide a `$n` from the scanner, or make one
+/// up.
+fn check_strings(value: &str, opened: &Opened) -> Result<()> {
+    if value == "on" {
+        return Ok(());
+    }
+    let role = opened.connection.user.as_deref().unwrap_or("<role>");
+    Err(Error::Config {
+        message: format!(
+            "this pool's sessions report standard_conforming_strings '{value}', not on: \
+             something between morm and Postgres, such as PgBouncer with \
+             standard_conforming_strings in its ignore_startup_parameters, dropped the \
+             standard_conforming_strings=on morm sends at startup, and morm reads every '..' \
+             string in SQL as on reads it, where a backslash is an ordinary character. Let the \
+             pooler pass standard_conforming_strings (take it out of \
+             ignore_startup_parameters), or set it on for the role: ALTER ROLE \"{}\" SET \
+             standard_conforming_strings = on",
+            role.replace('"', "\"\"")
+        )
+        .into(),
+    })
 }
 
 /// The zone names a session may report and still run in UTC: those proven a
@@ -1529,6 +1571,7 @@ mod tests {
                 in_recovery,
             },
             zone: "UTC".to_owned(),
+            strings: "on".to_owned(),
         }
     }
 
@@ -1755,6 +1798,30 @@ mod tests {
             );
             assert!(
                 message.contains("ALTER ROLE \"app\" SET timezone = 'UTC'"),
+                "{message}"
+            );
+        }
+    }
+
+    // covers: R-1221
+    #[test]
+    fn a_session_with_standard_conforming_strings_off_refuses_the_pool() {
+        let o = opened("[database]\nuser = \"app\"\npooler = \"transaction\"\n");
+        check_strings("on", &o).unwrap();
+        for value in ["off", "", "On"] {
+            let Err(Error::Config { message }) = check_strings(value, &o) else {
+                panic!("{value:?} is refused");
+            };
+            assert!(
+                message.contains(&format!("standard_conforming_strings '{value}', not on")),
+                "{message}"
+            );
+            assert!(
+                message.contains("Let the pooler pass standard_conforming_strings"),
+                "{message}"
+            );
+            assert!(
+                message.contains("ALTER ROLE \"app\" SET standard_conforming_strings = on"),
                 "{message}"
             );
         }

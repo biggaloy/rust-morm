@@ -387,11 +387,12 @@ fn options_refused(message: &str, pooler: Pooler) -> String {
         ""
     };
     format!(
-        "PgBouncer refused the connection with \"{message}\". {first}morm sends TimeZone=UTC in \
-         the options startup parameter, which PgBouncer accepts from 1.20 on. Fix it one of two \
-         ways: upgrade PgBouncer to 1.20 or later; or add options to its \
-         ignore_startup_parameters and set the role's timezone to UTC (ALTER ROLE <role> SET \
-         timezone = 'UTC'), which morm checks when a pool starts"
+        "PgBouncer refused the connection with \"{message}\". {first}morm sends TimeZone=UTC and \
+         standard_conforming_strings=on in the options startup parameter, which PgBouncer accepts \
+         from 1.20 on. Fix it one of two ways: upgrade PgBouncer to 1.20 or later; or add options \
+         to its ignore_startup_parameters and set the role's timezone to UTC (ALTER ROLE <role> \
+         SET timezone = 'UTC'), keeping its standard_conforming_strings on, which morm checks \
+         when a pool starts"
     )
 }
 
@@ -459,11 +460,13 @@ fn search_path_after_login(c: &Connection) -> Option<&str> {
     (c.pooler == Pooler::None && !c.search_path.is_ascii()).then_some(c.search_path.as_str())
 }
 
-/// The `options` startup parameter: `TimeZone=UTC` always (R-1205), and an
-/// ASCII `search_path` straight to Postgres (R-0109). Behind PgBouncer in
-/// transaction mode `TimeZone` is the one setting sent there, as R-1205 says.
+/// The `options` startup parameter: `TimeZone=UTC` (R-1205) and
+/// `standard_conforming_strings=on`, which the fragment scanner reads strings
+/// by (R-1221), always, and an ASCII `search_path` straight to Postgres
+/// (R-0109). Behind PgBouncer in transaction mode those two are the settings
+/// sent there; PgBouncer tracks both per client (R-0670).
 fn options(c: &Connection) -> String {
-    let mut options = String::from("-c TimeZone=UTC");
+    let mut options = String::from("-c TimeZone=UTC -c standard_conforming_strings=on");
     if search_path_at_login(c) {
         options.push_str(" -c search_path=");
         for ch in c.search_path.chars() {
@@ -560,19 +563,22 @@ mod tests {
     #[test]
     fn every_connection_sends_utc_and_its_search_path_at_startup() {
         let c = connection("[database]\nsearch_path = \"app, public\"\n");
-        assert_eq!(options(&c), "-c TimeZone=UTC -c search_path=app,\\ public");
+        assert_eq!(
+            options(&c),
+            "-c TimeZone=UTC -c standard_conforming_strings=on -c search_path=app,\\ public"
+        );
         // Every whitespace character Postgres splits at is escaped, even in a
         // value the loader would refuse.
         let mut c = connection("[database]\n");
         c.search_path = "a\tb\nc\rd\u{b}e\u{c}f\\g h".to_owned();
         assert_eq!(
             options(&c),
-            "-c TimeZone=UTC -c search_path=a\\\tb\\\nc\\\rd\\\u{b}e\\\u{c}f\\\\g\\ h"
+            "-c TimeZone=UTC -c standard_conforming_strings=on -c search_path=a\\\tb\\\nc\\\rd\\\u{b}e\\\u{c}f\\\\g\\ h"
         );
         let c = connection("[database]\npooler = \"transaction\"\n");
         assert_eq!(
             options(&c),
-            "-c TimeZone=UTC",
+            "-c TimeZone=UTC -c standard_conforming_strings=on",
             "behind PgBouncer, TimeZone alone"
         );
         assert_eq!(search_path_after_login(&c), None);
@@ -591,15 +597,26 @@ mod tests {
         ] {
             let mut c = connection(&format!("[database]\nsearch_path = \"{path}\"\n"));
             assert_eq!(c.search_path, path);
-            assert_eq!(options(&c), "-c TimeZone=UTC", "{path:?}");
+            assert_eq!(
+                options(&c),
+                "-c TimeZone=UTC -c standard_conforming_strings=on",
+                "{path:?}"
+            );
             assert_eq!(search_path_after_login(&c), Some(path));
             // Built by hand, past the loader, the same.
             c.search_path = format!("{path} -c statement_timeout=1");
-            assert_eq!(options(&c), "-c TimeZone=UTC", "{path:?}");
+            assert_eq!(
+                options(&c),
+                "-c TimeZone=UTC -c standard_conforming_strings=on",
+                "{path:?}"
+            );
             assert_eq!(search_path_after_login(&c), Some(c.search_path.as_str()));
             // Behind PgBouncer, neither: the role's applies.
             c.pooler = Pooler::Transaction;
-            assert_eq!(options(&c), "-c TimeZone=UTC");
+            assert_eq!(
+                options(&c),
+                "-c TimeZone=UTC -c standard_conforming_strings=on"
+            );
             assert_eq!(search_path_after_login(&c), None);
         }
         let c = connection("[database]\nsearch_path = \"app, public\"\n");

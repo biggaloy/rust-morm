@@ -22,9 +22,10 @@
 # answer, or whose SHOW VERSION reports another version, fails the job.
 #
 # Before the instances start, it makes the roles their configs log in as:
-# morm_berlin, whose timezone is Europe/Berlin, and morm_utc, whose timezone
-# is UTC (T-0300). Each apt command is cut off after 5 minutes, so a mirror
-# that hangs counts as a failure.
+# morm_berlin, whose timezone is Europe/Berlin, morm_utc, whose timezone
+# is UTC (T-0300), and morm_nonstandard, whose timezone is UTC and whose
+# standard_conforming_strings is off (R-1221). Each apt command is cut off
+# after 5 minutes, so a mirror that hangs counts as a failure.
 #
 # Reads PG_MAJOR, GITHUB_OUTPUT and RUNNER_TEMP; RETRY_DELAY and READY_PAUSE
 # exist for tests/tests/repo_policy.rs.
@@ -151,7 +152,10 @@ psql "host=127.0.0.1 port=5432 user=postgres dbname=postgres" -v ON_ERROR_STOP=1
   CREATE ROLE morm_berlin LOGIN;
   ALTER ROLE morm_berlin SET timezone = 'Europe/Berlin';
   CREATE ROLE morm_utc LOGIN;
-  ALTER ROLE morm_utc SET timezone = 'UTC';"
+  ALTER ROLE morm_utc SET timezone = 'UTC';
+  CREATE ROLE morm_nonstandard LOGIN;
+  ALTER ROLE morm_nonstandard SET timezone = 'UTC';
+  ALTER ROLE morm_nonstandard SET standard_conforming_strings = off;"
 
 # 1.22, from the runner's apt sources.
 install_apt() {

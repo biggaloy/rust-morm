@@ -406,6 +406,45 @@ async fn a_string_continued_on_the_next_line_is_read_as_postgres_reads_it() {
     }
 }
 
+// covers: R-1221, R-1205
+#[tokio::test]
+async fn every_session_has_standard_conforming_strings_on_whatever_the_database_says() {
+    // Review 1's S14-2 (a): morm sends standard_conforming_strings=on at
+    // startup, which wins over the database's and the role's setting, so the
+    // scanner and Postgres read `'\'` alike.
+    let s = scene("strings").await;
+    let admin = s.client().await;
+    simple_rows(
+        &admin,
+        &format!(
+            "ALTER DATABASE {} SET standard_conforming_strings = off",
+            s.name
+        ),
+    )
+    .await;
+    let plain = s.client().await;
+    let off = simple_rows(&plain, "SHOW standard_conforming_strings").await;
+    assert_eq!(
+        off[0].get(0),
+        Some("off"),
+        "a plain client gets the database's"
+    );
+    let db = s.db("max = 2\n").await;
+    let on = session::rows(&db, "SHOW standard_conforming_strings")
+        .await
+        .unwrap();
+    assert_eq!(text(&on[0], 0), "on");
+    let mut sql = String::from("SELECT ");
+    morm::__private::scan_fragment("'\\' || $1 || '\\'", 1, &["text"], &mut sql).unwrap();
+    assert_eq!(sql, "SELECT '\\' || ($1::text) || '\\'");
+    let p = "P".to_owned();
+    let values: [&dyn morm::Param; 1] = [&p];
+    for cache in [Cache::Statement, Cache::None] {
+        let rows = q(&db, &sql, &values[..], cache).await.unwrap();
+        assert_eq!(text(&rows[0], 0), "\\P\\", "{cache:?}");
+    }
+}
+
 // covers: R-1220, R-0716, T-0282
 #[tokio::test]
 async fn a_cast_parameter_works_in_every_position() {

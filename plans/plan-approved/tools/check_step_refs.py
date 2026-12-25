@@ -57,8 +57,9 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("04", "41"): (1, "says which step refuses a `SQL_ASCII` database; how this step counts characters is its "
                       "own"),
     ("05", "13"): (2, _OWN), ("05", "56"): (1, _OWN),
-    ("10", "14"): (2, "step 14's settings point here, and its ceilings are an example of a bound T-0320 "
-                      "catches in any setting the table holds"),
+    ("10", "14"): (3, "step 14's settings point here, its ceilings are an example of a bound T-0320 "
+                      "catches in any setting the table holds, and it names the step whose scanner "
+                      "`standard_conforming_strings=on` is sent for; this step's text says what it sends"),
     ("10", "41"): (1, _OWN),
     ("10", "55"): (1, _PROOF),
     ("10", "59"): (1, "names step 59's `pgbouncer_admin_urls` connections among every connection the rule "
@@ -67,6 +68,8 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
                       "passing; `contracts.md`, under `impl Db`, states the interim `Db`"),
     ("11", "14"): (1, "says how step 14 uses the connection generation this step builds; this step's text "
                       "states the generation"),
+    ("12", "14"): (1, "names the step whose scanner `standard_conforming_strings=on` is sent for; this "
+                      "step's text says what it sends"),
     ("12", "50"): (1, _OWN), ("12", "55"): (1, _PROOF),
     ("12", "59"): (1, "names the test the extra PgBouncer instances are for; this step's text states the "
                       "instances"),
