@@ -990,6 +990,345 @@ fn eight_checkouts_after_a_window_take_the_due_action_once() {
     }
 }
 
+// covers: R-1270, R-0982, T-0318
+#[test]
+fn with_the_window_closed_after_a_moved_n_eight_requests_take_one_action() {
+    for i in 0..1000 {
+        let (m, _) = machine(false, false, 1);
+        assert_eq!(m.request(Action::Clear, false), Req::Taken);
+        let m = Arc::new(m);
+        // A migration moved <n> to 2: eight calls' reads find it, some sent
+        // before the first applies, so they overlap it, the rest after, so
+        // they count; each requests with its read in one step.
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let taken: Vec<Req> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..8)
+                .map(|j| {
+                    let (m, barrier) = (Arc::clone(&m), Arc::clone(&barrier));
+                    s.spawn(move || {
+                        let early = (i + j) % 2 == 0;
+                        let t = early.then(|| m.ticket());
+                        barrier.wait();
+                        let t = t.unwrap_or_else(|| m.ticket());
+                        let action = if j % 3 == 0 {
+                            Action::Replace
+                        } else {
+                            Action::Clear
+                        };
+                        m.request_read(action, t, Some(&read(2))).1
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(
+            taken.iter().filter(|r| **r == Req::Taken).count(),
+            1,
+            "{taken:?}"
+        );
+        assert_eq!(taken.iter().filter(|r| **r == Req::Due).count(), 7);
+        assert_eq!(m.last_read_n(), Some(2));
+        assert_eq!(Counters::get(&m.counters.actions_taken), 2);
+    }
+}
+
+// covers: R-1270, R-0981, T-0318
+#[test]
+fn a_read_held_before_its_step_while_a_newer_read_starts_an_epoch_gives_one_epoch() {
+    for _ in 0..1000 {
+        let (m, clock) = machine(false, false, 1);
+        clock.advance(Duration::from_secs(1));
+        let conn = m.conn_state(None);
+        clock.advance(Duration::from_secs(1));
+        let (sent_tx, sent_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (held, newer) = std::thread::scope(|s| {
+            // The hook: a session-class failure's read is sent, finds the
+            // old <n>, and its result is held before its step.
+            let (mr, cr) = (&m, &conn);
+            let held = s.spawn(move || {
+                let t = mr.ticket();
+                sent_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+                mr.old(cr, Some(t), Some(&read(1)))
+            });
+            sent_rx.recv().unwrap();
+            // Another call's read, sent after it, arrives with a new <n> and
+            // starts an epoch under it.
+            let newer = s
+                .spawn(|| {
+                    let t = m.ticket();
+                    m.old(&conn, Some(t), Some(&read(2)))
+                })
+                .join()
+                .unwrap();
+            go_tx.send(()).unwrap();
+            (held.join().unwrap(), newer)
+        });
+        assert_eq!(held.1, newer.1, "the held read's step started none");
+        assert_eq!(Counters::get(&m.counters.stale_epochs), 1);
+        assert_eq!(m.last_read_n(), Some(2), "it counted as the last-read <n>");
+        assert!(held.0 && newer.0, "opened before the epoch's start");
+    }
+}
+
+// covers: R-1270, T-0318
+#[test]
+fn a_step_paused_holding_the_stale_lock_never_makes_a_reads_io_wait() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc::{Sender, channel};
+    for _ in 0..1000 {
+        let (m, _) = machine(false, false, 1);
+        let (in_step_tx, in_step_rx) = channel::<()>();
+        let (go_tx, go_rx) = channel::<()>();
+        let ending = Arc::new(AtomicBool::new(false));
+        let hook_state = (
+            std::sync::Mutex::new(in_step_tx),
+            std::sync::Mutex::new(go_rx),
+            Arc::clone(&ending),
+        );
+        assert!(
+            m.hook
+                .set(Box::new(move |p| {
+                    if p == Point::Step && std::thread::current().name() == Some("paused") {
+                        let tx: Sender<()> = hook_state.0.lock().unwrap().clone();
+                        tx.send(()).unwrap();
+                        hook_state.1.lock().unwrap().recv().unwrap();
+                        hook_state.2.store(true, Ordering::SeqCst);
+                    }
+                }))
+                .is_ok()
+        );
+        let (sent_tx, sent_rx) = channel::<u64>();
+        std::thread::scope(|s| {
+            let paused = std::thread::Builder::new()
+                .name("paused".into())
+                .spawn_scoped(s, || m.request(Action::Clear, false))
+                .unwrap();
+            in_step_rx.recv().unwrap();
+            // Another call's read is sent and arrives while the step holds
+            // the lock: its ticket and its I/O need no lock.
+            let reader = s.spawn(|| {
+                let t = m.ticket();
+                sent_tx.send(t).unwrap();
+                let moved = m.arrive(t, Some(&read(2)));
+                // Its step ran once the paused one ended.
+                assert!(ending.load(Ordering::SeqCst), "after the paused step");
+                moved
+            });
+            let t = sent_rx.recv().unwrap();
+            assert_eq!(t, 1, "sent while the other step holds the lock");
+            assert!(m.inner.try_lock().is_err(), "still held");
+            go_tx.send(()).unwrap();
+            assert_eq!(paused.join().unwrap(), Req::Taken);
+            assert!(reader.join().unwrap(), "its step applied the new <n>");
+        });
+        assert_eq!(m.last_read_n(), Some(2));
+    }
+}
+
+/// A hook that, at a step's `BeforeSwap`, the first time only, lets a
+/// checkout's compare-and-swap land and waits for it.
+fn landing_hook(m: &Machine, go: std::sync::mpsc::Sender<()>) {
+    let (won_tx, won_rx) = std::sync::mpsc::channel::<()>();
+    let once = std::sync::atomic::AtomicBool::new(false);
+    let state = (
+        std::sync::Mutex::new(go),
+        std::sync::Mutex::new(won_rx),
+        std::sync::Mutex::new(won_tx),
+    );
+    assert!(
+        m.hook
+            .set(Box::new(move |p| match p {
+                Point::BeforeSwap if !once.swap(true, Ordering::SeqCst) => {
+                    state.0.lock().unwrap().send(()).unwrap();
+                    state.1.lock().unwrap().recv().unwrap();
+                }
+                Point::CheckoutWon => {
+                    let _ = state.2.lock().unwrap().send(());
+                }
+                _ => {}
+            }))
+            .is_ok()
+    );
+}
+
+// covers: R-1270, R-0982, T-0318
+#[test]
+fn a_checkouts_swap_landing_between_a_steps_gate_and_its_swap_leaves_one_action() {
+    for _ in 0..1000 {
+        let (m, clock) = machine(false, false, 1);
+        assert_eq!(m.request(Action::Clear, false), Req::Taken);
+        assert_eq!(m.request(Action::Replace, false), Req::Due);
+        clock.advance(W);
+        let before = m.word();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        landing_hook(&m, go_tx);
+        let mut conn = m.conn_state(None);
+        let req = std::thread::scope(|s| {
+            // The step judges the gate open (the window ended) and, before
+            // its own swap, a checkout's swap wins the due *replace*.
+            let step = std::thread::Builder::new()
+                .name("step".into())
+                .spawn_scoped(s, || m.request(Action::Clear, false))
+                .unwrap();
+            go_rx.recv().unwrap();
+            let checkout = s.spawn(|| m.checkout(&mut conn));
+            let req = step.join().unwrap();
+            assert_eq!(checkout.join().unwrap(), Checkout::Replace);
+            req
+        });
+        assert_eq!(req, Req::Due, "that step's request is due");
+        assert_eq!(
+            Counters::get(&m.counters.actions_taken),
+            2,
+            "one action: the due one"
+        );
+        let w = m.word();
+        assert_eq!(word::conn(w), word::conn(word::raise_conn(before)));
+        assert_eq!(word::stmt(w), word::stmt(before), "no second action");
+        assert_eq!(word::due(w), Action::Clear as u8);
+        assert!(!word::starting(w));
+    }
+}
+
+// covers: R-1270, R-1246, T-0318
+#[test]
+fn behind_pgbouncer_a_held_finish_take_lets_no_run_clear_or_prepare_under_the_new_generation() {
+    for _ in 0..1000 {
+        let (m, clock) = machine(true, false, 1);
+        assert_eq!(m.request(Action::Salt, false), Req::Taken);
+        assert_eq!(m.request(Action::Salt, false), Req::Due);
+        let conns: Vec<ConnState> = (0..4).map(|_| m.conn_state(None)).collect();
+        let old_marker = m.marker_text().unwrap();
+        clock.advance(W);
+        let (won_tx, won_rx) = std::sync::mpsc::channel::<()>();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let state = (std::sync::Mutex::new(won_tx), std::sync::Mutex::new(go_rx));
+        assert!(
+            m.hook
+                .set(Box::new(move |p| {
+                    if p == Point::CheckoutWon && std::thread::current().name() == Some("taker") {
+                        state.0.lock().unwrap().send(()).unwrap();
+                        state.1.lock().unwrap().recv().unwrap();
+                    }
+                }))
+                .is_ok()
+        );
+        let mut taker_conn = m.conn_state(None);
+        let after: Vec<(bool, String)> = std::thread::scope(|s| {
+            let taker = std::thread::Builder::new()
+                .name("taker".into())
+                .spawn_scoped(s, || m.checkout(&mut taker_conn))
+                .unwrap();
+            won_rx.recv().unwrap();
+            // While finish_take is held: other threads check out and run a
+            // cached statement on every connection.
+            let during: Vec<_> = conns
+                .iter()
+                .cloned()
+                .map(|mut c| {
+                    let m = &m;
+                    s.spawn(move || {
+                        let co = m.checkout(&mut c);
+                        let b = m.before_run(&mut c, 7);
+                        (co, b.cleared, m.marker_text().unwrap(), c)
+                    })
+                })
+                .collect();
+            let during: Vec<_> = during.into_iter().map(|h| h.join().unwrap()).collect();
+            for (co, cleared, marker, _) in &during {
+                assert_eq!(*co, Checkout::Keep);
+                assert!(!cleared, "no cache cleared before finish_take");
+                assert_eq!(
+                    *marker, old_marker,
+                    "the old text, under the old generation"
+                );
+            }
+            go_tx.send(()).unwrap();
+            assert_eq!(taker.join().unwrap(), Checkout::Clear);
+            during
+                .into_iter()
+                .map(|(_, _, _, mut c)| {
+                    let b = m.before_run(&mut c, 7);
+                    (b.cleared, m.marker_text().unwrap())
+                })
+                .collect()
+        });
+        for (cleared, marker) in after {
+            assert!(cleared, "the next cached run clears its caches");
+            assert_ne!(marker, old_marker, "and prepares under the new salt");
+            assert!(marker.starts_with("/* morm g1."), "{marker}");
+        }
+        assert_eq!(Counters::get(&m.counters.salts_added), 2);
+    }
+}
+
+// covers: R-0981, T-0318
+#[test]
+fn two_replacements_decided_at_once_open_one_extra() {
+    for _ in 0..1000 {
+        let (m, clock) = machine(false, false, 1);
+        let conn = m.conn_state(None);
+        clock.advance(Duration::from_secs(1));
+        let (old, epoch) = m.old(&conn, None, None);
+        assert!(old);
+        let barrier = std::sync::Barrier::new(2);
+        let hows: Vec<Replacement> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..2)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        // The process's budget has room above max + 1.
+                        m.replacement(epoch, true)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(
+            hows.iter().filter(|h| **h == Replacement::Extra).count(),
+            1,
+            "one momentary extra, the other in its slot: within max + 1"
+        );
+        assert_eq!(
+            hows.iter().filter(|h| **h == Replacement::InSlot).count(),
+            1
+        );
+    }
+}
+
+// covers: R-0981, T-0318
+#[test]
+fn a_replacement_failing_after_a_newer_epoch_started_leaves_it_unsuspended() {
+    for _ in 0..1000 {
+        let (m, clock) = machine(false, false, 1);
+        let conn = m.conn_state(None);
+        clock.advance(Duration::from_secs(1));
+        let (_, first) = m.old(&conn, None, None);
+        let (decided_tx, decided_rx) = std::sync::mpsc::channel::<()>();
+        let (newer_tx, newer_rx) = std::sync::mpsc::channel::<u64>();
+        let (mr, cr, clk) = (&m, &conn, &clock);
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let how = mr.replacement(first, true);
+                decided_tx.send(()).unwrap();
+                let newer = newer_rx.recv().unwrap();
+                assert_ne!(newer, first);
+                mr.replaced(first, how, Opened::Failed);
+            });
+            s.spawn(move || {
+                decided_rx.recv().unwrap();
+                clk.advance(W);
+                let (_, newer) = mr.old(cr, None, None);
+                newer_tx.send(newer).unwrap();
+            });
+        });
+        assert!(!m.suspended(), "the newer epoch isn't suspended");
+        assert!(m.old(&conn, None, None).0);
+    }
+}
+
 /// A clock that counts its reads: its one dynamic call.
 struct CountingClock(Arc<AtomicU64>);
 

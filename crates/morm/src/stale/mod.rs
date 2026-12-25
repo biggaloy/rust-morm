@@ -33,6 +33,16 @@ use std::time::{Duration, Instant};
 
 use atomics::{SeqLock, WindowEnd, Word, word};
 
+/// Calls T-0318's test hook at a [`Point`]; nothing outside tests.
+macro_rules! hook {
+    ($machine:expr, $point:ident) => {
+        #[cfg(test)]
+        if let Some(h) = $machine.hook.get() {
+            h(Point::$point);
+        }
+    };
+}
+
 /// The machine's clock: real time, or a test's.
 pub(crate) trait Clock: Send + Sync {
     /// Time since the machine started.
@@ -369,6 +379,23 @@ pub(crate) struct Machine {
     tickets: StdAtomicU64,
     inner: Mutex<Inner>,
     pub(crate) counters: Counters,
+    /// T-0318's test hook, called at each [`Point`].
+    #[cfg(test)]
+    pub(crate) hook: std::sync::OnceLock<Box<dyn Fn(Point) + Send + Sync>>,
+}
+
+/// Where T-0318's test hook is called.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Point {
+    /// Inside a request's step, holding the stale lock.
+    Step,
+    /// In a step's take, after it judged the gate open and before its own
+    /// compare-and-swap.
+    BeforeSwap,
+    /// In a checkout, after its compare-and-swap won the starting bit and
+    /// before `finish_take`.
+    CheckoutWon,
 }
 
 /// A 64-bit hash of a statement's text or a call's parameter bytes, never 0.
@@ -421,6 +448,8 @@ impl Machine {
             tickets: StdAtomicU64::new(0),
             inner: Mutex::new(Inner::default()),
             counters: Counters::default(),
+            #[cfg(test)]
+            hook: std::sync::OnceLock::new(),
         }
     }
 
@@ -456,6 +485,7 @@ impl Machine {
         if word::due(w) != 0 && !word::starting(w) {
             let end = self.window_end.load();
             if nanos(self.now()) >= end && self.word.swap(w, w | word::STARTING).is_ok() {
+                hook!(self, CheckoutWon);
                 let mut inner = self.lock();
                 let n0 = inner.last_read_n.unwrap_or(0);
                 self.finish_take(&mut inner, n0);
@@ -665,16 +695,26 @@ impl Machine {
         }
     }
 
-    /// E5: takes `action`, or the due one when it outranks it.
-    fn take(&self, inner: &mut Inner, action: Action) {
+    /// E5: takes `action`, or the due one when it outranks it, in a step
+    /// that judged the gate open. A checkout's compare-and-swap that lands
+    /// between that judging and this step's own compare-and-swap begins a
+    /// take, which this step finishes, starting a window: the gate is judged
+    /// again, and `action` is left due when it's closed. Whether it was
+    /// taken.
+    fn take(&self, inner: &mut Inner, action: Action) -> bool {
         let now = self.now();
         let n = inner.last_read_n.unwrap_or(0);
         loop {
             let w = self.word.load();
             if word::starting(w) {
                 self.finish_take(inner, n);
+                if !self.gate_open(inner, self.now()) {
+                    self.set_due(inner, action);
+                    return false;
+                }
                 continue;
             }
+            hook!(self, BeforeSwap);
             let a = Action::from_bits(word::due(w)).map_or(action, |due| due.max(action));
             if a == Action::Salt {
                 self.new_salt(inner, n);
@@ -686,7 +726,7 @@ impl Machine {
             };
             if self.word.swap(w, word::with_due(raised, 0)).is_ok() {
                 self.took(inner, a, now, n);
-                return;
+                return true;
             }
         }
     }
@@ -716,7 +756,7 @@ impl Machine {
                 self.finish_take(inner, n);
                 // Judged again: the take just started a window.
                 if self.gate_open(inner, self.now()) {
-                    self.take(inner, action);
+                    let _ = self.take(inner, action);
                     return;
                 }
                 continue;
@@ -769,10 +809,14 @@ impl Machine {
     /// closed it then reads.
     pub(crate) fn request(&self, action: Action, unread: bool) -> Req {
         let mut inner = self.lock();
+        hook!(self, Step);
         let now = self.now();
         if self.gate_open(&mut inner, now) {
-            self.take(&mut inner, action);
-            return Req::Taken;
+            return if self.take(&mut inner, action) {
+                Req::Taken
+            } else {
+                Req::Due
+            };
         }
         if unread && !self.cfg.pooled {
             return Req::Read;
@@ -793,8 +837,12 @@ impl Machine {
         let moved = self.arrive_in(&mut inner, ticket, read);
         let now = self.now();
         if self.gate_open(&mut inner, now) {
-            self.take(&mut inner, action);
-            (moved, Req::Taken)
+            let req = if self.take(&mut inner, action) {
+                Req::Taken
+            } else {
+                Req::Due
+            };
+            (moved, req)
         } else {
             self.set_due(&mut inner, action);
             (moved, Req::Due)
