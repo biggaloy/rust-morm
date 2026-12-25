@@ -130,6 +130,24 @@ use morm as _;
 >
 > Use `#[pg_composite(sql = "..")]` when a composite has time fields, or any field whose attribute type you want checked at compile time.
 
+> **Two objects in one schema that share a relation name stop the migration before any SQL runs.** Postgres keeps one relation per name in a schema, and tables, indexes and the indexes behind primary keys, unique and exclusion constraints all take one. So morm refuses models where two of them would share a name, such as two models' generated unique constraints (`__UNQ_a_b_c__` from table `a`'s `b_c` and table `a_b`'s `c`), or an explicit index name equal to another model's table or index, with exit code `2`, naming both models and their fields.
+>
+> - **When it's right:** always: Postgres would refuse the second object partway through the migration.
+> - **What you give up:** a generated name that happens to collide.
+> - **How to proceed:** give one of the two an explicit `name`, as the message says.
+
+> **Dropping a sequence something else uses stops `migrate` and `rollback` before the first step.** Giving a `serial` key identity drops the sequence the column owns, and taking identity off, or dropping an identity or `serial` column or its table, drops a sequence too. When anything else depends on that sequence, such as another table's default, an inheritance child's default, a view or a `BEGIN ATOMIC` function calling `nextval` on it, morm refuses the migration with exit code `2`, changing nothing, naming the sequence, the column and each dependent. `makemigrations` refuses the same way when scratch shows the dependent, and `migrate` and `rollback` check the live database, which can hold dependents no model declares.
+>
+> - **When it's right:** always: Postgres would refuse the drop, or, for an inheritance child, leave the child's inserts failing with `23502`.
+> - **What you give up:** the change, until nothing else uses the sequence.
+> - **How to proceed:** in an earlier migration, give each dependent a sequence or default of its own, or keep the column's default (or its identity, or the column) as it is.
+
+> **On Postgres 15 and 16, identity can't be added to a partitioned table's column.** There `ADD GENERATED ... AS IDENTITY` on a partitioned table leaves its partitions with no identity and no default, so a row inserted straight into a partition fails with `23502`. So on those versions morm refuses giving such a column identity, whether it has a default such as `serial`'s or none, with exit code `2` before the first step, changing nothing, naming the version, the table and its partitions. Postgres 17 and 18 give every partition the identity, and the migration runs there.
+>
+> - **When it's right:** always on 15 and 16: the migration would leave direct inserts into a partition failing.
+> - **What you give up:** identity on partitioned tables until the server runs Postgres 17 or later.
+> - **How to proceed:** keep the column as it is (a `serial` default keeps working on every partition) until the server runs Postgres 17 or later, then make the change.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
