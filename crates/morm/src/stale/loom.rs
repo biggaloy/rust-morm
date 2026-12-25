@@ -27,9 +27,8 @@
 //! It finds none that breaks (1), with either weakened or both: the
 //! sequence lock's release fence comes before the step's swap of the word,
 //! and a prepare's read of the marker ends in an acquire fence, so the
-//! fences alone order a marker before its raise. T-0318 asks for a break of
-//! (1) with the word relaxed; that's an open question for the owner (fix
-//! round 1).
+//! fences alone order a marker before its raise, as T-0318 says (the
+//! owner's answer to fix round 1's question 10, (a)).
 //!
 //! **Why a preemption bound of 3 is complete here** (review 1's S14-8).
 //! With no bound the model doesn't finish: each added preemption multiplies
