@@ -921,8 +921,10 @@ impl Machine {
     /// `take_budget` takes the extra against the process's budget, which every
     /// pool on the server shares; otherwise in the old one's slot.
     /// `take_budget` runs only when the rest allows an extra, so a budget it
-    /// takes always goes with the pool's bit, and both are given back after
-    /// the open.
+    /// takes always goes with the pool's bit, and both are given back
+    /// together after the open ([`replaced_giving`](Self::replaced_giving)),
+    /// or when the call is dropped first
+    /// ([`extra_dropped`](Self::extra_dropped)).
     pub(crate) fn replacement(
         &self,
         epoch: u64,
@@ -942,9 +944,23 @@ impl Machine {
     /// beside the old connection ends that epoch's extras; a failed open
     /// suspends it, unless a newer one has started since.
     pub(crate) fn replaced(&self, epoch: u64, how: Replacement, opened: Opened) {
+        self.replaced_giving(epoch, how, opened, || ());
+    }
+
+    /// [`replaced`](Self::replaced), giving back the process's budget
+    /// `replacement`'s `take_budget` took with `give_budget`, in the same
+    /// step as the pool's bit.
+    pub(crate) fn replaced_giving(
+        &self,
+        epoch: u64,
+        how: Replacement,
+        opened: Opened,
+        give_budget: impl FnOnce(),
+    ) {
         let mut inner = self.lock();
         if how == Replacement::Extra {
             inner.extra = false;
+            give_budget();
         }
         if let Some(e) = inner.epoch.as_mut().filter(|e| e.id == epoch) {
             match opened {
@@ -956,6 +972,17 @@ impl Machine {
         if opened == Opened::Ok {
             Counters::add(&self.counters.stale_replacements);
         }
+    }
+
+    /// The step when a call is dropped (a timeout, a cancel or a panic)
+    /// while its replacement opens the extra: gives back the pool's bit and,
+    /// in the same step, the process's budget with `give_budget`. The open's
+    /// result is unknown, so it neither suspends the epoch nor ends its
+    /// extras, and counts no replacement (review 2's S14-16).
+    pub(crate) fn extra_dropped(&self, give_budget: impl FnOnce()) {
+        let mut inner = self.lock();
+        inner.extra = false;
+        give_budget();
     }
 
     /// Counts a held connection marked for replacement on release (row A4).

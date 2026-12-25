@@ -798,6 +798,36 @@ fn the_epoch_decides_which_connections_are_old() {
     assert!(m.old(&fresh, None, None).0, "a new epoch after the end");
 }
 
+// covers: R-0981, R-0650
+#[test]
+fn a_call_dropped_during_the_extras_open_gives_back_the_bit_and_the_budget() {
+    // Review 2's S14-16: the guard's step gives both back together, and
+    // neither suspends the epoch nor ends its extras.
+    let (m, clock) = machine(false, false, 1);
+    let before = m.conn_state(None);
+    clock.advance(Duration::from_secs(1));
+    let (_, epoch) = m.old(&before, None, None);
+    let budget = std::cell::Cell::new(0);
+    let take = || {
+        budget.set(budget.get() + 1);
+        true
+    };
+    assert_eq!(m.replacement(epoch, take), Replacement::Extra);
+    assert_eq!(budget.get(), 1);
+    m.extra_dropped(|| budget.set(budget.get() - 1));
+    assert_eq!(budget.get(), 0, "the budget given back in the step");
+    assert!(!m.suspended());
+    assert_eq!(
+        m.replacement(epoch, take),
+        Replacement::Extra,
+        "the pool's bit given back, and the epoch's extras not ended"
+    );
+    m.replaced_giving(epoch, Replacement::Extra, Opened::Ok, || {
+        budget.set(budget.get() - 1)
+    });
+    assert_eq!(budget.get(), 0);
+}
+
 // covers: R-0981, T-0318
 #[test]
 fn several_servers_judge_a_connection_by_its_own_server() {

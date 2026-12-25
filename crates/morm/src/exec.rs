@@ -161,10 +161,9 @@ pub(crate) trait Hand: Send {
     /// A `db.hold()` connection.
     fn held(&self) -> bool;
     /// Takes the momentary extra against the process's connection budget,
-    /// shared by every pool on the server: whether there was room.
-    fn take_extra(&self) -> bool;
-    /// Gives back the extra `take_extra` took.
-    fn give_extra(&self);
+    /// shared by every pool on the server, when there is room: given back
+    /// when what it returns drops.
+    fn take_extra(&self) -> Option<crate::pool::ExtraBudget>;
     /// Marks a statement as sent, or as answered.
     fn in_flight(&mut self, on: bool);
     /// Counts a statement, and marks the connection to close on an error that
@@ -698,20 +697,29 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     epoch: u64,
 ) -> Option<std::result::Result<u64, Fail>> {
     // The pool's extra bit, then the process's budget, in the machine's
-    // step; both are given back after the open, in the step that follows.
-    let how = machine.replacement(epoch, || h.take_extra());
+    // step; both are given back together after the open, in the step that
+    // follows, or by the guard when the call is dropped during the open
+    // (review 2's S14-16).
+    let mut budget = None;
+    let how = machine.replacement(epoch, || {
+        budget = h.take_extra();
+        budget.is_some()
+    });
     let core = h.core().clone();
     let manager_open = |retry: bool| core.manager().open_slot(retry);
     let fresh = match how {
         Replacement::Extra => {
+            let extra = ExtraHeld {
+                machine,
+                budget: Some(budget.take().expect("taken with the bit")),
+            };
             let opened = manager_open(false).await;
             let (result, slot) = match opened {
                 Ok(slot) => (Opened::Ok, Some(slot)),
                 Err(e) if crate::pool::too_many_clients(&e) => (Opened::TooMany, None),
                 Err(_) => (Opened::Failed, None),
             };
-            machine.replaced(epoch, how, result);
-            h.give_extra();
+            extra.replaced(epoch, result);
             if result == Opened::Failed {
                 return None;
             }
@@ -741,6 +749,31 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     let old = std::mem::replace(&mut **h.object(), fresh);
     drop(old);
     Some(exec(h, machine, q, sink, Mode::Cached, hash).await)
+}
+
+/// A replacement's momentary extra while it opens: the pool's bit and the
+/// process's budget. [`replaced`](Self::replaced) gives both back in the
+/// step after the open; dropped first, with its call (a timeout, a cancel or
+/// a panic), it gives both back in a step of its own (review 2's S14-16).
+struct ExtraHeld<'m> {
+    machine: &'m Machine,
+    budget: Option<crate::pool::ExtraBudget>,
+}
+
+impl ExtraHeld<'_> {
+    fn replaced(mut self, epoch: u64, opened: Opened) {
+        let budget = self.budget.take();
+        self.machine
+            .replaced_giving(epoch, Replacement::Extra, opened, || drop(budget));
+    }
+}
+
+impl Drop for ExtraHeld<'_> {
+    fn drop(&mut self) {
+        if let Some(budget) = self.budget.take() {
+            self.machine.extra_dropped(|| drop(budget));
+        }
+    }
 }
 
 /// R-0981's read at a call's end, on a connection `session` marked: closes

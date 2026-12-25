@@ -1216,31 +1216,64 @@ impl Share {
     /// taken is given back by [`give_extra`](Self::give_extra). So pools on
     /// one server never together pass the budget (review 1's S14-7).
     pub(crate) fn take_extra(&self) -> bool {
-        let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(me) = shares.iter().find(|e| e.id == self.id) else {
-            return false;
-        };
-        let (server, budget) = (me.server, me.budget);
-        let used = shares
-            .iter()
-            .filter(|e| e.server == server)
-            .fold(0_u32, |sum, e| {
-                sum.saturating_add(e.max).saturating_add(e.extras)
-            });
-        if used >= budget {
-            return false;
-        }
-        let me = shares.iter_mut().find(|e| e.id == self.id).expect("found");
-        me.extras += 1;
-        true
+        take_extra(self.id)
     }
 
     /// Gives back an extra [`take_extra`](Self::take_extra) took.
     pub(crate) fn give_extra(&self) {
-        let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(me) = shares.iter_mut().find(|e| e.id == self.id) {
-            me.extras = me.extras.saturating_sub(1);
-        }
+        give_extra(self.id);
+    }
+
+    /// [`take_extra`](Self::take_extra) as a replacement's step takes it:
+    /// what it took, given back when that drops, so a call dropped during
+    /// the extra's open gives it back too (review 2's S14-16).
+    pub(crate) fn extra(&self) -> Option<ExtraBudget> {
+        take_extra(self.id).then_some(ExtraBudget { id: self.id })
+    }
+}
+
+fn take_extra(id: u64) -> bool {
+    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(me) = shares.iter().find(|e| e.id == id) else {
+        return false;
+    };
+    let (server, budget) = (me.server, me.budget);
+    if used_on(&shares, server) >= budget {
+        return false;
+    }
+    let me = shares.iter_mut().find(|e| e.id == id).expect("found");
+    me.extras += 1;
+    true
+}
+
+fn give_extra(id: u64) {
+    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(me) = shares.iter_mut().find(|e| e.id == id) {
+        me.extras = me.extras.saturating_sub(1);
+    }
+}
+
+/// What this process's pools on `server` use of its budget: every pool's
+/// `max`, and every momentary extra open there now (R-0981, R-0650).
+fn used_on(shares: &[Entry], server: ServerId) -> u32 {
+    shares
+        .iter()
+        .filter(|e| e.server == server)
+        .fold(0_u32, |sum, e| {
+            sum.saturating_add(e.max).saturating_add(e.extras)
+        })
+}
+
+/// One momentary extra taken against the process's budget, given back when
+/// it drops: in the replacement's step after the open, or whenever its call
+/// is dropped first (R-0981, review 2's S14-16).
+pub(crate) struct ExtraBudget {
+    id: u64,
+}
+
+impl Drop for ExtraBudget {
+    fn drop(&mut self) {
+        give_extra(self.id);
     }
 }
 
@@ -1271,10 +1304,14 @@ fn fit(
         opened.pool.processes,
     ));
     let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
-    let used = shares
+    // Extras open now count as used, so a pool started during another's
+    // replacement can't bring the process past its budget (review 2's
+    // S14-17, the owner's choice (a)).
+    let used = used_on(&shares, server.id);
+    let extras = shares
         .iter()
         .filter(|e| e.server == server.id)
-        .fold(0_u32, |sum, e| sum.saturating_add(e.max));
+        .fold(0_u32, |sum, e| sum.saturating_add(e.extras));
     let left = budget.per_process.saturating_sub(used);
     // Every pool needs a connection, so one with nothing left keeps 1.
     let new_max = max.min(left).max(1);
@@ -1293,6 +1330,11 @@ fn fit(
     }
     if used > 0 {
         why.push_str(&format!(", {used} used by other pools in this process"));
+        if extras > 0 {
+            why.push_str(&format!(
+                ", {extras} of them a replacement's momentary extra open now"
+            ));
+        }
     }
     if over
         && let Some(other) = shares
@@ -1478,14 +1520,8 @@ impl crate::exec::Hand for Pooled<'_> {
         false
     }
 
-    fn take_extra(&self) -> bool {
-        self.pool.share.as_ref().is_some_and(|s| s.take_extra())
-    }
-
-    fn give_extra(&self) {
-        if let Some(s) = self.pool.share.as_ref() {
-            s.give_extra();
-        }
+    fn take_extra(&self) -> Option<ExtraBudget> {
+        self.pool.share.as_ref().and_then(|s| s.extra())
     }
 
     fn in_flight(&mut self, on: bool) {
@@ -1700,6 +1736,40 @@ mod tests {
         assert!(a.take_extra());
         drop(a);
         assert!(b.take_extra());
+    }
+
+    // covers: R-0981, R-0650, R-0652
+    #[test]
+    fn a_pool_started_during_another_pools_replacement_counts_its_extra_as_used() {
+        // Review 2's S14-17, the owner's choice (a): with a budget of 3 and
+        // pool A at max 1 with its extra open, B gets max 1, not 2.
+        let opened = opened("");
+        let one = server(0x7e57_0005, false, 11);
+        let (_, max, a) = fit(Some("a"), &one, &opened, 1, 1).unwrap();
+        assert_eq!(max, 1);
+        let extra = a.extra().expect("room for A's extra");
+        let capture = morm_core::warn::Capture::start();
+        let (_, max, b) = fit(Some("b"), &one, &opened, 1, 3).unwrap();
+        assert_eq!(max, 1, "3 less A's max and its extra");
+        let why = "max_connections=11, reserved=3, margin=5";
+        assert_eq!(
+            capture.finish(),
+            [format!(
+                "pool `b` max 3 lowered to 1 ({why}, 2 used by other pools in this process, 1 \
+                 of them a replacement's momentary extra open now)"
+            )]
+        );
+        // The budget then holds: no room for another extra until A's is
+        // given back.
+        assert!(b.extra().is_none());
+        drop(extra);
+        let extra = b.extra().expect("given back when it drops");
+        assert!(a.extra().is_none());
+        drop(extra);
+        // Once given back, a pool started now gets the whole rest.
+        drop(b);
+        let (_, max, _c) = fit(Some("c"), &one, &opened, 1, 3).unwrap();
+        assert_eq!(max, 2);
     }
 
     // covers: R-0650, R-0652

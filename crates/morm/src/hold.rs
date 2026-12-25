@@ -747,11 +747,9 @@ impl crate::exec::Hand for HeldHand<'_, '_> {
         true
     }
 
-    fn take_extra(&self) -> bool {
-        false
+    fn take_extra(&self) -> Option<crate::pool::ExtraBudget> {
+        None
     }
-
-    fn give_extra(&self) {}
 
     fn in_flight(&mut self, on: bool) {
         self.inner.in_flight = on;
