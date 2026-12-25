@@ -1,7 +1,7 @@
 //! T-0318's `loom` case: one model of the machine's lock-free words, run
 //! under every interleaving and every ordering Rust's memory model allows,
 //! which real threads on x86-64 never show. Run as
-//! `RUSTFLAGS="--cfg morm_loom" cargo test --locked -p morm --lib stale::loom`.
+//! `RUSTFLAGS="--cfg morm_loom" cargo test --locked --release -p morm --lib stale::loom`.
 //!
 //! Four threads drive the module's own functions, the ones the machine
 //! calls, not copies of them:
@@ -22,14 +22,17 @@
 //! bytes or bits; (4) a checkout that reads due bits reads the window's end
 //! they wait for; (5) at most one checkout wins the take. With the
 //! generation word's reads and compare-and-swaps relaxed, `loom` finds an
-//! interleaving that breaks (1) and one that breaks (4); with the sequence
-//! locks' release fence after the odd store dropped, one that breaks (2) and
-//! one that breaks (3).
+//! interleaving that breaks (4), and one that breaks (1) once the sequence
+//! locks' release fence after the odd store is dropped too: that fence alone
+//! orders a marker before its raise, since the step's swap of the word comes
+//! after it and a prepare's read of the marker ends in an acquire fence. With
+//! the fence dropped, `loom` finds one that breaks (2) and one that breaks
+//! (3).
 //!
 //! **Why a preemption bound of 3 is complete here** (review 1's S14-8).
 //! With no bound the model doesn't finish: each added preemption multiplies
-//! its schedules by about eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
-//! about 17 minutes, in release), and the four threads hold about forty
+//! its run time by six to eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
+//! 543 s, in release, one at a time), and the four threads hold about forty
 //! atomic operations. A bound limits only how often the scheduler switches
 //! away from a thread that could go on; a switch when a thread ends, blocks
 //! or yields, as a sequence lock's reader does while the sequence is odd,
@@ -78,6 +81,16 @@ impl Orders for RelaxedWord {
     const FENCE_AFTER_ODD: bool = true;
 }
 
+/// Both: the generation word relaxed and the fence dropped.
+struct Weak;
+
+impl Orders for Weak {
+    const WORD_LOAD: Ordering = Ordering::Relaxed;
+    const WORD_CAS: Ordering = Ordering::Relaxed;
+    const WINDOW_STORE: Ordering = Ordering::Relaxed;
+    const FENCE_AFTER_ODD: bool = false;
+}
+
 /// The sequence locks' fence after the odd store dropped, the generation
 /// word as the machine has it.
 struct NoFence;
@@ -123,7 +136,7 @@ const CONFIRMED: [u64; 3] = [TEXT, 0, 0b001 | (100 << 3)];
 const REUSED: [u64; 3] = [43, 9, 0b010 | (200 << 3)];
 /// The marker before and after the step.
 const OLD: [u64; 2] = [1, 0];
-const NEW: [u64; 2] = [1, 0xabcd];
+const NEW: [u64; 2] = [2, 0xabcd];
 /// The window's end before and after the step, and the checkouts' clock,
 /// past both.
 const OLD_END: u64 = 5;
@@ -239,11 +252,11 @@ fn every_interleaving_keeps_the_words_whole_and_ordered() {
 #[test]
 fn weaker_orderings_break_each_of_them() {
     assert!(
-        breaks::<RelaxedWord>(Check {
+        breaks::<Weak>(Check {
             marker_raised: true,
             ..NONE
         }),
-        "(1) with the generation word relaxed"
+        "(1) with the generation word relaxed and the fence dropped"
     );
     assert!(
         breaks::<RelaxedWord>(Check {
