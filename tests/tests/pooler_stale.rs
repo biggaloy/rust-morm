@@ -744,10 +744,37 @@ async fn with_max_1_a_c2_call_whose_connection_another_call_takes_returns_its_er
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }
 
+/// `n` plain clients through PgBouncer, each in an open transaction, so each
+/// holds a server session of its own, with that session's pid.
+async fn holding(n: usize) -> Vec<(Client, i32)> {
+    let mut held = Vec::new();
+    for _ in 0..n {
+        let c = bouncer().await;
+        simple_rows(&c, "BEGIN").await;
+        let pid = simple_rows(&c, "SELECT pg_backend_pid()").await[0]
+            .get(0)
+            .unwrap()
+            .parse::<i32>()
+            .unwrap();
+        held.push((c, pid));
+    }
+    held
+}
+
+/// Ends a holder's transaction, giving its server session back.
+async fn let_go((c, _): (Client, i32)) {
+    simple_rows(&c, "COMMIT").await;
+}
+
 // covers: R-1246, R-0718, T-0306
 #[tokio::test]
 async fn a_stale_trigger_and_a_0a000_whose_unnamed_run_meets_a_stale_function_are_answered_in_another_session()
  {
+    // Made deterministic (review 1's S14-9): each call's first run can reach
+    // only the stale server session, the other two held by plain clients'
+    // transactions; row C2 pauses after giving its connection back, while
+    // the test moves the holds so the second run can reach only the other
+    // two. The trigger and rown report the session that ran them.
     if !caches_on() {
         return;
     }
@@ -755,8 +782,19 @@ async fn a_stale_trigger_and_a_0a000_whose_unnamed_run_meets_a_stale_function_ar
     let direct = direct().await;
     setup(&direct).await;
     simple_rows(&direct, MORE).await;
+    simple_rows(
+        &direct,
+        "ALTER TABLE p14.t ADD p int; \
+         CREATE OR REPLACE FUNCTION p14.rown(i int) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE r p14.t%ROWTYPE; BEGIN SELECT * INTO r FROM p14.t WHERE id = i; \
+            RETURN r.n::text || r.s::text || ':' || pg_backend_pid(); END $$; \
+         CREATE OR REPLACE FUNCTION p14.trg() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN NEW.p := pg_backend_pid(); \
+            IF NEW.s IS DISTINCT FROM OLD.s THEN NEW.n := NEW.n + 1; END IF; RETURN NEW; END $$",
+    )
+    .await;
     let db = pool(3).await;
-    let write = "UPDATE p14.t SET s = (($1::text)::p14.st) WHERE id = 2";
+    let write = "UPDATE p14.t SET s = (($1::text)::p14.st) WHERE id = 2 RETURNING p";
     let column = "SELECT n, p14.rown(1) FROM p14.t WHERE id = 1";
     // Cached on every client connection, with the trigger and rown compiled
     // in one server session only.
@@ -767,18 +805,60 @@ async fn a_stale_trigger_and_a_0a000_whose_unnamed_run_meets_a_stale_function_ar
     // New server sessions, with nothing compiled; PgBouncer prepares its
     // clients' statements on them again as they're used.
     reconnect().await;
-    in_sessions(
+    let pids = in_sessions(
         1,
         "UPDATE p14.t SET s = 'b' WHERE id = 2; SELECT p14.rown(1)",
     )
     .await;
+    let stale = pids[0];
     // A column change by hand: the trigger's and rown's %ROWTYPE in that
     // session are stale, and the column statement's result type changed.
     simple_rows(&direct, "ALTER TABLE p14.t ALTER n TYPE bigint").await;
-    for _ in 0..6 {
-        qt(&db, write, &["a"]).await.unwrap();
-        let v = qt(&db, column, &[]).await.unwrap();
-        assert!(v.starts_with('1'), "{v}");
+    let pause = morm::__private::pause_second_checkout(&db);
+    db.__runs();
+    for i in 0..6 {
+        // Each write's value differs from the last, so the trigger's stale
+        // line runs every time.
+        let value = ["a", "c"][i / 2 % 2];
+        let (sql, values): (&str, &[&str]) = if i % 2 == 0 {
+            (write, &[value])
+        } else {
+            (column, &[])
+        };
+        // Only the stale session is free for the first run.
+        let mut held = holding(3).await;
+        let at = held
+            .iter()
+            .position(|(_, p)| *p == stale)
+            .expect("the three sessions held");
+        let_go(held.remove(at)).await;
+        let healthy: Vec<i32> = held.iter().map(|(_, p)| *p).collect();
+        let (r, holder) = tokio::join!(qt(&db, sql, values), async {
+            tokio::time::timeout(std::time::Duration::from_secs(20), pause.reached())
+                .await
+                .unwrap_or_else(|_| panic!("call {i}: C2 reached its second checkout"));
+            // Paused after giving its connection back: hold the stale session
+            // and free the other two, so the second run reaches one of them.
+            let mut on_stale = holding(1).await;
+            assert_eq!(on_stale[0].1, stale, "call {i}: the one free session");
+            for h in held.drain(..) {
+                let_go(h).await;
+            }
+            pause.release();
+            on_stale.remove(0)
+        });
+        let v = r.unwrap_or_else(|e| panic!("call {i}: {e:?}"));
+        let_go(holder).await;
+        let pid: i32 = v.rsplit(':').next().unwrap().parse().unwrap();
+        assert_ne!(pid, stale, "call {i}: answered on another server session");
+        assert!(healthy.contains(&pid), "call {i}: {pid} in {healthy:?}");
+        if sql == column {
+            assert!(v.starts_with('1'), "{v}");
+        }
+        assert!(
+            db.__runs().len() >= 2,
+            "call {i}: the first run, then C2's second"
+        );
     }
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }
