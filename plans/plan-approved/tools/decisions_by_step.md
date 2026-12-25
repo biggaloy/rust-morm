@@ -452,7 +452,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's check 5 choices (2026-12-23) (names the step)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-1103, R-1207, R-1213, R-1302, T-0223, T-0338)
 - in text: Step 13's focused check 6 and merge (2026-12-23) (names the step)
-- in text: Step 14's part 3 question (2026-12-25) (names the step)
+- in text: Step 14's part 3 question (2026-12-25) (IDs here: R-1103)
 
 ## Step 14: Statement caches and fragments
 
@@ -831,7 +831,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-21 Decisions; 0 read, 21 in text.
+23 Decisions; 0 read, 23 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -854,6 +854,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix 3 question (2026-12-25) (names the step)
 - in text: Step 30's focused fix 4 (2026-12-25) (IDs here: R-1132, T-0274)
 - in text: Step 30's fix 4 question (2026-12-25) (IDs here: R-1132, T-0274)
+- in text: Step 30's review 2 (2026-12-25) (names the step)
+- in text: Step 30's review 2 choices (2026-12-25) (IDs here: R-1132, T-0274)
 
 ## Step 31: `lint`
 
@@ -863,7 +865,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-22 Decisions; 0 read, 22 in text.
+23 Decisions; 0 read, 23 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -887,6 +889,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 2 (2026-12-25) (IDs here: R-0989, T-0209)
 - in text: Step 30's fix 2 questions (2026-12-25) (names the step)
 - in text: Step 30's focused fix 3 (2026-12-25) (IDs here: R-0989, T-0209)
+- in text: Step 30's review 2 (2026-12-25) (names the step)
 
 ## Step 33: Migration execution and recovery
 
@@ -909,7 +912,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 34: Rollback and crash recovery
 
-12 Decisions; 0 read, 12 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -923,6 +926,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix round 1 (2026-12-25) (IDs here: R-1098, T-0212)
 - in text: Step 30's fix 2 questions (2026-12-25) (names the step)
 - in text: Step 30's focused fix 3 (2026-12-25) (IDs here: R-1098, T-0212)
+- in text: Step 30's review 2 (2026-12-25) (names the step)
 
 ## Step 35: Managed objects: declarations
 
@@ -1002,7 +1006,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-69 Decisions; 0 read, 69 in text.
+71 Decisions; 0 read, 71 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1071,6 +1075,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 4 (2026-12-25) (names the step)
 - in text: Step 30's fix 4 question (2026-12-25) (names the step)
+- in text: Step 30's review 2 (2026-12-25) (names the step)
+- in text: Step 30's review 2 choices (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
