@@ -329,6 +329,9 @@ struct Pend {
 #[derive(Default)]
 struct Inner {
     last_read_n: Option<u64>,
+    /// The last-read `<n>` the step holding the lock started with: every
+    /// begun take the step finishes is taken under it (R-1270).
+    n0: u64,
     horizon: u64,
     highest: u64,
     window: Option<Window>,
@@ -396,6 +399,9 @@ pub(crate) enum Point {
     /// In a checkout, after its compare-and-swap won the starting bit and
     /// before `finish_take`.
     CheckoutWon,
+    /// In `on_moved`, after it set the last-read `<n>` and before it removes
+    /// the entries.
+    Moved,
 }
 
 /// A 64-bit hash of a statement's text or a call's parameter bytes, never 0.
@@ -457,8 +463,12 @@ impl Machine {
         self.clock.now()
     }
 
+    /// Starts a step: takes the stale lock and records the last-read `<n>`
+    /// the step starts with.
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.n0 = inner.last_read_n.unwrap_or(0);
+        inner
     }
 
     /// A connection's state as it opens.
@@ -487,8 +497,7 @@ impl Machine {
             if nanos(self.now()) >= end && self.word.swap(w, w | word::STARTING).is_ok() {
                 hook!(self, CheckoutWon);
                 let mut inner = self.lock();
-                let n0 = inner.last_read_n.unwrap_or(0);
-                self.finish_take(&mut inner, n0);
+                self.finish_take(&mut inner);
             }
             w = self.word.load();
         }
@@ -594,9 +603,8 @@ impl Machine {
 
     fn arrive_in(&self, inner: &mut Inner, t: u64, read: Option<&Read>) -> bool {
         let Some(r) = read else { return false };
-        let n0 = inner.last_read_n.unwrap_or(0);
         if word::starting(self.word.load()) {
-            self.finish_take(inner, n0);
+            self.finish_take(inner);
         }
         let tickets = self.tickets.load(StdOrdering::Relaxed);
         let Some(last) = inner.last_read_n else {
@@ -628,6 +636,7 @@ impl Machine {
     /// E1: a moved `<n>` is adopted.
     fn on_moved(&self, inner: &mut Inner, n: u64) {
         inner.last_read_n = Some(n);
+        hook!(self, Moved);
         self.clear_tables(inner);
         if self.cfg.pooled {
             let salt = if n > inner.highest {
@@ -686,8 +695,7 @@ impl Machine {
     /// The gate, in the step that takes or defers.
     fn gate_open(&self, inner: &mut Inner, now: Duration) -> bool {
         if word::starting(self.word.load()) {
-            let n0 = inner.last_read_n.unwrap_or(0);
-            self.finish_take(inner, n0);
+            self.finish_take(inner);
         }
         match inner.window {
             None => true,
@@ -707,7 +715,7 @@ impl Machine {
         loop {
             let w = self.word.load();
             if word::starting(w) {
-                self.finish_take(inner, n);
+                self.finish_take(inner);
                 if !self.gate_open(inner, self.now()) {
                     self.set_due(inner, action);
                     return false;
@@ -752,8 +760,7 @@ impl Machine {
         loop {
             let w = self.word.load();
             if word::starting(w) {
-                let n = inner.last_read_n.unwrap_or(0);
-                self.finish_take(inner, n);
+                self.finish_take(inner);
                 // Judged again: the take just started a window.
                 if self.gate_open(inner, self.now()) {
                     let _ = self.take(inner, action);
@@ -770,8 +777,10 @@ impl Machine {
     }
 
     /// A checkout's take, done as one step, under `n0`, the last-read `<n>`
-    /// the step started with.
-    fn finish_take(&self, inner: &mut Inner, n0: u64) {
+    /// the step started with: a take begun during a step that moved `<n>`
+    /// counts as begun before the move.
+    fn finish_take(&self, inner: &mut Inner) {
+        let n0 = inner.n0;
         let now = self.now();
         loop {
             let w = self.word.load();

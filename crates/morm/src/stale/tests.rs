@@ -1130,6 +1130,11 @@ fn a_step_paused_holding_the_stale_lock_never_makes_a_reads_io_wait() {
 /// A hook that, at a step's `BeforeSwap`, the first time only, lets a
 /// checkout's compare-and-swap land and waits for it.
 fn landing_hook(m: &Machine, go: std::sync::mpsc::Sender<()>) {
+    landing_hook_at(m, Point::BeforeSwap, go);
+}
+
+/// The same at `at`.
+fn landing_hook_at(m: &Machine, at: Point, go: std::sync::mpsc::Sender<()>) {
     let (won_tx, won_rx) = std::sync::mpsc::channel::<()>();
     let once = std::sync::atomic::AtomicBool::new(false);
     let state = (
@@ -1140,7 +1145,7 @@ fn landing_hook(m: &Machine, go: std::sync::mpsc::Sender<()>) {
     assert!(
         m.hook
             .set(Box::new(move |p| match p {
-                Point::BeforeSwap if !once.swap(true, Ordering::SeqCst) => {
+                p if p == at && !once.swap(true, Ordering::SeqCst) => {
                     state.0.lock().unwrap().send(()).unwrap();
                     state.1.lock().unwrap().recv().unwrap();
                 }
@@ -1189,6 +1194,63 @@ fn a_checkouts_swap_landing_between_a_steps_gate_and_its_swap_leaves_one_action(
         assert_eq!(word::stmt(w), word::stmt(before), "no second action");
         assert_eq!(word::due(w), Action::Clear as u8);
         assert!(!word::starting(w));
+    }
+}
+
+// covers: R-1270, R-0982, T-0318
+#[test]
+fn a_checkouts_take_begun_inside_a_step_that_moves_n_is_finished_under_the_n_it_began_under() {
+    // T-0318's case (review 1's S14-3): straight to Postgres, a *clear* due,
+    // its window ended and a pending entry; a checkout's compare-and-swap
+    // lands inside the read's step after its `arrive`, at `on_moved`'s entry
+    // removal or at its request's `take`. The begun take is finished under
+    // the `<n>` the step started with, 1, so its window doesn't close the
+    // gate to the read's own *replace*, which is taken at once.
+    for at in [Point::Moved, Point::BeforeSwap] {
+        for _ in 0..200 {
+            let (m, clock) = machine(false, false, 1);
+            assert_eq!(m.request(Action::Clear, false), Req::Taken);
+            assert_eq!(m.request(Action::Clear, false), Req::Due);
+            m.entry(hash(b"stmt"), hash(b"bytes"), false, false);
+            clock.advance(W);
+            let before = m.word();
+            let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+            landing_hook_at(&m, at, go_tx);
+            let mut conn = m.conn_state(None);
+            let t = m.ticket();
+            let (moved, req) = std::thread::scope(|s| {
+                let step = s.spawn(|| m.request_read(Action::Replace, t, Some(&read(2))));
+                go_rx.recv().unwrap();
+                let checkout = s.spawn(|| m.checkout(&mut conn));
+                let out = step.join().unwrap();
+                assert_eq!(checkout.join().unwrap(), Checkout::Replace, "{at:?}");
+                out
+            });
+            assert!(moved, "{at:?}");
+            assert_eq!(req, Req::Taken, "{at:?}: the read's own replace");
+            assert_eq!(
+                Counters::get(&m.counters.actions_taken),
+                3,
+                "{at:?}: the first clear, the due one and the replace"
+            );
+            assert_eq!(Counters::get(&m.counters.actions_deferred), 1, "{at:?}");
+            let w = m.word();
+            assert_eq!(
+                word::stmt(w),
+                word::stmt(word::raise_stmt(before)),
+                "{at:?}"
+            );
+            assert_eq!(
+                word::conn(w),
+                word::conn(word::raise_conn(before)),
+                "{at:?}"
+            );
+            assert_eq!(word::due(w), 0, "{at:?}");
+            assert!(!word::starting(w), "{at:?}");
+            assert_eq!(m.table_sizes(), (0, 0), "{at:?}");
+            let window = m.inner.lock().unwrap().window.unwrap();
+            assert_eq!(window.n, 2, "{at:?}: the replace's window");
+        }
     }
 }
 
