@@ -77,6 +77,11 @@ required-features = ["pooler"]
 name = "standby"
 required-features = ["standby"]
 
+# Step 14: stale sessions on the hot standby (T-0311).
+[[test]]
+name = "standby_stale"
+required-features = ["standby"]
+
 [[test]]
 name = "old_server"
 required-features = ["old-server"]

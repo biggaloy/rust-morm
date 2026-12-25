@@ -434,6 +434,8 @@ impl Db {
     pub fn __raise_generation(&self);                       // step 11: what step 14's replace action does
     #[doc(hidden)]
     pub fn __runs(&self) -> Vec<u64>;                       // step 14: the connection each run used since the last call
+    #[doc(hidden)]
+    pub fn __opens(&self) -> Vec<(u64, Option<__private::Under>)>; // step 14: each open since, its read at open
 }
 pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
 impl ConnectOptions {                         // and min, max and the verbs (step 10)

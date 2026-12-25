@@ -80,6 +80,9 @@ pub(crate) struct Slot {
     pub(crate) discard: bool,
 }
 
+/// How many opens `Db::__opens()` keeps.
+const OPENS: usize = 64;
+
 /// morm's connection manager for `deadpool`.
 pub(crate) struct Manager {
     connector: Connector,
@@ -98,6 +101,10 @@ pub(crate) struct Manager {
     /// The connection each run used, by its id, once a test asked through
     /// `Db::__runs()`: unset otherwise, so a run checks one pointer.
     pub(crate) runs: std::sync::OnceLock<Mutex<Vec<u64>>>,
+    /// The last [`OPENS`] connections opened, by id, with what each read at
+    /// open found, for `Db::__opens()`: one lock taken as a connection
+    /// opens, never by a query.
+    pub(crate) opens: Mutex<std::collections::VecDeque<(u64, Option<OpenedUnder>)>>,
     /// The task of every connection open now, so `db.close()` can end the
     /// ones still busy when `shutdown_timeout` runs out.
     tasks: Arc<Tasks>,
@@ -217,6 +224,13 @@ impl Manager {
             None
         };
         let under = open_read.as_ref().map(OpenedUnder::from_read);
+        {
+            let mut opens = self.opens.lock().unwrap_or_else(|e| e.into_inner());
+            if opens.len() == OPENS {
+                opens.pop_front();
+            }
+            opens.push_back((link.watch.id, under));
+        }
         Ok(Slot {
             client: Some(link.client),
             _entry: self.tasks.add(&link.task),
@@ -439,6 +453,7 @@ impl Pool {
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
             runs: std::sync::OnceLock::new(),
+            opens: Mutex::default(),
             tasks: Arc::default(),
         };
         let shared = Arc::new(Shared {
@@ -669,6 +684,22 @@ impl Pool {
     /// `min` and `max` as it runs them.
     pub(crate) fn limits(&self) -> (u32, u32) {
         self.limits
+    }
+
+    /// The connections opened since the last call, at most the last
+    /// [`OPENS`], by id, oldest first, each with `<n>`, the comment row's
+    /// `xmin` and `C` from its read at open, or none with no read at open.
+    pub(crate) fn opens(&self) -> Vec<(u64, Option<crate::__private::Under>)> {
+        let mut opens = self
+            .deadpool
+            .manager()
+            .opens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        opens
+            .drain(..)
+            .map(|(id, u)| (id, u.map(|u| (u.n, u.xmin, u.c))))
+            .collect()
     }
 
     /// The connection each run used since the last call, by its id, oldest

@@ -344,6 +344,8 @@ jobs:
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
       MORM_TEST_STANDBY: 127.0.0.1:5433
+      # Step 14's tests count the standby's reads of <n> in its log.
+      MORM_TEST_STANDBY_LOG: docker logs morm-standby
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -354,7 +356,7 @@ jobs:
           SERVER: ${{ job.services.postgres.id }}
           PG_MAJOR: ${{ matrix.pg }}
         run: bash .github/scripts/start_standby.sh
-      - run: cargo test --locked -p morm-tests --features standby --test standby
+      - run: cargo test --locked -p morm-tests --features standby --test standby --test standby_stale
 
   # R-0603 on a real server below 15: Db::connect() refuses it.
   old-server:

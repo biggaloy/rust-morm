@@ -671,6 +671,17 @@ impl Db {
     pub fn __runs(&self) -> Vec<u64> {
         self.pool.runs()
     }
+
+    /// The connections the pool opened since the last call, at most the
+    /// last 64, by the ids `__runs()` reports, oldest first, each with what
+    /// its read at open found in a pool that reaches several servers:
+    /// `<n>`, the comment row's `xmin` and `C`, the full xid that row's
+    /// `xmin` stands for; none with no read at open (T-0311). Not public
+    /// API: for morm's tests.
+    #[doc(hidden)]
+    pub fn __opens(&self) -> Vec<(u64, Option<crate::__private::Under>)> {
+        self.pool.opens()
+    }
 }
 
 /// `Db::options()`: a pool's options set in code, before it opens.
