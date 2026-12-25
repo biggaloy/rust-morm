@@ -1,157 +1,234 @@
-//! T-0318's `loom` case: every interleaving of the machine's own lock-free
-//! words, under the orderings Rust's memory model allows, which real threads
-//! on x86-64 never show. Run as
+//! T-0318's `loom` case: one model of the machine's lock-free words, run
+//! under every interleaving and every ordering Rust's memory model allows,
+//! which real threads on x86-64 never show. Run as
 //! `RUSTFLAGS="--cfg morm_loom" cargo test --locked -p morm --lib stale::loom`.
 //!
-//! One thread writes as steps do: the marker and then the raised statement
-//! generation, a window's end and then the due bits, and a pending slot,
-//! its bytes cleared by `end_confirm` or the slot reused for another text.
-//! The others read as runs and checkouts do. With [`Strict`], the machine's
-//! orderings, every check holds; with [`Weak`], the generation word relaxed
-//! and the sequence locks' fence after the odd store dropped, `loom` finds
-//! an interleaving that breaks each.
+//! Four threads drive the module's own functions, the ones the machine
+//! calls, not copies of them:
+//!
+//! - **a step**, as the machine's steps write under the stale lock: the
+//!   marker, then the raised statement generation; a window's end, then the
+//!   due bits; and a pending slot, its bytes cleared by `end_confirm`, then
+//!   the slot reused for another text;
+//! - **a run**: the pending check and its lookup, [`pending_check`], as
+//!   `before_run` runs it, then a prepare's read of the marker;
+//! - **two checkouts**, each [`checkout_swap`], as `Machine::checkout` runs
+//!   it.
+//!
+//! Five properties hold in every interleaving: (1) a run that reads the
+//! raised generation reads that marker; (2) a prepare's marker is one some
+//! step wrote, whole, whatever generation the run read; (3) a lookup gets
+//! the slot as some step left it, never one text's key with another state's
+//! bytes or bits; (4) a checkout that reads due bits reads the window's end
+//! they wait for; (5) at most one checkout wins the take. With the
+//! generation word's reads and compare-and-swaps relaxed, `loom` finds an
+//! interleaving that breaks (1) and one that breaks (4); with the sequence
+//! locks' release fence after the odd store dropped, one that breaks (2) and
+//! one that breaks (3).
+//!
+//! The model runs with no preemption bound: `loom` explores every
+//! interleaving (review 1's S14-8).
 
 use std::sync::Arc;
 
 use loom::thread;
 
-use super::atomics::{Orders, SeqLock, Strict, Weak, WindowEnd, Word, word};
+use super::atomics::{
+    AtomicU64, Ordering, Orders, SeqLock, Strict, WindowEnd, Word, checkout_swap, pending_check,
+    word,
+};
 
-/// Every interleaving with up to three preemptions, `loom`'s usual bound,
-/// which keeps a model of three threads to seconds.
-fn model(f: impl Fn() + Sync + Send + 'static) {
-    let mut builder = loom::model::Builder::new();
-    builder.preemption_bound = Some(3);
-    builder.check(f);
+/// The generation word relaxed, the sequence locks as the machine has them.
+struct RelaxedWord;
+
+impl Orders for RelaxedWord {
+    const WORD_LOAD: Ordering = Ordering::Relaxed;
+    const WORD_CAS: Ordering = Ordering::Relaxed;
+    const WINDOW_STORE: Ordering = Ordering::Relaxed;
+    const FENCE_AFTER_ODD: bool = true;
 }
 
-/// A thread that reads the raised generation reads that marker or a newer
-/// one, whole.
-fn marker_then_generation<O: Orders>() {
-    model(|| {
-        let state = Arc::new((Word::<O>::new(), SeqLock::<2, O>::new([1, 0])));
-        let step = {
-            let state = Arc::clone(&state);
-            thread::spawn(move || {
-                state.1.write([1, 0xabcd]);
-                let w = state.0.load();
-                state.0.swap(w, word::raise_stmt(w)).unwrap();
-            })
-        };
-        let w = state.0.load();
-        let marker = state.1.read();
-        if word::stmt(w) == 1 {
-            assert_eq!(marker, [1, 0xabcd], "the raised generation's marker");
-        } else {
-            assert!(marker == [1, 0] || marker == [1, 0xabcd], "{marker:?}");
-        }
-        step.join().unwrap();
+/// The sequence locks' fence after the odd store dropped, the generation
+/// word as the machine has it.
+struct NoFence;
+
+impl Orders for NoFence {
+    const WORD_LOAD: Ordering = Ordering::Acquire;
+    const WORD_CAS: Ordering = Ordering::AcqRel;
+    const WINDOW_STORE: Ordering = Ordering::Release;
+    const FENCE_AFTER_ODD: bool = false;
+}
+
+/// Which of the five properties a run of the model asserts.
+#[derive(Clone, Copy)]
+struct Check {
+    marker_raised: bool,
+    marker_whole: bool,
+    slot_whole: bool,
+    window_due: bool,
+    one_winner: bool,
+}
+
+const ALL: Check = Check {
+    marker_raised: true,
+    marker_whole: true,
+    slot_whole: true,
+    window_due: true,
+    one_winner: true,
+};
+
+const NONE: Check = Check {
+    marker_raised: false,
+    marker_whole: false,
+    slot_whole: false,
+    window_due: false,
+    one_winner: false,
+};
+
+/// The text the run looks up, and the slot's states: as made, after
+/// `end_confirm`, and reused for another text.
+const TEXT: u64 = 42;
+const MADE: [u64; 3] = [TEXT, 7, 0b001 | (100 << 3)];
+const CONFIRMED: [u64; 3] = [TEXT, 0, 0b001 | (100 << 3)];
+const REUSED: [u64; 3] = [43, 9, 0b010 | (200 << 3)];
+/// The marker before and after the step.
+const OLD: [u64; 2] = [1, 0];
+const NEW: [u64; 2] = [1, 0xabcd];
+/// The window's end before and after the step, and the checkouts' clock,
+/// past both.
+const OLD_END: u64 = 5;
+const NEW_END: u64 = 10;
+const NOW: u64 = 20;
+
+struct State<O: Orders> {
+    word: Word<O>,
+    window_end: WindowEnd<O>,
+    marker: SeqLock<2, O>,
+    slots: [SeqLock<3, O>; 1],
+    /// The checkouts that won the take.
+    won: AtomicU64,
+}
+
+/// One pass of the model, under `O`, asserting `check`.
+fn pass<O: Orders>(check: Check) {
+    let s = Arc::new(State::<O> {
+        word: Word::new(),
+        window_end: WindowEnd::new(),
+        marker: SeqLock::new(OLD),
+        slots: [SeqLock::new(MADE)],
+        won: AtomicU64::new(0),
     });
-}
-
-/// A prepare reading the marker while a step changes it gets a marker some
-/// step wrote, never half of one.
-fn marker_whole<O: Orders>() {
-    model(|| {
-        let marker = Arc::new(SeqLock::<2, O>::new([1, 0]));
-        let step = {
-            let marker = Arc::clone(&marker);
-            thread::spawn(move || marker.write([2, 7]))
-        };
-        let m = marker.read();
-        assert!(m == [1, 0] || m == [2, 7], "torn: {m:?}");
-        step.join().unwrap();
-    });
-}
-
-/// A pending lookup racing `end_confirm`, or the slot's reuse for another
-/// text, gets the slot as some step left it.
-fn slot_whole<O: Orders>() {
-    model(|| {
-        let slot = Arc::new(SeqLock::<3, O>::new([42, 7, 0]));
-        let step = {
-            let slot = Arc::clone(&slot);
+    // One pending entry, and a window that has ended.
+    let w = s.word.load();
+    s.word.swap(w, word::with_count(w, 1)).unwrap();
+    s.window_end.store(OLD_END);
+    let step = {
+        let s = Arc::clone(&s);
+        thread::spawn(move || {
+            // The marker, then the raised statement generation.
+            s.marker.write(NEW);
+            let w = s.word.load();
+            s.word.swap(w, word::raise_stmt(w)).unwrap();
+            // A window, then the due bits.
+            s.window_end.store(NEW_END);
+            let w = s.word.load();
+            s.word.swap(w, word::with_due(w, 1)).unwrap();
+            // end_confirm, then the slot reused.
+            s.slots[0].write(CONFIRMED);
+            s.slots[0].write(REUSED);
+        })
+    };
+    let checkouts: Vec<_> = (0..2)
+        .map(|_| {
+            let s = Arc::clone(&s);
             thread::spawn(move || {
-                slot.write([42, 0, 0]);
-                slot.write([43, 9, 1]);
+                let (w, end, won) = checkout_swap(&s.word, &s.window_end, || NOW);
+                if word::due(w) != 0 && check.window_due {
+                    assert_eq!(end, Some(NEW_END), "(4) the window the due bits wait for");
+                }
+                if won {
+                    s.won.fetch_add(1, Ordering::Relaxed);
+                }
             })
-        };
-        let s = slot.read();
+        })
+        .collect();
+    // The run, on this thread.
+    let (w, slot) = pending_check(&s.word, &s.slots, TEXT);
+    let marker = s.marker.read();
+    if check.marker_raised && word::stmt(w) == 1 {
+        assert_eq!(marker, NEW, "(1) the raised generation's marker");
+    }
+    if check.marker_whole {
         assert!(
-            s == [42, 7, 0] || s == [42, 0, 0] || s == [43, 9, 1],
-            "one text's key with another state's: {s:?}"
+            marker == OLD || marker == NEW,
+            "(2) torn marker: {marker:?}"
         );
-        step.join().unwrap();
-    });
+    }
+    if check.slot_whole {
+        assert!(
+            slot.is_none() || slot == Some(MADE) || slot == Some(CONFIRMED),
+            "(3) one text's key with another state's: {slot:?}"
+        );
+    }
+    step.join().unwrap();
+    for c in checkouts {
+        c.join().unwrap();
+    }
+    if check.one_winner {
+        assert!(
+            s.won.load(Ordering::Relaxed) <= 1,
+            "(5) two checkouts took it"
+        );
+    }
 }
 
-/// A checkout that reads due bits reads the window's end they wait for, and
-/// at most one checkout wins the take.
-fn window_then_due<O: Orders>() {
-    model(|| {
-        let state = Arc::new((Word::<O>::new(), WindowEnd::<O>::new()));
-        state.1.store(5);
-        let step = {
-            let state = Arc::clone(&state);
-            thread::spawn(move || {
-                state.1.store(10);
-                let w = state.0.load();
-                state.0.swap(w, word::with_due(w, 1)).unwrap();
-            })
-        };
-        let checkouts: Vec<_> = (0..2)
-            .map(|_| {
-                let state = Arc::clone(&state);
-                thread::spawn(move || {
-                    let w = state.0.load();
-                    if word::due(w) != 0 && !word::starting(w) {
-                        assert_eq!(state.1.load(), 10, "the window the due bits wait for");
-                        return state.0.swap(w, w | word::STARTING).is_ok();
-                    }
-                    false
-                })
-            })
-            .collect();
-        let won = checkouts
-            .into_iter()
-            .map(|c| c.join().unwrap())
-            .filter(|w| *w)
-            .count();
-        assert!(won <= 1, "{won} checkouts took it");
-        step.join().unwrap();
-    });
+/// The model under `O`, every interleaving.
+fn model<O: Orders>(check: Check) {
+    let mut builder = loom::model::Builder::new();
+    builder.preemption_bound = None;
+    builder.check(move || pass::<O>(check));
 }
 
-fn breaks(f: fn()) -> bool {
-    std::panic::catch_unwind(f).is_err()
+/// Whether the model under `O`, asserting only `check`, finds a break.
+fn breaks<O: Orders>(check: Check) -> bool {
+    std::panic::catch_unwind(|| model::<O>(check)).is_err()
 }
 
 // covers: R-1270, T-0318
 #[test]
 fn every_interleaving_keeps_the_words_whole_and_ordered() {
-    marker_then_generation::<Strict>();
-    marker_whole::<Strict>();
-    slot_whole::<Strict>();
-    window_then_due::<Strict>();
+    model::<Strict>(ALL);
 }
 
 // covers: R-1270, T-0318
 #[test]
 fn weaker_orderings_break_each_of_them() {
     assert!(
-        breaks(marker_then_generation::<Weak>),
-        "the generation word relaxed"
+        breaks::<RelaxedWord>(Check {
+            marker_raised: true,
+            ..NONE
+        }),
+        "(1) with the generation word relaxed"
     );
     assert!(
-        breaks(window_then_due::<Weak>),
-        "the generation word relaxed"
+        breaks::<RelaxedWord>(Check {
+            window_due: true,
+            ..NONE
+        }),
+        "(4) with the generation word relaxed"
     );
     assert!(
-        breaks(marker_whole::<Weak>),
-        "the fence after the odd store dropped"
+        breaks::<NoFence>(Check {
+            marker_whole: true,
+            ..NONE
+        }),
+        "(2) with the fence after the odd store dropped"
     );
     assert!(
-        breaks(slot_whole::<Weak>),
-        "the fence after the odd store dropped"
+        breaks::<NoFence>(Check {
+            slot_whole: true,
+            ..NONE
+        }),
+        "(3) with the fence after the odd store dropped"
     );
 }

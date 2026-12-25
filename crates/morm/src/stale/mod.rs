@@ -496,10 +496,10 @@ impl Machine {
     /// the starting bit, after which [`finish_take`](Self::finish_take)
     /// takes the action in one step.
     pub(crate) fn checkout(&self, conn: &mut ConnState) -> Checkout {
-        let mut w = self.word.load();
-        if word::due(w) != 0 && !word::starting(w) {
-            let end = self.window_end.load();
-            if nanos(self.now()) >= end && self.word.swap(w, w | word::STARTING).is_ok() {
+        let (mut w, end, won) =
+            atomics::checkout_swap(&self.word, &self.window_end, || nanos(self.now()));
+        if end.is_some() {
+            if won {
                 hook!(self, CheckoutWon);
                 let mut inner = self.lock();
                 self.finish_take(&mut inner);
@@ -521,32 +521,37 @@ impl Machine {
     /// it's behind either generation, and, while the entry count isn't zero,
     /// the lookup of the statement's entry.
     pub(crate) fn before_run(&self, conn: &mut ConnState, text: u64) -> Before {
-        let w = self.word.load();
+        let (w, slot) = atomics::pending_check(&self.word, &self.slots, text);
         let cleared = word::stmt(w) != conn.stmt_gen || word::conn(w) != conn.conn_gen;
         if cleared {
             conn.stmt_gen = word::stmt(w);
         }
-        let entry = if word::count(w) == 0 {
-            None
-        } else {
-            self.lookup(text, self.now())
-        };
+        let entry = slot.and_then(|s| Self::entry_of(s, self.now()));
         Before { cleared, entry }
     }
 
     /// A pending entry's lookup at `now`, each slot read whole: a slot whose
     /// expiry has passed is no entry, though no step has removed it yet.
     pub(crate) fn lookup(&self, text: u64, now: Duration) -> Option<Entry> {
-        let now = nanos(now);
         self.slots.iter().find_map(|s| {
-            let [t, b, packed] = s.read();
-            let bits = packed & BITS;
-            (t == text && now < packed >> BITS_WIDTH).then_some(Entry {
-                bytes: (b != 0).then_some(b),
-                marked: bits & MARKED != 0,
-                xx: bits & XX != 0,
-                replace: bits & REPLACE != 0,
-            })
+            let words = s.read();
+            if words[0] == text {
+                Self::entry_of(words, now)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The entry a slot read whole holds at `now`: none once it has
+    /// expired.
+    fn entry_of([_, b, packed]: [u64; 3], now: Duration) -> Option<Entry> {
+        let bits = packed & BITS;
+        (nanos(now) < packed >> BITS_WIDTH).then_some(Entry {
+            bytes: (b != 0).then_some(b),
+            marked: bits & MARKED != 0,
+            xx: bits & XX != 0,
+            replace: bits & REPLACE != 0,
         })
     }
 

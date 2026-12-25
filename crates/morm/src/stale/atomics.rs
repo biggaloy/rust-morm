@@ -5,10 +5,12 @@
 //! functions under every interleaving Rust's memory model allows.
 //!
 //! Each type takes its orderings from an [`Orders`]: the machine uses
-//! [`Strict`], and the `loom` test also runs [`Weak`], with the generation
-//! word's reads and compare-and-swaps relaxed and the sequence locks' release
-//! fence after the odd store dropped, to show `loom` finds the break each
-//! would cause.
+//! [`Strict`], and the `loom` test also runs two weaker ones, the generation
+//! word's reads and compare-and-swaps relaxed, and the sequence locks'
+//! release fence after the odd store dropped, to show `loom` finds the break
+//! each would cause. A checkout's lock-free part and the pending check are
+//! functions here too, [`checkout_swap`] and [`pending_check`], which the
+//! machine and the `loom` model both call.
 
 #[cfg(morm_loom)]
 pub(crate) use loom::sync::atomic::{AtomicU64, Ordering, fence};
@@ -35,18 +37,6 @@ impl Orders for Strict {
     const WORD_CAS: Ordering = Ordering::AcqRel;
     const WINDOW_STORE: Ordering = Ordering::Release;
     const FENCE_AFTER_ODD: bool = true;
-}
-
-/// Too weak, for the `loom` test's negative cases.
-#[cfg(morm_loom)]
-pub(crate) struct Weak;
-
-#[cfg(morm_loom)]
-impl Orders for Weak {
-    const WORD_LOAD: Ordering = Ordering::Relaxed;
-    const WORD_CAS: Ordering = Ordering::Relaxed;
-    const WINDOW_STORE: Ordering = Ordering::Relaxed;
-    const FENCE_AFTER_ODD: bool = false;
 }
 
 /// The generation word's fields, packed into one `u64`.
@@ -197,4 +187,50 @@ impl<const N: usize, O: Orders> SeqLock<N, O> {
             std::hint::spin_loop();
         }
     }
+}
+
+/// A checkout's lock-free part (R-0982, E4): one read of the generation
+/// word; while an action is due and the starting bit is clear, one read of
+/// the window's end, and once `now` has reached it, one compare-and-swap
+/// that sets the starting bit and changes nothing else; `now` is read only
+/// then. The word it read, the window's end it read, if it read one, and
+/// whether its swap won the take, which the caller then finishes in a step.
+/// [`Machine::checkout`] and the `loom` model both run it.
+///
+/// [`Machine::checkout`]: super::Machine::checkout
+pub(crate) fn checkout_swap<O: Orders>(
+    word: &Word<O>,
+    window_end: &WindowEnd<O>,
+    now: impl FnOnce() -> u64,
+) -> (u64, Option<u64>, bool) {
+    let w = word.load();
+    if word::due(w) == 0 || word::starting(w) {
+        return (w, None, false);
+    }
+    let end = window_end.load();
+    let won = now() >= end && word.swap(w, w | word::STARTING).is_ok();
+    (w, Some(end), won)
+}
+
+/// The pending check before a cached run, with its lookup (R-1270): one read
+/// of the generation word, and while its entry count isn't zero, a scan of
+/// the slots for `text`, each slot read whole. The word it read, and the
+/// slot holding `text`, as a step left it. [`Machine::before_run`] and the
+/// `loom` model both run it.
+///
+/// [`Machine::before_run`]: super::Machine::before_run
+pub(crate) fn pending_check<O: Orders>(
+    word: &Word<O>,
+    slots: &[SeqLock<3, O>],
+    text: u64,
+) -> (u64, Option<[u64; 3]>) {
+    let w = word.load();
+    if word::count(w) == 0 {
+        return (w, None);
+    }
+    let found = slots.iter().find_map(|s| {
+        let words = s.read();
+        (words[0] == text).then_some(words)
+    });
+    (w, found)
 }
