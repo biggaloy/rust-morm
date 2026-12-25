@@ -802,7 +802,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-8 Decisions; 0 read, 8 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -812,6 +812,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 06's fix round 1 (2026-12-23) (IDs here: R-0547)
 - in text: Step 06's review 2 choices (2026-12-23) (names the step; spans: 1 here)
 - in text: Step 29's focused check 5 and merge (2026-12-25) (names the step)
+- in text: Step 30 built (2026-12-25) (names the step)
+- in text: Step 30's questions (2026-12-25) (IDs here: R-1199, T-0274)
 
 ## Step 31: `lint`
 
@@ -821,7 +823,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -837,6 +839,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 29's focused fix 3 (2026-12-24) (IDs here: R-0595)
 - in text: Step 29's focused check 4 (2026-12-24) (IDs here: R-0595)
 - in text: Step 29's focused fix 4 (2026-12-25) (IDs here: R-0595)
+- in text: Step 30 built (2026-12-25) (names the step)
 
 ## Step 33: Migration execution and recovery
 
@@ -855,7 +858,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 34: Rollback and crash recovery
 
-6 Decisions; 0 read, 6 in text.
+7 Decisions; 0 read, 7 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -863,6 +866,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1177; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: CF to CI, a partition's key and identity (IDs here: R-1177; spans: 6 here)
 - in text: Final check, CJ1 to CJ8 (IDs here: R-0951; spans: 9 here; 2 explained below)
+- in text: Step 30 built (2026-12-25) (names the step)
 
 ## Step 35: Managed objects: declarations
 
@@ -908,7 +912,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 39: Safe forms
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Online column swap carries views (IDs here: R-0566, R-1061, T-0187; spans: 2 here)
 - in text: Cutover and view rewrites (IDs here: R-1061, T-0187; spans: 6 here; `%TYPE` in 14, 59; `integer out of range` in 14, 52, 59)
@@ -925,6 +929,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
 - in text: Step 29's review 1 choices (2026-12-24) (names the step)
 - in text: Step 29's fix round 1 (2026-12-24) (IDs here: R-1064)
+- in text: Step 30's questions (2026-12-25) (names the step)
 - in text: Widening a referenced key is online in 0.1 (IDs here: R-0567; spans: 2 here; 1 explained below)
 - in text: Cutover defaults and pushing through (IDs here: R-1061, R-1072, T-0196; spans: 5 here)
 - in text: Same-meaning checks and `USING` views (IDs here: R-1070, R-1071, T-0194, T-0195; spans: 3 here)
