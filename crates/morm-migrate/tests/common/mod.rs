@@ -67,7 +67,8 @@ pub async fn admin() -> Client {
     morm_tests::connect().await
 }
 
-/// Creates `role` with `options` if it doesn't exist; roles are the
+/// Creates `role` with `options` if it doesn't exist, also when another
+/// test creates it at the same time; roles are the
 /// cluster's, shared by every database.
 pub async fn role(name: &str, options: &str) {
     let admin = admin().await;
@@ -75,7 +76,8 @@ pub async fn role(name: &str, options: &str) {
         &admin,
         &format!(
             "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{name}') THEN \
-             CREATE ROLE {name} {options}; END IF; END $$"
+             CREATE ROLE {name} {options}; END IF; \
+             EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$"
         ),
     )
     .await;
