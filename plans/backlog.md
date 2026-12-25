@@ -254,3 +254,12 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S29-24** (`crates/morm-migrate/tests/catalog.rs`): no test proves choice 22's ordering (client_encoding pinned before the other settings are read and restored); add a non-ASCII `search_path` to `a_session_in_another_client_encoding_reads_every_name_right` and check it's unchanged after `read` and `read_in`.
 
+### From step 14's review 1 (`reviews/step-14-review-1.md`, 2026-12-25), nits
+
+- **S14-10** (held connections): a held connection behind the connection generation clears its caches before every cached run.
+- **S14-11** (CI loom step): passes vacuously if its `RUSTFLAGS` is lost; make it fail when no loom test ran.
+- **S14-12** (morm): leftover `Pooled::start` and `finished` API, and a doc comment still naming `__client()`.
+- **S14-13** (stale machine): a replacement's run skips `before_run`.
+- **S14-14** (stale machine): `end_read` checks the epoch in force rather than the call's epoch.
+- **S14-15** (PR #35's body): stale numbers.
+

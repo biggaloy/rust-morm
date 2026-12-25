@@ -1,6 +1,6 @@
 # Brief: step 30, fix round 5 (review 2 and the owner's answers)
 
-Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-30-schema-diff` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `c538eb1`, CI green, IDs changed in steps 29, 30, 32, 33, 34, one question, 2026-12-25. Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-30-schema-diff` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
