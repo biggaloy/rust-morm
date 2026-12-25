@@ -247,6 +247,42 @@ fn a_confirmation_and_the_no_confirm_list() {
     assert!(Outcome::Lost.on_no_confirm());
 }
 
+// covers: R-1245, R-0434, T-0318
+#[test]
+fn an_error_that_ends_the_session_is_a_lost_connection_never_a_signal() {
+    // Review 1's S14-6: `transaction_timeout`'s `25P04`, and any other code
+    // sent as `FATAL`, from a cached statement that casts to an enum, is
+    // returned as it is, so the caller gets its own typed error, and as a
+    // fresh run's outcome it's on the no-confirm list.
+    for code in ["25P04", "57P01", "42883", "22P02", "XX000"] {
+        let f = Signal::fatal(code, "terminating connection");
+        for ctx in [CACHED, FRESH] {
+            let ctx = Ctx {
+                casts_custom: true,
+                ..ctx
+            };
+            assert_eq!(first(&f, &ctx), First::AsIs, "{code}");
+            assert_eq!(class(&f, &ctx), Class::None, "{code}");
+        }
+        let o = Outcome::Error(f.clone());
+        assert!(!o.confirms("22P02"), "{code}");
+        assert!(o.on_no_confirm(), "{code}");
+        assert!(!o.same(code), "{code}");
+        let first_22p02 = sig("22P02", "enum_in", "invalid input value for enum st");
+        assert_eq!(
+            after_fresh(&cfg(false, false), &first_22p02, &o, &CACHED),
+            (FreshRequest::None, AfterFresh::Fresh),
+            "{code}"
+        );
+    }
+    // The same codes sent as ERROR still take their rows.
+    let e = Ctx {
+        casts_custom: true,
+        ..CACHED
+    };
+    assert_eq!(first(&sig("25P04", "", ""), &e), First::Fresh);
+}
+
 // covers: R-0718, R-0981, R-1246, T-0318
 #[test]
 fn a_fresh_runs_outcome_requests_and_goes_on_to_a_stale_session() {

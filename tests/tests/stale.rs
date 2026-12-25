@@ -411,6 +411,22 @@ async fn no_false_recovery() {
         "{e:?}"
     );
     assert_eq!(db.pool_stats().stale_statements, 0);
+    // The same through Cache::Statement, casting a parameter to `st`, and a
+    // typo in such SQL: their first prepare fails, which is a fresh parse,
+    // so neither is judged as a cached statement nor retried (review 1's
+    // S14-5, R-0983).
+    for (sql, code) in [
+        ("SELECT morm_no_such_function(($1::st))", "42883"),
+        ("SELECT nope FROM t WHERE s = ($1::st)", "42703"),
+        ("SELECT (($1::text)::st)::text FROM t WHERE nope", "42703"),
+    ] {
+        let e = q(&db, sql, &(Free("a"),)).await.unwrap_err();
+        assert!(
+            matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == code),
+            "{sql}: {e:?}"
+        );
+        assert_eq!(db.pool_stats().stale_statements, 0, "{sql}");
+    }
     // A retried write applies once: a cached insert returning the column a
     // hand-run change moved gets 0A000, and its fresh run writes one row.
     let insert = "INSERT INTO t (id, s, n) VALUES (($1::int4), 'a', 1) RETURNING n";

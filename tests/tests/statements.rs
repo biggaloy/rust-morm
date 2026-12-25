@@ -811,6 +811,24 @@ async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
         .unwrap_err();
         assert!(matches!(e, Error::TransactionTimeout), "{cache:?}: {e:?}");
     }
+    // The same from a cached statement that casts a parameter to an enum:
+    // the FATAL 25P04 ended the session, so it's a lost connection to the
+    // stale-session machine, never a signal, and the caller gets
+    // TransactionTimeout, not a fresh run's ConnectionLost (review 1's
+    // S14-6).
+    simple_rows(&s.client().await, "CREATE TYPE st AS ENUM ('a')").await;
+    for cache in [Cache::Statement, Cache::Statement, Cache::Shape] {
+        let e = q(
+            &db,
+            "SELECT pg_sleep(($1::float8))::text, ($2::st)::text",
+            &(Free(&2.0_f64), Free("a")),
+            cache,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(e, Error::TransactionTimeout), "{cache:?}: {e:?}");
+        assert_eq!(db.pool_stats().stale_statements, 0, "{cache:?}");
+    }
     // Each failed session was discarded, not reused (R-0642): the pool goes
     // on, on a new one.
     assert_eq!(session::one(&db, "SELECT 1").await, "1");

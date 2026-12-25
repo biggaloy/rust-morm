@@ -325,7 +325,6 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     if mode == Mode::Fresh && cached_in {
         slot.caches.lru(q.cache).expect("on").remove(hash);
     }
-    let cached = prepared && mode == Mode::Cached;
     if h.core().manager().runs.get().is_some() {
         let id = h.slot().watch.id;
         if let Some(runs) = h.core().manager().runs.get() {
@@ -344,11 +343,13 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
             h.finished(None);
             Ok(n)
         }
-        Err(Fail::Pg { error, .. }) => {
+        Err(Fail::Pg { error, cached, .. }) => {
             h.finished(Some(&error));
+            // Judged as a cached statement only from a run through the
+            // caches: a fresh run never is.
             Err(Fail::Pg {
                 error,
-                cached,
+                cached: cached && mode == Mode::Cached,
                 delivered: sink.delivered,
             })
         }
@@ -366,6 +367,16 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
     let pg = |error| Fail::Pg {
         error,
         cached: true,
+        delivered: 0,
+    };
+    // A failed prepare straight to Postgres is a fresh parse, so its error
+    // can't come from a stale plan: it's judged as a statement that isn't
+    // cached (R-0983, R-0718). Behind PgBouncer a prepare can be handed a
+    // stale server statement, so it's judged as a cached one (T-0306).
+    let pooled = machine.cfg.pooled;
+    let prepare_failed = |error| Fail::Pg {
+        error,
+        cached: pooled,
         delivered: 0,
     };
     let slot = h.slot();
@@ -388,7 +399,7 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
                 .client()
                 .prepare_typed(&text, &carriers(q.params))
                 .await
-                .map_err(pg)?;
+                .map_err(prepare_failed)?;
             slot.caches
                 .lru(q.cache)
                 .expect("on")
@@ -401,7 +412,7 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
         .query_raw(&statement, q.params.bind().map(|(v, _)| v))
         .await
         .map_err(pg)?;
-    drain(stream, sink).await
+    drain(stream, sink, true).await
 }
 
 async fn unnamed_run<P: Params + ?Sized, S: RowSink>(
@@ -417,12 +428,15 @@ async fn unnamed_run<P: Params + ?Sized, S: RowSink>(
             cached: false,
             delivered: 0,
         })?;
-    drain(stream, sink).await
+    drain(stream, sink, false).await
 }
 
+/// Takes a run's rows; an error among them is from a cached statement when
+/// `cached`.
 async fn drain<S: RowSink>(
     stream: tokio_postgres::RowStream,
     sink: &mut Counted<S>,
+    cached: bool,
 ) -> std::result::Result<u64, Fail> {
     let mut stream = pin!(stream);
     let mut count = 0_u64;
@@ -431,7 +445,7 @@ async fn drain<S: RowSink>(
     {
         let row = row.map_err(|error| Fail::Pg {
             error,
-            cached: false,
+            cached,
             delivered: sink.delivered,
         })?;
         sink.sink.row(row).map_err(Fail::Sink)?;

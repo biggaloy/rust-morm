@@ -1103,20 +1103,43 @@ impl Machine {
 // ---- Signals (R-1245) ------------------------------------------------------
 
 /// A server error as the machine reads it: its SQLSTATE, the routine field
-/// and the message, none of them translated but the message.
+/// and the message, none of them translated but the message, and whether it
+/// ended the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Signal {
     pub(crate) code: String,
     pub(crate) routine: Option<String>,
     pub(crate) message: String,
+    /// Sent as `FATAL` or `PANIC`: the server ends the session after it, so
+    /// it's R-1245's lost connection, never a signal and on the no-confirm
+    /// list, and the caller gets its own typed error, such as
+    /// `TransactionTimeout` (review 1's S14-6).
+    pub(crate) fatal: bool,
 }
 
 impl Signal {
     pub(crate) fn from_db(db: &tokio_postgres::error::DbError) -> Signal {
+        use tokio_postgres::error::Severity;
+        // The untranslated severity, which every supported server sends; the
+        // translated one only if it's missing.
+        let fatal = match db.parsed_severity() {
+            Some(s) => matches!(s, Severity::Fatal | Severity::Panic),
+            None => matches!(db.severity(), "FATAL" | "PANIC"),
+        };
         Signal {
             code: db.code().code().to_owned(),
             routine: db.routine().map(str::to_owned),
             message: db.message().to_owned(),
+            fatal,
+        }
+    }
+
+    /// A signal sent as `FATAL`, for tests.
+    #[cfg(test)]
+    pub(crate) fn fatal(code: &str, message: &str) -> Signal {
+        Signal {
+            fatal: true,
+            ..Signal::new(code, "", message)
         }
     }
 
@@ -1126,6 +1149,7 @@ impl Signal {
             code: code.to_owned(),
             routine: (!routine.is_empty()).then(|| routine.to_owned()),
             message: message.to_owned(),
+            fatal: false,
         }
     }
 
@@ -1231,21 +1255,23 @@ pub(crate) enum Outcome {
 }
 
 impl Outcome {
+    /// Its SQLSTATE, `""` for `Ok`; `None` for a lost connection, which an
+    /// error that ended the session is too.
     fn code(&self) -> Option<&str> {
         match self {
             Outcome::Ok => Some(""),
-            Outcome::Error(s) => Some(&s.code),
-            Outcome::Lost => None,
+            Outcome::Error(s) if !s.fatal => Some(&s.code),
+            Outcome::Error(_) | Outcome::Lost => None,
         }
     }
 
     /// A confirmation of a first error whose SQLSTATE is `first`: it
     /// succeeds, or ends in another SQLSTATE that's off the no-confirm list.
     pub(crate) fn confirms(&self, first: &str) -> bool {
-        match self {
-            Outcome::Ok => true,
-            Outcome::Error(s) => s.code != first && !no_confirm(Some(&s.code)),
-            Outcome::Lost => false,
+        match self.code() {
+            Some("") => true,
+            Some(c) => c != first && !no_confirm(Some(c)),
+            None => false,
         }
     }
 
@@ -1272,7 +1298,7 @@ pub(crate) fn param_test(sig: &Signal, ctx: &Ctx) -> bool {
 /// `XX000`, the seventh, then the rest from the top. `cached`: from a cached
 /// statement, not a fresh run or an unnamed one. Outside a transaction.
 pub(crate) fn class(sig: &Signal, ctx: &Ctx) -> Class {
-    if param_test(sig, ctx) || sig.transient() || no_confirm(Some(&sig.code)) {
+    if sig.fatal || param_test(sig, ctx) || sig.transient() || no_confirm(Some(&sig.code)) {
         return Class::None;
     }
     // The seventh: a 22P02 from enum_in naming a retired type, from any
@@ -1324,7 +1350,7 @@ pub(crate) enum First {
 }
 
 pub(crate) fn first(sig: &Signal, ctx: &Ctx) -> First {
-    if param_test(sig, ctx) {
+    if sig.fatal || param_test(sig, ctx) {
         return First::AsIs;
     }
     if sig.transient() {
