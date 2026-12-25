@@ -105,6 +105,10 @@ pub(crate) struct Manager {
     /// open found, for `Db::__opens()`: one lock taken as a connection
     /// opens, never by a query.
     pub(crate) opens: Mutex<std::collections::VecDeque<(u64, Option<OpenedUnder>)>>,
+    /// Row C2's pause, once a test set it through
+    /// `__private::pause_second_checkout`: unset otherwise, so a C2 checks
+    /// one pointer (T-0306).
+    pub(crate) c2_pause: std::sync::OnceLock<Arc<C2Pause>>,
     /// The task of every connection open now, so `db.close()` can end the
     /// ones still busy when `shutdown_timeout` runs out.
     tasks: Arc<Tasks>,
@@ -312,6 +316,45 @@ fn must_discard(e: &tokio_postgres::Error, read_only: bool) -> bool {
         }
 }
 
+/// Row C2's pause, for morm's tests: each C2 call stops after it gives its
+/// connection back and before it checks out again, until the test releases
+/// it, so a test can choose which server session the second run can reach
+/// (T-0306). Not public API.
+pub struct C2Pause {
+    reached: tokio::sync::Semaphore,
+    go: tokio::sync::Semaphore,
+}
+
+impl Default for C2Pause {
+    fn default() -> Self {
+        C2Pause {
+            reached: tokio::sync::Semaphore::new(0),
+            go: tokio::sync::Semaphore::new(0),
+        }
+    }
+}
+
+impl C2Pause {
+    async fn wait(&self) {
+        self.reached.add_permits(1);
+        if let Ok(p) = self.go.acquire().await {
+            p.forget();
+        }
+    }
+
+    /// Waits until a C2 call has stopped at the pause.
+    pub async fn reached(&self) {
+        if let Ok(p) = self.reached.acquire().await {
+            p.forget();
+        }
+    }
+
+    /// Lets one stopped C2 call go on.
+    pub fn release(&self) {
+        self.go.add_permits(1);
+    }
+}
+
 /// The pool behind a `Db`.
 pub(crate) struct Pool {
     deadpool: managed::Pool<Manager>,
@@ -454,6 +497,7 @@ impl Pool {
             replaced_stale_generation: AtomicU64::new(0),
             runs: std::sync::OnceLock::new(),
             opens: Mutex::default(),
+            c2_pause: std::sync::OnceLock::new(),
             tasks: Arc::default(),
         };
         let shared = Arc::new(Shared {
@@ -703,6 +747,29 @@ impl Pool {
             .drain(..)
             .map(|(id, u)| (id, u.map(|u| (u.n, u.xmin, u.c))))
             .collect()
+    }
+
+    /// Sets row C2's pause on this pool, once; the same one after.
+    pub(crate) fn c2_pause(&self) -> Arc<C2Pause> {
+        Arc::clone(
+            self.deadpool
+                .manager()
+                .c2_pause
+                .get_or_init(|| Arc::new(C2Pause::default())),
+        )
+    }
+
+    /// Takes the momentary extra against the process's budget, as a
+    /// replacement does: whether there was room.
+    pub(crate) fn take_extra(&self) -> bool {
+        self.share.as_ref().is_some_and(|s| s.take_extra())
+    }
+
+    /// Gives back an extra `take_extra` took.
+    pub(crate) fn give_extra(&self) {
+        if let Some(s) = self.share.as_ref() {
+            s.give_extra();
+        }
     }
 
     /// The connection each run used since the last call, by its id, oldest
@@ -1129,6 +1196,9 @@ struct Entry {
     max: u32,
     /// The process's budget on that server, `per_process`.
     budget: u32,
+    /// The momentary extras this pool has open beside its `max` (R-0981):
+    /// counted against the budget with every pool's on the same server.
+    extras: u32,
     /// Set on the one pool per server that may keep 1 connection over a
     /// used-up budget: what to call it in a refusal.
     over: Option<String>,
@@ -1140,18 +1210,37 @@ pub(crate) struct Share {
 }
 
 impl Share {
-    /// Whether the process's budget on this pool's server has room for one
-    /// more connection beside every pool's `max`: R-0981's momentary extra.
-    pub(crate) fn room(&self) -> bool {
-        let shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    /// Takes R-0981's momentary extra against the process's budget on this
+    /// pool's server, when it has room for one more connection beside every
+    /// pool's `max` and every extra already open there: whether it did. One
+    /// taken is given back by [`give_extra`](Self::give_extra). So pools on
+    /// one server never together pass the budget (review 1's S14-7).
+    pub(crate) fn take_extra(&self) -> bool {
+        let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
         let Some(me) = shares.iter().find(|e| e.id == self.id) else {
             return false;
         };
+        let (server, budget) = (me.server, me.budget);
         let used = shares
             .iter()
-            .filter(|e| e.server == me.server)
-            .fold(0_u32, |sum, e| sum.saturating_add(e.max));
-        used < me.budget
+            .filter(|e| e.server == server)
+            .fold(0_u32, |sum, e| {
+                sum.saturating_add(e.max).saturating_add(e.extras)
+            });
+        if used >= budget {
+            return false;
+        }
+        let me = shares.iter_mut().find(|e| e.id == self.id).expect("found");
+        me.extras += 1;
+        true
+    }
+
+    /// Gives back an extra [`take_extra`](Self::take_extra) took.
+    pub(crate) fn give_extra(&self) {
+        let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(me) = shares.iter_mut().find(|e| e.id == self.id) {
+            me.extras = me.extras.saturating_sub(1);
+        }
     }
 }
 
@@ -1245,6 +1334,7 @@ fn fit(
         id,
         max: new_max,
         budget: budget.per_process,
+        extras: 0,
         over: over.then(|| match name {
             Some(name) => format!("pool `{name}`"),
             None => "a pool with no name".to_owned(),
@@ -1388,8 +1478,14 @@ impl crate::exec::Hand for Pooled<'_> {
         false
     }
 
-    fn budget_room(&self) -> bool {
-        self.pool.share.as_ref().is_some_and(|s| s.room())
+    fn take_extra(&self) -> bool {
+        self.pool.share.as_ref().is_some_and(|s| s.take_extra())
+    }
+
+    fn give_extra(&self) {
+        if let Some(s) = self.pool.share.as_ref() {
+            s.give_extra();
+        }
     }
 
     fn in_flight(&mut self, on: bool) {
@@ -1413,6 +1509,9 @@ impl crate::exec::Hand for Pooled<'_> {
     async fn checkout_again(&mut self) -> Result<()> {
         let gave = self.object.as_ref().map(|o| o.watch.id);
         self.give_back();
+        if let Some(pause) = self.pool.deadpool.manager().c2_pause.get() {
+            pause.wait().await;
+        }
         let got = take(&self.pool.deadpool, &self.pool.shared).await?;
         if Some(got.watch.id) == gave && self.pool.deadpool.status().available > 0 {
             // Another is idle: take it without waiting, and give this one
@@ -1573,6 +1672,34 @@ mod tests {
             zone: "UTC".to_owned(),
             strings: "on".to_owned(),
         }
+    }
+
+    // covers: R-0981, R-0650
+    #[test]
+    fn pools_on_one_server_share_the_budgets_room_for_momentary_extras() {
+        // Review 1's S14-7: two pools whose max values add up to the budget
+        // less one can't each open an extra at once.
+        let opened = opened("");
+        let one = server(0x7e57_0003, false, 100);
+        let (_, max, a) = fit(Some("a"), &one, &opened, 1, 45).unwrap();
+        assert_eq!(max, 45);
+        let (_, max, b) = fit(Some("b"), &one, &opened, 1, 46).unwrap();
+        assert_eq!(max, 46, "92 less 45");
+        assert!(a.take_extra(), "91 of 92: room for one");
+        assert!(!b.take_extra(), "the other pool's extra fills it");
+        assert!(!a.take_extra());
+        // Another server's budget is its own.
+        let (_, _, other) =
+            fit(Some("o"), &server(0x7e57_0004, false, 100), &opened, 1, 91).unwrap();
+        assert!(other.take_extra());
+        a.give_extra();
+        assert!(b.take_extra(), "given back");
+        b.give_extra();
+        other.give_extra();
+        // A pool that closes gives back its extra with its max.
+        assert!(a.take_extra());
+        drop(a);
+        assert!(b.take_extra());
     }
 
     // covers: R-0650, R-0652

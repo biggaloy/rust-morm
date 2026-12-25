@@ -910,12 +910,20 @@ impl Machine {
     }
 
     /// The step that decides a replacement: beside the old connection when
-    /// the extra is free, the budget has room and the epoch's extras haven't
-    /// ended; otherwise in the old one's slot.
-    pub(crate) fn replacement(&self, epoch: u64, budget_room: bool) -> Replacement {
+    /// the pool's extra is free, the epoch's extras haven't ended and
+    /// `take_budget` takes the extra against the process's budget, which every
+    /// pool on the server shares; otherwise in the old one's slot.
+    /// `take_budget` runs only when the rest allows an extra, so a budget it
+    /// takes always goes with the pool's bit, and both are given back after
+    /// the open.
+    pub(crate) fn replacement(
+        &self,
+        epoch: u64,
+        take_budget: impl FnOnce() -> bool,
+    ) -> Replacement {
         let mut inner = self.lock();
         let ended = inner.epoch.is_some_and(|e| e.id == epoch && e.extras_ended);
-        if !inner.extra && budget_room && !ended {
+        if !inner.extra && !ended && take_budget() {
             inner.extra = true;
             Replacement::Extra
         } else {

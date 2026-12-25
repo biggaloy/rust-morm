@@ -160,8 +160,11 @@ pub(crate) trait Hand: Send {
     fn core(&self) -> &managed::Pool<Manager>;
     /// A `db.hold()` connection.
     fn held(&self) -> bool;
-    /// Whether the process's connection budget has room for one more.
-    fn budget_room(&self) -> bool;
+    /// Takes the momentary extra against the process's connection budget,
+    /// shared by every pool on the server: whether there was room.
+    fn take_extra(&self) -> bool;
+    /// Gives back the extra `take_extra` took.
+    fn give_extra(&self);
     /// Marks a statement as sent, or as answered.
     fn in_flight(&mut self, on: bool);
     /// Counts a statement, and marks the connection to close on an error that
@@ -694,24 +697,26 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     hash: u64,
     epoch: u64,
 ) -> Option<std::result::Result<u64, Fail>> {
-    let how = machine.replacement(epoch, h.budget_room());
+    // The pool's extra bit, then the process's budget, in the machine's
+    // step; both are given back after the open, in the step that follows.
+    let how = machine.replacement(epoch, || h.take_extra());
     let core = h.core().clone();
     let manager_open = |retry: bool| core.manager().open_slot(retry);
     let fresh = match how {
-        Replacement::Extra => match manager_open(false).await {
-            Ok(slot) => {
-                machine.replaced(epoch, how, Opened::Ok);
-                Some(slot)
-            }
-            Err(e) if crate::pool::too_many_clients(&e) => {
-                machine.replaced(epoch, how, Opened::TooMany);
-                None
-            }
-            Err(_) => {
-                machine.replaced(epoch, how, Opened::Failed);
+        Replacement::Extra => {
+            let opened = manager_open(false).await;
+            let (result, slot) = match opened {
+                Ok(slot) => (Opened::Ok, Some(slot)),
+                Err(e) if crate::pool::too_many_clients(&e) => (Opened::TooMany, None),
+                Err(_) => (Opened::Failed, None),
+            };
+            machine.replaced(epoch, how, result);
+            h.give_extra();
+            if result == Opened::Failed {
                 return None;
             }
-        },
+            slot
+        }
         Replacement::InSlot => None,
     };
     let fresh = match fresh {

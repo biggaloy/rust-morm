@@ -128,6 +128,28 @@ pub mod __private {
     /// it: `<n>`, the comment row's `xmin` and `C`.
     pub type Under = (u64, Option<u32>, u64);
 
+    pub use crate::pool::C2Pause;
+
+    /// Sets row C2's pause on `db`'s pool, for morm's tests: from then on
+    /// each C2 call stops after giving its connection back and before its
+    /// second checkout until the test releases it (T-0306, review 1's S14-9).
+    pub fn pause_second_checkout(db: &crate::Db) -> std::sync::Arc<C2Pause> {
+        db.pool.c2_pause()
+    }
+
+    /// Takes the momentary extra against the process's connection budget on
+    /// `db`'s server, as a replacement's step does, for morm's tests: whether
+    /// there was room. [`give_extra`] gives it back (R-0981, review 1's
+    /// S14-7).
+    pub fn take_extra(db: &crate::Db) -> bool {
+        db.pool.take_extra()
+    }
+
+    /// Gives back an extra [`take_extra`] took.
+    pub fn give_extra(db: &crate::Db) {
+        db.pool.give_extra();
+    }
+
     pub use crate::decode::{
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
