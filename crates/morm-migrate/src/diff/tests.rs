@@ -245,6 +245,23 @@ fn identity_changes_pick_their_op() {
     let drop = diff(&with_identity, &bare);
     assert_eq!(names(&drop), ["drop_identity"]);
     assert_eq!(drop[0].preflight().len(), 1);
+    // drop_identity loses nothing: its inverse reads the next value it left
+    // in a setting named for its table and column, the same on every run.
+    assert_eq!(drop[0].data_effect(), DataEffect::None);
+    let stored = drop[0].stored_value().unwrap();
+    assert_eq!(
+        stored,
+        diff(&with_identity, &bare)[0].stored_value().unwrap()
+    );
+    assert!(stored.setting().starts_with("morm.next_"), "{stored:?}");
+    assert!(drop[0].sql()[0].contains(stored.setting()));
+    let down = drop[0].inverse().sql().join("\n");
+    assert!(down.contains(stored.setting()), "{down}");
+    assert!(down.contains("RAISE EXCEPTION"), "{down}");
+    // In hand, the inverse gives the value to that setting itself.
+    let held = drop[0].clone().with_stored_value(6).inverse().sql();
+    assert_eq!(held[0], stored.give_sql(6));
+    assert!(drop[0].inverse().stored_value().is_none());
     // Only the partitioned check of Q3 (S30-7).
     assert_eq!(diff(&bare, &with_identity)[0].preflight().len(), 1);
     // R-1132's op sets the sequence past the highest value in the same
@@ -502,7 +519,25 @@ fn every_op_has_an_inverse_whose_inverse_is_the_op() {
     let mut seen = std::collections::BTreeSet::new();
     for op in every_kind() {
         let back = op.inverse();
-        assert_eq!(back.inverse(), op, "{}", op.name());
+        // drop_identity's inverse always reads the value it left, so the
+        // diff's add_identity comes back as that inverse form.
+        let again = match op.kind() {
+            OpKind::AddIdentity {
+                table,
+                column,
+                identity,
+                stored: false,
+                next,
+            } => Op::new(OpKind::AddIdentity {
+                table: table.clone(),
+                column: column.clone(),
+                identity: identity.clone(),
+                stored: true,
+                next: *next,
+            }),
+            _ => op.clone(),
+        };
+        assert_eq!(back.inverse(), again, "{}", op.name());
         assert!(
             !op.sql().is_empty() && !back.sql().is_empty(),
             "{}",
@@ -612,10 +647,10 @@ fn each_op_declares_its_data_effect() {
     for op in every_kind() {
         assert_eq!(op.data_effect(), DataEffect::None, "{}", op.name());
         match op.name() {
-            // A dropped identity's inverse starts after the column's highest
-            // value, so a down can give a deleted row's key again (S30-6);
-            // a column made generated again loses what was written to it.
-            "create_table" | "add_identity" | "drop_expression" => {
+            // A column made generated again loses what was written to it. A
+            // dropped identity's inverse starts from the next value read on
+            // the database it ran on, so drop_identity loses nothing (fix 3).
+            "create_table" | "drop_expression" => {
                 assert_eq!(
                     op.inverse().data_effect(),
                     DataEffect::Lossy,

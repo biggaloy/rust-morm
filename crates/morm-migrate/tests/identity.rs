@@ -8,7 +8,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{database, role, run};
+use common::{database, keep_stored, role, run};
 use morm_migrate::ops::{Op, OpKind};
 use morm_migrate::plan::{Plan, plan};
 use morm_migrate::scratch::ScratchDb;
@@ -17,13 +17,15 @@ use tokio_postgres::Client;
 
 const GRANTEE: &str = "morm_t0274";
 
-/// Runs each step of `plan` in one transaction.
+/// Runs each step of `plan` in one transaction, keeping the values its ops
+/// leave for their inverses as `migrate` would.
 async fn apply(client: &Client, plan: &Plan) {
     for step in &plan.steps {
         run(client, "BEGIN").await;
         for s in step.statements() {
             run(client, &s).await;
         }
+        keep_stored(client, step).await;
         run(client, "COMMIT").await;
     }
 }
@@ -688,13 +690,38 @@ async fn a_sequence_something_else_uses_is_refused() {
     }
 }
 
-/// Takes identity off `d.id`, as the plan from `live` to `model` does,
-/// with the op holding its stored value when `stored`, then undoes it:
-/// the value read before the up, and the next key an insert gets after the
-/// down, or the insert's error code.
-async fn dropped_and_back(live: &str, model: &str, stored: bool) -> (Option<i128>, String) {
+/// How the down of a `drop_identity` gets the next value the up read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Given {
+    /// Given back from the ledger, as `rollback` does.
+    Ledger,
+    /// Held by the op, through `Op::with_stored_value`.
+    InHand,
+    /// Not given.
+    Nothing,
+}
+
+/// The error code of `result`, or `""`.
+fn code(e: &tokio_postgres::Error) -> String {
+    e.code().map(|c| c.code().to_owned()).unwrap_or_default()
+}
+
+/// Takes identity off `d.id` on the database `live` builds, as the plan
+/// to `model` does, after `between` has run there, as a live database moves
+/// on after `makemigrations` read it. As `migrate` does, the value the op
+/// left is read inside the up's transaction; then, as `rollback` does later,
+/// the down runs on a session of its own, given the value as `given` says.
+/// Gives the value read, and the next key an insert gets after the down,
+/// or the down's error code, with the column left without identity.
+async fn dropped_and_back(
+    live: &str,
+    model: &str,
+    between: &str,
+    given: Given,
+) -> (Option<i128>, String) {
     let (db, _, up) = setup(live, model, "drop_identity").await;
     let client = db.session().client();
+    run(client, between).await;
     let op = up
         .ops()
         .find(|op| op.name() == "drop_identity")
@@ -705,71 +732,105 @@ async fn dropped_and_back(live: &str, model: &str, stored: bool) -> (Option<i128
             .filter(|o| o.name() != "drop_identity")
             .all(|o| o.stored_value().is_none())
     );
-    let value = op.stored_value().unwrap().read(client).await.unwrap();
-    let op = match (stored, value) {
-        (true, Some(v)) => op.with_stored_value(v),
-        _ => op,
+    let stored = op.stored_value().unwrap();
+    let up = plan(vec![op.clone()]);
+    run(client, "BEGIN").await;
+    for s in up.steps[0].statements() {
+        run(client, &s).await;
+    }
+    let value = stored.read(client).await.unwrap();
+    run(client, "COMMIT").await;
+    let identity = "SELECT attidentity::text FROM pg_attribute \
+                    WHERE attrelid = 'd'::regclass AND attname = 'id'";
+    assert_eq!(one::<String>(client, identity).await, "", "the up left it");
+    let down = match given {
+        Given::InHand => plan(vec![op.with_stored_value(value.unwrap())]).inverse(),
+        _ => up.inverse(),
     };
-    let up = plan(vec![op]);
-    apply(client, &up).await;
-    let left: String = one(
-        client,
-        "SELECT attidentity::text FROM pg_attribute \
-         WHERE attrelid = 'd'::regclass AND attname = 'id'",
-    )
-    .await;
-    assert_eq!(left, "", "the up left the identity");
-    apply(client, &up.inverse()).await;
-    let got = match client
-        .query_one("INSERT INTO d (v) VALUES (0) RETURNING id::bigint", &[])
-        .await
-    {
-        Ok(row) => row.get::<_, i64>(0).to_string(),
-        Err(e) => e.code().map(|c| c.code().to_owned()).unwrap_or_default(),
+    let later = second(&db).await;
+    assert_eq!(stored.read(&later).await.unwrap(), None);
+    run(&later, "BEGIN").await;
+    if given == Given::Ledger {
+        stored.give(&later, value.unwrap()).await.unwrap();
+    }
+    let mut failed = None;
+    for s in down.steps[0].statements() {
+        if let Err(e) = later.batch_execute(&s).await {
+            failed = Some(code(&e));
+            break;
+        }
+    }
+    let got = if let Some(failed) = failed {
+        run(&later, "ROLLBACK").await;
+        assert_eq!(one::<String>(&later, identity).await, "", "nothing changed");
+        assert!(sequences(&later).await.is_empty(), "nothing changed");
+        failed
+    } else {
+        run(&later, "COMMIT").await;
+        match later
+            .query_one("INSERT INTO d (v) VALUES (0) RETURNING id::bigint", &[])
+            .await
+        {
+            Ok(row) => row.get::<_, i64>(0).to_string(),
+            Err(e) => code(&e),
+        }
     };
+    drop(later);
     db.drop().await.unwrap();
     (value, got)
 }
 
-// drop_identity's undo: the identity's sequence's next value, read before
-// the up and held by the op, is where the inverse starts the identity when
-// it's ahead of the value after the column's highest, so a key given to a
-// row since deleted isn't given again; without it, it is.
+// drop_identity's undo: the identity's sequence's next value is read on the
+// database the op runs on, inside its transaction, under the sequence's
+// lock, and the down, given it back, starts the identity from it when it's
+// further along than the value after the column's furthest, so a key given
+// to a row since deleted isn't given again, even one given after the plan
+// was made; a down given nothing refuses with nothing changed. A descending
+// identity compares the other way.
 // covers: T-0274, R-1132
 #[tokio::test]
-async fn a_dropped_identity_comes_back_from_its_stored_next_value() {
+async fn a_dropped_identity_comes_back_from_the_next_value_read_on_its_database() {
     let model = "CREATE TABLE d (id integer NOT NULL PRIMARY KEY, v integer);";
     let rows = "CREATE TABLE d (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
                 v integer); \
                 INSERT INTO d (v) SELECT 0 FROM generate_series(1, 5); \
                 DELETE FROM d WHERE id > 3;";
+    let back = |live: &'static str, between: &'static str, given| async move {
+        dropped_and_back(live, model, between, given).await
+    };
+    assert_eq!(back(rows, "", Given::Ledger).await, (Some(6), "6".into()));
+    assert_eq!(back(rows, "", Given::InHand).await, (Some(6), "6".into()));
+    // Given nothing, the down refuses and changes nothing.
     assert_eq!(
-        dropped_and_back(rows, model, true).await,
-        (Some(6), "6".into())
+        back(rows, "", Given::Nothing).await,
+        (Some(6), "P0001".into())
     );
-    // Without the stored value, the deleted key 4 comes back.
+    // Keys given and deleted after the plan was made, as on a live database
+    // after makemigrations, aren't given again.
+    let moved = "INSERT INTO d (v) SELECT 0 FROM generate_series(1, 5); \
+                 DELETE FROM d WHERE id > 3;";
     assert_eq!(
-        dropped_and_back(rows, model, false).await,
-        (Some(6), "4".into())
+        back(rows, moved, Given::Ledger).await,
+        (Some(11), "11".into())
     );
     // A sequence set ahead and not yet called, and an unused one with its
     // own start on an empty table.
-    let ahead = format!("{rows} SELECT setval(pg_get_serial_sequence('d', 'id'), 40, false);");
+    let ahead = "SELECT setval(pg_get_serial_sequence('d', 'id'), 40, false);";
     assert_eq!(
-        dropped_and_back(&ahead, model, true).await,
+        back(rows, ahead, Given::Ledger).await,
         (Some(40), "40".into())
     );
     let unused = "CREATE TABLE d (id integer GENERATED BY DEFAULT AS IDENTITY \
                   (START WITH 1000) PRIMARY KEY, v integer);";
     assert_eq!(
-        dropped_and_back(unused, model, true).await,
+        back(unused, "", Given::Ledger).await,
         (Some(1000), "1000".into())
     );
     // Behind the column's highest, which a row written past the sequence
     // holds, the value after the highest wins.
-    let behind = format!("{rows} INSERT INTO d VALUES (9, 0);");
+    let behind = "INSERT INTO d VALUES (9, 0);";
     assert_eq!(
-        dropped_and_back(&behind, model, true).await,
+        back(rows, behind, Given::Ledger).await,
         (Some(6), "10".into())
     );
     // A used-up sequence comes back used up: the next insert fails with
@@ -778,7 +839,98 @@ async fn a_dropped_identity_comes_back_from_its_stored_next_value() {
                    (MAXVALUE 3) PRIMARY KEY, v integer); \
                    INSERT INTO d (v) SELECT 0 FROM generate_series(1, 3); DELETE FROM d;";
     assert_eq!(
-        dropped_and_back(used_up, model, true).await,
+        back(used_up, "", Given::Ledger).await,
         (Some(4), "2200H".into())
     );
+    // Descending: keys -1 to -5 with -4 and -5 deleted gives -6, where the
+    // value after the column's highest, -2, would be a key given before;
+    // a row written past the sequence, at -9, gives -10; and a used-up one
+    // stays used up.
+    let down_rows = "CREATE TABLE d (id integer GENERATED BY DEFAULT AS IDENTITY \
+                     (INCREMENT BY -1) PRIMARY KEY, v integer); \
+                     INSERT INTO d (v) SELECT 0 FROM generate_series(1, 5); \
+                     DELETE FROM d WHERE id < -3;";
+    assert_eq!(
+        back(down_rows, "", Given::Ledger).await,
+        (Some(-6), "-6".into())
+    );
+    let below = "INSERT INTO d VALUES (-9, 0);";
+    assert_eq!(
+        back(down_rows, below, Given::Ledger).await,
+        (Some(-6), "-10".into())
+    );
+    let down_used_up = "CREATE TABLE d (id integer GENERATED BY DEFAULT AS IDENTITY \
+                        (INCREMENT BY -1 MINVALUE -3) PRIMARY KEY, v integer); \
+                        INSERT INTO d (v) SELECT 0 FROM generate_series(1, 3); DELETE FROM d;";
+    assert_eq!(
+        back(down_used_up, "", Given::Ledger).await,
+        (Some(-4), "2200H".into())
+    );
+}
+
+// A descending identity never gives a key twice: R-1132's op, on a column
+// holding -1 to -3, starts after the lowest; R-1199's op, on a default on a
+// descending sequence the column owns holding -1 to -3 after -4 and -5 were
+// deleted, gives -6, its inverse -7 and the op again -8; and a descending
+// sequence the column doesn't own is only moved further along.
+// covers: T-0274, R-1132, R-1199
+#[tokio::test]
+async fn a_descending_identity_never_gives_a_key_twice() {
+    let (db, _, up) = setup(
+        "CREATE TABLE a (id integer NOT NULL PRIMARY KEY, v integer); \
+         INSERT INTO a VALUES (-1, 0), (-2, 0), (-3, 0);",
+        "CREATE TABLE a (id integer GENERATED BY DEFAULT AS IDENTITY (INCREMENT BY -1) \
+         PRIMARY KEY, v integer);",
+        "add_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(insert(client, "a").await, -4);
+    db.drop().await.unwrap();
+
+    let (db, _, up) = setup(
+        "CREATE SEQUENCE t_id_seq AS integer INCREMENT BY -1; \
+         CREATE TABLE t (id integer NOT NULL DEFAULT nextval('t_id_seq') PRIMARY KEY, \
+         v integer); ALTER SEQUENCE t_id_seq OWNED BY t.id; \
+         INSERT INTO t (v) SELECT 0 FROM generate_series(1, 5); \
+         DELETE FROM t WHERE id < -3;",
+        "CREATE TABLE t (id integer GENERATED BY DEFAULT AS IDENTITY (INCREMENT BY -1) \
+         PRIMARY KEY, v integer);",
+        "replace_default_with_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(insert(client, "t").await, -6);
+    apply(client, &up.inverse()).await;
+    assert_eq!(insert(client, "t").await, -7);
+    apply(client, &up).await;
+    assert_eq!(insert(client, "t").await, -8);
+    db.drop().await.unwrap();
+
+    let (db, _, up) = setup(
+        "CREATE SEQUENCE shared_seq INCREMENT BY -1; \
+         CREATE TABLE n (id bigint NOT NULL DEFAULT nextval('shared_seq'), v integer); \
+         SELECT setval('shared_seq', -50); INSERT INTO n (v) VALUES (1);",
+        "CREATE SEQUENCE shared_seq INCREMENT BY -1; \
+         CREATE TABLE n (id bigint GENERATED BY DEFAULT AS IDENTITY (INCREMENT BY -1), \
+         v integer);",
+        "replace_default_with_identity",
+    )
+    .await;
+    let client = db.session().client();
+    apply(client, &up).await;
+    assert_eq!(insert(client, "n").await, -52);
+    run(client, "SELECT setval('shared_seq', -10)").await;
+    apply(client, &up.inverse()).await;
+    let next: i64 = one(client, "SELECT nextval('shared_seq')").await;
+    assert_eq!(next, -53);
+    // Never moved back: further along than the column, it stays.
+    run(client, "SELECT setval('shared_seq', -500)").await;
+    apply(client, &up).await;
+    apply(client, &up.inverse()).await;
+    let next: i64 = one(client, "SELECT nextval('shared_seq')").await;
+    assert_eq!(next, -501);
+    db.drop().await.unwrap();
 }

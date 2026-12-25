@@ -90,3 +90,26 @@ pub async fn major(client: &Client) -> i32 {
         .get(0);
     v.parse::<i32>().unwrap() / 10_000
 }
+
+/// Stands in for `migrate`'s ledger and `rollback`'s giving its values
+/// back (steps 33 and 34): inside the transaction `step` ran in, before it
+/// commits, reads each value an op of it left for its inverse
+/// ([`morm_migrate::ops::Op::stored_value`]) and keeps it for the rest of
+/// the session, so a later down on `client` finds it.
+pub async fn keep_stored(client: &Client, step: &morm_migrate::plan::Step) {
+    for op in &step.ops {
+        let Some(stored) = op.stored_value() else {
+            continue;
+        };
+        if let Some(value) = stored.read(client).await.unwrap() {
+            run(
+                client,
+                &format!(
+                    "SELECT set_config('{}', '{value}', false)",
+                    stored.setting()
+                ),
+            )
+            .await;
+        }
+    }
+}

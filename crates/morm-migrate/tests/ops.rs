@@ -11,7 +11,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::{admin, database, run};
+use common::{admin, database, keep_stored, run};
 use morm_migrate::ops::{DataEffect, KINDS, LockLevel, Op, OpKind, TxMode};
 use morm_migrate::plan::{Plan, plan};
 use morm_migrate::schema::QualifiedName;
@@ -263,7 +263,8 @@ fn tables(schema: &Schema) -> BTreeSet<QualifiedName> {
 }
 
 /// Runs each step of `plan` as its mode says: a `tx` step in one
-/// transaction.
+/// transaction, keeping the values its ops leave for their inverses as
+/// `migrate` would.
 async fn apply(client: &Client, plan: &Plan) {
     for step in &plan.steps {
         assert_eq!(step.mode, TxMode::Tx, "every op here runs in a transaction");
@@ -271,6 +272,7 @@ async fn apply(client: &Client, plan: &Plan) {
         for s in step.statements() {
             run(client, &s).await;
         }
+        keep_stored(client, step).await;
         run(client, "COMMIT").await;
     }
 }

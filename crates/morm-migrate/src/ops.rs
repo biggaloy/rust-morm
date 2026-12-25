@@ -1,10 +1,10 @@
-//! Typed operations (R-0551): what the diff ([`crate::diff`]) yields, never
+//! Typed operations (R-0551): what the diff ([`crate::diff`](fn@crate::diff)) yields, never
 //! SQL strings. Each [`Op`] declares its forward SQL (R-0552), its inverse,
 //! another `Op`, so a down exists by construction (R-0553), the locks it
 //! takes and whether it rewrites or scans a table (R-0554), how its step
 //! runs (R-0555), what it does to data (R-0556), and a catalog check that
 //! says it's already in place, so running it again is safe (R-0557). The
-//! planner ([`crate::plan`]) orders and groups them.
+//! planner ([`crate::plan`](mod@crate::plan)) orders and groups them.
 //!
 //! Every op carries the definitions on both of its sides, read through the
 //! catalog reader, so its inverse is built from what it holds and needs no
@@ -664,7 +664,7 @@ impl StoredValue {
     /// `NULL` when the op didn't run in this transaction.
     pub fn sql(&self) -> String {
         format!(
-            "SELECT pg_catalog.nullif(pg_catalog.current_setting({}, true), '')",
+            "SELECT NULLIF(pg_catalog.current_setting({}, true), '')",
             literal(&self.setting)
         )
     }

@@ -1,6 +1,6 @@
 //! The diff: two schemas, read through the catalog reader, into typed
 //! [`Op`]s (R-0547, R-0551) that move a database from the first to the
-//! second, for the planner ([`crate::plan`]) to order.
+//! second, for the planner ([`crate::plan`](mod@crate::plan)) to order.
 //!
 //! It compares schemas, extensions and tables: each table's columns, by
 //! name and never by position (R-0548), its key, constraints, indexes,

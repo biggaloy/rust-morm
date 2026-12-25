@@ -4,8 +4,8 @@
 //! From step 29: the [`Schema`] IR, the catalog reader that reads any
 //! database into it ([`catalog`]), and the scratch databases `makemigrations`
 //! builds the chain and the models in ([`scratch`]). From step 30: the diff
-//! of two schemas into typed operations ([`diff`], [`ops`]) and the planner
-//! that orders them into steps ([`plan`]). Every connection the
+//! of two schemas into typed operations ([`diff`](mod@diff), [`ops`]) and the planner
+//! that orders them into steps ([`plan`](mod@plan)). Every connection the
 //! engine opens carries TLS, which it always builds in (R-1286).
 
 pub mod catalog;
