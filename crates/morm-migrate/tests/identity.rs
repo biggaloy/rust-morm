@@ -1238,7 +1238,11 @@ async fn a_chain_of_identity_changes_rolled_back_gives_no_deleted_key() {
     run_recorded(&db, &off_up, &mut ledger).await;
     let first = ledger.last().unwrap().1.clone();
     run_recorded(&db, &on_up, &mut ledger).await;
-    run(client, "INSERT INTO t (v) SELECT 0 FROM generate_series(1, 5)").await;
+    run(
+        client,
+        "INSERT INTO t (v) SELECT 0 FROM generate_series(1, 5)",
+    )
+    .await;
     assert_eq!(one::<i64>(client, "SELECT max(id) FROM t").await, 8);
     run(client, "DELETE FROM t WHERE id > 5").await;
     run_recorded(&db, &off_up, &mut ledger).await;
@@ -1249,7 +1253,13 @@ async fn a_chain_of_identity_changes_rolled_back_gives_no_deleted_key() {
     run(client, "DELETE FROM t WHERE id > 5").await;
     run_recorded(&db, &on_up.inverse(), &mut ledger).await;
     // What 1's down would give with 1's own record: a deleted key.
-    let given = off_up.inverse().ops().next().unwrap().given_value().unwrap();
+    let given = off_up
+        .inverse()
+        .ops()
+        .next()
+        .unwrap()
+        .given_value()
+        .unwrap();
     run(client, "BEGIN").await;
     given.give(client, &first).await.unwrap();
     for s in off_up.inverse().steps[0].statements() {

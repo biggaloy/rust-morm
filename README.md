@@ -152,9 +152,11 @@ use morm as _;
 >
 > The same holds the other way. When `rollback` undoes a migration that gave a column identity, its down takes the identity off, and `rollback` records the next value, privileges and comment the same way. The next `migrate` of that migration gives them back, so the identity starts after every key it gave before, with its grants and comment. That up's SQL reads the same setting but doesn't need it: run by hand without it, as `sql ID` prints it, it starts the identity after the column's highest key, so a key a deleted row had can be given again, and the sequence gets the default privileges and no comment.
 >
+> Either command gives the latest value its ledger holds for that column, whichever migration and command recorded it, so a chain of migrations on one column (identity taken off, added, taken off again), undone with `rollback --to`, still gives no key twice.
+>
 > - **When it's right:** always: without the value, the down, or the up after a `rollback`, would start after the column's highest key and could give a deleted row's key again.
 > - **What you give up:** running that down's SQL by hand as it is, running that down while a role it gives a grant to is dropped, and running the up's SQL by hand after a `rollback` without losing the record.
-> - **How to proceed:** undo the migration with `morm-admin mgr rollback`, and apply it again with `morm-admin mgr migrate`. If you have to run either by hand, first run `SELECT set_config('<setting>', '<value>', true)` in the same transaction, with the value `migrate` (for the down) or `rollback` (for the up) recorded for that step. For a role the error names, create it again, then run the command again.
+> - **How to proceed:** undo the migration with `morm-admin mgr rollback`, and apply it again with `morm-admin mgr migrate`. If you have to run either by hand, first run `SELECT set_config('<setting>', '<value>', true)` in the same transaction, with the latest value the ledger holds for that setting, from any migration, recorded by `migrate` or `rollback`. For a role the error names, create it again, then run the command again.
 
 ## Views and secrets
 

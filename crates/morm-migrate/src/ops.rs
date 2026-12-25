@@ -728,8 +728,9 @@ impl Preflight {
 /// (`{"next": ..., "grants": [...], "note": ...}`), which Rust keeps as it
 /// is and only Postgres reads. The command that runs the op reads it there
 /// ([`StoredValue::read`]) before the step commits and records it in its
-/// ledger: `migrate` for an up, `rollback` for a down. The other gives it
-/// back ([`StoredValue::give`]) in the transaction of the step whose
+/// ledger: `migrate` for an up, `rollback` for a down. Either gives the
+/// latest value its ledger holds for the setting, from any migration
+/// ([`StoredValue::give`]), in the transaction of the step whose
 /// `add_identity` reads it ([`Op::given_value`]), so no key is given twice
 /// either way (R-1132).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -843,9 +844,10 @@ impl Op {
     /// privileges and comment, when it's further along than the value after
     /// the column's highest (R-1132); `None` for every other kind. The
     /// command running the op gives it ([`StoredValue::give`]) in the op's
-    /// transaction: `rollback` the value `migrate` recorded, and `migrate`
-    /// the value `rollback` recorded for the migration's up, so no key the
-    /// dropped identity gave is given again. The diff's `add_identity` runs
+    /// transaction: the latest value its ledger holds for the setting, from
+    /// any migration, recorded by `migrate` or `rollback`, so no key a
+    /// dropped identity gave is given again, along a chain of identity
+    /// changes on one column under `rollback --to` too. The diff's `add_identity` runs
     /// as before when nothing is given; `drop_identity`'s inverse refuses.
     pub fn given_value(&self) -> Option<StoredValue> {
         match &self.kind {
