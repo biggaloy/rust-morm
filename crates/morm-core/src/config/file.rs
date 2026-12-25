@@ -254,7 +254,12 @@ impl Reader<'_> {
 
     /// A list of text, each item's `${VAR}` placeholders filled in; a
     /// variable that's unset leaves the setting unset, as for text (R-0061).
-    fn list(&self, items: &[toml::Value], allowed: &str, at: String) -> Result<FileValue, ConfigError> {
+    fn list(
+        &self,
+        items: &[toml::Value],
+        allowed: &str,
+        at: String,
+    ) -> Result<FileValue, ConfigError> {
         let mut out = Vec::with_capacity(items.len());
         let mut vars = Vec::new();
         let mut unset = false;

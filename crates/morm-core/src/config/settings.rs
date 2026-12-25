@@ -795,7 +795,9 @@ pub fn allowed(kind: Kind) -> String {
         Kind::Size => "a size with a unit, K, M, G or T, such as \"512M\" or \"8G\"".into(),
         Kind::Fraction => "a number from 0 to 1".into(),
         Kind::Bool => "true or false".into(),
-        Kind::List => "a list of text, each in quotes, such as [\"redundant-index:public.t.t_a\"]".into(),
+        Kind::List => {
+            "a list of text, each in quotes, such as [\"redundant-index:public.t.t_a\"]".into()
+        }
     }
 }
 

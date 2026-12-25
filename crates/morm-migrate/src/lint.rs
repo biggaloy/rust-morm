@@ -1,9 +1,11 @@
 //! `lint` (R-0619): risky statements, from each [`Op`]'s own properties
 //! (the locks it takes, whether it rewrites or scans a table, what it does
 //! to data, and the findings it declares of its own, R-0988), and weak
-//! schemas: foreign keys with no index, redundant indexes (R-0318), and a
+//! schemas: foreign keys with no index, redundant indexes (R-0318), a
 //! `SECURITY DEFINER` function with no `SET search_path` of its own
-//! (R-0110).
+//! (R-0110), and in the models themselves, a column named like a secret
+//! that isn't `secret` (R-0263) and a `Decimal` on an unbounded `numeric`
+//! (R-0427).
 //!
 //! A statement finding names the table it's on, so [`by_size`] can keep
 //! only those on tables big enough to matter, from the sizes [`Sizes::read`]
@@ -18,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use morm_core::manifest::Model;
 use tokio_postgres::GenericClient;
 
 use crate::error::Result;
@@ -43,6 +46,10 @@ pub enum Rule {
     /// A `SECURITY DEFINER` function with no `SET search_path` of its own
     /// (R-0110).
     SecurityDefinerSearchPath,
+    /// A column named like a secret that isn't `#[col(secret)]` (R-0263).
+    SecretName,
+    /// A `Decimal` field on an unbounded `numeric` (R-0427).
+    UnboundedDecimal,
     /// A finding an op declared of its own, by its code (R-0988).
     Op(&'static str),
 }
@@ -58,6 +65,8 @@ impl Rule {
             Rule::ForeignKeyWithoutIndex => "fk-without-index",
             Rule::RedundantIndex => "redundant-index",
             Rule::SecurityDefinerSearchPath => "security-definer-search-path",
+            Rule::SecretName => "secret-name",
+            Rule::UnboundedDecimal => "unbounded-decimal",
             Rule::Op(code) => code,
         }
     }
@@ -205,6 +214,66 @@ pub fn schema(schema: &Schema) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// The words a column's name holds, in any case, for it to be named like a
+/// secret (R-0263).
+pub const SECRET_NAMES: &[&str] = &["password", "token", "secret", "api_key"];
+
+/// The model findings of `models`, as the manifest gives them: each column
+/// named like a secret, its name holding one of [`SECRET_NAMES`] in any
+/// case, that isn't `#[col(secret)]` (R-0263), and each `Decimal` field on
+/// a `numeric` with no precision, or a list of one (R-0427).
+pub fn models(models: &[Model]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for model in models {
+        for column in &model.columns {
+            let subject = match &model.schema {
+                Some(schema) => format!("{schema}.{}.{}", model.table, column.name),
+                None => format!("{}.{}", model.table, column.name),
+            };
+            let lower = column.name.to_lowercase();
+            if !column.secret
+                && let Some(word) = SECRET_NAMES.iter().find(|w| lower.contains(*w))
+            {
+                out.push(Finding {
+                    rule: Rule::SecretName,
+                    subject: subject.clone(),
+                    message: format!(
+                        "the column {} of {} (field {}) is named like a {word} but isn't \
+                         secret, so Debug prints its value and Serialize sends it. Mark it \
+                         #[col(secret)].",
+                        column.name, model.rust_name, column.field
+                    )
+                    .into(),
+                    sized_by: None,
+                });
+            }
+            if column.decimal && unbounded_numeric(&column.sql_type) {
+                out.push(Finding {
+                    rule: Rule::UnboundedDecimal,
+                    subject,
+                    message: format!(
+                        "{}.{} is a Decimal on {}, which takes values of any precision, past \
+                         the 28 significant digits Decimal holds, so reading such a value back \
+                         fails. Give the column a precision of 28 or less, such as \
+                         numeric(20,4), or use morm::Numeric, which holds every numeric value.",
+                        model.rust_name, column.field, column.sql_type
+                    )
+                    .into(),
+                    sized_by: None,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Whether `sql_type` is `numeric` with no precision, or a list of one:
+/// `numeric`, `decimal`, `pg_catalog.numeric`, `numeric[]`, in any case.
+fn unbounded_numeric(sql_type: &str) -> bool {
+    let key = morm_core::cast::type_key(&morm_core::cast::cast_name(sql_type)).into_owned();
+    key.trim_end_matches("[]") == "numeric" && !sql_type.contains('(')
 }
 
 fn routine_subject(name: &RoutineName) -> String {
@@ -493,12 +562,15 @@ pub struct Threshold {
     pub bytes: u64,
 }
 
-impl Threshold {
-    /// `lint --url`'s bounds: 10,000 rows or 10 MiB.
-    pub const DEFAULT: Threshold = Threshold {
-        rows: 10_000,
-        bytes: 10 * 1024 * 1024,
-    };
+impl From<&morm_core::config::Lint> for Threshold {
+    /// `[lint]`'s `big_table_rows` and `big_table_size`, by default 10,000
+    /// rows or 10 MiB.
+    fn from(lint: &morm_core::config::Lint) -> Threshold {
+        Threshold {
+            rows: lint.big_table_rows,
+            bytes: lint.big_table_size,
+        }
+    }
 }
 
 /// A table's size on a real database.

@@ -64,3 +64,87 @@ fn accepted_findings_are_left_out_and_unused_ones_named() {
     assert_eq!(kept, [f("public.t.b")]);
     assert_eq!(unused, ["redundant-index:public.t.gone"]);
 }
+
+fn column(name: &str, sql_type: &str, secret: bool, decimal: bool) -> morm_core::manifest::Column {
+    morm_core::manifest::Column {
+        name: name.to_owned(),
+        field: name.to_lowercase(),
+        sql_type: sql_type.to_owned(),
+        nullable: false,
+        default: None,
+        identity: false,
+        generated: None,
+        was: Vec::new(),
+        comment: None,
+        labels: Vec::new(),
+        secret,
+        decimal,
+    }
+}
+
+// Each model rule fires on a column that breaks it and stays quiet on one
+// that doesn't, in a model with a schema and one without.
+// covers: R-0263, R-0427
+#[test]
+fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
+    let account = Model {
+        rust_name: "Account".into(),
+        schema: Some("app".into()),
+        table: "account".into(),
+        columns: vec![
+            column("password", "text", false, false),
+            column("ResetToken", "text", false, false),
+            column("client_secret", "text", false, false),
+            column("stripe_api_key", "text", false, false),
+            column("password_hash", "text", true, false),
+            column("apikey", "text", false, false),
+            column("name", "text", false, false),
+        ],
+        primary_key: Vec::new(),
+        indexes: Vec::new(),
+        constraints: Vec::new(),
+        was: Vec::new(),
+        comment: None,
+        extensions: Vec::new(),
+        storage: None,
+    };
+    let mut prices = account.clone();
+    prices.schema = None;
+    prices.table = "prices".into();
+    prices.columns = vec![
+        column("a", "numeric", false, true),
+        column("b", "DECIMAL", false, true),
+        column("c", "pg_catalog.numeric", false, true),
+        column("d", "numeric[]", false, true),
+        column("e", "numeric(28,2)", false, true),
+        column("f", "numeric(10)[]", false, true),
+        column("g", "numeric", false, false),
+        column("h", "text", false, true),
+    ];
+    let found = models(&[account, prices]);
+    let keys: Vec<String> = found.iter().map(Finding::key).collect();
+    assert_eq!(
+        keys,
+        [
+            "secret-name:app.account.password",
+            "secret-name:app.account.ResetToken",
+            "secret-name:app.account.client_secret",
+            "secret-name:app.account.stripe_api_key",
+            "unbounded-decimal:prices.a",
+            "unbounded-decimal:prices.b",
+            "unbounded-decimal:prices.c",
+            "unbounded-decimal:prices.d",
+        ]
+    );
+    assert!(found.iter().all(|f| f.sized_by.is_none()));
+    assert!(
+        found[0].message.contains("#[col(secret)]"),
+        "{}",
+        found[0].message
+    );
+    assert!(
+        found[4].message.contains("morm::Numeric"),
+        "{}",
+        found[4].message
+    );
+}

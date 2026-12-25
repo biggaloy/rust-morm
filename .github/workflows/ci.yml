@@ -238,16 +238,17 @@ jobs:
           cargo test --locked -p morm-migrate --all-features 2>&1 | tee migrate.out
           grep -q "test every_op_and_its_inverse_move_a_database_between_both_states ... ok" migrate.out
           cargo test --locked -p morm-migrate --no-default-features --features postgres-tests
-      # Step 31's end-to-end check: `mgr lint` builds models on this server
-      # as its scratch server, and with --url reads a database there, with a
-      # big table and a small one, and reports the small one's risky
-      # statements not at all. The grep fails the step unless it ran.
+      # Step 31's end-to-end check: `mgr lint` replays a migration chain and
+      # builds models on this server as its scratch server, and with --url
+      # reads the sizes of a database there, with a big table and a small
+      # one, and reports the small one's risky statements not at all. The
+      # grep fails the step unless it ran.
       # covers: R-0619
       - name: mgr lint on Postgres
         shell: bash
         run: |
           cargo test --locked -p morm-admin --features postgres-tests --bins lint 2>&1 | tee lint.out
-          grep -q "test cli::mgr::lint::pg_tests::lint_reports_weak_schemas_and_with_url_only_big_tables ... ok" lint.out
+          grep -q "test cli::mgr::lint::pg_tests::lint_reports_the_pending_migration_and_with_url_only_big_tables ... ok" lint.out
       # covers: T-0327, R-1286
       - name: morm-migrate's normal dependencies list rustls with no features
         shell: bash

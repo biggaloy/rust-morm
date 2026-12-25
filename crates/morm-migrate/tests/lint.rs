@@ -11,6 +11,13 @@ use morm_migrate::lint::{self, Finding, OpFinding, Rule, Sizes, TableSize, Thres
 use morm_migrate::schema::QualifiedName;
 use morm_migrate::{diff, plan};
 
+/// `[lint]`'s default bounds: 10,000 rows or 10 MiB.
+fn threshold() -> Threshold {
+    let t = Threshold::from(&morm_core::config::Config::default().lint);
+    assert_eq!((t.rows, t.bytes), (10_000, 10 << 20));
+    t
+}
+
 fn keys(findings: &[Finding]) -> Vec<String> {
     let mut keys: Vec<String> = findings.iter().map(Finding::key).collect();
     keys.sort();
@@ -131,8 +138,8 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     let big = QualifiedName::new("public", "big");
     let small = QualifiedName::new("public", "small");
     assert_eq!(sizes.get(&big).unwrap().rows, Some(20_000), "{sizes:?}");
-    assert!(!sizes.matters(&small, Threshold::DEFAULT));
-    assert!(sizes.matters(&big, Threshold::DEFAULT));
+    assert!(!sizes.matters(&small, threshold()));
+    assert!(sizes.matters(&big, threshold()));
 
     // One op declares a finding of its own, as a later op kind would.
     let mut ops = diff(&before, &after);
@@ -179,7 +186,7 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     );
 
     // --url: only the big table's findings stay, the declared one with them.
-    let kept = lint::by_size(findings.clone(), &sizes, Threshold::DEFAULT);
+    let kept = lint::by_size(findings.clone(), &sizes, threshold());
     assert!(!kept.is_empty());
     assert!(
         kept.iter().all(|f| f.sized_by.as_ref() == Some(&big)),
@@ -208,7 +215,7 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         ]
         .into_iter(),
     );
-    assert!(lint::by_size(declared_small, &sizes, Threshold::DEFAULT).is_empty());
+    assert!(lint::by_size(declared_small, &sizes, threshold()).is_empty());
     // A table the database doesn't have, or one under both bounds, is quiet;
     // one past either bound matters.
     let mut by_bytes = Sizes::default();
@@ -216,11 +223,11 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         small.clone(),
         TableSize {
             rows: None,
-            bytes: Threshold::DEFAULT.bytes,
+            bytes: threshold().bytes,
         },
     );
-    assert!(by_bytes.matters(&small, Threshold::DEFAULT));
-    assert!(!by_bytes.matters(&big, Threshold::DEFAULT));
+    assert!(by_bytes.matters(&small, threshold()));
+    assert!(!by_bytes.matters(&big, threshold()));
 }
 
 // covers: R-0619
