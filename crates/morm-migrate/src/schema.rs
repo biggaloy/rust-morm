@@ -392,12 +392,6 @@ impl HeldKey {
             comment: None,
         }
     }
-
-    /// This held key, with `comment` on it.
-    pub fn with_comment(mut self, comment: &str) -> Self {
-        self.comment = Some(comment.to_owned());
-        self
-    }
 }
 
 /// What kind of constraint a [`Constraint`] is.

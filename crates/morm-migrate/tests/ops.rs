@@ -303,8 +303,8 @@ fn lossy(plan: &Plan) -> BTreeSet<(QualifiedName, String)> {
 
 /// Which columns of each table both schemas have to compare by value
 /// (S30-8): those on both sides that no `lossy` op of `up` or `down`
-/// touches and whose values Postgres doesn't compute anew, a generated
-/// column whose expression changes.
+/// touches, except a column generated on both sides whose generation
+/// changes, whose values Postgres computes anew.
 fn kept(
     before: &Schema,
     after: &Schema,
@@ -320,9 +320,12 @@ fn kept(
                 .columns
                 .iter()
                 .filter(|(c, col)| {
+                    // A generated column that stops being generated keeps
+                    // its values, and they're compared.
                     b.columns.get(*c).is_some_and(|other| {
-                        (col.generated.is_none() || col.generated == other.generated)
-                            && (other.generated.is_none() || col.generated == other.generated)
+                        col.generated.is_none()
+                            || other.generated.is_none()
+                            || col.generated == other.generated
                     }) && !lost.contains(&(t.clone(), (*c).clone()))
                 })
                 .map(|(c, _)| c.clone())
