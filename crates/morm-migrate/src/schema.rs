@@ -243,9 +243,12 @@ impl Table {
     /// other key is compared as on a plain table.
     pub fn key_matches(&self, declared: Option<&Key>) -> bool {
         match (&self.primary_key, &self.held_key, declared) {
-            (None, Some(_), None) => true,
+            (None, Some(held), None) => held.comment.is_none(),
             (None, Some(held), Some(key)) => {
-                held.name == key.name && held.columns == key.columns && !key.deferrable
+                held.name == key.name
+                    && held.columns == key.columns
+                    && !key.deferrable
+                    && held.comment == key.comment
             }
             (own, _, declared) => own.as_ref() == declared,
         }
@@ -373,6 +376,9 @@ pub struct HeldKey {
     pub parent: QualifiedName,
     /// The parent key's name.
     pub parent_key: String,
+    /// Its comment, on the partition's own constraint row, which the
+    /// partition's model's `pk` declares as any key's.
+    pub comment: Option<String>,
 }
 
 impl HeldKey {
@@ -383,7 +389,14 @@ impl HeldKey {
             columns: columns.iter().map(|c| (*c).to_owned()).collect(),
             parent,
             parent_key: parent_key.to_owned(),
+            comment: None,
         }
+    }
+
+    /// This held key, with `comment` on it.
+    pub fn with_comment(mut self, comment: &str) -> Self {
+        self.comment = Some(comment.to_owned());
+        self
     }
 }
 

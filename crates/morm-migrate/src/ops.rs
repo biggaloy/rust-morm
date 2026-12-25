@@ -109,6 +109,40 @@ pub enum OpKind {
         /// Its definition, which the inverse adds back.
         column: Column,
     },
+    /// `ALTER COLUMN ... DROP EXPRESSION`: a generated column becomes a
+    /// plain one and keeps its values. Postgres 18 has no `DROP EXPRESSION`
+    /// for a virtual column, so one is copied into a plain column that
+    /// takes its name, carrying what [`OpKind::SetExpression`] carries.
+    DropExpression {
+        /// The table.
+        table: QualifiedName,
+        /// The column.
+        name: String,
+        /// Its definition, generated, which the inverse adds back.
+        column: Column,
+    },
+    /// A column that becomes generated, or whose generation changes. When
+    /// only its expression changes, Postgres 17 and 18 run `SET
+    /// EXPRESSION`, which keeps the column and what depends on it. Postgres
+    /// 15 and 16 have none, and a plain column becoming generated, or a
+    /// change between `STORED` and virtual, has none on any version, so
+    /// there the column is dropped and added back, in one `DO` block that
+    /// carries its privileges, statistics target, options, storage,
+    /// compression and the extended statistics that name it, and gives it
+    /// the comment `to` holds. What it doesn't carry is a security label on
+    /// the column. The diff rebuilds the indexes and constraints that name
+    /// it, and a view, policy or trigger on it makes the drop fail, with
+    /// nothing changed.
+    SetExpression {
+        /// The table.
+        table: QualifiedName,
+        /// The column.
+        name: String,
+        /// Its definition before, generated or not.
+        from: Column,
+        /// Its definition after, generated.
+        to: Column,
+    },
     /// `ALTER COLUMN ... TYPE ... COLLATE ... USING`.
     SetType {
         /// The table.
@@ -119,6 +153,17 @@ pub enum OpKind {
         from: ColumnType,
         /// Its type and collation after.
         to: ColumnType,
+        /// The generated columns, generated on both sides, whose
+        /// expression on either side reads this column: `(name, before,
+        /// after)`. Postgres refuses a type change on a column a generated
+        /// column reads, so the op drops each first and adds it back after
+        /// with its definition after, carrying what
+        /// [`OpKind::SetExpression`] carries.
+        generated: Vec<(String, Column, Column)>,
+        /// The other tables a foreign key on this column links it to, which
+        /// the diff leaves in place: Postgres rebuilds such a key when the
+        /// type changes, under `ACCESS EXCLUSIVE` on both tables.
+        linked: Vec<QualifiedName>,
     },
     /// `SET NOT NULL` or `DROP NOT NULL`.
     SetNotNull {
@@ -502,33 +547,71 @@ pub struct Preflight {
     sql: String,
     subject: String,
     advice: &'static str,
+    reason: Reason,
+}
+
+/// What a [`Preflight`]'s rows name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reason {
+    /// A sequence the op drops, then something else that depends on it.
+    Sequence,
+    /// The server's version, on Postgres 15 and 16, then a partition of the
+    /// partitioned table, or `NULL` when it has none.
+    Partitioned,
 }
 
 impl Preflight {
     /// One `SELECT` returning a row for each thing that makes the op
-    /// unsafe: the sequence, then what depends on it, each as text.
+    /// unsafe: a sequence and what else depends on it, or the server's
+    /// version and a partition, each as text.
     pub fn sql(&self) -> &str {
         &self.sql
     }
 
     /// Runs the check on `client`: `Ok` when nothing stands in the way,
-    /// or else [`Error::Refused`], with exit code `2`, naming the sequence,
-    /// the column and each dependent, and what to do.
+    /// or else [`Error::Refused`], with exit code `2`, naming the column,
+    /// and each sequence and its dependents, or the version and the
+    /// partitions, and what to do.
     pub async fn check(&self, client: &impl GenericClient) -> Result<()> {
         let rows = client.query(self.sql.as_str(), &[]).await?;
         if rows.is_empty() {
             return Ok(());
         }
-        let sequence: String = rows[0].get(0);
-        let dependents: Vec<String> = rows.iter().map(|r| r.get::<_, String>(1)).collect();
+        let found = match self.reason {
+            Reason::Sequence => {
+                let mut by: Vec<(String, Vec<String>)> = Vec::new();
+                for row in &rows {
+                    let (sequence, dependent): (String, String) = (row.get(0), row.get(1));
+                    match by.iter_mut().find(|(s, _)| *s == sequence) {
+                        Some((_, d)) => d.push(dependent),
+                        None => by.push((sequence, vec![dependent])),
+                    }
+                }
+                by.into_iter()
+                    .map(|(s, d)| {
+                        format!("sequence {s} has other objects depending on it: {}", d.join(", "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }
+            Reason::Partitioned => {
+                let version: String = rows[0].get(0);
+                let partitions: Vec<String> =
+                    rows.iter().filter_map(|r| r.get::<_, Option<String>>(1)).collect();
+                format!(
+                    "the table is partitioned, and Postgres {version} doesn't give its \
+                     partitions the identity added on it, so a row inserted straight into a \
+                     partition would get no key; its partitions: {}",
+                    if partitions.is_empty() {
+                        "none yet".to_owned()
+                    } else {
+                        partitions.join(", ")
+                    }
+                )
+            }
+        };
         Err(Error::Refused {
-            message: format!(
-                "{}: sequence {sequence} has other objects depending on it: {}. {}",
-                self.subject,
-                dependents.join(", "),
-                self.advice
-            )
-            .into(),
+            message: format!("{}: {found}. {}", self.subject, self.advice).into(),
         })
     }
 }
@@ -637,6 +720,8 @@ pub const KINDS: &[&str] = &[
     "drop_table",
     "add_column",
     "drop_column",
+    "drop_expression",
+    "set_expression",
     "set_type",
     "set_not_null",
     "validate_not_null",
@@ -875,17 +960,72 @@ fn constraint_row(table: &QualifiedName, name: &str) -> String {
     )
 }
 
-/// Whether a type change is known to keep every value: a wider integer,
-/// a longer or unbounded `varchar`, or `text`.
-fn widens(from: &ColumnType, to: &ColumnType) -> bool {
-    let rank = |t: &str| match t {
+/// An integer type's place, narrowest first.
+pub(crate) fn integer_rank(t: &str) -> Option<u8> {
+    match t {
         "smallint" => Some(1),
         "integer" => Some(2),
         "bigint" => Some(3),
         _ => None,
+    }
+}
+
+/// `numeric(p,s)` as `(p, s)`, and unbounded `numeric` as `None`.
+fn numeric(t: &str) -> Option<Option<(u32, u32)>> {
+    if t == "numeric" {
+        return Some(None);
+    }
+    let (p, s) = t
+        .strip_prefix("numeric(")?
+        .strip_suffix(')')?
+        .split_once(',')?;
+    Some(Some((p.parse().ok()?, s.parse().ok()?)))
+}
+
+/// A `timestamp`'s precision and time zone kind: `timestamp(3) with time
+/// zone` as `(3, true)`; an unbounded one has precision 6.
+fn timestamp(t: &str) -> Option<(u32, bool)> {
+    let (head, zone) = if let Some(h) = t.strip_suffix(" with time zone") {
+        (h, true)
+    } else {
+        (t.strip_suffix(" without time zone")?, false)
     };
-    if let (Some(a), Some(b)) = (rank(&from.type_name), rank(&to.type_name)) {
+    if head == "timestamp" {
+        return Some((6, zone));
+    }
+    let n = head.strip_prefix("timestamp(")?.strip_suffix(')')?.parse().ok()?;
+    Some((n, zone))
+}
+
+/// Whether a change of `numeric` or `timestamp` precision keeps every
+/// value, as Postgres only relabels it: a `numeric` gaining precision at
+/// the same scale or losing its bound, a `timestamp` gaining precision.
+fn widens_in_place(f: &str, t: &str) -> bool {
+    match (numeric(f), numeric(t)) {
+        (Some(Some((p, s))), Some(Some((q, u)))) => return s == u && p <= q,
+        (Some(_), Some(None)) => return true,
+        _ => {}
+    }
+    match (timestamp(f), timestamp(t)) {
+        (Some((a, z)), Some((b, y))) => z == y && a <= b,
+        _ => false,
+    }
+}
+
+/// Whether a type change is known to keep every value: a wider integer,
+/// `real` to `double precision`, a longer or unbounded `varchar`, `text`,
+/// a `numeric` gaining precision at the same scale or losing its bound,
+/// and a `timestamp` gaining precision. Anything else counts as `lossy`,
+/// which may over-declare a change that keeps values, never under-declare.
+fn widens(from: &ColumnType, to: &ColumnType) -> bool {
+    if let (Some(a), Some(b)) = (integer_rank(&from.type_name), integer_rank(&to.type_name)) {
         return a <= b;
+    }
+    if from.type_name == "real" && to.type_name == "double precision" {
+        return true;
+    }
+    if widens_in_place(&from.type_name, &to.type_name) {
+        return true;
     }
     let length = |t: &str| {
         t.strip_prefix("character varying(")
@@ -903,13 +1043,13 @@ fn widens(from: &ColumnType, to: &ColumnType) -> bool {
 }
 
 /// Whether a type change needs no rewrite: Postgres only relabels a
-/// `varchar` that gets longer or loses its bound, or becomes `text`, with
-/// the same collation.
+/// `varchar` that gets longer or loses its bound, or becomes `text`, and a
+/// `numeric` or `timestamp` that [`widens_in_place`], with the same
+/// collation.
 fn relabels(from: &ColumnType, to: &ColumnType) -> bool {
     from.collation == to.collation
-        && !from.type_name.starts_with("smallint")
-        && !from.type_name.starts_with("integer")
-        && !from.type_name.starts_with("bigint")
+        && integer_rank(&from.type_name).is_none()
+        && from.type_name != "real"
         && widens(from, to)
 }
 
@@ -932,6 +1072,8 @@ impl OpKind {
             OpKind::DropTable { .. } => "drop_table",
             OpKind::AddColumn { .. } => "add_column",
             OpKind::DropColumn { .. } => "drop_column",
+            OpKind::DropExpression { .. } => "drop_expression",
+            OpKind::SetExpression { .. } => "set_expression",
             OpKind::SetType { .. } => "set_type",
             OpKind::SetNotNull { .. } => "set_not_null",
             OpKind::ValidateNotNull { .. } => "validate_not_null",
@@ -967,6 +1109,8 @@ impl OpKind {
             OpKind::CreateTable { name, .. } | OpKind::DropTable { name, .. } => Some(name),
             OpKind::AddColumn { table, .. }
             | OpKind::DropColumn { table, .. }
+            | OpKind::DropExpression { table, .. }
+            | OpKind::SetExpression { table, .. }
             | OpKind::SetType { table, .. }
             | OpKind::SetNotNull { table, .. }
             | OpKind::ValidateNotNull { table, .. }
@@ -1077,20 +1221,47 @@ impl OpKind {
             OpKind::DropColumn { table, name, .. } => {
                 vec![format!("{} DROP COLUMN {}", alter(table), quote(name))]
             }
+            OpKind::DropExpression {
+                table,
+                name,
+                column,
+            } => drop_expression_sql(table, name, column),
+            OpKind::SetExpression {
+                table,
+                name,
+                from,
+                to,
+            } => set_expression_sql(table, name, from, to),
             OpKind::SetType {
-                table, column, to, ..
+                table,
+                column,
+                to,
+                generated,
+                ..
             } => {
                 let collate = to
                     .collation
                     .as_ref()
                     .map(|c| format!(" COLLATE {c}"))
                     .unwrap_or_default();
-                vec![format!(
+                let change = format!(
                     "{} ALTER COLUMN {c} TYPE {t}{collate} USING {c}::{t}",
                     alter(table),
                     c = quote(column),
                     t = to.type_name
-                )]
+                );
+                if generated.is_empty() {
+                    return vec![change];
+                }
+                let columns: Vec<(&str, Replace<'_>)> = generated
+                    .iter()
+                    .map(|(n, _, after)| (n.as_str(), Replace::Add(after)))
+                    .collect();
+                let mut out = vec![rebuild_sql(table, &columns, &change)];
+                for (n, _, after) in generated {
+                    out.extend(column_comment(table, n, after));
+                }
+                out
             }
             OpKind::SetNotNull {
                 table, column, to, ..
@@ -1351,16 +1522,54 @@ impl OpKind {
                 name,
                 column,
             },
+            OpKind::DropExpression {
+                table,
+                name,
+                column,
+            } => OpKind::SetExpression {
+                table,
+                name,
+                from: Column {
+                    generated: None,
+                    ..column.clone()
+                },
+                to: column,
+            },
+            OpKind::SetExpression {
+                table,
+                name,
+                from,
+                to,
+            } => {
+                if from.generated.is_none() {
+                    OpKind::DropExpression {
+                        table,
+                        name,
+                        column: to,
+                    }
+                } else {
+                    OpKind::SetExpression {
+                        table,
+                        name,
+                        from: to,
+                        to: from,
+                    }
+                }
+            }
             OpKind::SetType {
                 table,
                 column,
                 from,
                 to,
+                generated,
+                linked,
             } => OpKind::SetType {
                 table,
                 column,
                 from: to,
                 to: from,
+                generated: generated.into_iter().map(|(n, b, a)| (n, a, b)).collect(),
+                linked,
             },
             OpKind::SetNotNull {
                 table,
@@ -1515,13 +1724,45 @@ impl OpKind {
                 }
             }
             OpKind::DropColumn { table, .. } => plain(on(table, AccessExclusive)),
-            OpKind::SetType {
-                table, from, to, ..
-            } => Locks {
+            // A virtual column is copied into a plain one: every row read
+            // and written, with no new storage.
+            OpKind::DropExpression { table, column, .. } => Locks {
                 tables: on(table, AccessExclusive),
-                rewrite: !relabels(from, to),
-                scan: true,
+                rewrite: false,
+                scan: column.generated.as_ref().is_some_and(|g| !g.stored),
             },
+            // A stored column is computed again for every row.
+            OpKind::SetExpression { table, to, .. } => {
+                let stored = to.generated.as_ref().is_some_and(|g| g.stored);
+                Locks {
+                    tables: on(table, AccessExclusive),
+                    rewrite: stored,
+                    scan: stored,
+                }
+            }
+            OpKind::SetType {
+                table,
+                from,
+                to,
+                generated,
+                linked,
+                ..
+            } => {
+                let mut tables = on(table, AccessExclusive);
+                for other in linked {
+                    if other != table && !tables.iter().any(|(t, _)| t == other) {
+                        tables.push((other.clone(), AccessExclusive));
+                    }
+                }
+                Locks {
+                    tables,
+                    rewrite: !relabels(from, to)
+                        || generated
+                            .iter()
+                            .any(|(_, _, a)| a.generated.as_ref().is_some_and(|g| g.stored)),
+                    scan: true,
+                }
+            }
             OpKind::SetNotNull { table, to, .. } => Locks {
                 tables: on(table, AccessExclusive),
                 rewrite: false,
@@ -1619,7 +1860,13 @@ impl OpKind {
         match self {
             OpKind::DropTable { .. } => DataEffect::Lossy,
             OpKind::DropColumn { column, .. } if column.generated.is_none() => DataEffect::Lossy,
+            // A plain column's values are replaced by computed ones.
+            OpKind::SetExpression { from, .. } if from.generated.is_none() => DataEffect::Lossy,
             OpKind::SetType { from, to, .. } if !widens(from, to) => DataEffect::Lossy,
+            // Its inverse starts the identity after the column's highest
+            // value, so a down gives out again a key the dropped sequence
+            // gave to a row since deleted.
+            OpKind::DropIdentity { .. } => DataEffect::Lossy,
             _ => DataEffect::None,
         }
     }
@@ -1685,6 +1932,23 @@ impl OpKind {
             OpKind::AddColumn { table, name, .. } => exists(attribute(table, name)),
             OpKind::DropColumn { table, name, .. } => {
                 format!("NOT {}", exists(attribute(table, name)))
+            }
+            OpKind::DropExpression { table, name, .. } => {
+                column_has(table, name, "a.attgenerated = ''")
+            }
+            OpKind::SetExpression { table, name, to, .. } => {
+                let g = to.generated.as_ref().expect("set_expression's column is generated");
+                column_has(
+                    table,
+                    name,
+                    &format!(
+                        "a.attgenerated = {} AND EXISTS (SELECT 1 FROM pg_attrdef ad \
+                         WHERE ad.adrelid = a.attrelid AND ad.adnum = a.attnum \
+                         AND pg_get_expr(ad.adbin, ad.adrelid) = {})",
+                        if g.stored { "'s'" } else { "'v'" },
+                        literal(&g.expression)
+                    ),
+                )
             }
             OpKind::SetType {
                 table, column, to, ..
@@ -1754,9 +2018,12 @@ impl OpKind {
                 constraint_is(table, &key.name, Some(&key.definition))
             }
             OpKind::DropPrimaryKey { table, key } => constraint_is(table, &key.name, None),
-            OpKind::ChangePrimaryKey { table, to, .. } => {
-                constraint_is(table, &to.name, Some(&to.definition))
-            }
+            OpKind::ChangePrimaryKey { table, to, .. } => format!(
+                "{} AND {} IS NOT DISTINCT FROM {}",
+                constraint_is(table, &to.name, Some(&to.definition)),
+                comment_expr(&CommentTarget::Constraint(table.clone(), to.name.clone())),
+                literal_opt(to.comment.as_deref())
+            ),
             OpKind::AddConstraint {
                 table,
                 name,
@@ -1816,13 +2083,31 @@ impl OpKind {
 
     fn preflight(&self) -> Vec<Preflight> {
         match self {
-            OpKind::ReplaceDefaultWithIdentity(s) => vec![owned_sequence_check(s)],
+            OpKind::ReplaceDefaultWithIdentity(s) => vec![
+                partitioned_check(&s.table, &s.column),
+                owned_sequence_check(s),
+            ],
             OpKind::ReplaceIdentityWithDefault(s) => {
                 vec![identity_sequence_check(&s.table, &s.column)]
             }
             OpKind::DropIdentity { table, column, .. } => {
                 vec![identity_sequence_check(table, column)]
             }
+            OpKind::AddIdentity { table, column, .. } => vec![partitioned_check(table, column)],
+            OpKind::DropColumn { table, name, .. } => vec![dropped_sequences_check(
+                table,
+                Some(name),
+                format!("column {}.{} can't be dropped", qualified(table), quote(name)),
+                "Give each dependent a sequence or default of its own in an earlier migration, \
+                 or keep the column.",
+            )],
+            OpKind::DropTable { name, .. } => vec![dropped_sequences_check(
+                name,
+                None,
+                format!("table {} can't be dropped", qualified(name)),
+                "Give each dependent a sequence or default of its own in an earlier migration, \
+                 or keep the table.",
+            )],
             _ => Vec::new(),
         }
     }
@@ -2166,6 +2451,7 @@ fn owned_sequence_check(s: &IdentitySwap) -> Preflight {
         ),
         advice: "Keep the default, or give each dependent a sequence or default of its own \
                  in an earlier migration.",
+        reason: Reason::Sequence,
     }
 }
 
@@ -2193,5 +2479,310 @@ fn identity_sequence_check(table: &QualifiedName, column: &str) -> Preflight {
         ),
         advice: "Give each dependent a sequence or default of its own in an earlier migration, \
                  or keep the identity.",
+        reason: Reason::Sequence,
+    }
+}
+
+/// How [`rebuild_sql`] replaces one column.
+enum Replace<'a> {
+    /// Dropped before the middle statement and added back after it, with
+    /// this definition.
+    Add(&'a Column),
+    /// Copied into a plain column of this definition that takes its name,
+    /// in place of the drop: a virtual column's `DROP EXPRESSION`.
+    Copy(&'a Column),
+}
+
+/// A `DO` block that replaces each of `columns` around `middle`, a
+/// statement run between the drops and the adds, carrying what a drop and
+/// an add would lose: each column's privileges, statistics target,
+/// options, storage and compression, and the extended statistics that name
+/// any of them, with their statistics targets and comments. A security
+/// label on a column isn't carried. Comments are the caller's.
+fn rebuild_sql(table: &QualifiedName, columns: &[(&str, Replace<'_>)], middle: &str) -> String {
+    let mut declare = String::new();
+    let mut save = String::new();
+    let mut replace = String::new();
+    let mut add = String::new();
+    let mut restore = String::new();
+    let names = columns
+        .iter()
+        .map(|(n, _)| literal(n))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for (i, (name, how)) in columns.iter().enumerate() {
+        let col = literal(name);
+        let _ = write!(
+            declare,
+            "  acl_{i} aclitem[];\n  stat_{i} integer;\n  opts_{i} text[];\n  storage_{i} \"char\";\n  \
+             comp_{i} \"char\";\n"
+        );
+        let _ = write!(
+            save,
+            "  SELECT a.attacl, a.attstattarget::integer, a.attoptions, a.attstorage, a.attcompression
+    INTO acl_{i}, stat_{i}, opts_{i}, storage_{i}, comp_{i}
+    FROM pg_attribute a WHERE a.attrelid = tbl AND a.attname = {col} AND NOT a.attisdropped;
+"
+        );
+        match how {
+            Replace::Add(after) => {
+                let _ = writeln!(
+                    replace,
+                    "  EXECUTE format('ALTER TABLE %s DROP COLUMN %I', tbl, {col});"
+                );
+                let _ = writeln!(
+                    add,
+                    "  EXECUTE format('ALTER TABLE %s ADD COLUMN %s', tbl, {});",
+                    literal(&column_sql(name, after))
+                );
+            }
+            Replace::Copy(plain) => {
+                let temporary = literal(&morm_core::names::fit_name(&format!("_morm_{name}")));
+                let collate = plain
+                    .collation
+                    .as_ref()
+                    .map(|c| format!(" COLLATE {c}"))
+                    .unwrap_or_default();
+                let _ = write!(
+                    replace,
+                    "  EXECUTE format('ALTER TABLE %s ADD COLUMN %I %s', tbl, {temporary}, {});
+  EXECUTE format('UPDATE %s SET %I = %I', tbl, {temporary}, {col});
+  EXECUTE format('ALTER TABLE %s DROP COLUMN %I', tbl, {col});
+  EXECUTE format('ALTER TABLE %s RENAME COLUMN %I TO %I', tbl, {temporary}, {col});
+",
+                    literal(&format!("{}{collate}", plain.type_name))
+                );
+                if plain.not_null {
+                    let _ = writeln!(
+                        replace,
+                        "  EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET NOT NULL', tbl, {col});"
+                    );
+                }
+            }
+        }
+        let _ = write!(
+            restore,
+            "  IF stat_{i} IS NOT NULL AND stat_{i} >= 0 THEN
+    EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET STATISTICS %s', tbl, {col}, stat_{i});
+  END IF;
+  IF opts_{i} IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET (%s)', tbl, {col}, array_to_string(opts_{i}, ', '));
+  END IF;
+  SELECT a.attstorage INTO now_storage FROM pg_attribute a
+   WHERE a.attrelid = tbl AND a.attname = {col} AND NOT a.attisdropped;
+  IF now_storage IS DISTINCT FROM storage_{i} THEN
+    EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET STORAGE %s', tbl, {col},
+      CASE storage_{i} WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL' WHEN 'm' THEN 'MAIN' ELSE 'EXTENDED' END);
+  END IF;
+  IF comp_{i} IN ('p', 'l') THEN
+    EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET COMPRESSION %s', tbl, {col},
+      CASE comp_{i} WHEN 'p' THEN 'pglz' ELSE 'lz4' END);
+  END IF;
+  FOR g IN SELECT x.privilege_type, x.is_grantable,
+                  CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END AS who
+             FROM aclexplode(acl_{i}) x LEFT JOIN pg_roles r ON r.oid = x.grantee
+  LOOP
+    EXECUTE format('GRANT %s (%I) ON TABLE %s TO %s%s', g.privilege_type, {col}, tbl, g.who,
+      CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
+  END LOOP;
+"
+        );
+    }
+    let middle = if middle.is_empty() {
+        String::new()
+    } else {
+        format!("  EXECUTE {};\n", literal(middle))
+    };
+    format!(
+        "DO $morm$
+DECLARE
+  tbl constant regclass := {};
+  old_path constant text := current_setting('search_path');
+  st record;
+  g record;
+  now_storage \"char\";
+  stat_defs text[] := '{{}}';
+  stat_names text[] := '{{}}';
+  stat_targets integer[] := '{{}}';
+  stat_notes text[] := '{{}}';
+{declare}BEGIN
+  -- The extended statistics that name a column, printed qualified.
+  PERFORM set_config('search_path', '', true);
+  FOR st IN
+    SELECT DISTINCT s.oid, pg_get_statisticsobjdef(s.oid) AS def,
+           format('%I.%I', n.nspname, s.stxname) AS qname, s.stxstattarget::integer AS target,
+           obj_description(s.oid, 'pg_statistic_ext') AS note
+      FROM pg_statistic_ext s JOIN pg_namespace n ON n.oid = s.stxnamespace
+      JOIN pg_depend d ON d.classid = 'pg_statistic_ext'::regclass AND d.objid = s.oid
+       AND d.refclassid = 'pg_class'::regclass AND d.refobjid = tbl
+      JOIN pg_attribute a ON a.attrelid = tbl AND a.attnum = d.refobjsubid
+     WHERE a.attname IN ({names})
+     ORDER BY 3
+  LOOP
+    stat_defs := stat_defs || st.def;
+    stat_names := stat_names || st.qname;
+    stat_targets := stat_targets || st.target;
+    stat_notes := stat_notes || st.note;
+  END LOOP;
+  PERFORM set_config('search_path', old_path, true);
+{save}{replace}{middle}{add}{restore}  FOR i IN 1 .. coalesce(array_length(stat_defs, 1), 0) LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_statistic_ext s JOIN pg_namespace n ON n.oid = s.stxnamespace
+                    WHERE format('%I.%I', n.nspname, s.stxname) = stat_names[i]) THEN
+      EXECUTE stat_defs[i];
+      IF stat_targets[i] IS NOT NULL AND stat_targets[i] >= 0 THEN
+        EXECUTE format('ALTER STATISTICS %s SET STATISTICS %s', stat_names[i], stat_targets[i]);
+      END IF;
+      IF stat_notes[i] IS NOT NULL THEN
+        EXECUTE format('COMMENT ON STATISTICS %s IS %L', stat_names[i], stat_notes[i]);
+      END IF;
+    END IF;
+  END LOOP;
+END
+$morm$",
+        regclass(table)
+    )
+}
+
+/// A column's comment, as a statement, when it has one.
+fn column_comment(table: &QualifiedName, name: &str, column: &Column) -> Option<String> {
+    column.comment.as_deref().map(|c| {
+        comment_sql(
+            &CommentTarget::Column(table.clone(), name.to_owned()),
+            Some(c),
+        )
+    })
+}
+
+/// [`OpKind::DropExpression`]'s statements.
+fn drop_expression_sql(table: &QualifiedName, name: &str, column: &Column) -> Vec<String> {
+    if column.generated.as_ref().is_none_or(|g| g.stored) {
+        return vec![format!(
+            "ALTER TABLE {} ALTER COLUMN {} DROP EXPRESSION",
+            qualified(table),
+            quote(name)
+        )];
+    }
+    let plain = Column {
+        generated: None,
+        ..column.clone()
+    };
+    let mut out = vec![rebuild_sql(table, &[(name, Replace::Copy(&plain))], "")];
+    out.extend(column_comment(table, name, column));
+    out
+}
+
+/// Whether two columns differ only in their generation expression and
+/// comment, and are both generated the same way.
+fn only_expression(from: &Column, to: &Column) -> bool {
+    let bare = |c: &Column| Column {
+        generated: None,
+        comment: None,
+        ..c.clone()
+    };
+    match (&from.generated, &to.generated) {
+        (Some(a), Some(b)) => a.stored == b.stored && bare(from) == bare(to),
+        _ => false,
+    }
+}
+
+/// [`OpKind::SetExpression`]'s statements: `SET EXPRESSION` on Postgres 17
+/// and later when only the expression changes, or else the column dropped
+/// and added back with what it carries; then its comment.
+fn set_expression_sql(
+    table: &QualifiedName,
+    name: &str,
+    from: &Column,
+    to: &Column,
+) -> Vec<String> {
+    let mut body = rebuild_sql(table, &[(name, Replace::Add(to))], "");
+    if only_expression(from, to) {
+        let g = to.generated.as_ref().expect("only_expression checked it");
+        let set = format!(
+            "ALTER TABLE {} ALTER COLUMN {} SET EXPRESSION AS ({})",
+            qualified(table),
+            quote(name),
+            g.expression
+        );
+        // Postgres 17 and 18 change it in place, keeping what depends on it.
+        body = body.replacen(
+            "BEGIN\n",
+            &format!(
+                "BEGIN\n  IF current_setting('server_version_num')::integer >= 170000 THEN\n    \
+                 EXECUTE {};\n    RETURN;\n  END IF;\n",
+                literal(&set)
+            ),
+            1,
+        );
+    }
+    let mut out = vec![body];
+    out.push(comment_sql(
+        &CommentTarget::Column(table.clone(), name.to_owned()),
+        to.comment.as_deref(),
+    ));
+    out
+}
+
+/// Step 30's Q3 (R-1132, R-1199): on Postgres 15 and 16, identity added to
+/// a partitioned table's column leaves its partitions with none, so the op
+/// is refused there.
+fn partitioned_check(table: &QualifiedName, column: &str) -> Preflight {
+    let t = literal(&qualified(table));
+    Preflight {
+        sql: format!(
+            "SELECT current_setting('server_version'), p.relid::regclass::text \
+             FROM pg_class c LEFT JOIN LATERAL pg_partition_tree(c.oid) p ON p.relid <> c.oid \
+             WHERE c.oid = to_regclass({t}) AND c.relkind = 'p' \
+             AND current_setting('server_version_num')::integer < 170000 ORDER BY 2"
+        ),
+        subject: format!(
+            "identity can't be added to column {}.{}",
+            qualified(table),
+            quote(column)
+        ),
+        advice: "Keep the column as it is until the server runs Postgres 17 or later, \
+                 which gives every partition the identity.",
+        reason: Reason::Partitioned,
+    }
+}
+
+/// R-1200 for an op that drops a column, or a table, and with it each
+/// sequence a column of it owns, `OWNED BY` (`serial`'s) or as its
+/// identity: refused while anything depends on such a sequence other than
+/// a default of that column (of any column, for a table) on the table and
+/// on the tables that inherit from it, partitions among them, which go
+/// with it.
+fn dropped_sequences_check(
+    table: &QualifiedName,
+    column: Option<&str>,
+    subject: String,
+    advice: &'static str,
+) -> Preflight {
+    let t = literal(&qualified(table));
+    let only = column
+        .map(|c| format!(" AND a.attname = {}", literal(c)))
+        .unwrap_or_default();
+    Preflight {
+        sql: format!(
+            "WITH RECURSIVE tree(rel) AS (SELECT to_regclass({t})::oid UNION \
+               SELECT i.inhrelid FROM pg_inherits i JOIN tree ON i.inhparent = tree.rel), \
+             cols AS (SELECT a.attrelid AS rel, a.attnum AS num FROM pg_attribute a \
+               WHERE a.attrelid = to_regclass({t}) AND a.attnum > 0 AND NOT a.attisdropped{only}), \
+             seq AS (SELECT DISTINCT d.objid AS oid FROM pg_depend d \
+               JOIN cols ON d.refobjid = cols.rel AND d.refobjsubid = cols.num \
+               JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S' \
+               WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass \
+               AND d.deptype IN ('a', 'i')) \
+             SELECT seq.oid::regclass::text, pg_describe_object(d.classid, d.objid, d.objsubid) \
+             FROM seq JOIN pg_depend d ON d.refclassid = 'pg_class'::regclass \
+               AND d.refobjid = seq.oid \
+             WHERE NOT (d.classid = 'pg_attrdef'::regclass AND EXISTS ( \
+               SELECT 1 FROM pg_attrdef ad JOIN pg_attribute a ON a.attrelid = ad.adrelid \
+               AND a.attnum = ad.adnum WHERE ad.oid = d.objid \
+               AND ad.adrelid IN (SELECT rel FROM tree){only})) \
+             ORDER BY 1, 2"
+        ),
+        subject,
+        advice,
+        reason: Reason::Sequence,
     }
 }

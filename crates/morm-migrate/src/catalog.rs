@@ -660,6 +660,7 @@ impl Reader<'_, '_> {
                         columns: row.get(10),
                         parent: qualified(&row, 11, 12),
                         parent_key: row.get(13),
+                        comment: row.get(9),
                     });
                 }
                 continue;

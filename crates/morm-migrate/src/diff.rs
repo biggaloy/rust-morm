@@ -22,9 +22,11 @@ use morm_core::manifest::{Manifest, Model};
 use morm_core::meta::ConstraintKind as MetaKind;
 
 use crate::error::{Error, Result};
-use crate::ops::{ColumnType, CommentTarget, IdentitySwap, Op, OpKind, identifier};
+use crate::ops::{
+    ColumnType, CommentTarget, IdentitySwap, Op, OpKind, identifier, integer_rank, references,
+};
 use crate::schema::{
-    Column, Constraint, ConstraintKind, Key, QualifiedName, Schema, Sequence, Table,
+    Column, Constraint, ConstraintKind, Identity, Key, QualifiedName, Schema, Sequence, Table,
 };
 
 /// The ops that move a database whose schema reads as `before` to one that
@@ -196,9 +198,41 @@ fn table_ops(
     after: &Schema,
     push: &mut impl FnMut(OpKind),
 ) {
-    // Columns a generated expression change rebuilds: dropped and added
-    // back, with every constraint and index that names them.
-    let mut rebuilt = BTreeSet::new();
+    // Columns whose type or collation changes.
+    let retyped: BTreeSet<&String> = new
+        .columns
+        .iter()
+        .filter(|(c, col)| {
+            old.columns.get(*c).is_some_and(|was| {
+                was.type_name != col.type_name || was.collation != col.collation
+            })
+        })
+        .map(|(c, _)| c)
+        .collect();
+    // A generated column, generated on both sides, whose expression on
+    // either side reads a retyped column: Postgres refuses that type change
+    // while it's there, so the type change's op drops it and adds it back
+    // (S30-2), and it gets no op of its own.
+    let reads = |g: &Column, x: &str| g.generated.as_ref().is_some_and(|e| mentions(&e.expression, x));
+    let carried = |x: &str| -> Vec<(String, Column, Column)> {
+        new.columns
+            .iter()
+            .filter_map(|(c, col)| {
+                let was = old.columns.get(c)?;
+                (was.generated.is_some()
+                    && col.generated.is_some()
+                    && (reads(was, x) || reads(col, x)))
+                .then(|| (c.clone(), was.clone(), col.clone()))
+            })
+            .collect()
+    };
+    let carried_by_type: BTreeSet<String> = retyped
+        .iter()
+        .flat_map(|x| carried(x).into_iter().map(|(c, _, _)| c))
+        .collect();
+    // Columns dropped and added back, by a generation change or a type
+    // change: every constraint and index that names them is rebuilt.
+    let mut rebuilt: BTreeSet<String> = carried_by_type.clone();
     for (c, col) in &new.columns {
         let Some(was) = old.columns.get(c) else {
             push(OpKind::AddColumn {
@@ -208,21 +242,48 @@ fn table_ops(
             });
             continue;
         };
-        if was.generated != col.generated {
-            rebuilt.insert(c.clone());
-            push(OpKind::DropColumn {
-                table: name.clone(),
-                name: c.clone(),
-                column: was.clone(),
-            });
-            push(OpKind::AddColumn {
-                table: name.clone(),
-                name: c.clone(),
-                column: col.clone(),
-            });
+        if carried_by_type.contains(c) {
             continue;
         }
-        column_ops(name, c, was, col, before, after, push);
+        let context = Context {
+            before,
+            after,
+            generated: retyped.contains(c).then(|| carried(c)).unwrap_or_default(),
+            linked: if retyped.contains(c) {
+                linked(name, c, before, after)
+            } else {
+                Vec::new()
+            },
+        };
+        match (&was.generated, &col.generated) {
+            (a, b) if a == b => column_ops(name, c, was, col, context, push),
+            (Some(g), None) => {
+                // It keeps its values (S30-1). A virtual one is copied into
+                // a plain column, which drops what names it.
+                if !g.stored {
+                    rebuilt.insert(c.clone());
+                }
+                push(OpKind::DropExpression {
+                    table: name.clone(),
+                    name: c.clone(),
+                    column: was.clone(),
+                });
+                let plain = Column {
+                    generated: None,
+                    ..was.clone()
+                };
+                column_ops(name, c, &plain, col, context, push);
+            }
+            _ => {
+                rebuilt.insert(c.clone());
+                push(OpKind::SetExpression {
+                    table: name.clone(),
+                    name: c.clone(),
+                    from: was.clone(),
+                    to: col.clone(),
+                });
+            }
+        }
     }
     for (c, col) in &old.columns {
         if !new.columns.contains_key(c) {
@@ -242,6 +303,7 @@ fn table_ops(
     match (&old.primary_key, &old.held_key, declared) {
         (None, Some(held), Some(to)) if !old.key_matches(declared) => {
             let from = Key {
+                comment: held.comment.clone(),
                 name: held.name.clone(),
                 columns: held.columns.clone(),
                 definition: format!(
@@ -254,7 +316,6 @@ fn table_ops(
                 ),
                 deferrable: false,
                 deferred: false,
-                comment: None,
             };
             push(OpKind::ChangePrimaryKey {
                 table: name.clone(),
@@ -262,6 +323,13 @@ fn table_ops(
                 to: to.clone(),
             });
         }
+        // A comment no model declares, on a held key whose partition's
+        // model leaves pk out (S30-15).
+        (None, Some(held), None) if held.comment.is_some() => push(OpKind::SetComment {
+            target: CommentTarget::Constraint(name.clone(), held.name.clone()),
+            from: held.comment.clone(),
+            to: None,
+        }),
         (None, Some(_), _) => {}
         (Some(from), _, Some(to)) => {
             let same = from.name == to.name
@@ -440,15 +508,117 @@ fn constraint_ops(
     }
 }
 
+/// What [`column_ops`] needs beyond the column's two sides.
+struct Context<'s> {
+    before: &'s Schema,
+    after: &'s Schema,
+    /// For a type change, the generated columns it drops and adds back.
+    generated: Vec<(String, Column, Column)>,
+    /// For a type change, the other tables a foreign key on the column
+    /// links it to.
+    linked: Vec<QualifiedName>,
+}
+
+/// A foreign key's columns on its own table, and those it references,
+/// from its definition: `FOREIGN KEY (a, b) REFERENCES s.t(x, y) ...`.
+fn foreign_key_columns(definition: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let list = |text: &str| -> Option<(Vec<String>, String)> {
+        let mut rest = text.strip_prefix('(')?;
+        let mut out = Vec::new();
+        loop {
+            let (word, after) = identifier(rest.trim_start())?;
+            out.push(word);
+            let after = after.trim_start();
+            if let Some(a) = after.strip_prefix(',') {
+                rest = a;
+            } else {
+                return Some((out, after.strip_prefix(')')?.to_owned()));
+            }
+        }
+    };
+    let (own, rest) = list(definition.strip_prefix("FOREIGN KEY ")?)?;
+    let rest = rest.split_once("REFERENCES ")?.1;
+    let (_, rest) = identifier(rest)?;
+    let rest = rest.strip_prefix('.')?;
+    let (_, rest) = identifier(rest)?;
+    let (referenced, _) = list(rest)?;
+    Some((own, referenced))
+}
+
+/// The other tables a foreign key holding `table`'s `column` links it to,
+/// on its own table or on another that references it, among the keys the
+/// diff leaves in place, which a type change on the column rebuilds
+/// (S30-4). Sorted by name.
+fn linked(
+    table: &QualifiedName,
+    column: &str,
+    before: &Schema,
+    after: &Schema,
+) -> Vec<QualifiedName> {
+    let mut out = BTreeSet::new();
+    for (t, old) in &before.tables {
+        let Some(new) = after.tables.get(t) else {
+            continue;
+        };
+        for (k, constraint) in &old.constraints {
+            if new.constraints.get(k) != Some(constraint) {
+                continue;
+            }
+            let (Some(target), Some((own, referenced))) = (
+                references(constraint),
+                foreign_key_columns(&constraint.definition),
+            ) else {
+                continue;
+            };
+            if t == table && own.iter().any(|c| c == column) && target != *table {
+                out.insert(target);
+            } else if target == *table && referenced.iter().any(|c| c == column) && t != table {
+                out.insert(t.clone());
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// An identity's options after its column's type changes to `type_name`:
+/// Postgres gives the sequence the new type, and moves a minimum or a
+/// maximum that was the old type's bound to the new type's.
+fn retyped_identity(identity: &Identity, type_name: &str) -> Identity {
+    let bounds = |t: &str| match t {
+        "smallint" => Some((i64::from(i16::MIN), i64::from(i16::MAX))),
+        "integer" => Some((i64::from(i32::MIN), i64::from(i32::MAX))),
+        "bigint" => Some((i64::MIN, i64::MAX)),
+        _ => None,
+    };
+    let mut out = identity.clone();
+    if let (Some((old_min, old_max)), Some((min, max))) =
+        (bounds(&identity.options.type_name), bounds(type_name))
+    {
+        if out.options.min == old_min {
+            out.options.min = min;
+        }
+        if out.options.max == old_max {
+            out.options.max = max;
+        }
+    }
+    out.options.type_name = type_name.to_owned();
+    out
+}
+
 fn column_ops(
     table: &QualifiedName,
     name: &str,
     was: &Column,
     col: &Column,
-    before: &Schema,
-    after: &Schema,
+    context: Context<'_>,
     push: &mut impl FnMut(OpKind),
 ) {
+    let Context {
+        before,
+        after,
+        generated,
+        linked,
+    } = context;
     let from_type = ColumnType {
         type_name: was.type_name.clone(),
         collation: was.collation.clone(),
@@ -493,8 +663,10 @@ fn column_ops(
         push(OpKind::SetType {
             table: table.clone(),
             column: name.to_owned(),
-            from: from_type,
-            to: to_type,
+            from: from_type.clone(),
+            to: to_type.clone(),
+            generated,
+            linked,
         });
     }
     if was.not_null != col.not_null {
@@ -554,12 +726,28 @@ fn column_ops(
                 });
             }
         }
-        (Some(a), Some(b)) if a != b => push(OpKind::SetIdentity {
-            table: table.clone(),
-            column: name.to_owned(),
-            from: a.clone(),
-            to: b.clone(),
-        }),
+        (Some(a), Some(b)) if a != b => {
+            // A type change moves the sequence's type and bounds itself
+            // (S30-16): what's left is set after it when it widens, on the
+            // new type, and before it when it narrows, on the old type, so
+            // each value fits the type it's set on.
+            let (from, to) = match (
+                integer_rank(&from_type.type_name),
+                integer_rank(&to_type.type_name),
+            ) {
+                (Some(x), Some(y)) if x > y => (a.clone(), retyped_identity(b, &from_type.type_name)),
+                (Some(_), Some(_)) if retyped => (retyped_identity(a, &to_type.type_name), b.clone()),
+                _ => (a.clone(), b.clone()),
+            };
+            if from != to {
+                push(OpKind::SetIdentity {
+                    table: table.clone(),
+                    column: name.to_owned(),
+                    from,
+                    to,
+                });
+            }
+        }
         _ => {}
     }
     if was.comment != col.comment {
