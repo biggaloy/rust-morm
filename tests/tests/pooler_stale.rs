@@ -377,9 +377,10 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
     // Behind a PgBouncer with no prepared statements, 1.20.1, a statement
     // returning a column of a type that isn't built in, such as `s`, can
     // fail with 26000: tokio-postgres looks the type up through a named
-    // statement of its own, which another server session doesn't have. That
-    // is the PR's open question 9, so with the caches off the statement
-    // returning `s` is left out here until the owner decides.
+    // statement of its own, which another server session doesn't have. Step
+    // 15 reads such a column from its text in that mode (R-1314), and its
+    // T-0348 tests it there, so with the caches off the statement returning
+    // `s` is left out here (owner decision, 2026-12-25, Q9).
     let runs = |k: usize| caches_on() || k != 2;
     let mut pids = std::collections::BTreeSet::new();
     for _ in 0..4 {

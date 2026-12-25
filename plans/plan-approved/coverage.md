@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1313 requirements, 347 test obligations.
+Totals: 1314 requirements, 348 test obligations.
 
 ## Requirements
 
@@ -1323,6 +1323,7 @@ Totals: 1313 requirements, 347 test obligations.
 | R-1311 | code | 18 | 0 | - **A unique violation names its field.** Every update form, `.apply()` and `update_each` … |
 | R-1312 | code | 19 | 0 | - **A unique violation names its field.** Every `upsert` and `upsert_many` maps its statem… |
 | R-1313 | code | 17 | 0 | - **Returned rows decode by the column's real type.** The rows `RETURNING` sends back, to … |
+| R-1314 | code | 15 | 0 | - **Behind a pooler with the caches off, a column of a type that isn't built in is read fr… |
 
 ## Test obligations
 
@@ -1675,3 +1676,4 @@ Totals: 1313 requirements, 347 test obligations.
 | T-0345 | trybuild | 56 | a field that is a list of a `PgDomain` over a list type, or of a domain over such a domain… |
 | T-0346 | trybuild | 56 | `#[pg_composite(sql = "..")]` is checked against its field's type: an instant on `date` or… |
 | T-0347 | integration | 15 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |
+| T-0348 | integration | 15 | **Columns of a type that isn't built in behind a caches-off pooler, in the `pooler` job:**… |
