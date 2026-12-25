@@ -1,6 +1,6 @@
 //! T-0318's `loom` case: one model of the machine's lock-free words, run
-//! under every interleaving and every ordering Rust's memory model allows,
-//! which real threads on x86-64 never show. Run as
+//! under every interleaving within its preemption bound and the weak-memory
+//! behaviours `loom` models, which real threads on x86-64 never show. Run as
 //! `RUSTFLAGS="--cfg morm_loom" cargo test --locked --release -p morm --lib stale::loom`.
 //!
 //! Four threads drive the module's own functions, the ones the machine
@@ -24,11 +24,14 @@
 //! generation word's reads and compare-and-swaps relaxed, `loom` finds an
 //! interleaving that breaks (4); with the sequence locks' release fence
 //! after the odd store dropped, one that breaks (2) and one that breaks (3).
-//! It finds none that breaks (1), with either weakened or both: the
-//! sequence lock's release fence comes before the step's swap of the word,
-//! and a prepare's read of the marker ends in an acquire fence, so the
-//! fences alone order a marker before its raise, as T-0318 says (the
-//! owner's answer to fix round 1's question 10, (a)).
+//! With either one weakened, (1) still holds, as T-0318 says: the step's
+//! release fence before its swap of the word and the run's acquire fence
+//! after its load of it synchronize, or the word's own release and acquire
+//! do (the owner's answer to fix round 1's question 10, (a)). With both
+//! weakened, Rust's memory model allows a break of (1), since nothing then
+//! orders the marker's writes before the raise for a run that reads the
+//! raised word, and `loom` doesn't find it: a behaviour it doesn't model
+//! (review 2's S14-20). The test asserts (1) under neither weakening.
 //!
 //! **Why a preemption bound of 3 is complete here** (review 1's S14-8).
 //! With no bound the model doesn't finish: each added preemption multiplies
@@ -37,11 +40,14 @@
 //! atomic operations. A bound limits only how often the scheduler switches
 //! away from a thread that could go on; a switch when a thread ends, blocks
 //! or yields, as a sequence lock's reader does while the sequence is odd,
-//! isn't one. And in every schedule `loom` still tries every value each load
-//! may read under Rust's memory model, so what weak orderings allow is
-//! explored whatever the bound. So a bound misses a break only if every
-//! schedule that shows it needs more preemptions, and each property's
-//! breaks need at most two:
+//! isn't one. Within each schedule `loom` also tries the values each load
+//! may read as it models them, which isn't every behaviour Rust's memory
+//! model allows (its documentation names `SeqCst` and loads reading stores
+//! not yet made), so the argument rests on the schedules: under the
+//! machine's own orderings each property follows by hand from its acquire
+//! and release pairs, so those gaps can't hide a break there (review 2's
+//! S14-20). A bound then misses a break only if every schedule that shows
+//! it needs more preemptions, and each property's breaks need at most two:
 //!
 //! - **(1) and (2):** the run reads the word, then the marker, while the
 //!   step writes the marker and raises the word. One schedule with the step
@@ -225,7 +231,7 @@ fn pass<O: Orders>(check: Check) {
 const BOUND: usize = 3;
 
 /// The model under `O`: every schedule with up to [`BOUND`] preemptions, and
-/// in each, every value each load may read under Rust's memory model.
+/// in each, the values each load may read as `loom` models them.
 fn model<O: Orders>(check: Check) {
     let mut builder = loom::model::Builder::new();
     builder.preemption_bound = Some(BOUND);
