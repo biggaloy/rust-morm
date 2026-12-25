@@ -81,7 +81,8 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("16", "45"): (1, _OWN), ("17", "20"): (1, _OWN),
     ("20", "55"): (1, _PROOF),
     ("30", "01"): (1, _HIST), ("30", "51"): (1, _OWN), ("30", "56"): (1, _CTX),
-    ("30", "32"): (1, _TESTED), ("30", "33"): (2, _CTX + "; and " + _TESTED), ("30", "34"): (1, _TESTED),
+    ("30", "32"): (3, _TESTED + "; and twice " + _OWN + ": step 32 stores and reads `drop_identity`'s "
+                      "next value"),("30", "33"): (2, _CTX + "; and " + _TESTED), ("30", "34"): (1, _TESTED),
     ("30", "57"): (1, _CTX),
     ("32", "30"): (2, _RUNS), ("32", "53"): (1, _OWN),
     ("33", "30"): (2, _RUNS), ("33", "34"): (1, _OWN),
