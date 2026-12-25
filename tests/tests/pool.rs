@@ -1349,11 +1349,14 @@ async fn a_connection_that_returns_25006_or_an_admin_shutdown_is_discarded() {
         .unwrap_err();
     assert!(matches!(e, Error::ReadOnly), "{e}");
     assert_eq!(pid(&replica).await, first);
-    // An admin shutdown while checked out: the statement fails, and the
-    // connection is discarded.
+    // An admin shutdown while checked out, under a running statement: the
+    // statement fails, and the connection is discarded.
     let first = pid(&db).await;
-    simple_rows(&admin, &format!("select pg_terminate_backend({first})")).await;
-    assert!(run(&db, "SELECT 1").await.is_err());
+    let (slow, ()) = tokio::join!(run(&db, "SELECT pg_sleep(5)"), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        simple_rows(&admin, &format!("select pg_terminate_backend({first})")).await;
+    });
+    assert!(slow.is_err());
     assert_ne!(pid(&db).await, first);
 }
 
