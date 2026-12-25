@@ -1,7 +1,7 @@
 //! T-0318's `loom` case: one model of the machine's lock-free words, run
 //! under every interleaving and every ordering Rust's memory model allows,
 //! which real threads on x86-64 never show. Run as
-//! `RUSTFLAGS="--cfg morm_loom" cargo test --locked -p morm --lib stale::loom`.
+//! `RUSTFLAGS="--cfg morm_loom" cargo test --locked --release -p morm --lib stale::loom`.
 //!
 //! Four threads drive the module's own functions, the ones the machine
 //! calls, not copies of them:
@@ -28,8 +28,8 @@
 //!
 //! **Why a preemption bound of 3 is complete here** (review 1's S14-8).
 //! With no bound the model doesn't finish: each added preemption multiplies
-//! its schedules by about eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
-//! about 17 minutes, in release), and the four threads hold about forty
+//! its run time by six to eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
+//! 543 s, in release, one at a time), and the four threads hold about forty
 //! atomic operations. A bound limits only how often the scheduler switches
 //! away from a thread that could go on; a switch when a thread ends, blocks
 //! or yields, as a sequence lock's reader does while the sequence is odd,

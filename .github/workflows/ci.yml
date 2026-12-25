@@ -76,7 +76,7 @@ jobs:
         env:
           RUSTFLAGS: --cfg morm_loom
           CARGO_TARGET_DIR: target/morm-loom
-        run: cargo test --locked -p morm --lib stale::loom
+        run: cargo test --locked --release -p morm --lib stale::loom
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata, and every model registers itself with its enum labels
       # (step 28); ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
