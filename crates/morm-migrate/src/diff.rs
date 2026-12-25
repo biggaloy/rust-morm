@@ -724,6 +724,7 @@ fn column_ops(
                     table: table.clone(),
                     column: name.to_owned(),
                     identity: identity.clone(),
+                    next: None,
                 });
             }
         }
@@ -741,6 +742,7 @@ fn column_ops(
                     table: table.clone(),
                     column: name.to_owned(),
                     identity: identity.clone(),
+                    next: None,
                 });
             }
         }
