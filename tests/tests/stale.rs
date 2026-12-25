@@ -992,11 +992,13 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
         "{F_BAD}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
     ))
     .await;
-    let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"2s\"\n").await;
+    let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"5s\"\n").await;
     warm(&db, 4, "SELECT 1").await;
     let authorized = format!("connection authorized: user={role} database={}", s.name);
     let (r0, a0) = (logged(&refused), logged(&authorized));
-    // Four calls on four connections, failing 0.4 s apart.
+    // Four calls on four connections, failing 0.4 s apart, all inside the
+    // epoch the first starts, with room for a slow runner (fix round 2: at
+    // 2 s, one on CI fell into the next epoch).
     let texts: Vec<String> = (0..4)
         .map(|k| format!("SELECT f_bad() FROM pg_sleep({})", 0.4 * f64::from(k)))
         .collect();
@@ -1010,7 +1012,7 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     );
     // Once the epoch has ended, the next replacement tries beside its old
     // connection first again.
-    tokio::time::sleep(Duration::from_millis(2100)).await;
+    tokio::time::sleep(Duration::from_millis(5100)).await;
     let (r1, a1) = (logged(&refused), logged(&authorized));
     call(&db, "SELECT f_bad()").await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 5);
