@@ -697,6 +697,8 @@ enum Given {
     Ledger,
     /// Held by the op, through `Op::with_stored_value`.
     InHand,
+    /// This value held by the op instead of the one read.
+    Held(&'static str),
     /// Not given.
     Nothing,
 }
@@ -711,17 +713,41 @@ fn code(e: &tokio_postgres::Error) -> String {
 /// on after `makemigrations` read it. As `migrate` does, the value the op
 /// left is read inside the up's transaction; then, as `rollback` does later,
 /// the down runs on a session of its own, given the value as `given` says.
-/// Gives the value read, and the next key an insert gets after the down,
-/// or the down's error code, with the column left without identity.
+/// Gives the next value the value read holds, and the next key an insert
+/// gets after the down, or the down's error code, with the column left
+/// without identity.
 async fn dropped_and_back(
     live: &str,
     model: &str,
     between: &str,
     given: Given,
 ) -> (Option<i128>, String) {
+    let (next, got, _) = dropped_and_back_with(live, model, between, given, false).await;
+    (next, got)
+}
+
+/// [`dropped_and_back`], checking, when `grants` is set, that the
+/// identity's sequence holds [`GRANTEE`]'s grant and the comment again
+/// ([`carried`]) once the down committed, and giving the value read as it
+/// is too.
+async fn dropped_and_back_with(
+    live: &str,
+    model: &str,
+    between: &str,
+    given: Given,
+    grants: bool,
+) -> (Option<i128>, String, Option<String>) {
     let (db, _, up) = setup(live, model, "drop_identity").await;
     let client = db.session().client();
     run(client, between).await;
+    // The identity's sequence's privileges, as text, in order.
+    let acl_sql = "SELECT array_agg(x::text ORDER BY x::text)::text FROM pg_class c, \
+                   unnest(c.relacl) x WHERE c.oid = pg_get_serial_sequence('d', 'id')::regclass";
+    let acl_before: Option<String> = if grants {
+        one(client, acl_sql).await
+    } else {
+        None
+    };
     let op = up
         .ops()
         .find(|op| op.name() == "drop_identity")
@@ -740,18 +766,33 @@ async fn dropped_and_back(
     }
     let value = stored.read(client).await.unwrap();
     run(client, "COMMIT").await;
+    let next = match &value {
+        Some(v) => {
+            let text: String = client
+                .query_one("SELECT ($1::text::jsonb->>'next')", &[v])
+                .await
+                .unwrap()
+                .get(0);
+            Some(text.parse::<i128>().unwrap())
+        }
+        None => None,
+    };
     let identity = "SELECT attidentity::text FROM pg_attribute \
                     WHERE attrelid = 'd'::regclass AND attname = 'id'";
     assert_eq!(one::<String>(client, identity).await, "", "the up left it");
     let down = match given {
-        Given::InHand => plan(vec![op.with_stored_value(value.unwrap())]).inverse(),
+        Given::InHand => plan(vec![op.with_stored_value(value.clone().unwrap())]).inverse(),
+        Given::Held(held) => plan(vec![op.with_stored_value(held)]).inverse(),
         _ => up.inverse(),
     };
     let later = second(&db).await;
     assert_eq!(stored.read(&later).await.unwrap(), None);
     run(&later, "BEGIN").await;
     if given == Given::Ledger {
-        stored.give(&later, value.unwrap()).await.unwrap();
+        stored
+            .give(&later, value.as_deref().unwrap())
+            .await
+            .unwrap();
     }
     let mut failed = None;
     for s in down.steps[0].statements() {
@@ -767,6 +808,14 @@ async fn dropped_and_back(
         failed
     } else {
         run(&later, "COMMIT").await;
+        if grants {
+            let seq: String = one(&later, "SELECT pg_get_serial_sequence('d', 'id')").await;
+            carried(&later, &seq).await;
+            if !matches!(given, Given::Held(_)) {
+                let acl_after: Option<String> = one(&later, acl_sql).await;
+                assert_eq!(acl_after, acl_before, "the same privileges");
+            }
+        }
         match later
             .query_one("INSERT INTO d (v) VALUES (0) RETURNING id::bigint", &[])
             .await
@@ -777,7 +826,7 @@ async fn dropped_and_back(
     };
     drop(later);
     db.drop().await.unwrap();
-    (value, got)
+    (next, got, value)
 }
 
 // drop_identity's undo: the identity's sequence's next value is read on the
@@ -866,6 +915,49 @@ async fn a_dropped_identity_comes_back_from_the_next_value_read_on_its_database(
         back(down_used_up, "", Given::Ledger).await,
         (Some(-4), "2200H".into())
     );
+}
+
+// drop_identity's undo carries the identity's sequence's privileges and
+// comment through the same setting as its next value: with SELECT and
+// UPDATE on the sequence granted to a role and a comment on it, the down,
+// given the value from the ledger on another session or in hand, leaves the
+// identity's new sequence with the same privileges, the role holding both,
+// and the comment. A grant held for a role that no longer exists is left
+// out with a warning and the down still runs; a privilege that isn't a
+// sequence's refuses with nothing changed.
+// covers: T-0274, R-1132
+#[tokio::test]
+async fn a_dropped_identity_comes_back_with_its_sequences_privileges_and_comment() {
+    role(GRANTEE, "NOLOGIN").await;
+    let model = "CREATE TABLE d (id integer NOT NULL PRIMARY KEY, v integer);";
+    let live = "CREATE TABLE d (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+                v integer); \
+                INSERT INTO d (v) SELECT 0 FROM generate_series(1, 5); \
+                DELETE FROM d WHERE id > 3; \
+                GRANT SELECT, UPDATE ON SEQUENCE d_id_seq TO morm_t0274; \
+                COMMENT ON SEQUENCE d_id_seq IS 'keys';";
+    for given in [Given::Ledger, Given::InHand] {
+        let (next, got, value) = dropped_and_back_with(live, model, "", given, true).await;
+        assert_eq!((next, got.as_str()), (Some(6), "6"));
+        let value = value.unwrap();
+        assert!(value.contains(GRANTEE) && value.contains("keys"), "{value}");
+    }
+    // Given nothing, the down still refuses and changes nothing.
+    let (_, got, _) = dropped_and_back_with(live, model, "", Given::Nothing, false).await;
+    assert_eq!(got, "P0001");
+    // A role gone since the up is left out; the others are granted again.
+    let gone = r#"{"next": 6, "note": "keys", "grants": [
+        {"privilege": "SELECT", "grantable": false, "grantee": "morm_t0274_gone"},
+        {"privilege": "SELECT", "grantable": false, "grantee": "morm_t0274"},
+        {"privilege": "UPDATE", "grantable": false, "grantee": "morm_t0274"}]}"#;
+    let (_, got, _) = dropped_and_back_with(live, model, "", Given::Held(gone), true).await;
+    assert_eq!(got, "6");
+    // A privilege that isn't a sequence's, as an edited ledger might hold,
+    // refuses with nothing changed.
+    let bad = r#"{"next": 6, "grants": [
+        {"privilege": "SELECT TO PUBLIC; --", "grantable": false, "grantee": null}]}"#;
+    let (_, got, _) = dropped_and_back_with(live, model, "", Given::Held(bad), false).await;
+    assert_eq!(got, "P0001");
 }
 
 // A descending identity never gives a key twice: R-1132's op, on a column

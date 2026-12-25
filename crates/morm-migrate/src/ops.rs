@@ -208,7 +208,8 @@ pub enum OpKind {
     /// `ADD GENERATED ... AS IDENTITY` on a column with no default, with its
     /// sequence set past the column's highest value, or its lowest for a
     /// negative increment (R-1132), and, as [`OpKind::DropIdentity`]'s
-    /// inverse, at least as far as the dropped identity's next value.
+    /// inverse, at least as far as the dropped identity's next value, with
+    /// its sequence's privileges and comment.
     AddIdentity {
         /// The table.
         table: QualifiedName,
@@ -217,20 +218,20 @@ pub enum OpKind {
         /// The identity.
         identity: Identity,
         /// `true` as [`OpKind::DropIdentity`]'s inverse: it reads the
-        /// dropped identity's next value from the setting
-        /// [`StoredValue::setting`] names, which the command running it
-        /// gives ([`StoredValue::give`]), and refuses, changing nothing,
-        /// when it isn't given; `false` from the diff.
+        /// dropped identity's next value, privileges and comment from the
+        /// setting [`StoredValue::setting`] names, which the command
+        /// running it gives ([`StoredValue::give`]), and refuses, changing
+        /// nothing, when it isn't given; `false` from the diff.
         stored: bool,
-        /// A next value given in hand ([`Op::with_stored_value`]), which
+        /// A stored value given in hand ([`Op::with_stored_value`]), which
         /// the op gives that setting itself before it reads it.
-        next: Option<i128>,
+        next: Option<String>,
     },
     /// `DROP IDENTITY`, refused by its preflight while anything other than
     /// its column depends on the identity's sequence (R-1200). It first
-    /// takes the sequence's lock and reads its next value into the setting
-    /// [`StoredValue::setting`] names, for [`Op::stored_value`] to read in
-    /// the same transaction (R-1132).
+    /// takes the sequence's lock and reads its next value, privileges and
+    /// comment into the setting [`StoredValue::setting`] names, for
+    /// [`Op::stored_value`] to read in the same transaction (R-1132).
     DropIdentity {
         /// The table.
         table: QualifiedName,
@@ -238,10 +239,10 @@ pub enum OpKind {
         column: String,
         /// The identity, which the inverse adds back.
         identity: Identity,
-        /// The next value, when it's given in hand through
+        /// The stored value, when it's given in hand through
         /// [`Op::with_stored_value`], which the inverse then gives itself;
         /// `None` from the diff.
-        next: Option<i128>,
+        next: Option<String>,
     },
     /// `SET GENERATED` and the identity's sequence options.
     SetIdentity {
@@ -641,9 +642,11 @@ impl Preflight {
 
 /// A value an op's inverse needs from the database the op ran on, read in
 /// the op's own transaction: for `drop_identity`, its identity's
-/// sequence's next value, which the op reads under the sequence's lock just
-/// before it drops the identity and leaves in a setting local to the
-/// transaction. `migrate` reads it there ([`StoredValue::read`]) before
+/// sequence's next value, privileges and comment, which the op reads under
+/// the sequence's lock just before it drops the identity and leaves in a
+/// setting local to the transaction, as one JSON object's text
+/// (`{"next": ..., "grants": [...], "note": ...}`), which Rust keeps as it
+/// is and only Postgres reads. `migrate` reads it there ([`StoredValue::read`]) before
 /// the step commits and records it in its ledger; `rollback` gives it back
 /// ([`StoredValue::give`]) in the down step's transaction, where the
 /// inverse reads it (R-1132).
@@ -660,8 +663,8 @@ impl StoredValue {
         &self.setting
     }
 
-    /// One `SELECT` whose one row holds the value as text, an integer, or
-    /// `NULL` when the op didn't run in this transaction.
+    /// One `SELECT` whose one row holds the value as text, or `NULL` when
+    /// the op didn't run in this transaction.
     pub fn sql(&self) -> String {
         format!(
             "SELECT NULLIF(pg_catalog.current_setting({}, true), '')",
@@ -671,32 +674,33 @@ impl StoredValue {
 
     /// Reads it on `client`, inside the transaction the op ran in: `None`
     /// when it didn't run there.
-    pub async fn read(&self, client: &impl GenericClient) -> Result<Option<i128>> {
+    pub async fn read(&self, client: &impl GenericClient) -> Result<Option<String>> {
         let row = client.query_one(self.sql().as_str(), &[]).await?;
-        let Some(text) = row.get::<_, Option<String>>(0) else {
-            return Ok(None);
-        };
-        text.parse().map(Some).map_err(|_| Error::Refused {
-            message: format!("the stored value {text:?} isn't an integer").into(),
-        })
+        Ok(row.get::<_, Option<String>>(0))
     }
 
     /// The `SELECT` that gives `value` to the inverse, for the rest of the
     /// transaction it runs in.
-    pub fn give_sql(&self, value: i128) -> String {
-        format!(
-            "SELECT pg_catalog.set_config({}, {}, true)",
-            literal(&self.setting),
-            literal(&value.to_string())
-        )
+    pub fn give_sql(&self, value: &str) -> String {
+        give_sql(&self.setting, value)
     }
 
     /// Gives `value` to the inverse on `client`, inside the transaction
     /// the inverse runs in, before it runs.
-    pub async fn give(&self, client: &impl GenericClient, value: i128) -> Result<()> {
+    pub async fn give(&self, client: &impl GenericClient, value: &str) -> Result<()> {
         client.query_one(self.give_sql(value).as_str(), &[]).await?;
         Ok(())
     }
+}
+
+/// The `SELECT` that gives `value` to `setting` for the rest of the
+/// transaction.
+fn give_sql(setting: &str, value: &str) -> String {
+    format!(
+        "SELECT pg_catalog.set_config({}, {}, true)",
+        literal(setting),
+        literal(value)
+    )
 }
 
 /// The setting `table`'s `column`'s stored value is kept in: a custom
@@ -717,7 +721,7 @@ fn stored_setting(table: &QualifiedName, column: &str) -> String {
 impl Op {
     /// The value its inverse needs from the database the op runs on:
     /// `Some` for `drop_identity`, its identity's sequence's next value,
-    /// which the op leaves for [`StoredValue::read`] in its transaction;
+    /// privileges and comment, which the op leaves for [`StoredValue::read`] in its transaction;
     /// `None` for every other kind. Step 32 stores what it gives in
     /// `op_data`, so `migrate` and `rollback` need no models.
     pub fn stored_value(&self) -> Option<StoredValue> {
@@ -729,13 +733,15 @@ impl Op {
         }
     }
 
-    /// This op, holding `value`, a next value in hand, so its inverse gives
-    /// it to itself and needs nothing given: `drop_identity`'s inverse then
-    /// starts the identity from it, as it would from the value
-    /// [`Op::stored_value`] read. Any other kind is given back unchanged.
-    pub fn with_stored_value(mut self, value: i128) -> Op {
+    /// This op, holding `value`, a stored value in hand, as
+    /// [`StoredValue::read`] gives it, so its inverse gives it to itself
+    /// and needs nothing given: `drop_identity`'s inverse then starts the
+    /// identity from it, with its privileges and comment, as it would from
+    /// the value [`Op::stored_value`] read. Any other kind is given back
+    /// unchanged.
+    pub fn with_stored_value(mut self, value: impl Into<String>) -> Op {
         if let OpKind::DropIdentity { next, .. } = &mut self.kind {
-            *next = Some(value);
+            *next = Some(value.into());
         }
         self
     }
@@ -1439,7 +1445,7 @@ impl OpKind {
                 identity,
                 stored,
                 next,
-            } => add_identity_sql(table, column, identity, *stored, *next),
+            } => add_identity_sql(table, column, identity, *stored, next.as_deref()),
             OpKind::DropIdentity { table, column, .. } => drop_identity_sql(table, column),
             OpKind::SetIdentity {
                 table, column, to, ..
@@ -2368,6 +2374,7 @@ DECLARE
   ident_inc bigint;
   acl aclitem[];
   note text;
+  kept jsonb;
   owner name;
   target_seq text;
   target_oid oid;
@@ -2416,34 +2423,32 @@ fn direction(inc: i64) -> Direction {
 /// column's highest value, or its lowest for a negative increment, in the
 /// same transaction, under the lock `ADD GENERATED` takes; on an empty
 /// table it stays at its start. As `drop_identity`'s inverse (`stored`),
-/// it first reads the dropped identity's next value from its setting,
-/// refusing, with nothing changed, when no value was given, and starts the
-/// identity from it when it's further along; a value given in hand
-/// (`next`) is given to that setting first.
+/// it first reads the dropped identity's next value, privileges and
+/// comment from its setting, refusing, with nothing changed, when no value
+/// was given, starts the identity from that value when it's further along,
+/// and gives the identity's new sequence those privileges and that comment;
+/// a value given in hand (`next`) is given to that setting first.
 fn add_identity_sql(
     table: &QualifiedName,
     column: &str,
     identity: &Identity,
     stored: bool,
-    next: Option<i128>,
+    next: Option<&str>,
 ) -> Vec<String> {
     let d = direction(identity.options.increment);
     let setting = stored_setting(table, column);
     let mut out = Vec::new();
     if let Some(v) = next {
-        out.push(format!(
-            "SELECT pg_catalog.set_config({}, {}, true)",
-            literal(&setting),
-            literal(&v.to_string())
-        ));
+        out.push(give_sql(&setting, v));
     }
     let mut body = do_header(table, column);
     if stored {
         let _ = write!(
             body,
-            "  -- The next value drop_identity read on this database, which the
-  -- command running this down gives from its ledger.
-  nxt := nullif(current_setting({set}, true), '')::numeric;
+            "  -- The next value, privileges and comment drop_identity read on this
+  -- database, which the command running this down gives from its ledger.
+  kept := nullif(current_setting({set}, true), '')::jsonb;
+  nxt := (kept->>'next')::numeric;
   IF nxt IS NULL THEN
     RAISE EXCEPTION 'the next value drop_identity read for %.% isn''t given in the setting %', tbl, col, {set}
       USING HINT = 'run this down through morm-admin mgr rollback, which gives it from the ledger';
@@ -2470,22 +2475,61 @@ fn add_identity_sql(
   ELSIF hi IS NOT NULL THEN
     PERFORM setval(ident, hi::bigint, true);
   END IF;
-END
-$morm$",
+",
         identity_sql(identity).replace('\'', "''"),
         column_sequence('i'),
         furthest = d.furthest,
         ahead = d.ahead,
         bound = d.bound,
     );
+    if stored {
+        body.push_str(RESTORE_GRANTS);
+    }
+    body.push_str("END\n$morm$");
     out.push(body);
     out
 }
 
+/// The statements, in `drop_identity`'s inverse's `DO` block, that give
+/// the identity's new sequence the privileges and comment `kept` holds, as
+/// [`COPY_GRANTS`] does for R-1199's op: with `grants` an array, the
+/// owner's default ones are revoked and each one held is granted again; a
+/// grant to a role that no longer exists is left out with a warning naming
+/// it, as there's no one to give it to.
+const RESTORE_GRANTS: &str = "\
+  -- The dropped sequence's privileges and comment, on the new one.
+  IF jsonb_typeof(kept->'grants') = 'array' THEN
+    EXECUTE format('REVOKE ALL ON SEQUENCE %s FROM PUBLIC', ident_seq);
+    EXECUTE format('REVOKE ALL ON SEQUENCE %s FROM %I', ident_seq,
+      (SELECT r.rolname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner WHERE c.oid = ident));
+    FOR g IN SELECT x->>'privilege' AS privilege, coalesce((x->>'grantable')::boolean, false) AS grantable,
+                    x->>'grantee' AS grantee
+               FROM jsonb_array_elements(kept->'grants') x
+    LOOP
+      IF g.privilege IS NULL OR g.privilege NOT IN ('SELECT', 'UPDATE', 'USAGE') THEN
+        RAISE EXCEPTION 'the stored privilege % on %.%''s sequence isn''t a sequence privilege', g.privilege, tbl, col;
+      END IF;
+      IF g.grantee IS NOT NULL AND to_regrole(quote_ident(g.grantee)) IS NULL THEN
+        RAISE WARNING 'role % no longer exists, so % on the sequence of %.% isn''t granted to it again',
+          g.grantee, g.privilege, tbl, col;
+        CONTINUE;
+      END IF;
+      EXECUTE format('GRANT %s ON SEQUENCE %s TO %s%s', g.privilege, ident_seq,
+        coalesce(quote_ident(g.grantee), 'PUBLIC'),
+        CASE WHEN g.grantable THEN ' WITH GRANT OPTION' ELSE '' END);
+    END LOOP;
+  END IF;
+  IF kept->>'note' IS NOT NULL THEN
+    EXECUTE format('COMMENT ON SEQUENCE %s IS %L', ident_seq, kept->>'note');
+  END IF;
+";
+
 /// R-1132: `DROP IDENTITY`, after taking its sequence's lock with a
 /// same-value `ALTER SEQUENCE`, so no `nextval` runs in between, and
-/// reading its next value into the setting its inverse reads, local to
-/// the transaction, where [`StoredValue::read`] finds it.
+/// reading its next value, privileges (`grants`: `null` for the default
+/// ones, else each grant, `grantee` `null` for `PUBLIC`) and comment into
+/// the setting its inverse reads, as one JSON object's text, local to the
+/// transaction, where [`StoredValue::read`] finds it.
 fn drop_identity_sql(table: &QualifiedName, column: &str) -> Vec<String> {
     let mut body = do_header(table, column);
     let _ = write!(
@@ -2494,7 +2538,17 @@ fn drop_identity_sql(table: &QualifiedName, column: &str) -> Vec<String> {
   EXECUTE format('ALTER SEQUENCE %s INCREMENT BY %s', ident_seq, ident_inc);
   EXECUTE format('SELECT CASE WHEN is_called THEN last_value::numeric + %s ELSE last_value::numeric END FROM %s',
     ident_inc, ident_seq) INTO nxt;
-  PERFORM set_config({}, nxt::text, true);
+  SELECT c.relacl, obj_description(c.oid, 'pg_class') INTO acl, note
+    FROM pg_class c WHERE c.oid = ident;
+  PERFORM set_config({}, jsonb_build_object(
+    'next', nxt,
+    'grants', CASE WHEN acl IS NULL THEN NULL ELSE coalesce(
+      (SELECT jsonb_agg(jsonb_build_object('privilege', a.privilege_type, 'grantable', a.is_grantable,
+                'grantee', r.rolname) ORDER BY r.rolname NULLS FIRST, a.privilege_type)
+         FROM aclexplode(acl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
+        WHERE a.grantee = 0 OR r.oid IS NOT NULL),
+      '[]'::jsonb) END,
+    'note', note)::text, true);
   EXECUTE format('ALTER TABLE %s ALTER COLUMN %I DROP IDENTITY', tbl, col);
 END
 $morm$",

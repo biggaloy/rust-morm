@@ -102,14 +102,13 @@ pub async fn keep_stored(client: &Client, step: &morm_migrate::plan::Step) {
             continue;
         };
         if let Some(value) = stored.read(client).await.unwrap() {
-            run(
-                client,
-                &format!(
-                    "SELECT set_config('{}', '{value}', false)",
-                    stored.setting()
-                ),
-            )
-            .await;
+            client
+                .query_one(
+                    "SELECT set_config($1, $2, false)",
+                    &[&stored.setting(), &value],
+                )
+                .await
+                .unwrap();
         }
     }
 }

@@ -258,9 +258,23 @@ fn identity_changes_pick_their_op() {
     let down = drop[0].inverse().sql().join("\n");
     assert!(down.contains(stored.setting()), "{down}");
     assert!(down.contains("RAISE EXCEPTION"), "{down}");
+    // The same setting carries the sequence's privileges and comment, which
+    // the down gives the identity's new sequence (Q4).
+    let up = drop[0].sql()[0].clone();
+    assert!(
+        up.contains("c.relacl") && up.contains("obj_description"),
+        "{up}"
+    );
+    assert!(up.find("relacl") < up.find("DROP IDENTITY"), "{up}");
+    assert!(down.contains("GRANT %s ON SEQUENCE"), "{down}");
+    assert!(down.contains("COMMENT ON SEQUENCE"), "{down}");
     // In hand, the inverse gives the value to that setting itself.
-    let held = drop[0].clone().with_stored_value(6).inverse().sql();
-    assert_eq!(held[0], stored.give_sql(6));
+    let held = drop[0]
+        .clone()
+        .with_stored_value(r#"{"next": 6}"#)
+        .inverse()
+        .sql();
+    assert_eq!(held[0], stored.give_sql(r#"{"next": 6}"#));
     assert!(drop[0].inverse().stored_value().is_none());
     // Only the partitioned check of Q3 (S30-7).
     assert_eq!(diff(&bare, &with_identity)[0].preflight().len(), 1);
@@ -533,7 +547,7 @@ fn every_op_has_an_inverse_whose_inverse_is_the_op() {
                 column: column.clone(),
                 identity: identity.clone(),
                 stored: true,
-                next: *next,
+                next: next.clone(),
             }),
             _ => op.clone(),
         };
