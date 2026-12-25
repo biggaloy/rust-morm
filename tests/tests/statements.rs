@@ -374,6 +374,38 @@ async fn fragments_count_from_1_and_run_renumbered_with_their_casts() {
     }
 }
 
+// covers: R-1221, R-0433, T-0281
+#[tokio::test]
+async fn a_string_continued_on_the_next_line_is_read_as_postgres_reads_it() {
+    // Review 1's S14-1: whitespace holding a newline between two quoted parts
+    // continues the string in the mode it started in, so no `$n` in the later
+    // part is a parameter. Each fragment ends `|| $1`, its one real parameter.
+    let s = scene("continued").await;
+    let db = s.db("max = 1\n").await;
+    let cases = [
+        ("E'x'\n'\\' $1 \\''", "x' $1 'P"),
+        ("E'x' -- c\n'\\' $1 \\''", "x' $1 'P"),
+        ("e'x'\r\n\t'\\' $1 \\''", "x' $1 'P"),
+        ("'x'\n'\\'", "x\\P"),
+        ("'x' -- $1\n-- $1\n'$1'", "x$1P"),
+        ("N'a'\n'b $1'", "ab $1P"),
+        ("U&'a'\n'!0041 $1' UESCAPE '!'", "aA $1P"),
+        ("(B'1'\n'0')::text", "10P"),
+        ("(X'f'\n'0')::text", "11110000P"),
+    ];
+    for (part, want) in cases {
+        let mut sql = String::from("SELECT ");
+        morm::__private::scan_fragment(&format!("{part} || $1"), 1, &["text"], &mut sql).unwrap();
+        assert_eq!(sql, format!("SELECT {part} || ($1::text)"), "{part:?}");
+        let p = "P".to_owned();
+        let values: [&dyn morm::Param; 1] = [&p];
+        for cache in [Cache::Statement, Cache::None] {
+            let rows = q(&db, &sql, &values[..], cache).await.unwrap();
+            assert_eq!(text(&rows[0], 0), want, "{part:?} {cache:?}");
+        }
+    }
+}
+
 // covers: R-1220, R-0716, T-0282
 #[tokio::test]
 async fn a_cast_parameter_works_in_every_position() {

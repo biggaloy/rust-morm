@@ -8,9 +8,13 @@
 //! `""`, and `U&".."`; `--` comments and nested `/* */` comments; dollar quotes
 //! `$$..$$` and `$tag$..$tag$`; identifiers that hold `$`, such as `a$1`; and
 //! operators, split as Postgres splits them, so a `--` or `/*` inside a run of
-//! operator characters starts a comment there. Strings are read as
-//! `standard_conforming_strings = on` reads them, Postgres's default since 9.1,
-//! so a backslash in `'..'` is an ordinary character.
+//! operator characters starts a comment there. A string literal followed by
+//! whitespace holding a newline (`--` comments included) and another `'` goes
+//! on in the mode it started in, as `scan.l`'s `quotecontinue` reads it, so a
+//! part after `E'..'` is read with backslashes too. Strings are read as
+//! `standard_conforming_strings = on` reads them, which every session morm
+//! opens sends at startup (and checks at start where a pooler drops it), so a
+//! backslash in `'..'` is an ordinary character.
 
 use std::fmt;
 
@@ -302,11 +306,44 @@ fn quoted(b: &[u8], from: usize, q: u8, backslash: bool) -> Result<usize, ScanEr
                 i += 2;
                 continue;
             }
+            if q == b'\'' {
+                if let Some(next) = continued(b, i + 1) {
+                    // `scan.l`'s quotecontinue: the literal goes on, in the
+                    // mode it started in.
+                    i = next;
+                    continue;
+                }
+            }
             return Ok(i + 1);
         }
         i += 1;
     }
     Err(ScanError::Unterminated)
+}
+
+/// Where a string literal closed just before `from` goes on, if it does:
+/// `scan.l`'s `quotecontinue`, whitespace holding at least one newline, `--`
+/// comments included, then a `'`. Returns the index just after that `'`.
+/// `'a' 'b'` on one line doesn't continue; Postgres refuses it.
+fn continued(b: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    let mut newline = false;
+    loop {
+        match *b.get(i)? {
+            b'\n' | b'\r' => {
+                newline = true;
+                i += 1;
+            }
+            b' ' | b'\t' | 0x0b | 0x0c => i += 1,
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                while i < b.len() && b[i] != b'\n' && b[i] != b'\r' {
+                    i += 1;
+                }
+            }
+            b'\'' if newline => return Some(i + 1),
+            _ => return None,
+        }
+    }
 }
 
 /// A token starting with `$`: a parameter `$n`, a dollar-quoted body
@@ -446,6 +483,54 @@ mod tests {
         // A prefix letter that ends an identifier isn't a prefix.
         let (out, _) = scan("name'$1' || $1", 1, &["text"]).unwrap();
         assert_eq!(out, "name'$1' || ($1::text)");
+    }
+
+    // covers: R-1221, R-0433, T-0281
+    #[test]
+    fn a_string_continued_on_the_next_line_keeps_its_mode() {
+        // Review 1's case: Postgres reads the second part as an escape string
+        // too, so `\'` escapes the quote and `$1` is text.
+        for between in ["\n", " -- c\n", "\r\n  ", "\n-- c\n\t", " \t\n\n"] {
+            let text = format!(r"E'x'{between}'\' $1 \''");
+            let (out, _) = scan(&format!("{text} = $1"), 3, &["text"]).unwrap();
+            assert_eq!(out, format!("{text} = ($3::text)"), "{between:?}");
+        }
+        // Each mode, continued: `$1` in the second part stays text, and a
+        // real `$1` after it is renumbered.
+        for start in [
+            "'a'", "E'a'", "e'a'", "B'0'", "X'f'", "N'a'", "U&'a'", "'it''s'",
+        ] {
+            let text = format!("{start}\n'$1 '' $1'");
+            let (out, _) = scan(&format!("{text} || $1"), 2, &["text"]).unwrap();
+            assert_eq!(out, format!("{text} || ($2::text)"), "{start}");
+        }
+        // A standard string continued is read standard: the backslash is
+        // ordinary and the quote after it closes the string.
+        let (out, _) = scan("'x'\n'\\' || $1 || ''", 1, &["text"]).unwrap();
+        assert_eq!(out, "'x'\n'\\' || ($1::text) || ''");
+        // An escape string's continued part holds an escaped quote and then
+        // a third part.
+        let text = "E'a'\n'\\' $1'\n'$1'";
+        let (out, _) = scan(&format!("{text} $1"), 1, &["int4"]).unwrap();
+        assert_eq!(out, format!("{text} ($1::int4)"));
+        // A continued U& string's UESCAPE follows the last part.
+        let text = "U&'a'\n'!0041 $1' UESCAPE '!'";
+        let (out, _) = scan(&format!("{text} = $1"), 1, &["text"]).unwrap();
+        assert_eq!(out, format!("{text} = ($1::text)"));
+        // No newline: not a continuation (Postgres refuses `'a' 'b'`), and a
+        // block comment isn't the whitespace `scan.l` allows.
+        let (out, _) = scan(r"E'a' '\' $1 ''", 1, &["int4"]).unwrap();
+        assert_eq!(out, r"E'a' '\' ($1::int4) ''");
+        let (out, _) = scan("E'a' /*\n*/ '\\' $1 ''", 1, &["int4"]).unwrap();
+        assert_eq!(out, "E'a' /*\n*/ '\\' ($1::int4) ''");
+        // A quoted name doesn't continue.
+        let (out, _) = scan("\"a\"\n\"b\" $1", 1, &["int4"]).unwrap();
+        assert_eq!(out, "\"a\"\n\"b\" ($1::int4)");
+        // A continued part left open is unterminated.
+        assert_eq!(
+            scan("E'a'\n'\\' $1", 1, &["int4"]),
+            Err(ScanError::Unterminated)
+        );
     }
 
     // covers: R-1221, T-0281
