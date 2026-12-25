@@ -74,6 +74,7 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("14", "39"): (2, "names the steps that build shadow indexes, as the reason for the name mapping this "
                       "step's text states in full (`_morm_new_<name>`)"),
     ("14", "52"): (1, "the same sentence as step 39's"),
+    ("14", "15"): (2, "says the decoder choice moved to step 15 (owner decision, 2026-12-25); this step builds none of it"),
     ("14", "60"): (1, "the same sentence as step 39's"),
     ("16", "45"): (1, _OWN), ("17", "20"): (1, _OWN),
     ("20", "55"): (1, _PROOF),

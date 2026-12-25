@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1308 requirements, 346 test obligations.
+Totals: 1312 requirements, 347 test obligations.
 
 ## Requirements
 
@@ -1113,7 +1113,7 @@ Totals: 1308 requirements, 346 test obligations.
 | R-1101 | code | 40 | 0 | - **Answering a decision at `rehearse`.** `rehearse` runs step 33's preflight, with each o… |
 | R-1102 | code | 59 | 0 | - **What the walk lists.** R-1038's walk can find anything, and it keeps only what carries… |
 | R-1103 | code | 13 | 0 | - **Reading a column whose type changed.** A migration can change a column's type under a … |
-| R-1104 | code | 14 | 0 | - **Decoding follows the column's real type.** When a statement is prepared, morm reads ea… |
+| R-1104 | code | 14 | 0 | - **Parameters are converted where they're written.** Every statement is prepared with eac… |
 | R-1105 | code | 48 | 0 | - Reading a column whose type changed: `from_row_as` with a narrower field's per-value ran… |
 | R-1106 | doc | 50 | 0 | The README says this plainly, beside the `Decimal` and `Numeric` rows. `Decimal` holds up … |
 | R-1107 | doc | 50 | 0 | The README says this plainly, beside the rolling deploy rows. A type change never stops a … |
@@ -1318,6 +1318,10 @@ Totals: 1308 requirements, 346 test obligations.
 | R-1306 | code | 50 | 0 | **A new Postgres major is supported only once CI runs it.** Before a release, its README … |
 | R-1307 | code | 07 | 0 | - **A `#[morm::columns]` set in a body.** A set gets a `Deserialize` the macro writes, whi… |
 | R-1308 | code | 56 | 0 | - **Composite field types.** A `PgComposite` field's type has a text form inside a composi… |
+| R-1309 | code | 15 | 0 | - **Decoding follows the column's real type.** When a statement is prepared, morm reads ea… |
+| R-1310 | code | 17 | 0 | - **A unique violation names its field.** Every insert, `insert_many` and `insert_stream` … |
+| R-1311 | code | 18 | 0 | - **A unique violation names its field.** Every update form, `.apply()` and `update_each` … |
+| R-1312 | code | 19 | 0 | - **A unique violation names its field.** Every `upsert` and `upsert_many` maps its statem… |
 
 ## Test obligations
 
@@ -1544,7 +1548,7 @@ Totals: 1308 requirements, 346 test obligations.
 | T-0219 | integration | 59 | **A widening's fixed line, on Postgres 15–18:** the decision for `numeric(6,2)` to `numeri… |
 | T-0220 | integration | 41 | **`check_schema`'s type families, on Postgres 15–18:** each of these passes: an `i32` fiel… |
 | T-0221 | integration | 41 | **An old binary through a type change, on Postgres 15–18:** a binary built against `intege… |
-| T-0222 | integration | 14 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |
+| T-0222 | integration | 14 | **Parameters are converted where they're written, on Postgres 15–18:** every statement is … |
 | T-0223 | integration | 13 | **Reading across a type change, on Postgres 15–18:** every integer field reads `smallint`,… |
 | T-0224 | integration | 41 | **A silent narrowing waits for `contract`, on Postgres 15–18:** the test first confirms on… |
 | T-0225 | integration | 41 | **`rollback` holds a silent narrowing, on Postgres 15–18:** on a database marked `developm… |
@@ -1669,3 +1673,4 @@ Totals: 1308 requirements, 346 test obligations.
 | T-0344 | integration | 56 | **A domain over a list type, on Postgres 15 to 18:** `PgDomain`s over `text[]`, over `text… |
 | T-0345 | trybuild | 56 | a field that is a list of a `PgDomain` over a list type, or of a domain over such a domain… |
 | T-0346 | trybuild | 56 | `#[pg_composite(sql = "..")]` is checked against its field's type: an instant on `date` or… |
+| T-0347 | integration | 15 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |

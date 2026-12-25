@@ -42,6 +42,10 @@ pub trait Model: Sized + Send + Sync + 'static {
     // A column whose type changed: reads each field through the decoder the
     // statement chose once, from the column's real type, when it was prepared
     fn from_row_as(row: &tokio_postgres::Row, decoders: &Decoders<Self>) -> Result<Self>;
+    // Each unique constraint's and unique index's name, the primary key's included, with
+    // its fields, none for an expression: #[model] writes it in every build, not only
+    // morm-mgr's, and a write maps a 23505 to Unique's field through it (step 14, Q3)
+    #[doc(hidden)] const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
 }
 // One statement's choice, per field: its column's position and real type, kept with the
 // statement in its cache entry (hidden from_slots; slot(i), slots())
