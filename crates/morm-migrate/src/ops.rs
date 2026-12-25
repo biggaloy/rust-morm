@@ -206,8 +206,9 @@ pub enum OpKind {
         to: Option<String>,
     },
     /// `ADD GENERATED ... AS IDENTITY` on a column with no default, with its
-    /// sequence set past the column's highest value (R-1132), and to at
-    /// least `next` when it holds one.
+    /// sequence set past the column's highest value, or its lowest for a
+    /// negative increment (R-1132), and, as [`OpKind::DropIdentity`]'s
+    /// inverse, at least as far as the dropped identity's next value.
     AddIdentity {
         /// The table.
         table: QualifiedName,
@@ -215,13 +216,21 @@ pub enum OpKind {
         column: String,
         /// The identity.
         identity: Identity,
-        /// A next value the new sequence starts from at least: the dropped
-        /// identity's, in [`OpKind::DropIdentity`]'s inverse; `None` from
-        /// the diff.
+        /// `true` as [`OpKind::DropIdentity`]'s inverse: it reads the
+        /// dropped identity's next value from the setting
+        /// [`StoredValue::setting`] names, which the command running it
+        /// gives ([`StoredValue::give`]), and refuses, changing nothing,
+        /// when it isn't given; `false` from the diff.
+        stored: bool,
+        /// A next value given in hand ([`Op::with_stored_value`]), which
+        /// the op gives that setting itself before it reads it.
         next: Option<i128>,
     },
     /// `DROP IDENTITY`, refused by its preflight while anything other than
-    /// its column depends on the identity's sequence (R-1200).
+    /// its column depends on the identity's sequence (R-1200). It first
+    /// takes the sequence's lock and reads its next value into the setting
+    /// [`StoredValue::setting`] names, for [`Op::stored_value`] to read in
+    /// the same transaction (R-1132).
     DropIdentity {
         /// The table.
         table: QualifiedName,
@@ -229,11 +238,9 @@ pub enum OpKind {
         column: String,
         /// The identity, which the inverse adds back.
         identity: Identity,
-        /// The identity's sequence's next value, read through
-        /// [`Op::stored_value`] before the op runs and set by
-        /// [`Op::with_stored_value`], so the inverse starts from the greater
-        /// of it and the value after the column's highest; `None` from the
-        /// diff.
+        /// The next value, when it's given in hand through
+        /// [`Op::with_stored_value`], which the inverse then gives itself;
+        /// `None` from the diff.
         next: Option<i128>,
     },
     /// `SET GENERATED` and the identity's sequence options.
@@ -632,70 +639,100 @@ impl Preflight {
     }
 }
 
-/// A value an op's inverse needs from the database as it stood before the
-/// op: for `drop_identity`, the identity's sequence's next value, which
-/// step 32 stores in the op's `op_data` and gives back through
-/// [`Op::with_stored_value`].
+/// A value an op's inverse needs from the database the op ran on, read in
+/// the op's own transaction: for `drop_identity`, its identity's
+/// sequence's next value, which the op reads under the sequence's lock just
+/// before it drops the identity and leaves in a setting local to the
+/// transaction. `migrate` reads it there ([`StoredValue::read`]) before
+/// the step commits and records it in its ledger; `rollback` gives it back
+/// ([`StoredValue::give`]) in the down step's transaction, where the
+/// inverse reads it (R-1132).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredValue {
-    sql: String,
+    setting: String,
 }
 
 impl StoredValue {
-    /// One `SELECT` whose one row holds the value as text, an integer,
-    /// or no row when the column has no identity. It names everything by
-    /// its schema, so any `search_path` reads it the same.
-    pub fn sql(&self) -> &str {
-        &self.sql
+    /// The name of the setting the op leaves the value in and its inverse
+    /// reads it from, `morm.next_` and a hash of the table and column, so
+    /// two ops of one step never share one.
+    pub fn setting(&self) -> &str {
+        &self.setting
     }
 
-    /// Reads it on `client`: `None` when the column has no identity.
+    /// One `SELECT` whose one row holds the value as text, an integer, or
+    /// `NULL` when the op didn't run in this transaction.
+    pub fn sql(&self) -> String {
+        format!(
+            "SELECT pg_catalog.nullif(pg_catalog.current_setting({}, true), '')",
+            literal(&self.setting)
+        )
+    }
+
+    /// Reads it on `client`, inside the transaction the op ran in: `None`
+    /// when it didn't run there.
     pub async fn read(&self, client: &impl GenericClient) -> Result<Option<i128>> {
-        let Some(row) = client.query_opt(self.sql.as_str(), &[]).await? else {
+        let row = client.query_one(self.sql().as_str(), &[]).await?;
+        let Some(text) = row.get::<_, Option<String>>(0) else {
             return Ok(None);
         };
-        let text: String = row.get(0);
         text.parse().map(Some).map_err(|_| Error::Refused {
             message: format!("the stored value {text:?} isn't an integer").into(),
         })
     }
+
+    /// The `SELECT` that gives `value` to the inverse, for the rest of the
+    /// transaction it runs in.
+    pub fn give_sql(&self, value: i128) -> String {
+        format!(
+            "SELECT pg_catalog.set_config({}, {}, true)",
+            literal(&self.setting),
+            literal(&value.to_string())
+        )
+    }
+
+    /// Gives `value` to the inverse on `client`, inside the transaction
+    /// the inverse runs in, before it runs.
+    pub async fn give(&self, client: &impl GenericClient, value: i128) -> Result<()> {
+        client.query_one(self.give_sql(value).as_str(), &[]).await?;
+        Ok(())
+    }
+}
+
+/// The setting `table`'s `column`'s stored value is kept in: a custom
+/// setting's name must be plain letters, digits and `_`, so the table and
+/// column go in as a 64-bit FNV-1a hash of their names, which is the same
+/// on every run.
+fn stored_setting(table: &QualifiedName, column: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in [table.schema.as_str(), table.name.as_str(), column] {
+        for byte in part.bytes().chain([0]) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("morm.next_{hash:016x}")
 }
 
 impl Op {
-    /// The value its inverse needs from the database before it runs, for
-    /// step 32 to read on scratch and store in `op_data`: `Some` for
-    /// `drop_identity`, the identity's sequence's next value, read from its
-    /// `last_value`, `is_called` and increment; `None` for every other kind.
+    /// The value its inverse needs from the database the op runs on:
+    /// `Some` for `drop_identity`, its identity's sequence's next value,
+    /// which the op leaves for [`StoredValue::read`] in its transaction;
+    /// `None` for every other kind. Step 32 stores what it gives in
+    /// `op_data`, so `migrate` and `rollback` need no models.
     pub fn stored_value(&self) -> Option<StoredValue> {
-        let OpKind::DropIdentity { table, column, .. } = &self.kind else {
-            return None;
-        };
-        Some(StoredValue {
-            sql: format!(
-                "SELECT (xpath('/row/n/text()', query_to_xml(format(\
-                 'SELECT CASE WHEN is_called THEN last_value::numeric + %s \
-                 ELSE last_value::numeric END AS n FROM %I.%I', \
-                 s.seqincrement, n.nspname, c.relname), false, true, '')))[1]::text \
-                 FROM pg_catalog.pg_depend d \
-                 JOIN pg_catalog.pg_class c ON c.oid = d.objid AND c.relkind = 'S' \
-                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                 JOIN pg_catalog.pg_sequence s ON s.seqrelid = c.oid \
-                 JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid \
-                 AND a.attnum = d.refobjsubid \
-                 WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
-                 AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass \
-                 AND d.deptype = 'i' AND d.refobjid = pg_catalog.to_regclass({}) \
-                 AND a.attname = {}",
-                literal(&qualified(table)),
-                literal(column)
-            ),
-        })
+        match &self.kind {
+            OpKind::DropIdentity { table, column, .. } => Some(StoredValue {
+                setting: stored_setting(table, column),
+            }),
+            _ => None,
+        }
     }
 
-    /// This op, holding `value`, read through [`Op::stored_value`], so its
-    /// inverse uses it: `drop_identity`'s inverse starts the identity from
-    /// the greater of `value` and the value after the column's highest.
-    /// Any other kind is given back unchanged.
+    /// This op, holding `value`, a next value in hand, so its inverse gives
+    /// it to itself and needs nothing given: `drop_identity`'s inverse then
+    /// starts the identity from it, as it would from the value
+    /// [`Op::stored_value`] read. Any other kind is given back unchanged.
     pub fn with_stored_value(mut self, value: i128) -> Op {
         if let OpKind::DropIdentity { next, .. } = &mut self.kind {
             *next = Some(value);
@@ -1400,13 +1437,10 @@ impl OpKind {
                 table,
                 column,
                 identity,
+                stored,
                 next,
-            } => add_identity_sql(table, column, identity, *next),
-            OpKind::DropIdentity { table, column, .. } => vec![format!(
-                "{} ALTER COLUMN {} DROP IDENTITY",
-                alter(table),
-                quote(column)
-            )],
+            } => add_identity_sql(table, column, identity, *stored, *next),
+            OpKind::DropIdentity { table, column, .. } => drop_identity_sql(table, column),
             OpKind::SetIdentity {
                 table, column, to, ..
             } => {
@@ -1710,6 +1744,7 @@ impl OpKind {
                 table,
                 column,
                 identity,
+                stored: true,
                 next,
             },
             OpKind::SetIdentity {
@@ -1967,12 +2002,9 @@ impl OpKind {
             // A plain column's values are replaced by computed ones.
             OpKind::SetExpression { from, .. } if from.generated.is_none() => DataEffect::Lossy,
             OpKind::SetType { from, to, .. } if !widens(from, to) => DataEffect::Lossy,
-            // Its inverse starts the identity from the greater of the next
-            // value stored for it and the value after the column's highest.
-            // Step 32 stores the value scratch's sequence had, so on a live
-            // database whose sequence went past it, a key given to a row
-            // since deleted can be given again.
-            OpKind::DropIdentity { .. } => DataEffect::Lossy,
+            // drop_identity is none: it keeps every value, and its inverse
+            // starts the identity from the next value read on the database
+            // it ran on, so no key it gave is given again (R-1132).
             _ => DataEffect::None,
         }
     }
@@ -2348,28 +2380,89 @@ BEGIN
     )
 }
 
+/// Which way a sequence with increment `inc` runs, for comparing values in
+/// it (R-1132, R-1199): the aggregate that gives a column's furthest value
+/// along it, the function that picks the further of two values, the
+/// operator that holds when its left side is further along, and its bound.
+struct Direction {
+    furthest: &'static str,
+    further: &'static str,
+    ahead: &'static str,
+    bound: &'static str,
+    step: i8,
+}
+
+fn direction(inc: i64) -> Direction {
+    if inc < 0 {
+        Direction {
+            furthest: "min",
+            further: "least",
+            ahead: "<",
+            bound: "seqmin",
+            step: -1,
+        }
+    } else {
+        Direction {
+            furthest: "max",
+            further: "greatest",
+            ahead: ">",
+            bound: "seqmax",
+            step: 1,
+        }
+    }
+}
+
 /// R-1132: identity on a column with no default, its sequence set past the
-/// column's highest value in the same transaction, under the lock `ADD
-/// GENERATED` takes; on an empty table it stays at its start.
+/// column's highest value, or its lowest for a negative increment, in the
+/// same transaction, under the lock `ADD GENERATED` takes; on an empty
+/// table it stays at its start. As `drop_identity`'s inverse (`stored`),
+/// it first reads the dropped identity's next value from its setting,
+/// refusing, with nothing changed, when no value was given, and starts the
+/// identity from it when it's further along; a value given in hand
+/// (`next`) is given to that setting first.
 fn add_identity_sql(
     table: &QualifiedName,
     column: &str,
     identity: &Identity,
+    stored: bool,
     next: Option<i128>,
 ) -> Vec<String> {
+    let d = direction(identity.options.increment);
+    let setting = stored_setting(table, column);
+    let mut out = Vec::new();
+    if let Some(v) = next {
+        out.push(format!(
+            "SELECT pg_catalog.set_config({}, {}, true)",
+            literal(&setting),
+            literal(&v.to_string())
+        ));
+    }
     let mut body = do_header(table, column);
+    if stored {
+        let _ = write!(
+            body,
+            "  -- The next value drop_identity read on this database, which the
+  -- command running this down gives from its ledger.
+  nxt := nullif(current_setting({set}, true), '')::numeric;
+  IF nxt IS NULL THEN
+    RAISE EXCEPTION 'the next value drop_identity read for %.% isn''t given in the setting %', tbl, col, {set}
+      USING HINT = 'run this down through morm-admin mgr rollback, which gives it from the ledger';
+  END IF;
+",
+            set = literal(&setting)
+        );
+    }
     let _ = write!(
         body,
         "  EXECUTE format('ALTER TABLE %s ALTER COLUMN %I ADD {}', tbl, col);
   {} INTO STRICT ident, ident_seq, ident_inc;
-  EXECUTE format('SELECT max(%I)::numeric FROM %s', col, tbl) INTO hi;
-  -- The next value stored for it, when it's ahead of the value after the
-  -- column's highest. Past the sequence's maximum, the sequence is left
+  EXECUTE format('SELECT {furthest}(%I)::numeric FROM %s', col, tbl) INTO hi;
+  -- The stored next value, when it's further along than the value after
+  -- the column's furthest. Past the sequence's bound, the sequence is left
   -- used up, as the dropped one was.
-  nxt := {};
-  IF nxt IS NOT NULL AND (hi IS NULL OR nxt > hi + ident_inc) THEN
-    SELECT s.seqmax INTO STRICT target FROM pg_sequence s WHERE s.seqrelid = ident;
-    IF nxt > target THEN
+  IF nxt IS NOT NULL AND (hi IS NULL OR nxt {ahead} hi + ident_inc) THEN
+    SELECT s.{bound} INTO STRICT target FROM pg_sequence s WHERE s.seqrelid = ident;
+    IF nxt {ahead} target THEN
       PERFORM setval(ident, target::bigint, true);
     ELSE
       PERFORM setval(ident, nxt::bigint, false);
@@ -2381,7 +2474,32 @@ END
 $morm$",
         identity_sql(identity).replace('\'', "''"),
         column_sequence('i'),
-        next.map_or_else(|| "NULL".to_owned(), |n| n.to_string())
+        furthest = d.furthest,
+        ahead = d.ahead,
+        bound = d.bound,
+    );
+    out.push(body);
+    out
+}
+
+/// R-1132: `DROP IDENTITY`, after taking its sequence's lock with a
+/// same-value `ALTER SEQUENCE`, so no `nextval` runs in between, and
+/// reading its next value into the setting its inverse reads, local to
+/// the transaction, where [`StoredValue::read`] finds it.
+fn drop_identity_sql(table: &QualifiedName, column: &str) -> Vec<String> {
+    let mut body = do_header(table, column);
+    let _ = write!(
+        body,
+        "  {} INTO STRICT ident, ident_seq, ident_inc;
+  EXECUTE format('ALTER SEQUENCE %s INCREMENT BY %s', ident_seq, ident_inc);
+  EXECUTE format('SELECT CASE WHEN is_called THEN last_value::numeric + %s ELSE last_value::numeric END FROM %s',
+    ident_inc, ident_seq) INTO nxt;
+  PERFORM set_config({}, nxt::text, true);
+  EXECUTE format('ALTER TABLE %s ALTER COLUMN %I DROP IDENTITY', tbl, col);
+END
+$morm$",
+        column_sequence('i'),
+        literal(&stored_setting(table, column))
     );
     vec![body]
 }
@@ -2395,6 +2513,10 @@ fn replace_default_sql(s: &IdentitySwap) -> Vec<String> {
     } else {
         "BY DEFAULT"
     };
+    // Compared in the identity's increment's direction.
+    let Direction {
+        furthest, further, ..
+    } = direction(s.identity.options.increment);
     let _ = write!(
         body,
         "  -- Each sequence the default calls: its lock, by a same-value ALTER
@@ -2413,7 +2535,7 @@ fn replace_default_sql(s: &IdentitySwap) -> Vec<String> {
     EXECUTE format('ALTER SEQUENCE %s INCREMENT BY %s', seq.qname, seq.inc);
     EXECUTE format('SELECT CASE WHEN is_called THEN last_value::numeric + %s ELSE last_value::numeric END FROM %s',
       seq.inc, seq.qname) INTO nxt;
-    target := greatest(target, nxt);
+    target := {further}(target, nxt);
   END LOOP;
   -- The sequence the column owns, as serial makes one, with its
   -- privileges and comment.
@@ -2431,9 +2553,9 @@ fn replace_default_sql(s: &IdentitySwap) -> Vec<String> {
     CASE WHEN owned IS NOT NULL THEN 'SEQUENCE NAME ' || owned_seq || ' ' ELSE '' END);
   -- The identity's own sequence, found through pg_depend.
   {} INTO STRICT ident, ident_seq, ident_inc;
-  EXECUTE format('SELECT max(%I)::numeric FROM %s', col, tbl) INTO hi;
+  EXECUTE format('SELECT {furthest}(%I)::numeric FROM %s', col, tbl) INTO hi;
   IF hi IS NOT NULL THEN
-    target := greatest(target, hi + ident_inc);
+    target := {further}(target, hi + ident_inc);
   END IF;
   IF target IS NOT NULL THEN
     PERFORM setval(ident, target::bigint, false);
@@ -2478,6 +2600,17 @@ fn restore_default_sql(s: &IdentitySwap) -> Vec<String> {
         .map(|(n, _)| qualified(n))
         .unwrap_or_default();
     let owned_inc = s.owned.as_ref().map_or(1, |(_, q)| q.options.increment);
+    // Compared in the direction of the sequence it sets: the rebuilt one's,
+    // or else the identity's.
+    let Direction {
+        furthest,
+        further,
+        step,
+        ..
+    } = direction(match &s.owned {
+        Some(_) => owned_inc,
+        None => s.identity.options.increment,
+    });
     let _ = write!(
         body,
         "  {} INTO STRICT ident, ident_seq, ident_inc;
@@ -2487,7 +2620,7 @@ fn restore_default_sql(s: &IdentitySwap) -> Vec<String> {
   SELECT c.relacl, obj_description(c.oid, 'pg_class'), r.rolname INTO acl, note, owner
     FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner WHERE c.oid = ident;
   EXECUTE format('ALTER TABLE %s ALTER COLUMN %I DROP IDENTITY', tbl, col);
-  EXECUTE format('SELECT max(%I)::numeric FROM %s', col, tbl) INTO hi;
+  EXECUTE format('SELECT {furthest}(%I)::numeric FROM %s', col, tbl) INTO hi;
 ",
         column_sequence('i')
     );
@@ -2495,7 +2628,7 @@ fn restore_default_sql(s: &IdentitySwap) -> Vec<String> {
         let _ = write!(
             body,
             "  IF hi IS NOT NULL THEN
-    target := greatest(target, hi + {owned_inc});
+    target := {further}(target, hi + {owned_inc});
   END IF;
   EXECUTE {};
   target_seq := {};
@@ -2508,18 +2641,19 @@ fn restore_default_sql(s: &IdentitySwap) -> Vec<String> {
             literal(&owned_name)
         );
     } else {
-        body.push_str(
+        let _ = write!(
+            body,
             "  IF hi IS NOT NULL THEN
-    target := greatest(target, hi + 1);
+    target := {further}(target, hi + {step});
   END IF;
-",
+"
         );
     }
     let _ = write!(
         body,
         "  EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET DEFAULT %s', tbl, col, {});
   -- A sequence the default calls that the column doesn't own moves forward
-  -- only when it's behind.
+  -- only when it's behind, in its own increment's direction.
   FOR seq IN
     SELECT DISTINCT c.oid, format('%I.%I', n.nspname, c.relname) AS qname, sq.seqincrement AS inc
       FROM pg_attrdef ad
@@ -2534,7 +2668,7 @@ fn restore_default_sql(s: &IdentitySwap) -> Vec<String> {
     EXECUTE format('ALTER SEQUENCE %s INCREMENT BY %s', seq.qname, seq.inc);
     EXECUTE format('SELECT CASE WHEN is_called THEN last_value::numeric + %s ELSE last_value::numeric END FROM %s',
       seq.inc, seq.qname) INTO nxt;
-    IF nxt < target THEN
+    IF (seq.inc > 0 AND nxt < target) OR (seq.inc < 0 AND nxt > target) THEN
       PERFORM setval(seq.oid, target::bigint, false);
     END IF;
   END LOOP;

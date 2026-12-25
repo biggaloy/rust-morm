@@ -436,6 +436,7 @@ fn every_kind() -> Vec<Op> {
             table: t.clone(),
             column: "a".into(),
             identity: identity(),
+            stored: false,
             next: None,
         },
         OpKind::SetIdentity {
