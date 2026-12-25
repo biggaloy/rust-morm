@@ -236,10 +236,12 @@ STEPS = {
            ("52", None),                              # retired names mapped "as step 52 says"
            ("59", None),                              # T-0217: step 59's one list of a type change's walk
            ("60", None)],                             # T-0236: revert runs online in step 60's form
-    "41": [("12", None),                              # T-0297: the pooler job "as step 12 sets it up"
+    "41": [("12", "Performance and memory / Behind a pooler"),  # T-0297: the pooler job "as step 12 sets it up"
+                                                      # (R-1238), and R-1234's tracked startup parameters (R-0670)
            ("14", "Managed enums"),                   # step 14's read of <n> at open, its last-read <n> and its catalog query
            ("29", "Managed enums"),                   # "under step 29's rule for a partition's identity": R-1187 sits there
-           ("30", None),                              # step 30's op that adds identity
+           ("30", "Migrations / Typed operations"),   # step 30's op that adds identity (R-1132) or replaces a
+                                                      # default with it (R-1199)
            ("32", None),                              # "as step 32 does", step 32's exit codes, with-data proof and decision IDs
            ("33", None),                              # "as step 33's preflight says"
            ("34", None),                              # rollback --fast "as step 34 says"; "under step 34's rules"
