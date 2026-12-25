@@ -713,6 +713,9 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
                 machine,
                 budget: Some(budget.take().expect("taken with the bit")),
             };
+            if let Some(pause) = core.manager().extra_pause.get() {
+                pause.wait().await;
+            }
             let opened = manager_open(false).await;
             let (result, slot) = match opened {
                 Ok(slot) => (Opened::Ok, Some(slot)),

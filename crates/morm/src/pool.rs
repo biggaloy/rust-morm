@@ -109,6 +109,10 @@ pub(crate) struct Manager {
     /// `__private::pause_second_checkout`: unset otherwise, so a C2 checks
     /// one pointer (T-0306).
     pub(crate) c2_pause: std::sync::OnceLock<Arc<C2Pause>>,
+    /// The pause before a replacement's open beside the old connection, once
+    /// a test set it through `__private::pause_extra_open`: unset otherwise,
+    /// so a replacement checks one pointer (review 2's S14-16).
+    pub(crate) extra_pause: std::sync::OnceLock<Arc<C2Pause>>,
     /// The task of every connection open now, so `db.close()` can end the
     /// ones still busy when `shutdown_timeout` runs out.
     tasks: Arc<Tasks>,
@@ -319,7 +323,9 @@ fn must_discard(e: &tokio_postgres::Error, read_only: bool) -> bool {
 /// Row C2's pause, for morm's tests: each C2 call stops after it gives its
 /// connection back and before it checks out again, until the test releases
 /// it, so a test can choose which server session the second run can reach
-/// (T-0306). Not public API.
+/// (T-0306). The same pause stops a replacement before it opens the
+/// momentary extra, so a test can drop its call there (review 2's S14-16).
+/// Not public API.
 pub struct C2Pause {
     reached: tokio::sync::Semaphore,
     go: tokio::sync::Semaphore,
@@ -335,7 +341,7 @@ impl Default for C2Pause {
 }
 
 impl C2Pause {
-    async fn wait(&self) {
+    pub(crate) async fn wait(&self) {
         self.reached.add_permits(1);
         if let Ok(p) = self.go.acquire().await {
             p.forget();
@@ -498,6 +504,7 @@ impl Pool {
             runs: std::sync::OnceLock::new(),
             opens: Mutex::default(),
             c2_pause: std::sync::OnceLock::new(),
+            extra_pause: std::sync::OnceLock::new(),
             tasks: Arc::default(),
         };
         let shared = Arc::new(Shared {
@@ -755,6 +762,17 @@ impl Pool {
             self.deadpool
                 .manager()
                 .c2_pause
+                .get_or_init(|| Arc::new(C2Pause::default())),
+        )
+    }
+
+    /// Sets the pause before a replacement's open of the extra on this pool,
+    /// once; the same one after.
+    pub(crate) fn extra_pause(&self) -> Arc<C2Pause> {
+        Arc::clone(
+            self.deadpool
+                .manager()
+                .extra_pause
                 .get_or_init(|| Arc::new(C2Pause::default())),
         )
     }

@@ -1818,3 +1818,64 @@ async fn two_pools_on_one_server_share_the_budgets_room_for_a_momentary_extra() 
     morm_tests::simple_rows(&admin, "ALTER SYSTEM RESET log_disconnections").await;
     morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
 }
+
+// covers: R-0981, R-0650, T-0311
+#[tokio::test]
+async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_back() {
+    // Review 2's S14-16: a call dropped (here by a timeout) while its
+    // replacement opens the momentary extra gives back the pool's bit and
+    // the budget's count every pool on the server shares. Then the pool
+    // opens an extra again, and every pool on the server has its full room.
+    let _disconnections = DISCONNECTIONS.lock().await;
+    // A budget of 3 for this process: two pools at max 1, room for one
+    // extra.
+    let whole = budget_numerator().await;
+    let processes = whole / 3;
+    let (s, a) = setup(
+        "extra_dropped",
+        None,
+        &format!("max = 1\nmin = 1\nprocesses = {processes}\n\n[pools.b]\nmax = 1\nmin = 1\n"),
+    )
+    .await;
+    let b = a.pool("b").await.unwrap();
+    assert_eq!((a.__limits().1, b.__limits().1), (1, 1));
+    assert!(morm::__private::take_extra(&b), "room for one extra");
+    morm::__private::give_extra(&b);
+    s.sql(F_DECLARE).await;
+    let f = "SELECT f_declare('a') || ':' || pg_backend_pid()";
+    let first = call(&a, f).await.unwrap();
+    let old: i32 = first.split(':').nth(1).unwrap().parse().unwrap();
+    let pause = morm::__private::pause_extra_open(&a);
+    swap(&s.client().await, true, true, false).await;
+    // The stale call's replacement stops before its open of the extra, and
+    // the call is dropped there.
+    let dropped = tokio::time::timeout(Duration::from_secs(2), call(&a, f)).await;
+    assert!(dropped.is_err(), "dropped during the extra's open");
+    pause.reached().await;
+    let stats = a.pool_stats();
+    assert_eq!(stats.stale_replacements, 0, "{stats:?}");
+    // Both given back: the other pool has its full room ...
+    assert!(
+        morm::__private::take_extra(&b),
+        "the other pool's room given back"
+    );
+    morm::__private::give_extra(&b);
+    // ... and this pool's next replacement opens the extra again (it stops
+    // at the pause only on that path): the epoch is neither suspended nor
+    // are its extras ended.
+    pause.release();
+    let answer = call(&a, f).await.unwrap();
+    pause.reached().await;
+    let (label, new) = answer.split_once(':').unwrap();
+    let new: i32 = new.parse().unwrap();
+    assert_eq!(label, "a");
+    assert_ne!(new, old, "answered on a new connection");
+    let stats = a.pool_stats();
+    assert_eq!(stats.stale_replacements, 1, "{stats:?}");
+    // Given back after that open too.
+    assert!(morm::__private::take_extra(&b));
+    morm::__private::give_extra(&b);
+    assert!(morm::__private::take_extra(&a));
+    morm::__private::give_extra(&a);
+    drop((b, a, s));
+}

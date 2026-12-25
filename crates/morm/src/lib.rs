@@ -137,6 +137,14 @@ pub mod __private {
         db.pool.c2_pause()
     }
 
+    /// Sets a pause on `db`'s pool before each replacement opens the
+    /// momentary extra beside the old connection, for morm's tests: the call
+    /// stops there until the test releases it, so a test can drop it during
+    /// the extra's open (R-0981, review 2's S14-16).
+    pub fn pause_extra_open(db: &crate::Db) -> std::sync::Arc<C2Pause> {
+        db.pool.extra_pause()
+    }
+
     /// Takes the momentary extra against the process's connection budget on
     /// `db`'s server, as a replacement's step does, for morm's tests: whether
     /// there was room. [`give_extra`] gives it back (R-0981, review 1's
