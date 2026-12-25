@@ -589,15 +589,20 @@ impl Preflight {
                 }
                 by.into_iter()
                     .map(|(s, d)| {
-                        format!("sequence {s} has other objects depending on it: {}", d.join(", "))
+                        format!(
+                            "sequence {s} has other objects depending on it: {}",
+                            d.join(", ")
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join("; ")
             }
             Reason::Partitioned => {
                 let version: String = rows[0].get(0);
-                let partitions: Vec<String> =
-                    rows.iter().filter_map(|r| r.get::<_, Option<String>>(1)).collect();
+                let partitions: Vec<String> = rows
+                    .iter()
+                    .filter_map(|r| r.get::<_, Option<String>>(1))
+                    .collect();
                 format!(
                     "the table is partitioned, and Postgres {version} doesn't give its \
                      partitions the identity added on it, so a row inserted straight into a \
@@ -993,7 +998,11 @@ fn timestamp(t: &str) -> Option<(u32, bool)> {
     if head == "timestamp" {
         return Some((6, zone));
     }
-    let n = head.strip_prefix("timestamp(")?.strip_suffix(')')?.parse().ok()?;
+    let n = head
+        .strip_prefix("timestamp(")?
+        .strip_suffix(')')?
+        .parse()
+        .ok()?;
     Some((n, zone))
 }
 
@@ -1791,6 +1800,15 @@ impl OpKind {
                 scan: true,
             },
             OpKind::DropPrimaryKey { table, .. } => plain(on(table, AccessExclusive)),
+            // Only the comment: COMMENT ON CONSTRAINT, which reads its table.
+            OpKind::ChangePrimaryKey { table, from, to }
+                if from.name == to.name
+                    && from.columns == to.columns
+                    && from.deferrable == to.deferrable
+                    && from.deferred == to.deferred =>
+            {
+                plain(on(table, AccessShare))
+            }
             OpKind::ChangePrimaryKey { table, from, to } => Locks {
                 tables: on(table, AccessExclusive),
                 rewrite: false,
@@ -1936,8 +1954,13 @@ impl OpKind {
             OpKind::DropExpression { table, name, .. } => {
                 column_has(table, name, "a.attgenerated = ''")
             }
-            OpKind::SetExpression { table, name, to, .. } => {
-                let g = to.generated.as_ref().expect("set_expression's column is generated");
+            OpKind::SetExpression {
+                table, name, to, ..
+            } => {
+                let g = to
+                    .generated
+                    .as_ref()
+                    .expect("set_expression's column is generated");
                 column_has(
                     table,
                     name,
@@ -2097,7 +2120,11 @@ impl OpKind {
             OpKind::DropColumn { table, name, .. } => vec![dropped_sequences_check(
                 table,
                 Some(name),
-                format!("column {}.{} can't be dropped", qualified(table), quote(name)),
+                format!(
+                    "column {}.{} can't be dropped",
+                    qualified(table),
+                    quote(name)
+                ),
                 "Give each dependent a sequence or default of its own in an earlier migration, \
                  or keep the column.",
             )],

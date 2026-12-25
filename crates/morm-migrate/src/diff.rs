@@ -203,9 +203,9 @@ fn table_ops(
         .columns
         .iter()
         .filter(|(c, col)| {
-            old.columns.get(*c).is_some_and(|was| {
-                was.type_name != col.type_name || was.collation != col.collation
-            })
+            old.columns
+                .get(*c)
+                .is_some_and(|was| was.type_name != col.type_name || was.collation != col.collation)
         })
         .map(|(c, _)| c)
         .collect();
@@ -213,7 +213,11 @@ fn table_ops(
     // either side reads a retyped column: Postgres refuses that type change
     // while it's there, so the type change's op drops it and adds it back
     // (S30-2), and it gets no op of its own.
-    let reads = |g: &Column, x: &str| g.generated.as_ref().is_some_and(|e| mentions(&e.expression, x));
+    let reads = |g: &Column, x: &str| {
+        g.generated
+            .as_ref()
+            .is_some_and(|e| mentions(&e.expression, x))
+    };
     let carried = |x: &str| -> Vec<(String, Column, Column)> {
         new.columns
             .iter()
@@ -248,7 +252,11 @@ fn table_ops(
         let context = Context {
             before,
             after,
-            generated: retyped.contains(c).then(|| carried(c)).unwrap_or_default(),
+            generated: if retyped.contains(c) {
+                carried(c)
+            } else {
+                Vec::new()
+            },
             linked: if retyped.contains(c) {
                 linked(name, c, before, after)
             } else {
@@ -306,14 +314,24 @@ fn table_ops(
                 comment: held.comment.clone(),
                 name: held.name.clone(),
                 columns: held.columns.clone(),
-                definition: format!(
-                    "PRIMARY KEY ({})",
-                    held.columns
-                        .iter()
-                        .map(|c| crate::ops::quote(c))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
+                // As Postgres prints it: the parent key's definition, on the
+                // same columns, so the inverse's precondition reads it.
+                definition: before
+                    .tables
+                    .get(&held.parent)
+                    .and_then(|p| p.primary_key.as_ref())
+                    .filter(|k| k.columns == held.columns)
+                    .map(|k| k.definition.clone())
+                    .unwrap_or_else(|| {
+                        format!(
+                            "PRIMARY KEY ({})",
+                            held.columns
+                                .iter()
+                                .map(|c| crate::ops::quote(c))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    }),
                 deferrable: false,
                 deferred: false,
             };
@@ -735,8 +753,12 @@ fn column_ops(
                 integer_rank(&from_type.type_name),
                 integer_rank(&to_type.type_name),
             ) {
-                (Some(x), Some(y)) if x > y => (a.clone(), retyped_identity(b, &from_type.type_name)),
-                (Some(_), Some(_)) if retyped => (retyped_identity(a, &to_type.type_name), b.clone()),
+                (Some(x), Some(y)) if x > y => {
+                    (a.clone(), retyped_identity(b, &from_type.type_name))
+                }
+                (Some(_), Some(_)) if retyped => {
+                    (retyped_identity(a, &to_type.type_name), b.clone())
+                }
                 _ => (a.clone(), b.clone()),
             };
             if from != to {

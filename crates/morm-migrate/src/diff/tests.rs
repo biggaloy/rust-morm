@@ -233,7 +233,8 @@ fn identity_changes_pick_their_op() {
         panic!()
     };
     assert_eq!(swap.owned.as_ref().unwrap().0, q("t_id_seq"));
-    assert_eq!(ops[0].preflight().len(), 1);
+    // The partitioned check of Q3 on Postgres 15 and 16, then R-1200's.
+    assert_eq!(ops[0].preflight().len(), 2);
     assert_eq!(ops[0].inverse().preflight().len(), 1);
     assert_eq!(ops[0].inverse(), diff(&with_identity, &with_serial)[0]);
     assert_eq!(
@@ -244,7 +245,8 @@ fn identity_changes_pick_their_op() {
     let drop = diff(&with_identity, &bare);
     assert_eq!(names(&drop), ["drop_identity"]);
     assert_eq!(drop[0].preflight().len(), 1);
-    assert!(diff(&bare, &with_identity)[0].preflight().is_empty());
+    // Only the partitioned check of Q3 (S30-7).
+    assert_eq!(diff(&bare, &with_identity)[0].preflight().len(), 1);
     // R-1132's op sets the sequence past the highest value in the same
     // statement block, through the identity's own sequence.
     let sql = diff(&bare, &with_identity)[0].sql().join("\n");
@@ -305,9 +307,10 @@ fn a_partition_held_key_gives_no_op_or_one_on_the_partition() {
     assert_eq!(names(&diff(&keyed, &plain)), ["drop_primary_key"]);
 }
 
-// A generated column whose expression changes is dropped and added back,
-// and so is each index and constraint that names it, since Postgres drops
-// them with the column.
+// A generated column whose expression changes is one set_expression, which
+// on Postgres 15 and 16 drops the column and adds it back, so each index
+// and constraint that names it is rebuilt too, since Postgres drops them
+// with the column.
 // covers: T-0003
 #[test]
 fn a_rebuilt_generated_column_rebuilds_what_names_it() {
@@ -334,7 +337,7 @@ fn a_rebuilt_generated_column_rebuilds_what_names_it() {
     let ops = diff(&schema(vec![("t", a)]), &schema(vec![("t", b)]));
     assert_eq!(
         names(&ops),
-        ["add_column", "create_index", "drop_column", "drop_index"]
+        ["create_index", "drop_index", "set_expression"]
     );
     assert!(mentions("CREATE INDEX x ON public.t USING btree (g)", "g"));
     assert!(mentions("CHECK ((\"Odd\" > 0))", "Odd"));
@@ -399,6 +402,19 @@ fn every_kind() -> Vec<Op> {
             column: "a".into(),
             from: ty("integer"),
             to: ty("bigint"),
+            generated: vec![],
+            linked: vec![],
+        },
+        OpKind::DropExpression {
+            table: t.clone(),
+            name: "a".into(),
+            column: Column {
+                generated: Some(crate::schema::Generated {
+                    expression: "1".into(),
+                    stored: true,
+                }),
+                ..c.clone()
+            },
         },
         OpKind::SetNotNull {
             table: t.clone(),
@@ -516,6 +532,8 @@ fn each_op_declares_its_data_effect() {
             column: "a".into(),
             from: ty(a),
             to: ty(b),
+            generated: vec![],
+            linked: vec![],
         })
         .data_effect()
     };
@@ -531,6 +549,46 @@ fn each_op_declares_its_data_effect() {
     );
     assert_eq!(set_type("character varying(8)", "text"), DataEffect::None);
     assert_eq!(set_type("text", "integer"), DataEffect::Lossy);
+    // Changes that keep every value, as Postgres only relabels most of them
+    // (S30-14).
+    assert_eq!(set_type("real", "double precision"), DataEffect::None);
+    assert_eq!(set_type("double precision", "real"), DataEffect::Lossy);
+    assert_eq!(set_type("numeric(10,2)", "numeric(12,2)"), DataEffect::None);
+    assert_eq!(set_type("numeric(10,2)", "numeric"), DataEffect::None);
+    assert_eq!(
+        set_type("numeric(10,2)", "numeric(12,3)"),
+        DataEffect::Lossy
+    );
+    assert_eq!(
+        set_type("numeric(12,2)", "numeric(10,2)"),
+        DataEffect::Lossy
+    );
+    assert_eq!(set_type("numeric", "numeric(12,2)"), DataEffect::Lossy);
+    assert_eq!(
+        set_type(
+            "timestamp(3) without time zone",
+            "timestamp without time zone"
+        ),
+        DataEffect::None
+    );
+    assert_eq!(
+        set_type("timestamp(3) with time zone", "timestamp(5) with time zone"),
+        DataEffect::None
+    );
+    assert_eq!(
+        set_type(
+            "timestamp without time zone",
+            "timestamp(3) without time zone"
+        ),
+        DataEffect::Lossy
+    );
+    assert_eq!(
+        set_type(
+            "timestamp(3) without time zone",
+            "timestamp(3) with time zone"
+        ),
+        DataEffect::Lossy
+    );
     let mut generated = col("integer");
     generated.generated = Some(crate::schema::Generated {
         expression: "1".into(),
@@ -551,8 +609,19 @@ fn each_op_declares_its_data_effect() {
     );
     for op in every_kind() {
         assert_eq!(op.data_effect(), DataEffect::None, "{}", op.name());
-        if op.name() == "create_table" {
-            assert_eq!(op.inverse().data_effect(), DataEffect::Lossy);
+        match op.name() {
+            // A dropped identity's inverse starts after the column's highest
+            // value, so a down can give a deleted row's key again (S30-6);
+            // a column made generated again loses what was written to it.
+            "create_table" | "add_identity" | "drop_expression" => {
+                assert_eq!(
+                    op.inverse().data_effect(),
+                    DataEffect::Lossy,
+                    "{}",
+                    op.name()
+                )
+            }
+            _ => {}
         }
     }
     assert_eq!(
@@ -652,6 +721,31 @@ fn a_step_locks_each_table_once_at_its_strongest_mode() {
             (q("b"), LockLevel::ShareRowExclusive),
         ]
     );
+    // Two modes no one of which covers the other's conflicts take the
+    // weakest that covers both (S30-11): an index and a comment on one
+    // table, SHARE and SHARE UPDATE EXCLUSIVE, take SHARE ROW EXCLUSIVE.
+    let index = Op::new(OpKind::CreateIndex {
+        table: q("b"),
+        name: "i".into(),
+        index: Index {
+            definition: "CREATE INDEX i ON public.b USING btree (x)".to_owned(),
+            comment: None,
+        },
+    });
+    let comment = Op::new(OpKind::SetComment {
+        target: CommentTarget::Table(q("b")),
+        from: None,
+        to: Some("x".into()),
+    });
+    let p = plan(vec![index, comment]);
+    assert_eq!(p.steps[0].locks, [(q("b"), LockLevel::ShareRowExclusive)]);
+    use crate::plan::merge;
+    use LockLevel::*;
+    assert_eq!(merge(RowShare, ShareUpdateExclusive), ShareUpdateExclusive);
+    assert_eq!(merge(AccessShare, RowExclusive), RowExclusive);
+    assert_eq!(merge(RowShare, RowExclusive), RowExclusive);
+    assert_eq!(merge(Share, Share), Share);
+    assert_eq!(merge(Exclusive, AccessShare), Exclusive);
 }
 
 fn manifest(models: &[&'static ModelMeta]) -> Manifest {

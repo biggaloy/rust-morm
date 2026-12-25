@@ -303,12 +303,16 @@ async fn a_model_back_to_serial_gets_the_inverse_as_a_forward_op() {
     db.drop().await.unwrap();
 }
 
-// On a partitioned table with a partition made by PARTITION OF and one
-// attached with its own default on the parent's sequence, every partition
-// reads the parent's identity after the op, inserts through a partition and
-// through the parent get the carried values, and the default is back on all
-// three after the inverse.
-// covers: T-0274, R-1199
+// On Postgres 17 and 18, on a partitioned table with a partition made by
+// PARTITION OF and one attached with its own default on the parent's
+// sequence, every partition reads the parent's identity after the op,
+// inserts through a partition and through the parent get the carried
+// values, and the default is back on all three after the inverse. On 15 and
+// 16, where the partitions would get no identity, the op, and R-1132's on a
+// partitioned table, are refused with exit code 2 before the first step,
+// naming the version, the table and its partitions, with nothing changed
+// (S30-7); on 17 and 18 R-1132's op gives a partition the identity too.
+// covers: T-0274, R-1199, R-1132
 #[tokio::test]
 async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
     let live = "CREATE TABLE pt (id serial, k integer NOT NULL, v integer) PARTITION BY LIST (k); \
@@ -330,6 +334,17 @@ async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
         .collect();
     assert_eq!(swaps, ["pt"], "one op, on the parent");
     let client = db.session().client();
+    let major = common::major(client).await;
+    if major < 17 {
+        partitioned_refused(&mut db, &up, major).await;
+        db.drop().await.unwrap();
+        let live = "CREATE TABLE pt (id integer NOT NULL, k integer NOT NULL, v integer) \
+                    PARTITION BY LIST (k); CREATE TABLE pa PARTITION OF pt FOR VALUES IN (1);";
+        let (mut db, _, up) = setup(live, model, "add_identity").await;
+        partitioned_refused(&mut db, &up, major).await;
+        db.drop().await.unwrap();
+        return;
+    }
     for op in up.ops() {
         for check in op.preflight() {
             check.check(client).await.unwrap();
@@ -348,7 +363,6 @@ async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
         .into_iter()
         .map(|r| r.get(0))
         .collect();
-    let major = common::major(client).await;
     let defaults: i64 = one(
         client,
         "SELECT count(*) FROM pg_attrdef WHERE adrelid IN ('pt'::regclass, 'pa'::regclass, \
@@ -357,26 +371,14 @@ async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
     .await;
     assert_eq!(defaults, 0);
     let mut next = 4;
-    if major >= 17 {
-        assert_eq!(identity, ["pad", "pbd", "ptd"]);
-        let through_partition: i64 = one(
-            client,
-            "INSERT INTO pa (k, v) VALUES (1, 0) RETURNING id::bigint",
-        )
-        .await;
-        assert_eq!(through_partition, next);
-        next += 1;
-    } else {
-        // Postgres 15 and 16 give a partition no identity of its parent's,
-        // so a row inserted into a partition directly gets no key: the
-        // open question in the PR (R-1199 was measured on 17 and 18).
-        assert_eq!(identity, ["pa", "pb", "ptd"]);
-        let e = client
-            .batch_execute("INSERT INTO pa (k, v) VALUES (1, 0)")
-            .await
-            .unwrap_err();
-        assert_eq!(e.code().map(|c| c.code()), Some("23502"), "{e:?}");
-    }
+    assert_eq!(identity, ["pad", "pbd", "ptd"]);
+    let through_partition: i64 = one(
+        client,
+        "INSERT INTO pa (k, v) VALUES (1, 0) RETURNING id::bigint",
+    )
+    .await;
+    assert_eq!(through_partition, next);
+    next += 1;
     let through_parent: i64 = one(
         client,
         "INSERT INTO pt (k, v) VALUES (2, 0) RETURNING id::bigint",
@@ -400,6 +402,52 @@ async fn a_partitioned_serial_key_gets_identity_on_every_partition() {
     .await;
     assert_eq!(after_inverse, next);
     db.drop().await.unwrap();
+
+    // R-1132's op on a partitioned table with no default: a row inserted
+    // straight into a partition gets the identity's next key.
+    let live = "CREATE TABLE pt (id integer NOT NULL, k integer NOT NULL, v integer) \
+                PARTITION BY LIST (k); CREATE TABLE pa PARTITION OF pt FOR VALUES IN (1); \
+                INSERT INTO pt VALUES (5, 1, 0);";
+    let (db, _, up) = setup(live, model, "add_identity").await;
+    let client = db.session().client();
+    for op in up.ops() {
+        for check in op.preflight() {
+            check.check(client).await.unwrap();
+        }
+    }
+    apply(client, &up).await;
+    let direct: i64 = one(
+        client,
+        "INSERT INTO pa (k, v) VALUES (1, 0) RETURNING id::bigint",
+    )
+    .await;
+    assert_eq!(direct, 6);
+    db.drop().await.unwrap();
+}
+
+/// On Postgres 15 and 16: the preflight of `plan`'s identity op on the
+/// partitioned table `pt` refuses with exit code 2, naming the version, the
+/// column and each partition, with nothing changed.
+async fn partitioned_refused(db: &mut ScratchDb, plan: &Plan, major: i32) {
+    let before = db.read().await.unwrap();
+    let client = db.session().client();
+    let mut refusals = 0;
+    for op in plan.ops() {
+        for check in op.preflight() {
+            let Err(e) = check.check(client).await else {
+                continue;
+            };
+            assert_eq!(e.exit_code(), 2, "{e:?}");
+            let message = e.to_string();
+            assert!(message.contains(&format!("Postgres {major}.")), "{message}");
+            assert!(message.contains("\"public\".\"pt\".\"id\""), "{message}");
+            assert!(message.contains("pa"), "{message}");
+            assert!(message.contains("17 or later"), "{message}");
+            refusals += 1;
+        }
+    }
+    assert_eq!(refusals, 1);
+    assert_eq!(db.read().await.unwrap(), before, "nothing changed");
 }
 
 fn client_of(db: &ScratchDb) -> &Client {
@@ -476,21 +524,33 @@ async fn a_backend_killed_inside_the_op_or_its_inverse_leaves_the_column() {
     db.drop().await.unwrap();
 }
 
-/// Checks that each preflight of `plan`'s ops refuses on `client` with exit
-/// code 2, naming the sequence, the column and `dependent`, with nothing
-/// changed.
+/// Checks that one preflight of `plan`'s ops refuses on `client` with exit
+/// code 2, naming the sequence, `subject` (the column or the table) and
+/// `dependent`, with nothing changed, and that the others pass.
 async fn refused(db: &mut ScratchDb, plan: &Plan, sequence: &str, dependent: &str) {
+    refused_naming(db, plan, sequence, "\"public\".\"t\".\"id\"", dependent).await;
+}
+
+async fn refused_naming(
+    db: &mut ScratchDb,
+    plan: &Plan,
+    sequence: &str,
+    subject: &str,
+    dependent: &str,
+) {
     let before = db.read().await.unwrap();
     let client = db.session().client();
     let mut refusals = 0;
     for op in plan.ops() {
         for check in op.preflight() {
-            let e = check.check(client).await.unwrap_err();
+            let Err(e) = check.check(client).await else {
+                continue;
+            };
             assert!(matches!(e, Error::Refused { .. }), "{e:?}");
             assert_eq!(e.exit_code(), 2);
             let message = e.to_string();
             assert!(message.contains(sequence), "{message}");
-            assert!(message.contains("\"public\".\"t\".\"id\""), "{message}");
+            assert!(message.contains(subject), "{message}: {subject}");
             assert!(message.contains(dependent), "{message}: {dependent}");
             refusals += 1;
         }
@@ -580,5 +640,50 @@ async fn a_sequence_something_else_uses_is_refused() {
         );
         refused(&mut db, &drop, "t_id_seq", dependent).await;
         db.drop().await.unwrap();
+    }
+
+    // Any other op that drops identity, or a serial column's sequence, with
+    // its column or its table (S30-5): refused the same way before the
+    // first step, and let through with nothing else on the sequence.
+    for (live, extra, dependent) in [
+        (
+            model,
+            "CREATE VIEW peek AS SELECT nextval('t_id_seq') AS n;",
+            "rule _RETURN on view peek",
+        ),
+        (
+            base,
+            "CREATE TABLE other (x integer DEFAULT nextval('t_id_seq'));",
+            "default value for column x of table other",
+        ),
+    ] {
+        for (to, kind, subject) in [
+            (
+                "CREATE TABLE t (v integer);",
+                "drop_column",
+                "column \"public\".\"t\".\"id\"",
+            ),
+            ("", "drop_table", "table \"public\".\"t\""),
+        ] {
+            let mut db = database(&format!("{live} {extra}")).await;
+            let before = db.read().await.unwrap();
+            let after = schema_of(to).await;
+            let drop = plan(
+                diff(&before, &after)
+                    .into_iter()
+                    .filter(|op| op.name() == kind && op.table().unwrap().name == "t")
+                    .collect(),
+            );
+            assert_eq!(drop.ops().count(), 1, "{kind}");
+            refused_naming(&mut db, &drop, "t_id_seq", subject, dependent).await;
+            db.drop().await.unwrap();
+            let db = database(live).await;
+            for op in drop.ops() {
+                for check in op.preflight() {
+                    check.check(db.session().client()).await.unwrap();
+                }
+            }
+            db.drop().await.unwrap();
+        }
     }
 }

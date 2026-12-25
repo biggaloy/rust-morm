@@ -105,10 +105,9 @@ impl Order {
                     }
                     if let (Some(a), Some(b)) =
                         (integer_rank(&from.type_name), integer_rank(&to.type_name))
+                        && a > b
                     {
-                        if a > b {
-                            order.narrowing.insert((table.clone(), column.clone()));
-                        }
+                        order.narrowing.insert((table.clone(), column.clone()));
                     }
                 }
                 _ => {}
@@ -125,10 +124,11 @@ impl Order {
                 name,
                 column,
             } = op.kind()
+                && t == table
+                && column.generated.is_none()
+                && mentions(expression, name)
             {
-                if t == table && column.generated.is_none() && mentions(expression, name) {
-                    self.late.insert((t.clone(), name.clone()));
-                }
+                self.late.insert((t.clone(), name.clone()));
             }
         }
     }
