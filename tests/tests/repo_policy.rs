@@ -362,6 +362,10 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm-tests --features mgr --test schema 2>&1 | tee \
                  schema.out",
                 "grep -q \"test result: ok. 4 passed\" schema.out",
+                // Step 30: the models' CHECKs migrated through the diff.
+                "cargo test --locked -p morm-tests --features mgr --test model_checks 2>&1 | tee \
+                 model_checks.out",
+                "grep -q \"test result: ok. 2 passed\" model_checks.out",
                 "cargo test --locked -p morm-tests --features tls --test config",
                 // Step 13: chrono's types on Postgres, with its opt-in
                 // feature; time's ran in the default run above.
@@ -373,7 +377,11 @@ fn ci_runs_every_check_the_plan_names() {
                 // dependencies with no features (T-0327). Its reader test
                 // needs MONEY_LOCALE.
                 MONEY_LOCALE,
-                "cargo test --locked -p morm-migrate --all-features",
+                // Step 30: and the op tests, which the grep proves ran
+                // (T-0135).
+                "cargo test --locked -p morm-migrate --all-features 2>&1 | tee migrate.out",
+                "grep -q \"test every_op_and_its_inverse_move_a_database_between_both_states ... \
+                 ok\" migrate.out",
                 "cargo test --locked -p morm-migrate --no-default-features --features \
                  postgres-tests",
                 "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \

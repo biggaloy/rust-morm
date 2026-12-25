@@ -54,6 +54,11 @@ trybuild = { version = "1", optional = true }
 # in Cargo.lock through morm's time feature.
 time = { version = "0.3.55", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+# Step 30: the migration engine, which tests/model_checks.rs uses to build
+# the models on scratch and migrate a database to them (T-0074, T-0183).
+morm-migrate.workspace = true
+
 [[test]]
 name = "pooler"
 required-features = ["pooler"]
@@ -102,6 +107,11 @@ required-features = ["chrono"]
 # Step 06: tables built from models' metadata, on Postgres.
 [[test]]
 name = "schema"
+required-features = ["mgr"]
+
+# Step 30: the models' CHECKs migrated onto Postgres through the diff.
+[[test]]
+name = "model_checks"
 required-features = ["mgr"]
 
 # Step 05 (R-0925): #[model]'s decoding against hand-written tokio-postgres

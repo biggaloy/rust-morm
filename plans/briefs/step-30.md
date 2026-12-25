@@ -1,6 +1,6 @@
 # Brief: step 30, diff and typed ops
 
-Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its branch `step-30-schema-diff` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: PR #34, head `ca66051`, CI green, no new IDs, three questions, 2026-12-25. Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its branch `step-30-schema-diff` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

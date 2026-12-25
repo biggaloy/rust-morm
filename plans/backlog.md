@@ -254,3 +254,23 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 
 - **S29-24** (`crates/morm-migrate/tests/catalog.rs`): no test proves choice 22's ordering (client_encoding pinned before the other settings are read and restored); add a non-ASCII `search_path` to `a_session_in_another_client_encoding_reads_every_name_right` and check it's unchanged after `read` and `read_in`.
 
+### From step 14's review 1 (`reviews/step-14-review-1.md`, 2026-12-25), nits
+
+- **S14-10** (held connections): a held connection behind the connection generation clears its caches before every cached run.
+- **S14-11** (CI loom step): passes vacuously if its `RUSTFLAGS` is lost; make it fail when no loom test ran.
+- **S14-12** (morm): leftover `Pooled::start` and `finished` API, and a doc comment still naming `__client()`.
+- **S14-13** (stale machine): a replacement's run skips `before_run`.
+- **S14-14** (stale machine): `end_read` checks the epoch in force rather than the call's epoch.
+- **S14-15** (PR #35's body): stale numbers.
+
+### From step 30's focused check 6 (`reviews/step-30-check-6.md`, 2026-12-25), nits
+
+- **S30-33** (README, S30-30's route): when the table is made again under a different owner, the restore gives the old owner its privileges as an ordinary grant and the new owner none on its own sequence; the route should say to revoke the old owner's grant and grant the new owner its own.
+- **S30-34** (README, S30-30's route): with several roles dropped, each refused `migrate` names one; say to repeat until `migrate` runs.
+
+### From step 14's review 2 (`reviews/step-14-review-2.md`, 2026-12-25), nits (fixed in fix round 2 if done)
+
+- **S14-19** (PR #35's body, choice 22): Postgres treats `\v` as whitespace from 17, not 16; the code is unaffected.
+- **S14-20** (`crates/morm/src/stale/loom.rs` notes): over-broad claims that property (1) holds with both orderings weakened (a loom limit, not the memory model) and that loom tries every value a load may read.
+- **S14-21** (PR #35's body): the merged step 41 figure is now 173,469.
+

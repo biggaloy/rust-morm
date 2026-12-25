@@ -3,18 +3,26 @@
 //!
 //! From step 29: the [`Schema`] IR, the catalog reader that reads any
 //! database into it ([`catalog`]), and the scratch databases `makemigrations`
-//! builds the chain and the models in ([`scratch`]). Every connection the
+//! builds the chain and the models in ([`scratch`]). From step 30: the diff
+//! of two schemas into typed operations ([`diff`](mod@diff), [`ops`]) and the planner
+//! that orders them into steps ([`plan`](mod@plan)). Every connection the
 //! engine opens carries TLS, which it always builds in (R-1286).
 
 pub mod catalog;
 pub mod connect;
 mod default_text;
+pub mod diff;
 mod error;
+pub mod ops;
+pub mod plan;
 pub mod schema;
 pub mod scratch;
 mod tls;
 
+pub use diff::{check_names, diff};
 pub use error::{Error, Result};
+pub use ops::Op;
+pub use plan::{Plan, plan};
 pub use schema::Schema;
 
 use morm_core::config::{Config, ConfigError, File};
