@@ -1,6 +1,6 @@
 # Brief: step 14, fix round 1 (review 1 and the owner's answer)
 
-Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-14-statements` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `f3e2de9`, CI green, R-1221, T-0281, T-0318, R-0670, R-1205 changed, one question, 2026-12-25. Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-14-statements` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

@@ -269,7 +269,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-45 Decisions; 0 read, 45 in text.
+46 Decisions; 0 read, 46 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -316,6 +316,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10's focused check 2 (2026-12-16) (names the step; spans: 3 here; `¦` in 14; `￤` in 14; 1 explained below)
 - in text: Step 10's fix round 5 landed (2026-12-16) (names the step; spans: 2 here)
 - in text: Step 10 merged (2026-12-16) (names the step; spans: 1 here)
+- in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1205)
 
 ## Step 11: `morm::Pool`
 
@@ -352,7 +353,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-48 Decisions; 0 read, 48 in text.
+49 Decisions; 0 read, 49 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -402,6 +403,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: R-0697)
 - in text: Step 14's review 1 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
+- in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-0670)
 
 ## Step 13: Numbers and special types
 
@@ -459,7 +461,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-99 Decisions; 0 read, 99 in text.
+101 Decisions; 0 read, 101 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -558,6 +560,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's review 1 choices (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
+- in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
+- in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 2 here; `--fast` in 39, 52, 59)
 
@@ -839,7 +843,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-30 Decisions; 0 read, 30 in text.
+33 Decisions; 0 read, 33 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -871,6 +875,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's review 3 choices (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1132, R-1199, T-0274)
 - in text: Step 30's fix 7 question (2026-12-25) (names the step)
+- in text: Step 30's focused check 4 (2026-12-25) (names the step)
+- in text: Step 30's check 4 choice (2026-12-25) (IDs here: R-1132)
+- in text: Step 14's fix round 1 (2026-12-25) (names the step)
 
 ## Step 31: `lint`
 
@@ -1034,7 +1041,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-76 Decisions; 0 read, 76 in text.
+77 Decisions; 0 read, 77 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1110,6 +1117,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1195, T-0272)
+- in text: Step 14's fix round 1 (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
