@@ -625,7 +625,7 @@ fn each_pgbouncer_instance_has_its_own_fixed_config_as_the_plan_sets_it() {
         let expected = match name.as_str() {
             "1.19.1-refuses" => Some(""),
             "1.19.1-ignores-options" => Some("options"),
-            "1.26.1-drops-timezone" => Some("TimeZone"),
+            "1.26.1-drops-timezone" => Some("TimeZone, standard_conforming_strings"),
             _ => None,
         };
         assert_eq!(ignored, expected, "{name}");

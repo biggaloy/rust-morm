@@ -22,8 +22,9 @@
 # answer, or whose SHOW VERSION reports another version, fails the job.
 #
 # Before the instances start, it makes the roles their configs log in as:
-# morm_berlin, whose timezone is Europe/Berlin, morm_utc, whose timezone
-# is UTC (T-0300), and morm_nonstandard, whose timezone is UTC and whose
+# morm_berlin, whose timezone is Europe/Berlin and whose
+# standard_conforming_strings is off, morm_utc, whose timezone is UTC
+# (T-0300), and morm_nonstandard, whose timezone is UTC and whose
 # standard_conforming_strings is off (R-1221). Each apt command is cut off
 # after 5 minutes, so a mirror that hangs counts as a failure.
 #
@@ -151,6 +152,7 @@ start_containers() {
 psql "host=127.0.0.1 port=5432 user=postgres dbname=postgres" -v ON_ERROR_STOP=1 -c "
   CREATE ROLE morm_berlin LOGIN;
   ALTER ROLE morm_berlin SET timezone = 'Europe/Berlin';
+  ALTER ROLE morm_berlin SET standard_conforming_strings = off;
   CREATE ROLE morm_utc LOGIN;
   ALTER ROLE morm_utc SET timezone = 'UTC';
   CREATE ROLE morm_nonstandard LOGIN;
