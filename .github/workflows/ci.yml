@@ -273,6 +273,8 @@ jobs:
       MORM_TEST_TRANSPORT: pgbouncer
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DIRECT_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
+      # Step 14's cool-down case counts each run's error in Postgres's log.
+      MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
