@@ -3,7 +3,7 @@
 //! Postgres.
 
 use super::*;
-use crate::ops::{DataEffect, KINDS, LockLevel, TxMode};
+use crate::ops::{DataEffect, KINDS, LockLevel, Preflight, StoredValue, TxMode};
 use crate::plan::plan;
 use crate::schema::{HeldKey, Identity, Index, Namespace, SequenceOptions};
 use morm_core::meta::{ColumnMeta, ConstraintMeta, IndexMeta, ModelMeta};
@@ -276,8 +276,57 @@ fn identity_changes_pick_their_op() {
         .sql();
     assert_eq!(held[0], stored.give_sql(r#"{"next": 6}"#));
     assert!(drop[0].inverse().stored_value().is_none());
-    // Only the partitioned check of Q3 (S30-7).
+    // The diff's add_identity reads the same setting when it's given one,
+    // as migrate gives what rollback recorded, and runs as before when it
+    // isn't (S30-17); the inverse refuses without it.
+    let add = &diff(&bare, &with_identity)[0];
+    assert_eq!(add.given_value().unwrap(), stored);
+    assert_eq!(drop[0].inverse().given_value().unwrap(), stored);
+    assert!(drop[0].given_value().is_none());
+    let add_sql = add.sql().join("\n");
+    assert!(add_sql.contains(stored.setting()), "{add_sql}");
+    assert!(add_sql.contains("GRANT %s ON SEQUENCE"), "{add_sql}");
+    assert!(
+        !add_sql.contains("RAISE EXCEPTION 'the next value"),
+        "{add_sql}"
+    );
+    let held = add.clone().with_stored_value(r#"{"next": 6}"#).sql();
+    assert_eq!(held[0], stored.give_sql(r#"{"next": 6}"#));
+    // The setting's name round-trips through StoredValue::new, which
+    // refuses any other (S30-19).
+    assert_eq!(StoredValue::new(stored.setting()).unwrap(), stored);
+    for bad in [
+        "morm.next_",
+        "morm.next_0123456789ABCDEF",
+        "morm.next_0123456789abcdef0",
+        "search_path",
+        "morm.next_0123456789abcde'",
+    ] {
+        let e = StoredValue::new(bad).unwrap_err();
+        assert!(matches!(e, Error::OpData { .. }), "{bad}: {e:?}");
+    }
+    // Only the partitioned check of Q3 (S30-7), and none on the inverse of
+    // drop_identity, which only puts back what the up took off (S30-20).
     assert_eq!(diff(&bare, &with_identity)[0].preflight().len(), 1);
+    assert!(drop[0].inverse().preflight().is_empty());
+    // Each check round-trips through its op_data form (S30-19).
+    for op in [&ops[0], &ops[0].inverse(), add, &drop[0]] {
+        for check in op.preflight() {
+            let text = check.to_op_data();
+            assert_eq!(Preflight::from_op_data(&text).unwrap(), check, "{text}");
+        }
+    }
+    for bad in [
+        "",
+        "[]",
+        r#"{"check": "sequence", "sql": "SELECT 1", "subject": "s"}"#,
+        r#"{"check": "other", "sql": "SELECT 1", "subject": "s", "advice": "a"}"#,
+        r#"{"check": "sequence", "sql": 1, "subject": "s", "advice": "a"}"#,
+        r#"{"check": "sequence", "sql": "SELECT 1", "subject": "s", "advice": "a", "x": 1}"#,
+    ] {
+        let e = Preflight::from_op_data(bad).unwrap_err();
+        assert!(matches!(e, Error::OpData { .. }), "{bad}: {e:?}");
+    }
     // R-1132's op sets the sequence past the highest value in the same
     // statement block, through the identity's own sequence.
     let sql = diff(&bare, &with_identity)[0].sql().join("\n");

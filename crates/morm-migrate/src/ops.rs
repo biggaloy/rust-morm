@@ -12,8 +12,10 @@
 //! definition the reader printed was printed with an empty `search_path`,
 //! so it reads the same whatever the session's `search_path` is.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
+use morm_core::json::{self, Value};
 use tokio_postgres::GenericClient;
 
 use crate::error::{Error, Result};
@@ -207,9 +209,9 @@ pub enum OpKind {
     },
     /// `ADD GENERATED ... AS IDENTITY` on a column with no default, with its
     /// sequence set past the column's highest value, or its lowest for a
-    /// negative increment (R-1132), and, as [`OpKind::DropIdentity`]'s
-    /// inverse, at least as far as the dropped identity's next value, with
-    /// its sequence's privileges and comment.
+    /// negative increment (R-1132), and, given the next value a dropped
+    /// identity on the column left ([`Op::given_value`]), at least as far
+    /// as that value, with its sequence's privileges and comment.
     AddIdentity {
         /// The table.
         table: QualifiedName,
@@ -217,11 +219,12 @@ pub enum OpKind {
         column: String,
         /// The identity.
         identity: Identity,
-        /// `true` as [`OpKind::DropIdentity`]'s inverse: it reads the
-        /// dropped identity's next value, privileges and comment from the
-        /// setting [`StoredValue::setting`] names, which the command
-        /// running it gives ([`StoredValue::give`]), and refuses, changing
-        /// nothing, when it isn't given; `false` from the diff.
+        /// `true` as [`OpKind::DropIdentity`]'s inverse, which refuses,
+        /// changing nothing, when no value is given; `false` from the diff,
+        /// which runs as from an empty value when none is given. Either way
+        /// it reads the dropped identity's next value, privileges and
+        /// comment from the setting [`StoredValue::setting`] names, which
+        /// the command running it gives ([`StoredValue::give`]).
         stored: bool,
         /// A stored value given in hand ([`Op::with_stored_value`]), which
         /// the op gives that setting itself before it reads it.
@@ -565,7 +568,7 @@ impl Precondition {
 pub struct Preflight {
     sql: String,
     subject: String,
-    advice: &'static str,
+    advice: Cow<'static, str>,
     reason: Reason,
 }
 
@@ -579,7 +582,84 @@ enum Reason {
     Partitioned,
 }
 
+impl Reason {
+    /// Its name in [`Preflight::to_op_data`]'s form.
+    fn as_str(self) -> &'static str {
+        match self {
+            Reason::Sequence => "sequence",
+            Reason::Partitioned => "partitioned",
+        }
+    }
+}
+
+/// Refuses what `meta.json` holds for an op.
+fn op_data_error(message: impl Into<Cow<'static, str>>) -> Error {
+    Error::OpData {
+        message: message.into(),
+    }
+}
+
 impl Preflight {
+    /// The check in the stable text form step 32 stores in `meta.json`'s
+    /// `op_data` (R-0989): one JSON object, `{"check": ..., "sql": ...,
+    /// "subject": ..., "advice": ...}`, whose `check` is `sequence` or
+    /// `partitioned`, saying how [`Preflight::check`] names what its rows
+    /// found. The message isn't stored: `check` builds it from the rows it
+    /// finds when it runs.
+    pub fn to_op_data(&self) -> String {
+        let mut out = String::from("{\"check\": ");
+        json::write_str(&mut out, self.reason.as_str());
+        for (key, value) in [
+            ("sql", self.sql.as_str()),
+            ("subject", self.subject.as_str()),
+            ("advice", &self.advice),
+        ] {
+            let _ = write!(out, ", \"{key}\": ");
+            json::write_str(&mut out, value);
+        }
+        out.push('}');
+        out
+    }
+
+    /// The check [`Preflight::to_op_data`] gave `text` for, so `migrate`
+    /// and `rollback` run it with no models (R-0608, R-1098). Text in any
+    /// other form is refused with [`Error::OpData`], and nothing runs.
+    pub fn from_op_data(text: &str) -> Result<Preflight> {
+        let value =
+            json::parse(text).map_err(|e| op_data_error(format!("a preflight check: {e}")))?;
+        let Value::Object(fields) = &value else {
+            return Err(op_data_error("a preflight check isn't a JSON object"));
+        };
+        let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+        if keys != ["check", "sql", "subject", "advice"] {
+            return Err(op_data_error(format!(
+                "a preflight check holds the keys {keys:?}, not check, sql, subject and advice"
+            )));
+        }
+        let field = |key: &'static str| -> Result<String> {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| op_data_error(format!("a preflight check's {key} isn't text")))
+        };
+        let reason = match field("check")?.as_str() {
+            "sequence" => Reason::Sequence,
+            "partitioned" => Reason::Partitioned,
+            other => {
+                return Err(op_data_error(format!(
+                    "a preflight check's kind {other:?} isn't sequence or partitioned"
+                )));
+            }
+        };
+        Ok(Preflight {
+            sql: field("sql")?,
+            subject: field("subject")?,
+            advice: Cow::Owned(field("advice")?),
+            reason,
+        })
+    }
+
     /// One `SELECT` returning a row for each thing that makes the op
     /// unsafe: a sequence and what else depends on it, or the server's
     /// version and a partition, each as text.
@@ -646,16 +726,38 @@ impl Preflight {
 /// the sequence's lock just before it drops the identity and leaves in a
 /// setting local to the transaction, as one JSON object's text
 /// (`{"next": ..., "grants": [...], "note": ...}`), which Rust keeps as it
-/// is and only Postgres reads. `migrate` reads it there ([`StoredValue::read`]) before
-/// the step commits and records it in its ledger; `rollback` gives it back
-/// ([`StoredValue::give`]) in the down step's transaction, where the
-/// inverse reads it (R-1132).
+/// is and only Postgres reads. The command that runs the op reads it there
+/// ([`StoredValue::read`]) before the step commits and records it in its
+/// ledger: `migrate` for an up, `rollback` for a down. The other gives it
+/// back ([`StoredValue::give`]) in the transaction of the step whose
+/// `add_identity` reads it ([`Op::given_value`]), so no key is given twice
+/// either way (R-1132).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredValue {
     setting: String,
 }
 
 impl StoredValue {
+    /// The value kept in `setting`, a name [`StoredValue::setting`] gave, as
+    /// step 32 stores it in `op_data` (R-0989), for `migrate` and
+    /// `rollback`, which hold no ops. A name that isn't `morm.next_` and 16
+    /// lowercase hex digits is refused with [`Error::OpData`], so an edited
+    /// `meta.json` can't name another setting.
+    pub fn new(setting: &str) -> Result<StoredValue> {
+        let ok = setting.strip_prefix("morm.next_").is_some_and(|hash| {
+            hash.len() == 16 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        });
+        if !ok {
+            return Err(op_data_error(format!(
+                "{setting:?} isn't a stored value's setting: morm.next_ and 16 lowercase hex \
+                 digits"
+            )));
+        }
+        Ok(StoredValue {
+            setting: setting.to_owned(),
+        })
+    }
+
     /// The name of the setting the op leaves the value in and its inverse
     /// reads it from, `morm.next_` and a hash of the table and column, so
     /// two ops of one step never share one.
@@ -723,7 +825,9 @@ impl Op {
     /// `Some` for `drop_identity`, its identity's sequence's next value,
     /// privileges and comment, which the op leaves for [`StoredValue::read`] in its transaction;
     /// `None` for every other kind. Step 32 stores what it gives in
-    /// `op_data`, so `migrate` and `rollback` need no models.
+    /// `op_data`, so `migrate` and `rollback` need no models: `migrate`
+    /// reads it for an up's op, and `rollback` for a down's, as when the
+    /// down of the diff's `add_identity` drops the identity (R-1132).
     pub fn stored_value(&self) -> Option<StoredValue> {
         match &self.kind {
             OpKind::DropIdentity { table, column, .. } => Some(StoredValue {
@@ -733,14 +837,34 @@ impl Op {
         }
     }
 
+    /// The value the op reads when it's given one, from the same setting
+    /// `drop_identity` on its column leaves it in: `Some` for
+    /// `add_identity`, which starts the identity from it, with its
+    /// privileges and comment, when it's further along than the value after
+    /// the column's highest (R-1132); `None` for every other kind. The
+    /// command running the op gives it ([`StoredValue::give`]) in the op's
+    /// transaction: `rollback` the value `migrate` recorded, and `migrate`
+    /// the value `rollback` recorded for the migration's up, so no key the
+    /// dropped identity gave is given again. The diff's `add_identity` runs
+    /// as before when nothing is given; `drop_identity`'s inverse refuses.
+    pub fn given_value(&self) -> Option<StoredValue> {
+        match &self.kind {
+            OpKind::AddIdentity { table, column, .. } => Some(StoredValue {
+                setting: stored_setting(table, column),
+            }),
+            _ => None,
+        }
+    }
+
     /// This op, holding `value`, a stored value in hand, as
-    /// [`StoredValue::read`] gives it, so its inverse gives it to itself
-    /// and needs nothing given: `drop_identity`'s inverse then starts the
-    /// identity from it, with its privileges and comment, as it would from
-    /// the value [`Op::stored_value`] read. Any other kind is given back
-    /// unchanged.
+    /// [`StoredValue::read`] gives it, so the op that reads it gives it to
+    /// itself and needs nothing given: `drop_identity`'s inverse, and
+    /// `add_identity` itself, then start the identity from it, with its
+    /// privileges and comment, as from the value [`Op::stored_value`] read.
+    /// Any other kind is given back unchanged.
     pub fn with_stored_value(mut self, value: impl Into<String>) -> Op {
-        if let OpKind::DropIdentity { next, .. } = &mut self.kind {
+        if let OpKind::DropIdentity { next, .. } | OpKind::AddIdentity { next, .. } = &mut self.kind
+        {
             *next = Some(value.into());
         }
         self
@@ -2010,7 +2134,8 @@ impl OpKind {
             OpKind::SetType { from, to, .. } if !widens(from, to) => DataEffect::Lossy,
             // drop_identity is none: it keeps every value, and its inverse
             // starts the identity from the next value read on the database
-            // it ran on, so no key it gave is given again (R-1132).
+            // it ran on, which migrate records for an up and rollback for a
+            // down, so no key it gave is given again either way (R-1132).
             _ => DataEffect::None,
         }
     }
@@ -2243,7 +2368,15 @@ impl OpKind {
             OpKind::DropIdentity { table, column, .. } => {
                 vec![identity_sequence_check(table, column)]
             }
-            OpKind::AddIdentity { table, column, .. } => vec![partitioned_check(table, column)],
+            // As drop_identity's inverse it only puts back the identity the
+            // up took off, so on Postgres 15 and 16 it leaves a partitioned
+            // table's partitions as they were before the up (S30-20).
+            OpKind::AddIdentity {
+                table,
+                column,
+                stored: false,
+                ..
+            } => vec![partitioned_check(table, column)],
             OpKind::DropColumn { table, name, .. } => vec![dropped_sequences_check(
                 table,
                 Some(name),
@@ -2422,12 +2555,15 @@ fn direction(inc: i64) -> Direction {
 /// R-1132: identity on a column with no default, its sequence set past the
 /// column's highest value, or its lowest for a negative increment, in the
 /// same transaction, under the lock `ADD GENERATED` takes; on an empty
-/// table it stays at its start. As `drop_identity`'s inverse (`stored`),
-/// it first reads the dropped identity's next value, privileges and
-/// comment from its setting, refusing, with nothing changed, when no value
-/// was given, starts the identity from that value when it's further along,
-/// and gives the identity's new sequence those privileges and that comment;
-/// a value given in hand (`next`) is given to that setting first.
+/// table it stays at its start. It first reads the next value, privileges
+/// and comment a `drop_identity` on the column read, from its setting,
+/// when the command running it gave them ([`Op::given_value`]): as
+/// `drop_identity`'s inverse (`stored`), refusing, with nothing changed,
+/// when no value was given; from the diff, `rollback`'s record, given by
+/// `migrate`, or nothing. It starts the identity from that value when it's
+/// further along, and gives the identity's new sequence those privileges
+/// and that comment; a value given in hand (`next`) is given to that
+/// setting first.
 fn add_identity_sql(
     table: &QualifiedName,
     column: &str,
@@ -2442,14 +2578,19 @@ fn add_identity_sql(
         out.push(give_sql(&setting, v));
     }
     let mut body = do_header(table, column);
+    let _ = write!(
+        body,
+        "  -- The next value, privileges and comment a drop_identity on this column
+  -- read, which the command running this op gives from its ledger.
+  kept := nullif(current_setting({}, true), '')::jsonb;
+  nxt := (kept->>'next')::numeric;
+",
+        literal(&setting)
+    );
     if stored {
         let _ = write!(
             body,
-            "  -- The next value, privileges and comment drop_identity read on this
-  -- database, which the command running this down gives from its ledger.
-  kept := nullif(current_setting({set}, true), '')::jsonb;
-  nxt := (kept->>'next')::numeric;
-  IF nxt IS NULL THEN
+            "  IF nxt IS NULL THEN
     RAISE EXCEPTION 'the next value drop_identity read for %.% isn''t given in the setting %', tbl, col, {set}
       USING HINT = 'run this down through morm-admin mgr rollback, which gives it from the ledger';
   END IF;
@@ -2482,9 +2623,7 @@ fn add_identity_sql(
         ahead = d.ahead,
         bound = d.bound,
     );
-    if stored {
-        body.push_str(RESTORE_GRANTS);
-    }
+    body.push_str(RESTORE_GRANTS);
     body.push_str("END\n$morm$");
     out.push(body);
     out
@@ -2770,8 +2909,10 @@ fn owned_sequence_check(s: &IdentitySwap) -> Preflight {
             qualified(&s.table),
             quote(&s.column)
         ),
-        advice: "Keep the default, or give each dependent a sequence or default of its own \
+        advice: Cow::Borrowed(
+            "Keep the default, or give each dependent a sequence or default of its own \
                  in an earlier migration.",
+        ),
         reason: Reason::Sequence,
     }
 }
@@ -2798,8 +2939,10 @@ fn identity_sequence_check(table: &QualifiedName, column: &str) -> Preflight {
             qualified(table),
             quote(column)
         ),
-        advice: "Give each dependent a sequence or default of its own in an earlier migration, \
+        advice: Cow::Borrowed(
+            "Give each dependent a sequence or default of its own in an earlier migration, \
                  or keep the identity.",
+        ),
         reason: Reason::Sequence,
     }
 }
@@ -3060,8 +3203,10 @@ fn partitioned_check(table: &QualifiedName, column: &str) -> Preflight {
             qualified(table),
             quote(column)
         ),
-        advice: "Keep the column as it is until the server runs Postgres 17 or later, \
+        advice: Cow::Borrowed(
+            "Keep the column as it is until the server runs Postgres 17 or later, \
                  which gives every partition the identity.",
+        ),
         reason: Reason::Partitioned,
     }
 }
@@ -3103,7 +3248,7 @@ fn dropped_sequences_check(
              ORDER BY 1, 2"
         ),
         subject,
-        advice,
+        advice: Cow::Borrowed(advice),
         reason: Reason::Sequence,
     }
 }

@@ -82,6 +82,14 @@ pub enum Error {
         /// what to do.
         message: Cow<'static, str>,
     },
+    /// What a migration's `meta.json` holds for an op, read back by
+    /// [`Preflight::from_op_data`](crate::ops::Preflight::from_op_data) or
+    /// [`StoredValue::new`](crate::ops::StoredValue::new), isn't in the
+    /// form step 30 writes, so it was edited or is damaged: nothing runs.
+    OpData {
+        /// What's wrong with it.
+        message: Cow<'static, str>,
+    },
     /// Any other database error.
     Postgres(Box<tokio_postgres::Error>),
 }
@@ -189,6 +197,7 @@ impl fmt::Display for Error {
                  session is on it and it's over an hour old"
             ),
             Error::NameClash { message } | Error::Refused { message } => f.write_str(message),
+            Error::OpData { message } => write!(f, "meta.json's op_data: {message}"),
             Error::Postgres(e) => driver(f, e),
         }
     }
