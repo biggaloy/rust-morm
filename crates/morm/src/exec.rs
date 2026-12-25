@@ -236,6 +236,29 @@ fn holds_retired(bytes: &[u8]) -> bool {
         .any(|w| w == stale::RETIRED.as_bytes())
 }
 
+/// R-0981's parameter test: whether a bound parameter's text holds
+/// `_morm_retired_`. Only a parameter sent as text, `text`, `varchar`,
+/// `bpchar` or `name` or a list of one, is read, as an enum's label is bound:
+/// a `jsonb` or other value holding those bytes is the function's input to
+/// convert, as stored text is. Only on the stale paths.
+fn text_holds_retired<P: Params + ?Sized>(params: &P) -> bool {
+    params.bind().any(|(value, ty)| {
+        let text = matches!(
+            ty,
+            Type::TEXT
+                | Type::VARCHAR
+                | Type::BPCHAR
+                | Type::NAME
+                | Type::TEXT_ARRAY
+                | Type::VARCHAR_ARRAY
+                | Type::BPCHAR_ARRAY
+                | Type::NAME_ARRAY
+        );
+        let mut out = BytesMut::new();
+        text && value.to_sql_checked(&ty, &mut out).is_ok() && holds_retired(&out)
+    })
+}
+
 /// Whether `text` casts a parameter, written `($n::cast)`, to a type that
 /// isn't built in: an enum, a domain, a composite, `citext` or another
 /// extension's type. Only on the stale paths.
@@ -531,7 +554,7 @@ async fn on_error<H: Hand, P: Params + ?Sized, S: RowSink>(
         casts_custom: cached && casts_custom(q.text),
         param_retired: sig.code == "22P02"
             && sig.message.contains(stale::RETIRED)
-            && holds_retired(&encoded(q.params)),
+            && text_holds_retired(q.params),
         held: h.held(),
     };
     let original = Err(Fail::Pg {

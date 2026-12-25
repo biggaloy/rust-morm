@@ -753,6 +753,144 @@ async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_
     assert_eq!(call(&db, f).await.unwrap(), "a");
 }
 
+/// The backends on a database, by `pg_stat_activity`, morm's and the
+/// test's own.
+async fn backends(s: &Scene) -> i64 {
+    morm_tests::simple_rows(
+        &s.client().await,
+        &format!(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = '{}' \
+             AND backend_type = 'client backend'",
+            s.name
+        ),
+    )
+    .await[0]
+        .get(0)
+        .unwrap()
+        .parse::<i64>()
+        .unwrap()
+        - 1
+}
+
+// covers: R-0981, R-1262, T-0314
+#[tokio::test]
+async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_statements_what_one_does()
+ {
+    // A function given lower($1) with _MORM_RETIRED_X, and one given
+    // ($1::jsonb)->>'s' with {"s":"_morm_retired_x"}: neither bound value is
+    // a text holding _morm_retired_, so each costs what a stored one does.
+    let json = serde_json::json!({"s": "_morm_retired_x"});
+    for case in ["lower", "jsonb"] {
+        let (s, db) = setup(
+            &format!("cost_{case}"),
+            None,
+            "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n",
+        )
+        .await;
+        s.sql(
+            "CREATE FUNCTION f_conv(p text) RETURNS text LANGUAGE plpgsql AS \
+             $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
+        )
+        .await;
+        warm(&db, 4, "SELECT 1").await;
+        let run = || async {
+            if case == "lower" {
+                q(
+                    &db,
+                    "SELECT f_conv(lower(($1::text))) FROM pg_sleep(0.2)",
+                    &(Free("_MORM_RETIRED_X"),),
+                )
+                .await
+            } else {
+                q(
+                    &db,
+                    "SELECT f_conv((($1::jsonb)->>'s')) FROM pg_sleep(0.2)",
+                    &(Free(&json),),
+                )
+                .await
+            }
+        };
+        let round = || async {
+            let r = futures_util::future::join_all((0..4).map(|_| run())).await;
+            for e in r {
+                assert_eq!(code(&e.unwrap_err()).as_deref(), Some("22P02"), "{case}");
+            }
+        };
+        round().await;
+        assert_eq!(db.pool_stats().stale_replacements, 4, "{case}");
+        assert!(backends(&s).await <= 4, "{case}");
+        round().await;
+        round().await;
+        assert_eq!(
+            db.pool_stats().stale_replacements,
+            4,
+            "{case}: the next calls in that epoch return it at once"
+        );
+        assert!(backends(&s).await <= 4, "{case}");
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        round().await;
+        assert_eq!(
+            db.pool_stats().stale_replacements,
+            8,
+            "{case}: once it ends"
+        );
+    }
+    // Forty statements at once cost no more connections than one.
+    let (s, db) = setup(
+        "cost_forty",
+        None,
+        "max = 4\nmin = 4\nstale_cooldown = \"60s\"\n",
+    )
+    .await;
+    s.sql(
+        "CREATE FUNCTION f_conv(p text) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
+    )
+    .await;
+    warm(&db, 4, "SELECT 1").await;
+    let texts: Vec<String> = (0..40)
+        .map(|i| format!("SELECT f_conv(lower(($1::text))) AS c{i}"))
+        .collect();
+    let peak = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let watch = {
+        let (peak, name) = (std::sync::Arc::clone(&peak), s.name.clone());
+        let client = s.client().await;
+        tokio::spawn(async move {
+            loop {
+                let n: i64 = morm_tests::simple_rows(
+                    &client,
+                    &format!(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = '{name}' \
+                         AND backend_type = 'client backend'"
+                    ),
+                )
+                .await[0]
+                    .get(0)
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                peak.fetch_max(n - 1, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    };
+    let r = futures_util::future::join_all(
+        texts.iter().map(|t| q(&db, t, &(Free("_MORM_RETIRED_X"),))),
+    )
+    .await;
+    watch.abort();
+    assert!(r.iter().all(Result::is_err));
+    assert_eq!(
+        db.pool_stats().stale_replacements,
+        4,
+        "as for one statement: each old connection once"
+    );
+    assert!(
+        peak.load(std::sync::atomic::Ordering::SeqCst) <= 5,
+        "never past max + 1"
+    );
+}
+
 /// A server error's SQLSTATE, or `None` for any other error.
 fn code(e: &Error) -> Option<String> {
     match e {
