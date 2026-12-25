@@ -124,6 +124,10 @@ pub mod __private {
     pub use serde;
     pub use tokio_postgres;
 
+    /// What a connection's read at open found, as `Db::__opens()` reports
+    /// it: `<n>`, the comment row's `xmin` and `C`.
+    pub type Under = (u64, Option<u32>, u64);
+
     pub use crate::decode::{
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
