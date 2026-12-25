@@ -23,7 +23,7 @@ Report risky statements and weak schemas, gathered here from every rule in the p
 ## Deliverables
 
 - The `morm-admin mgr` dispatcher, with one module per command
-- `mgr lint` with `--url` and accepted findings, statement risk from `Op` properties, every index, `numeric`, `secret`-name and `SECURITY DEFINER` rule
+- `mgr lint` with `--url` and accepted findings (`[lint]` in `morm.toml`), statement risk from `Op` properties, every index, `numeric`, `secret`-name and `SECURITY DEFINER` rule
 
 ## End-to-end check
 
@@ -32,6 +32,7 @@ Each lint rule fires on a fixture that breaks it and stays quiet on one that doe
 ## Out of scope
 
 - Enforcing `lint` in the proof (step 32)
+- Reading the migration chain from `morm-migrations/` and wiring it into `mgr lint` (step 32)
 
 ## Requirements
 
@@ -43,7 +44,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Views and groups / Public input and output
 
-- **R-0263** `lint` warns about columns named like `password`, `token`, `secret` or `api_key` that aren't `secret`, hidden or write-only.
+- **R-0263** `lint` warns about columns named like `password`, `token`, `secret` or `api_key` that aren't `secret`: `#[col(secret)]` reaches it as the manifest column's `secret` flag. Owner decision: step 31's question 1.
 
 ### Indexes
 
@@ -51,11 +52,12 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Reading and writing / Decimal
 
-- **R-0427** **Unbounded `numeric`** with `Decimal`: `lint` warns.
+- **R-0427** **Unbounded `numeric`** with `Decimal`: `lint` warns. It knows a `Decimal` field by the manifest column's `decimal` flag, from `Probe::DECIMAL`. Owner decision: step 31's question 2.
 
 ### Migrations / Commands
 
-- **R-0619** `lint`: statement risk, in the style of `squawk`, plus index advice. With `--url` it reads real table sizes and reports risky operations only on tables big enough to matter.
+- **R-0619** `lint`: statement risk, in the style of `squawk`, plus index advice. Its statements are the pending migration's: the ops from the migration chain, replayed on scratch, to the models. With `--url` it reads real table sizes, and nothing else, and reports risky operations only on tables big enough to matter: `[lint] big_table_rows` estimated rows (default 10000) or `big_table_size` (default `"10M"`, indexes and TOAST included) or more; without it, it reports them on every table. Reading the chain from `morm-migrations/` is `makemigrations`' work, so until that is wired in, the chain is empty for a `[migrations] dir` that holds no migration, and `mgr lint` refuses one that holds a migration, with a loud README notice. Owner decisions: step 31's questions 4 and 5.
+- **R-1315** **Accepted findings.** `morm.toml`'s `[lint]` table holds `accept`, a list of finding keys, `<rule>:<subject>` as `lint` prints them, which `lint` leaves out, naming on stderr each key that matched no finding; and `big_table_rows` and `big_table_size`, R-0619's bounds, with the variables `MORM_LINT_BIG_TABLE_ROWS` and `MORM_LINT_BIG_TABLE_SIZE`. A loud README notice says what accepting a finding gives up. Owner decisions: step 31's questions 3 and 5.
 - **R-0956** `morm-admin mgr <command>` runs migration and schema work, and each `mgr` command lives in its own module.
 
 ### Managed enums
