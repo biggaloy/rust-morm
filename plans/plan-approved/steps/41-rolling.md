@@ -26,10 +26,10 @@ Besides `../rules.md` and this file, a session for this step, and its review, re
 - `../contracts.md` › (untitled, after Approved key decisions) (skipped: in Crates and Conventions too)
 - `../proofs.md` › 9. `morm::Param` with `query_typed`: pass with a carrier and a cast for every parameter (DH2)
 - `../proofs.md` › Owner decisions on step 02
-- `12-hold-pooler.md`
+- `12-hold-pooler.md` › Performance and memory / Behind a pooler
 - `14-statements.md` › Managed enums
 - `29-schema-ir.md` › Managed enums
-- `30-schema-diff.md`
+- `30-schema-diff.md` › Migrations / Typed operations
 - `32-proof-files.md`
 - `33-execution.md`
 - `34-recovery.md`
