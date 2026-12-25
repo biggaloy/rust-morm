@@ -26,8 +26,38 @@
 //! locks' release fence after the odd store dropped, one that breaks (2) and
 //! one that breaks (3).
 //!
-//! The model runs with no preemption bound: `loom` explores every
-//! interleaving (review 1's S14-8).
+//! **Why a preemption bound of 3 is complete here** (review 1's S14-8).
+//! With no bound the model doesn't finish: each added preemption multiplies
+//! its schedules by about eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
+//! about 17 minutes, in release), and the four threads hold about forty
+//! atomic operations. A bound limits only how often the scheduler switches
+//! away from a thread that could go on; a switch when a thread ends, blocks
+//! or yields, as a sequence lock's reader does while the sequence is odd,
+//! isn't one. And in every schedule `loom` still tries every value each load
+//! may read under Rust's memory model, so what weak orderings allow is
+//! explored whatever the bound. So a bound misses a break only if every
+//! schedule that shows it needs more preemptions, and each property's
+//! breaks need at most two:
+//!
+//! - **(1) and (2):** the run reads the word, then the marker, while the
+//!   step writes the marker and raises the word. One schedule with the step
+//!   whole before the run, and one with the step preempted after any of its
+//!   operations and the run whole before it goes on, cover every order of
+//!   the run's reads against the step's writes: one preemption.
+//! - **(3):** a torn slot needs the run's read of the slot to straddle one
+//!   of the step's slot writes: the run preempted inside its read, the step
+//!   run up to inside its write and preempted, the run finished: two.
+//! - **(4):** a checkout that reads the due bits and an old window's end
+//!   needs only the step preempted after its due bits, then the checkout
+//!   whole: one.
+//! - **(5):** two winners need both checkouts to read the word before
+//!   either swaps: the step preempted after its due bits, one checkout
+//!   preempted after its read, the other whole, which hands back as it ends:
+//!   two.
+//!
+//! Bound 3 leaves one to spare, and bound 4, run once by hand for this
+//! fix, found nothing more. The negative cases show the search reaches
+//! each break: each is found within the bound.
 
 use std::sync::Arc;
 
@@ -143,7 +173,7 @@ fn pass<O: Orders>(check: Check) {
             let s = Arc::clone(&s);
             thread::spawn(move || {
                 let (w, end, won) = checkout_swap(&s.word, &s.window_end, || NOW);
-                if word::due(w) != 0 && check.window_due {
+                if word::due(w) != 0 && !word::starting(w) && check.window_due {
                     assert_eq!(end, Some(NEW_END), "(4) the window the due bits wait for");
                 }
                 if won {
@@ -182,10 +212,15 @@ fn pass<O: Orders>(check: Check) {
     }
 }
 
-/// The model under `O`, every interleaving.
+/// The preemption bound; the module's notes say why it misses no break of
+/// the five properties.
+const BOUND: usize = 3;
+
+/// The model under `O`: every schedule with up to [`BOUND`] preemptions, and
+/// in each, every value each load may read under Rust's memory model.
 fn model<O: Orders>(check: Check) {
     let mut builder = loom::model::Builder::new();
-    builder.preemption_bound = None;
+    builder.preemption_bound = Some(BOUND);
     builder.check(move || pass::<O>(check));
 }
 

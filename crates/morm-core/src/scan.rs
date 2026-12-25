@@ -306,13 +306,13 @@ fn quoted(b: &[u8], from: usize, q: u8, backslash: bool) -> Result<usize, ScanEr
                 i += 2;
                 continue;
             }
-            if q == b'\'' {
-                if let Some(next) = continued(b, i + 1) {
-                    // `scan.l`'s quotecontinue: the literal goes on, in the
-                    // mode it started in.
-                    i = next;
-                    continue;
-                }
+            if q == b'\''
+                && let Some(next) = continued(b, i + 1)
+            {
+                // `scan.l`'s quotecontinue: the literal goes on, in the mode
+                // it started in.
+                i = next;
+                continue;
             }
             return Ok(i + 1);
         }

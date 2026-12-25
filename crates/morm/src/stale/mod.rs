@@ -531,7 +531,9 @@ impl Machine {
     }
 
     /// A pending entry's lookup at `now`, each slot read whole: a slot whose
-    /// expiry has passed is no entry, though no step has removed it yet.
+    /// expiry has passed is no entry, though no step has removed it yet. For
+    /// tests: a run looks up through `before_run`.
+    #[cfg(test)]
     pub(crate) fn lookup(&self, text: u64, now: Duration) -> Option<Entry> {
         self.slots.iter().find_map(|s| {
             let words = s.read();
