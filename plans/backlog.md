@@ -268,3 +268,9 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S30-33** (README, S30-30's route): when the table is made again under a different owner, the restore gives the old owner its privileges as an ordinary grant and the new owner none on its own sequence; the route should say to revoke the old owner's grant and grant the new owner its own.
 - **S30-34** (README, S30-30's route): with several roles dropped, each refused `migrate` names one; say to repeat until `migrate` runs.
 
+### From step 14's review 2 (`reviews/step-14-review-2.md`, 2026-12-25), nits (fixed in fix round 2 if done)
+
+- **S14-19** (PR #35's body, choice 22): Postgres treats `\v` as whitespace from 17, not 16; the code is unaffected.
+- **S14-20** (`crates/morm/src/stale/loom.rs` notes): over-broad claims that property (1) holds with both orderings weakened (a loom limit, not the memory model) and that loom tries every value a load may read.
+- **S14-21** (PR #35's body): the merged step 41 figure is now 173,469.
+
