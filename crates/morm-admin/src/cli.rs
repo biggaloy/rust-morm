@@ -62,9 +62,7 @@ pub fn main(args: impl Iterator<Item = OsString>) -> ExitCode {
         match arg.into_string() {
             Ok(a) => list.push(a),
             Err(a) => {
-                return fail(format!(
-                    "morm-admin: the argument {a:?} isn't valid UTF-8"
-                ));
+                return fail(format!("morm-admin: the argument {a:?} isn't valid UTF-8"));
             }
         }
     }
