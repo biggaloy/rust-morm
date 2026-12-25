@@ -704,6 +704,47 @@ async fn database_errors_come_back_typed() {
     let _ = pid;
 }
 
+// covers: R-0434, R-0642
+#[tokio::test]
+async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
+    let s = scene("transaction_timeout").await;
+    let major: u32 = simple_rows(&connect().await, "SHOW server_version_num").await[0]
+        .get(0)
+        .unwrap()
+        .parse::<u32>()
+        .unwrap()
+        / 10000;
+    let set = format!(
+        "ALTER DATABASE {} SET transaction_timeout = '300ms'",
+        s.name
+    );
+    if major < 17 {
+        // transaction_timeout is Postgres 17's: before it, there's no such
+        // setting, so no 25P04 can come.
+        let e = connect().await.simple_query(&set).await.unwrap_err();
+        assert_eq!(e.as_db_error().unwrap().code().code(), "42704", "{e:?}");
+        return;
+    }
+    simple_rows(&connect().await, &set).await;
+    let db = s.db("max = 2\n").await;
+    // A statement's own transaction, longer than the limit: the server ends
+    // the session with 25P04, which the caller gets typed.
+    for cache in [Cache::None, Cache::Statement, Cache::None, Cache::Statement] {
+        let e = q(
+            &db,
+            "SELECT pg_sleep(($1::float8))",
+            &(Free(&2.0_f64),),
+            cache,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(e, Error::TransactionTimeout), "{cache:?}: {e:?}");
+    }
+    // Each failed session was discarded, not reused (R-0642): the pool goes
+    // on, on a new one.
+    assert_eq!(session::one(&db, "SELECT 1").await, "1");
+}
+
 /// R-0434's model: a unique field, a unique pair and a unique expression.
 #[morm::model(
     base = "bare",

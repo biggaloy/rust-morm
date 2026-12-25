@@ -272,13 +272,22 @@ pub(crate) fn too_many_clients(e: &Error) -> bool {
 }
 
 /// Whether a statement's error means its connection must not be reused
-/// (R-0642): the connection closed; an admin shutdown (`57P01`), which ends
-/// the session; or, on a pool that isn't `read_only`, a read-only
+/// (R-0642): the connection closed; an admin shutdown (`57P01`), or any
+/// other error the server sent as `FATAL`, such as `transaction_timeout`'s
+/// `25P04`, which ended the session before the socket task saw it close; or,
+/// on a pool that isn't `read_only`, a read-only
 /// transaction (`25006`), which after a primary switch means the server
 /// became a standby. A replacement then opens through the host list, which
 /// with `target_session_attrs = "read-write"` finds the new primary.
 fn must_discard(e: &tokio_postgres::Error, read_only: bool) -> bool {
+    use tokio_postgres::error::Severity;
     e.is_closed()
+        || e.as_db_error().is_some_and(|db| {
+            matches!(
+                db.parsed_severity(),
+                Some(Severity::Fatal | Severity::Panic)
+            )
+        })
         || match e.code() {
             Some(code) if *code == SqlState::ADMIN_SHUTDOWN => true,
             Some(code) if *code == SqlState::READ_ONLY_SQL_TRANSACTION => !read_only,
