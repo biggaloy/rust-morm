@@ -377,7 +377,9 @@ pub(crate) struct Machine {
     /// `<n>` and the salt (0 for none).
     marker: SeqLock<2>,
     /// Each slot: the text's hash (0 for an empty slot), the confirming
-    /// bytes' hash (0 for none), and the bits.
+    /// bytes' hash (0 for none), and the expiry with the bits: the expiry's
+    /// nanoseconds on the machine's clock above the three bits, so a lookup
+    /// with no lock sees an entry that has expired as no entry.
     slots: Box<[SeqLock<3>]>,
     tickets: StdAtomicU64,
     inner: Mutex<Inner>,
@@ -430,6 +432,9 @@ fn fresh_salt() -> u64 {
 const MARKED: u64 = 1;
 const XX: u64 = 2;
 const REPLACE: u64 = 4;
+/// A slot's third word: the bits below, the expiry above.
+const BITS_WIDTH: u32 = 3;
+const BITS: u64 = (1 << BITS_WIDTH) - 1;
 
 fn nanos(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX).max(1)
@@ -524,16 +529,19 @@ impl Machine {
         let entry = if word::count(w) == 0 {
             None
         } else {
-            self.lookup(text)
+            self.lookup(text, self.now())
         };
         Before { cleared, entry }
     }
 
-    /// A pending entry's lookup, each slot read whole.
-    pub(crate) fn lookup(&self, text: u64) -> Option<Entry> {
+    /// A pending entry's lookup at `now`, each slot read whole: a slot whose
+    /// expiry has passed is no entry, though no step has removed it yet.
+    pub(crate) fn lookup(&self, text: u64, now: Duration) -> Option<Entry> {
+        let now = nanos(now);
         self.slots.iter().find_map(|s| {
-            let [t, b, bits] = s.read();
-            (t == text).then_some(Entry {
+            let [t, b, packed] = s.read();
+            let bits = packed & BITS;
+            (t == text && now < packed >> BITS_WIDTH).then_some(Entry {
                 bytes: (b != 0).then_some(b),
                 marked: bits & MARKED != 0,
                 xx: bits & XX != 0,
@@ -961,7 +969,8 @@ impl Machine {
         let bits = (u64::from(p.entry.marked) * MARKED)
             | (u64::from(p.entry.xx) * XX)
             | (u64::from(p.entry.replace) * REPLACE);
-        self.slots[p.slot].write([p.text, p.entry.bytes.unwrap_or(0), bits]);
+        let expiry = nanos(p.expiry).min(u64::MAX >> BITS_WIDTH) << BITS_WIDTH;
+        self.slots[p.slot].write([p.text, p.entry.bytes.unwrap_or(0), expiry | bits]);
     }
 
     /// *Entry*, in a row: creates or refreshes the statement's entry, its

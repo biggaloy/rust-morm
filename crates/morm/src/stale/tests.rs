@@ -837,25 +837,31 @@ fn pending_entries_keep_a_statement_unnamed_until_they_end() {
     // never its expiry.
     clock.advance(Duration::from_secs(30));
     m.entry(42, 8, true, false);
-    let e = m.lookup(42).unwrap();
+    let e = m.lookup(42, m.now()).unwrap();
     assert_eq!((e.bytes, e.marked), (Some(8), true));
     assert_eq!(e.first_code(), "0A000");
     m.entry(42, 9, false, true);
-    let e = m.lookup(42).unwrap();
+    let e = m.lookup(42, m.now()).unwrap();
     assert_eq!((e.marked, e.xx, e.first_code()), (false, true, "XX000"));
     assert!(m.mark_replace(42, 9));
-    assert!(m.lookup(42).unwrap().replace);
+    assert!(m.lookup(42, m.now()).unwrap().replace);
     assert!(!m.mark_replace(42, 1), "other bytes");
     // Ending its confirming role clears the bytes only if they're still the
     // entry's; the entry stays.
     m.end_confirm(42, 1);
-    assert_eq!(m.lookup(42).unwrap().bytes, Some(9));
+    assert_eq!(m.lookup(42, m.now()).unwrap().bytes, Some(9));
     m.end_confirm(42, 9);
-    assert_eq!(m.lookup(42).unwrap().bytes, None);
-    // It expires stale_pending_expiry after its creation.
-    clock.advance(Duration::from_secs(30));
+    assert_eq!(m.lookup(42, m.now()).unwrap().bytes, None);
+    // It expires stale_pending_expiry after its creation: the pending check
+    // before a cached run sees no entry from then on, with no step run in
+    // between to remove it (review 1's S14-4), one nanosecond before it does.
+    clock.advance(Duration::from_secs(30) - Duration::from_nanos(1));
+    assert!(m.before_run(&mut conn, 42).entry.is_some(), "not yet");
+    clock.advance(Duration::from_nanos(1));
+    assert_eq!(m.before_run(&mut conn, 42).entry, None);
+    assert_eq!(m.lookup(42, m.now()), None);
+    assert_eq!(word::count(m.word()), 1, "until a step expires it");
     m.tick();
-    assert_eq!(m.lookup(42), None);
     assert_eq!(word::count(m.word()), 0);
     // The oldest is dropped at the cap.
     let small = Machine::with_clock(
@@ -869,8 +875,8 @@ fn pending_entries_keep_a_statement_unnamed_until_they_end() {
     small.entry(1, 1, false, false);
     small.entry(2, 1, false, false);
     small.entry(3, 1, false, false);
-    assert_eq!(small.lookup(1), None);
-    assert!(small.lookup(3).is_some());
+    assert_eq!(small.lookup(1, small.now()), None);
+    assert!(small.lookup(3, small.now()).is_some());
     small.cooldown(1);
     small.cooldown(2);
     small.cooldown(3);
@@ -895,7 +901,7 @@ fn pending_entries_keep_a_statement_unnamed_until_they_end() {
     ] {
         let m = Machine::with_clock(off, Box::new(TestClock::default()));
         m.entry(1, 1, false, false);
-        assert_eq!(m.lookup(1), None);
+        assert_eq!(m.lookup(1, m.now()), None);
     }
 }
 
