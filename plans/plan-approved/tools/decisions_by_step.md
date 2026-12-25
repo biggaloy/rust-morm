@@ -456,7 +456,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-94 Decisions; 0 read, 94 in text.
+95 Decisions; 0 read, 95 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -550,6 +550,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's part 2 questions (2026-12-25) (IDs here: T-0152)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: T-0152, T-0306)
 - in text: Step 14's part 3 question (2026-12-25) (IDs here: T-0306)
+- in text: Step 30's fix 4 question (2026-12-25) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 2 here; `--fast` in 39, 52, 59)
 
@@ -1001,7 +1002,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-68 Decisions; 0 read, 68 in text.
+69 Decisions; 0 read, 69 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1069,6 +1070,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's build part 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 4 (2026-12-25) (names the step)
+- in text: Step 30's fix 4 question (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
