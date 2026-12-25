@@ -534,10 +534,13 @@ fn column_ddl(c: &ModelColumn) -> String {
 }
 
 /// Every statement that builds `manifest`'s models in database B, after
-/// checking every default (R-0545). The first sets
+/// checking every relation name (R-0547) and every default (R-0545). The first sets
 /// `standard_conforming_strings = on`, which the check reads the defaults
 /// under.
 pub(crate) fn model_ddl(manifest: &Manifest) -> Result<Vec<String>> {
+    // Two objects of one schema sharing a relation name are refused before
+    // any SQL runs (R-0547).
+    crate::diff::check_names(manifest)?;
     for model in &manifest.models {
         for c in &model.columns {
             if let Some(d) = &c.default

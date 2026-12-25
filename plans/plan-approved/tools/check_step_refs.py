@@ -53,6 +53,10 @@ _OWN = "says only which step builds, keeps or changes something; this step's tex
 _CTX = "in \"Context from other steps\", which states what this step needs from it"
 _HIST = "a record of what an earlier step ran"
 _PROOF = "names a proof's record in `proofs.md`, which this step's \"Reads\" list names"
+_TESTED = "says which steps test that their commands run this step's `Op::preflight()` checks"
+_RUNS = ("says this step's command runs step 30's `Op::preflight()` checks; this step's text states how it "
+         "finds and runs them, and each check carries its own SQL, in the form `Preflight::to_op_data()` gives, "
+         "and builds its message from the rows it finds")
 NOT_READ = {   # (step, step it names): (mentions, why this step needs none of that step's text)
     ("04", "41"): (1, "says which step refuses a `SQL_ASCII` database; how this step counts characters is its "
                       "own"),
@@ -77,11 +81,17 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("14", "60"): (1, "the same sentence as step 39's"),
     ("16", "45"): (1, _OWN), ("17", "20"): (1, _OWN),
     ("20", "55"): (1, _PROOF),
-    ("30", "01"): (1, _HIST), ("30", "33"): (1, _CTX), ("30", "51"): (1, _OWN), ("30", "56"): (1, _CTX),
+    ("30", "01"): (1, _HIST), ("30", "51"): (1, _OWN), ("30", "56"): (1, _CTX),
+    ("30", "32"): (1, _TESTED),
+    ("30", "33"): (3, _CTX + "; and " + _TESTED + "; and " + _OWN + ": step 33 records `drop_identity`'s "
+                      "next value"),
+    ("30", "34"): (2, _TESTED + "; and " + _OWN + ": step 34 gives `drop_identity`'s next value back"),
     ("30", "57"): (1, _CTX),
-    ("32", "53"): (1, _OWN),
+    ("32", "30"): (2, _RUNS), ("32", "53"): (1, _OWN),
+    ("33", "30"): (3, _RUNS + "; and once that it records the value step 30's `Op::stored_value()` names, "
+                      "which this step's text says where and when it reads"),
     ("33", "34"): (1, _OWN),
-    ("34", "01"): (1, _HIST), ("34", "49"): (1, _OWN),
+    ("34", "01"): (1, _HIST), ("34", "30"): (2, _RUNS), ("34", "49"): (1, _OWN),
     ("35", "41"): (1, _OWN), ("35", "59"): (1, _OWN),
     ("37", "32"): (1, _CTX), ("37", "59"): (1, _OWN),
     ("38", "14"): (1, "lists step 14's signals among what knows a retired name by its `_morm_retired_` start; "

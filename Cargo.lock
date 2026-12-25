@@ -706,6 +706,7 @@ dependencies = [
  "log",
  "morm",
  "morm-core",
+ "morm-migrate",
  "rcgen",
  "serde",
  "serde_json",
