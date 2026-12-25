@@ -29,7 +29,7 @@ Review 2 under "Review cap": a check of fix round 1, not a second deep review. S
     - A login event trigger, `PERFORM pg_sleep(3)`, slows every new session.
     - The next call runs under `tokio::time::timeout(1.5 s)`: `Err(Elapsed)`.
     - With the trigger off and 4 s waited, `take_extra` returns **`false`**: the dropped call's extra is still counted. `pool_stats()` shows `stale_epochs: 1, stale_replacements: 0`.
-  - **P5, `loom`, property (1) under weaker orderings** (S14-20), a test appended to `loom.rs`, run in release: LOOM_RESULT.
+  - **P5, `loom`, property (1) under weaker orderings** (S14-20), a test appended to `loom.rs`, run in release at the model's bound of 3, asserting only (1), under the test's two weaker sets and a third with both weakened (the word relaxed and the fence dropped): `loom` finds no break of (1) under any of the three (720 s in all).
 - **Local tests:** `cargo test -p morm-tests --features pooler --test pooler_old standard_conforming` through my 1.26.1 instance (P3), and the probes above. Everything else rests on CI's green runs.
 
 ## Review 1's findings, as decided
@@ -88,8 +88,8 @@ Choice 22 says `\v` counts as horizontal space "as Postgres 16 and later do". It
 
 ### S14-20 · nit · `crates/morm/src/stale/loom.rs` (module notes)
 
-- "It finds none that breaks (1), with either weakened or both": the test runs neither weakened set against (1). LOOM_NOTE
-- "In every schedule `loom` still tries every value each load may read under Rust's memory model" overstates `loom`, which doesn't model every behaviour the memory model allows (its documentation names `SeqCst` and relaxed loads reading from stores not yet made). None of those bear on these five message-passing properties, so the bound-3 argument stands. The sentence should say what `loom` does.
+- "It finds none that breaks (1), with either weakened or both": the test asserts neither. P5 confirms what `loom` finds. But with both weakened the memory model does allow the break. The step's swap of the word is then relaxed, and its sequence lock has no release fence, so nothing orders the marker's writes before the raise for a reader that reads the raised word. The run's `seq` load may read the old even value, its words the old marker, and its second `seq` load the old value again. So `loom` not finding it is a limit of `loom`, not a proof. With only one weakened, (1) does hold, as T-0318 says: the writer's release fence before the swap and the reader's acquire fence after its load of the word synchronize, or the word's own release and acquire do. The notes should drop "or both", or say `loom` misses that break.
+- "In every schedule `loom` still tries every value each load may read under Rust's memory model" overstates `loom`, which doesn't explore every behaviour the memory model allows. Its documentation names `SeqCst` and loads reading from stores not yet made, and P5's both-weakened case is one more. The bound-3 argument still stands for the machine's orderings. Under `Strict`, each of the five properties follows from the acquire and release pairs by hand (I checked each), so `loom`'s gaps can't hide a break there. The sentence should say what `loom` explores, and rest the argument on the schedules.
 
 ### S14-21 · nit · PR body
 
