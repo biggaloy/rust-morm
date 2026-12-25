@@ -753,6 +753,216 @@ async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_
     assert_eq!(call(&db, f).await.unwrap(), "a");
 }
 
+/// A server error's SQLSTATE, or `None` for any other error.
+fn code(e: &Error) -> Option<String> {
+    match e {
+        Error::Postgres(pg) => pg.code().map(|c| c.code().to_owned()),
+        _ => None,
+    }
+}
+
+/// A composite `cmp` and a function with a `record` variable holding one,
+/// as `mk()` returns it.
+const RECORD_FN: &str = "CREATE TYPE cmp AS (a int, b text); \
+     CREATE FUNCTION mk() RETURNS cmp LANGUAGE sql AS $$ SELECT ROW(1, 'x')::cmp $$; \
+     CREATE FUNCTION recg() RETURNS text LANGUAGE plpgsql AS \
+     $$ DECLARE r record; BEGIN r := mk(); RETURN r::text; END $$";
+
+/// `cmp` kept under another name and made again, `mk()` with it.
+const RECORD_REMADE: &str = "BEGIN; ALTER TYPE cmp RENAME TO cmp_old; \
+     CREATE TYPE cmp AS (a int, b text); DROP FUNCTION mk(); \
+     CREATE FUNCTION mk() RETURNS cmp LANGUAGE sql AS $$ SELECT ROW(1, 'x')::cmp $$; COMMIT";
+
+// covers: R-0981, R-1245, R-0975, T-0152
+#[tokio::test]
+async fn a_record_variable_after_its_composite_is_made_again_is_answered_on_a_new_session() {
+    for lang in LANGS {
+        let (s, db) = setup("record", lang, "max = 3\nmin = 3\n").await;
+        s.sql(RECORD_FN).await;
+        let f = "SELECT recg()";
+        let old = warm(&db, 3, f).await;
+        // On a plain client, the signal and its routine, untranslated.
+        let plain = s.client().await;
+        let stmt = plain.prepare(f).await.unwrap();
+        plain.query(&stmt, &[]).await.unwrap();
+        s.sql(RECORD_REMADE).await;
+        assert_eq!(
+            signal(&plain, &stmt, &[]).await,
+            (
+                "42804".to_owned(),
+                "plpgsql_param_eval_generic_ro".to_owned()
+            ),
+            "{lang:?}"
+        );
+        // The first call after it is retried on a newly opened connection
+        // and succeeds; the replace action replaces every other connection
+        // opened before it, at its next checkout, once per stale_cooldown.
+        assert_eq!(call(&db, f).await.unwrap(), "(1,x)", "{lang:?}");
+        let stats = db.pool_stats();
+        assert_eq!(stats.stale_replacements, 1, "{stats:?}");
+        assert_eq!(stats.pool_actions_taken, 1, "{stats:?}");
+        let now = warm(&db, 3, f).await;
+        assert!(now.iter().all(|p| !old.contains(p)), "{old:?} {now:?}");
+        for _ in 0..10 {
+            assert_eq!(call(&db, f).await.unwrap(), "(1,x)");
+        }
+        assert_eq!(db.pool_stats().pool_actions_taken, 1);
+    }
+}
+
+/// A `BEGIN ATOMIC` function over a view, and the swap that drops and
+/// makes both again in one transaction, left open: a call meanwhile waits
+/// on the view's lock, and once it commits gets `XX000` `could not open
+/// relation with OID`.
+const ATOMIC_FN: &str = "CREATE TABLE base (x int); INSERT INTO base VALUES (1), (2); \
+     CREATE VIEW v AS SELECT x FROM base; \
+     CREATE FUNCTION fa() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT count(*) FROM v; END";
+const ATOMIC_SWAP: &str = "BEGIN; DROP FUNCTION fa(); DROP VIEW v; \
+     CREATE VIEW v AS SELECT x FROM base; \
+     CREATE FUNCTION fa() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT count(*) FROM v; END";
+
+/// Runs `call` while [`ATOMIC_SWAP`] is open, then commits it.
+async fn during_atomic_swap<F: std::future::Future>(s: &Scene, call: F) -> F::Output {
+    let swapper = s.client().await;
+    morm_tests::simple_rows(&swapper, ATOMIC_SWAP).await;
+    let (out, ()) = tokio::join!(call, async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        morm_tests::simple_rows(&swapper, "COMMIT").await;
+    });
+    out
+}
+
+// covers: R-1245, R-0718, T-0152
+#[tokio::test]
+async fn a_begin_atomic_functions_transient_xx000_is_retried_once_on_the_same_connection() {
+    for lang in LANGS {
+        let (s, db) = setup("atomic", lang, "max = 2\nmin = 2\nmax_holds = 1\n").await;
+        s.sql(ATOMIC_FN).await;
+        let f = "SELECT fa()";
+        // On a plain client, the signal: XX000, its message an elog's,
+        // never translated.
+        let plain = s.client().await;
+        let e = during_atomic_swap(&s, plain.query_one(f, &[]))
+            .await
+            .unwrap_err();
+        let pg = e.as_db_error().unwrap();
+        assert_eq!(pg.code().code(), "XX000");
+        assert!(
+            pg.message().starts_with("could not open relation with OID"),
+            "{lang:?}: {}",
+            pg.message()
+        );
+        let held = db.hold().await.unwrap();
+        // Each call below meets the XX000 once, by the server's log.
+        let transients = || {
+            morm_tests::server_log()
+                .matches("could not open relation with OID")
+                .count()
+        };
+        let before = transients();
+        for round in 0..5 {
+            // On the pool: one more run on the same connection answers.
+            let r = during_atomic_swap(&s, call(&db, f)).await;
+            assert_eq!(r.unwrap(), "2", "{lang:?} round {round}");
+            // On a held connection: the same.
+            let hpid = session::pid(&held).await;
+            let r = during_atomic_swap(&s, session::query(&held, f, &(), Cache::Statement))
+                .await
+                .unwrap();
+            assert_eq!(text(&r[0], 0), "2", "{lang:?} round {round}");
+            assert_eq!(session::pid(&held).await, hpid, "the same connection");
+        }
+        assert_eq!(transients() - before, 10, "{lang:?}: each call met it once");
+        // Nothing replaced and no generation raised.
+        let stats = db.pool_stats();
+        assert_eq!(stats.stale_replacements, 0, "{stats:?}");
+        assert_eq!(stats.pool_actions_taken, 0, "{stats:?}");
+        assert_eq!(stats.pool_actions_deferred, 0, "{stats:?}");
+        assert_eq!(stats.stale_epochs, 0, "{stats:?}");
+        held.release().await;
+    }
+}
+
+// covers: R-0981, R-1245, T-0152
+#[tokio::test]
+async fn on_a_held_connection_each_stale_session_returns_schema_changed_in_each_language() {
+    for lang in LANGS {
+        // The 22P02 of a DECLARE v st function, the 42804 of a %ROWTYPE
+        // function and of a record variable, and a trigger's XX000.
+        for case in ["declare", "rowtype", "record", "trigger"] {
+            let (s, db) = setup(
+                &format!("held_{case}"),
+                lang,
+                "max = 3\nmin = 3\nmax_holds = 1\n",
+            )
+            .await;
+            s.sql(
+                "CREATE FUNCTION f_declare(p text) RETURNS text LANGUAGE plpgsql AS \
+                 $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$; \
+                 CREATE FUNCTION rowtype(i int) RETURNS text LANGUAGE plpgsql AS \
+                 $$ DECLARE r t%ROWTYPE; BEGIN SELECT * INTO r FROM t WHERE id = i; RETURN r.n::text; END $$; \
+                 CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN IF NEW.s IS DISTINCT FROM OLD.s THEN NEW.n := NEW.n + 1; END IF; RETURN NEW; END $$; \
+                 CREATE TRIGGER t_upd BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION trg()",
+            )
+            .await;
+            s.sql(RECORD_FN).await;
+            let (sql, change, sure) = match case {
+                "declare" => ("SELECT f_declare('a')", "", false),
+                "rowtype" => (
+                    "SELECT rowtype(1)",
+                    "ALTER TABLE t ALTER n TYPE bigint",
+                    true,
+                ),
+                "record" => ("SELECT recg()", RECORD_REMADE, true),
+                _ => ("UPDATE t SET s = 'b' WHERE id = 3", "", true),
+            };
+            let held = db.hold().await.unwrap();
+            session::query(&held, sql, &(), Cache::Statement)
+                .await
+                .unwrap();
+            let rest = warm(&db, 2, "SELECT 1").await;
+            match case {
+                "declare" => swap(&s.client().await, true, true, false).await,
+                "trigger" => swap(&s.client().await, false, false, false).await,
+                _ => s.sql(change).await,
+            }
+            let sql = if case == "trigger" {
+                "UPDATE t SET s = 'a' WHERE id = 3"
+            } else {
+                sql
+            };
+            let e = session::query(&held, sql, &(), Cache::Statement)
+                .await
+                .unwrap_err();
+            assert!(matches!(e, Error::SchemaChanged), "{lang:?} {case}: {e:?}");
+            held.release().await;
+            let stats = db.pool_stats();
+            assert_eq!(
+                stats.stale_replacements, 1,
+                "{lang:?} {case}: replaced on release"
+            );
+            // The 42804 and XX000 cases request replace for the rest of the
+            // pool; the 22P02 requests nothing from a held connection.
+            assert_eq!(
+                stats.pool_actions_taken,
+                u64::from(sure),
+                "{lang:?} {case}: {stats:?}"
+            );
+            if sure {
+                let now = warm(&db, 2, "SELECT 1").await;
+                assert!(now.iter().all(|p| !rest.contains(p)), "{lang:?} {case}");
+            }
+            // The next use answers on a new session.
+            let held = db.hold().await.unwrap();
+            session::query(&held, sql, &(), Cache::Statement)
+                .await
+                .unwrap_or_else(|e| panic!("{lang:?} {case}: {e:?}"));
+            held.release().await;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // T-0317: the stale-session settings.
 

@@ -73,6 +73,8 @@ jobs:
       - run: cargo test --locked --workspace
         env:
           MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
+          # Step 14 counts connection attempts and statements in the server's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
       # Step 13: the run above is morm's default build, with the time
       # crate's types; chrono's, behind its opt-in feature, round-trip in
       # tests/types.rs here, as in ci.yml's integration job. It doesn't reach
