@@ -83,6 +83,8 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
         }
     }
 
+    // Each table's columns dropped and added back, for S30-18.
+    let mut rebuilt: BTreeMap<QualifiedName, BTreeSet<String>> = BTreeMap::new();
     for (name, table) in &after.tables {
         match before.tables.get(name) {
             None => {
@@ -99,9 +101,15 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
                     });
                 }
             }
-            Some(old) => table_ops(name, old, table, before, after, &mut push),
+            Some(old) => {
+                let cols = table_ops(name, old, table, before, after, &mut push);
+                if !cols.is_empty() {
+                    rebuilt.insert(name.clone(), cols);
+                }
+            }
         }
     }
+    referencing_rebuilt(&rebuilt, before, after, &mut push);
     for (name, table) in &before.tables {
         if !after.tables.contains_key(name) {
             let (plain, keys) = without_foreign_keys(table);
@@ -119,6 +127,57 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
         }
     }
     ops
+}
+
+/// S30-18: a foreign key on another table that references a column the
+/// diff drops and adds back, a rebuilt generated column, through its unique
+/// key or primary key, and that the diff leaves in place, is dropped before
+/// the rebuild and added back after it, since Postgres refuses to drop a
+/// key a foreign key depends on. Its ops declare both tables' locks, and
+/// the planner drops foreign keys first and adds them last. A key on the
+/// same table names the column and is rebuilt with it, and so is one its
+/// own table's rebuild touches.
+fn referencing_rebuilt(
+    rebuilt: &BTreeMap<QualifiedName, BTreeSet<String>>,
+    before: &Schema,
+    after: &Schema,
+    push: &mut impl FnMut(OpKind),
+) {
+    for (t, old) in &before.tables {
+        let Some(new) = after.tables.get(t) else {
+            continue;
+        };
+        let own = rebuilt.get(t);
+        for (k, constraint) in &old.constraints {
+            if new.constraints.get(k) != Some(constraint)
+                || own.is_some_and(|cols| cols.iter().any(|c| mentions(&constraint.definition, c)))
+            {
+                continue;
+            }
+            let (Some(target), Some((_, referenced))) = (
+                references(constraint),
+                foreign_key_columns(&constraint.definition),
+            ) else {
+                continue;
+            };
+            let hits = target != *t
+                && rebuilt
+                    .get(&target)
+                    .is_some_and(|cols| referenced.iter().any(|c| cols.contains(c)));
+            if hits {
+                push(OpKind::DropConstraint {
+                    table: t.clone(),
+                    name: k.clone(),
+                    constraint: constraint.clone(),
+                });
+                push(OpKind::AddConstraint {
+                    table: t.clone(),
+                    name: k.clone(),
+                    constraint: constraint.clone(),
+                });
+            }
+        }
+    }
 }
 
 /// A table with its foreign keys taken out, and those keys.
@@ -190,6 +249,8 @@ pub(crate) fn mentions(text: &str, column: &str) -> bool {
     false
 }
 
+/// The ops on a table both schemas hold, and the columns among them that
+/// are dropped and added back.
 fn table_ops(
     name: &QualifiedName,
     old: &Table,
@@ -197,7 +258,7 @@ fn table_ops(
     before: &Schema,
     after: &Schema,
     push: &mut impl FnMut(OpKind),
-) {
+) -> BTreeSet<String> {
     // Columns whose type or collation changes.
     let retyped: BTreeSet<&String> = new
         .columns
@@ -464,6 +525,7 @@ fn table_ops(
             to: new.comment.clone(),
         });
     }
+    rebuilt
 }
 
 fn constraint_ops(

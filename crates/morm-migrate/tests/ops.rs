@@ -244,6 +244,33 @@ const CASES: &[Case] = &[
                INSERT INTO it (v) VALUES (1); INSERT INTO it2 (v) VALUES (1);",
         kinds: &["set_type", "set_identity"],
     },
+    // S30-18: a generated column rebuilt by a type change on the column it
+    // reads, and one rebuilt by a new expression, each with a unique key
+    // another table's foreign key references: that key is dropped first and
+    // added back last, under both tables' locks.
+    Case {
+        name: "a rebuilt column another table references",
+        before: "CREATE TABLE rk (b integer, \
+                 g integer GENERATED ALWAYS AS (b * 2) STORED UNIQUE); \
+                 CREATE TABLE rr (r integer REFERENCES rk (g)); \
+                 CREATE TABLE rk2 (b integer, \
+                 g integer GENERATED ALWAYS AS (b * 2) STORED UNIQUE); \
+                 CREATE TABLE rr2 (r integer REFERENCES rk2 (g));",
+        after: "CREATE TABLE rk (b bigint, \
+                g integer GENERATED ALWAYS AS (b * 2) STORED UNIQUE); \
+                CREATE TABLE rr (r integer REFERENCES rk (g)); \
+                CREATE TABLE rk2 (b integer, \
+                g integer GENERATED ALWAYS AS (b + b) STORED UNIQUE); \
+                CREATE TABLE rr2 (r integer REFERENCES rk2 (g));",
+        rows: "INSERT INTO rk (b) VALUES (1), (2); INSERT INTO rr VALUES (2), (4); \
+               INSERT INTO rk2 (b) VALUES (1), (2); INSERT INTO rr2 VALUES (2), (4);",
+        kinds: &[
+            "set_type",
+            "set_expression",
+            "drop_constraint",
+            "add_constraint",
+        ],
+    },
     // S30-14: type changes that keep every value, most of them relabelled.
     Case {
         name: "widening types",
