@@ -340,7 +340,7 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm --lib --features chrono",
                 "cargo test --locked -p morm --doc --no-default-features --features time,decimal",
                 // Step 14: the stale-session machine under loom.
-                "cargo test --locked -p morm --lib stale::loom",
+                "cargo test --locked --release -p morm --lib stale::loom",
                 "cargo test --locked -p morm-tests --features mgr --test model_meta 2>&1 | tee model_meta.out",
                 "grep -q \"test result: ok. 2 passed\" model_meta.out",
                 "cargo install --locked --path crates/morm-admin --root \"$RUNNER_TEMP/install\"",

@@ -1,7 +1,7 @@
 //! T-0318's `loom` case: one model of the machine's lock-free words, run
 //! under every interleaving and every ordering Rust's memory model allows,
 //! which real threads on x86-64 never show. Run as
-//! `RUSTFLAGS="--cfg morm_loom" cargo test --locked -p morm --lib stale::loom`.
+//! `RUSTFLAGS="--cfg morm_loom" cargo test --locked --release -p morm --lib stale::loom`.
 //!
 //! Four threads drive the module's own functions, the ones the machine
 //! calls, not copies of them:
@@ -9,7 +9,7 @@
 //! - **a step**, as the machine's steps write under the stale lock: the
 //!   marker, then the raised statement generation; a window's end, then the
 //!   due bits; and a pending slot, its bytes cleared by `end_confirm`, then
-//!   the slot reused for another text;
+//!   the slot reused for another text, then the entry count to 0;
 //! - **a run**: the pending check and its lookup, [`pending_check`], as
 //!   `before_run` runs it, then a prepare's read of the marker;
 //! - **two checkouts**, each [`checkout_swap`], as `Machine::checkout` runs
@@ -22,14 +22,17 @@
 //! bytes or bits; (4) a checkout that reads due bits reads the window's end
 //! they wait for; (5) at most one checkout wins the take. With the
 //! generation word's reads and compare-and-swaps relaxed, `loom` finds an
-//! interleaving that breaks (1) and one that breaks (4); with the sequence
-//! locks' release fence after the odd store dropped, one that breaks (2) and
-//! one that breaks (3).
+//! interleaving that breaks (4), and one that breaks (1) once the sequence
+//! locks' release fence after the odd store is dropped too: that fence alone
+//! orders a marker before its raise, since the step's swap of the word comes
+//! after it and a prepare's read of the marker ends in an acquire fence. With
+//! the fence dropped, `loom` finds one that breaks (2) and one that breaks
+//! (3).
 //!
 //! **Why a preemption bound of 3 is complete here** (review 1's S14-8).
 //! With no bound the model doesn't finish: each added preemption multiplies
-//! its schedules by about eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
-//! about 17 minutes, in release), and the four threads hold about forty
+//! its run time by six to eleven (bound 2 runs in 8 s, 3 in 91 s and 4 in
+//! 543 s, in release, one at a time), and the four threads hold about forty
 //! atomic operations. A bound limits only how often the scheduler switches
 //! away from a thread that could go on; a switch when a thread ends, blocks
 //! or yields, as a sequence lock's reader does while the sequence is odd,
@@ -78,6 +81,16 @@ impl Orders for RelaxedWord {
     const FENCE_AFTER_ODD: bool = true;
 }
 
+/// Both: the generation word relaxed and the fence dropped.
+struct Weak;
+
+impl Orders for Weak {
+    const WORD_LOAD: Ordering = Ordering::Relaxed;
+    const WORD_CAS: Ordering = Ordering::Relaxed;
+    const WINDOW_STORE: Ordering = Ordering::Relaxed;
+    const FENCE_AFTER_ODD: bool = false;
+}
+
 /// The sequence locks' fence after the odd store dropped, the generation
 /// word as the machine has it.
 struct NoFence;
@@ -123,7 +136,7 @@ const CONFIRMED: [u64; 3] = [TEXT, 0, 0b001 | (100 << 3)];
 const REUSED: [u64; 3] = [43, 9, 0b010 | (200 << 3)];
 /// The marker before and after the step.
 const OLD: [u64; 2] = [1, 0];
-const NEW: [u64; 2] = [1, 0xabcd];
+const NEW: [u64; 2] = [2, 0xabcd];
 /// The window's end before and after the step, and the checkouts' clock,
 /// past both.
 const OLD_END: u64 = 5;
@@ -166,6 +179,15 @@ fn pass<O: Orders>(check: Check) {
             // end_confirm, then the slot reused.
             s.slots[0].write(CONFIRMED);
             s.slots[0].write(REUSED);
+            // Then the entries removed, as an action's step ends: the count
+            // to 0, so a run that reads it looks nothing up.
+            // A checkout's swap may land first, as `set_count` meets it.
+            loop {
+                let w = s.word.load();
+                if s.word.swap(w, word::with_count(w, 0)).is_ok() {
+                    break;
+                }
+            }
         })
     };
     let checkouts: Vec<_> = (0..2)
@@ -173,12 +195,12 @@ fn pass<O: Orders>(check: Check) {
             let s = Arc::clone(&s);
             thread::spawn(move || {
                 let (w, end, won) = checkout_swap(&s.word, &s.window_end, || NOW);
-                if word::due(w) != 0 && !word::starting(w) && check.window_due {
-                    assert_eq!(end, Some(NEW_END), "(4) the window the due bits wait for");
-                }
                 if won {
                     s.won.fetch_add(1, Ordering::Relaxed);
                 }
+                // Judged on the model's thread, so its message is the one
+                // a failure carries.
+                (word::due(w) != 0 && !word::starting(w)).then_some(end)
             })
         })
         .collect();
@@ -202,7 +224,11 @@ fn pass<O: Orders>(check: Check) {
     }
     step.join().unwrap();
     for c in checkouts {
-        c.join().unwrap();
+        if let Some(end) = c.join().unwrap()
+            && check.window_due
+        {
+            assert_eq!(end, Some(NEW_END), "(4) the window the due bits wait for");
+        }
     }
     if check.one_winner {
         assert!(
@@ -224,9 +250,22 @@ fn model<O: Orders>(check: Check) {
     builder.check(move || pass::<O>(check));
 }
 
-/// Whether the model under `O`, asserting only `check`, finds a break.
-fn breaks<O: Orders>(check: Check) -> bool {
-    std::panic::catch_unwind(|| model::<O>(check)).is_err()
+/// Whether the model under `O`, asserting only `check`, fails that
+/// property's assertion, whose message starts with `tag`: no other panic
+/// counts.
+fn breaks<O: Orders>(check: Check, tag: &str) -> bool {
+    match std::panic::catch_unwind(|| model::<O>(check)) {
+        Ok(()) => false,
+        Err(e) => {
+            let message = e
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                .unwrap_or_default();
+            assert!(message.contains(tag), "another failure: {message}");
+            true
+        }
+    }
 }
 
 // covers: R-1270, T-0318
@@ -239,31 +278,43 @@ fn every_interleaving_keeps_the_words_whole_and_ordered() {
 #[test]
 fn weaker_orderings_break_each_of_them() {
     assert!(
-        breaks::<RelaxedWord>(Check {
-            marker_raised: true,
-            ..NONE
-        }),
-        "(1) with the generation word relaxed"
+        breaks::<Weak>(
+            Check {
+                marker_raised: true,
+                ..NONE
+            },
+            "(1)"
+        ),
+        "(1) with the generation word relaxed and the fence dropped"
     );
     assert!(
-        breaks::<RelaxedWord>(Check {
-            window_due: true,
-            ..NONE
-        }),
+        breaks::<RelaxedWord>(
+            Check {
+                window_due: true,
+                ..NONE
+            },
+            "(4)"
+        ),
         "(4) with the generation word relaxed"
     );
     assert!(
-        breaks::<NoFence>(Check {
-            marker_whole: true,
-            ..NONE
-        }),
+        breaks::<NoFence>(
+            Check {
+                marker_whole: true,
+                ..NONE
+            },
+            "(2)"
+        ),
         "(2) with the fence after the odd store dropped"
     );
     assert!(
-        breaks::<NoFence>(Check {
-            slot_whole: true,
-            ..NONE
-        }),
+        breaks::<NoFence>(
+            Check {
+                slot_whole: true,
+                ..NONE
+            },
+            "(3)"
+        ),
         "(3) with the fence after the odd store dropped"
     );
 }
