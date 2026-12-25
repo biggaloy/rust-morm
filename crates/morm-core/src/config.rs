@@ -533,6 +533,21 @@ pub struct Migrations {
     pub scratch: Option<Connection>,
 }
 
+/// `[lint]`, which `morm-admin mgr lint` reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Lint {
+    /// `accept`: the keys of the findings the project has accepted,
+    /// `<rule>:<subject>`.
+    pub accept: Vec<String>,
+    /// `big_table_rows`: with `--url`, the estimated rows at which a table is
+    /// big enough for a statement finding on it to matter.
+    pub big_table_rows: u64,
+    /// `big_table_size`: with `--url`, the bytes, its indexes and TOAST
+    /// included, at which it is.
+    pub big_table_size: u64,
+}
+
 /// The file to load: its path, for messages, and its text.
 #[derive(Clone, Copy, Debug)]
 pub struct File<'a> {
@@ -563,6 +578,8 @@ pub struct Config {
     pub telemetry: Telemetry,
     /// `[migrations]`.
     pub migrations: Migrations,
+    /// `[lint]`.
+    pub lint: Lint,
     /// `MORM_POOL`: the profile `Db::connect()` opens instead of `[pool]`.
     pub startup_pool: Option<String>,
     pool_env: Vec<(&'static Setting, &'static str, String)>,
@@ -764,6 +781,7 @@ fn bad_value(setting: &Setting, origin: &Origin, raw: &Raw, reason: &str) -> Con
         (_, Raw::Int(n)) => Some(n.to_string()),
         (_, Raw::Float(f)) => Some(f.to_string()),
         (_, Raw::Bool(b)) => Some(b.to_string()),
+        (_, Raw::List(items)) => Some(format!("{items:?}")),
     };
     let key = setting.key;
     let allowed = setting.allowed();
@@ -816,7 +834,13 @@ fn default_raw(setting: &Setting) -> Option<Raw> {
         toml::Value::Integer(n) => Raw::Int(n),
         toml::Value::Float(f) => Raw::Float(f),
         toml::Value::Boolean(b) => Raw::Bool(b),
-        other => panic!("a default is a scalar, not {other:?}"),
+        toml::Value::Array(items) => Raw::List(
+            items
+                .iter()
+                .map(|i| i.as_str().expect("a default list holds text").to_owned())
+                .collect(),
+        ),
+        other => panic!("a default is a scalar or a list, not {other:?}"),
     })
 }
 
@@ -1251,6 +1275,7 @@ impl Loader<'_> {
         let outbox = self.outbox()?;
         let telemetry = self.telemetry()?;
         let migrations = self.migrations()?;
+        let lint = self.lint()?;
         Ok(Config {
             database,
             migration,
@@ -1260,6 +1285,7 @@ impl Loader<'_> {
             outbox,
             telemetry,
             migrations,
+            lint,
             startup_pool: self.env.get("MORM_POOL"),
             pool_env,
             path: self.path.to_owned(),
@@ -1680,6 +1706,29 @@ impl Loader<'_> {
             },
         )?;
         Ok(m)
+    }
+
+    fn lint(&self) -> Result<Lint, ConfigError> {
+        let mut l = Lint {
+            accept: Vec::new(),
+            big_table_rows: 0,
+            big_table_size: 0,
+        };
+        self.plain(
+            Table::Lint,
+            &self.tables.lint,
+            &mut l,
+            |l, s, raw, origin| {
+                match (s.key, parse(s, raw, origin)?) {
+                    ("accept", Parsed::List(items)) => l.accept = items,
+                    ("big_table_rows", Parsed::Count(n)) => l.big_table_rows = n,
+                    ("big_table_size", Parsed::Size(n)) => l.big_table_size = n,
+                    (other, v) => unreachable!("{other}: {v:?}"),
+                }
+                Ok(())
+            },
+        )?;
+        Ok(l)
     }
 }
 
