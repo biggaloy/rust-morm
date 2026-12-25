@@ -273,8 +273,6 @@ jobs:
       MORM_TEST_TRANSPORT: pgbouncer
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DIRECT_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
-      # Step 14's cool-down case counts each run's error in Postgres's log.
-      MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -296,6 +294,8 @@ jobs:
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6420 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6420 user=postgres dbname=pgbouncer
+          # Step 14 counts errors in Postgres's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
           # Step 14: 1.20.1 keeps no prepared statements, so the caches are off.
           MORM_TEST_PGBOUNCER_CACHES: "off"
         run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
@@ -304,12 +304,16 @@ jobs:
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6422 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6422 user=postgres dbname=pgbouncer
+          # Step 14 counts errors in Postgres's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
         run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
       - name: PgBouncer 1.26.1
         if: steps.pgbouncer.outputs.pgbouncer_1_26_1 != 'skipped'
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6426 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6426 user=postgres dbname=pgbouncer
+          # Step 14 counts errors in Postgres's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
           MORM_TEST_PGBOUNCER_DROPS_TIMEZONE: 127.0.0.1:6436
         run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone --test pooler_stale
 
