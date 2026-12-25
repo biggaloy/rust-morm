@@ -2494,8 +2494,8 @@ fn add_identity_sql(
 /// the identity's new sequence the privileges and comment `kept` holds, as
 /// [`COPY_GRANTS`] does for R-1199's op: with `grants` an array, the
 /// owner's default ones are revoked and each one held is granted again; a
-/// grant to a role that no longer exists is left out with a warning naming
-/// it, as there's no one to give it to.
+/// grant to a role that no longer exists refuses the down, naming the role,
+/// so its transaction changes nothing until the role is created again.
 const RESTORE_GRANTS: &str = "\
   -- The dropped sequence's privileges and comment, on the new one.
   IF jsonb_typeof(kept->'grants') = 'array' THEN
@@ -2510,9 +2510,9 @@ const RESTORE_GRANTS: &str = "\
         RAISE EXCEPTION 'the stored privilege % on %.%''s sequence isn''t a sequence privilege', g.privilege, tbl, col;
       END IF;
       IF g.grantee IS NOT NULL AND to_regrole(quote_ident(g.grantee)) IS NULL THEN
-        RAISE WARNING 'role % no longer exists, so % on the sequence of %.% isn''t granted to it again',
-          g.grantee, g.privilege, tbl, col;
-        CONTINUE;
+        RAISE EXCEPTION 'role % held % on the identity sequence of %.% and no longer exists',
+          g.grantee, g.privilege, tbl, col
+          USING HINT = 'create the role again, then run this down again';
       END IF;
       EXECUTE format('GRANT %s ON SEQUENCE %s TO %s%s', g.privilege, ident_seq,
         coalesce(quote_ident(g.grantee), 'PUBLIC'),
