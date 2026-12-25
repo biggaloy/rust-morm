@@ -164,6 +164,18 @@ use morm as _;
 > - **What you give up:** the default privileges and no comment on the new identity's sequence, and a `migrate` that runs while a role the old record names is dropped.
 > - **How to proceed:** make such a drop and re-create through the models, so the diff's ops end the record. If it has already happened, the record stays in the ledger until a newer one replaces it: a later `drop_identity` on that column, or an op that drops or makes the table or column. So go through `migrate`: if a role the error names was dropped, create it again; run `migrate`; then revoke the grants you don't want on the new sequence, set its comment to `NULL` (`COMMENT ON SEQUENCE ... IS NULL`), and drop the role again.
 
+> **`[lint] accept` silences a `lint` finding.** `mgr lint` leaves out each finding whose key, `<rule>:<subject>` as it prints them, `[lint] accept` in `morm.toml` lists, such as `"redundant-index:public.orders.orders_customer"`.
+>
+> - **When it's right:** when you've looked at the finding and the risk is one you mean to take, such as a rewrite of a table you know is quiet when it runs.
+> - **What you give up:** `lint` says nothing more about it, though it stays true: a risky statement still locks or rewrites its table, and a weak schema stays weak. A statement's key names its op and table, so accepting a rewrite of `orders` accepts it in every later migration too.
+> - **How to proceed:** accept by the exact key, one finding at a time, and drop a key once it's fixed; `lint` names each accepted key that matched no finding on stderr.
+
+> **`mgr lint` refuses a project that has migrations.** It lints the pending migration, the ops from the migration chain to the models, and this `morm-admin` can't read the chain from `[migrations] dir` yet, so a directory that holds a migration stops it with exit code `1` rather than lint against the wrong chain.
+>
+> - **When it's right:** always: linting against an empty chain would miss every risky statement in the pending migration.
+> - **What you give up:** `mgr lint` on a project that has migrations, until `morm-admin` reads the chain.
+> - **How to proceed:** run it on a project with no migrations yet, where the chain is empty.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
@@ -237,6 +249,20 @@ Use this when:
 Use this when:
 
 - `catalog::read_in(&tx)`: the schema must be read in the same transaction as other work, such as a migration's before it commits; roll `tx` back if the read is cancelled. Otherwise use `catalog::read(&mut client)`, which reads in a transaction of its own.
+
+## Lint
+
+- `morm-admin mgr lint` reports columns named like a secret (`password`, `token`, `secret` or `api_key`, in any case) that aren't `#[col(secret)]`, a `Decimal` on a `numeric` with no precision, foreign keys with no index, redundant indexes and `SECURITY DEFINER` functions with no `SET search_path` of their own, and the risky statements of the pending migration: a table rewrite, a scan under a lock that stops writes, data lost, and what an op declares of its own.
+- With `--url`, it reads that database's table sizes, and nothing else from it, and reports risky statements only on tables of `[lint] big_table_rows` estimated rows (10,000 by default) or `[lint] big_table_size` (`"10M"`, indexes and TOAST included) or more.
+- Each finding prints as `<rule>: <subject>: <message>`; it exits `1` when there's any.
+
+Use this when:
+
+- `morm-admin mgr lint`: you want to know whether your models' schema has weak spots, or the pending migration a risky statement.
+- `morm-admin mgr lint --url <url>`: you want only the risky statements that matter on that database, by its real table sizes.
+- `[lint] accept`: you've looked at a finding and mean to take its risk (see the notice above).
+- `[lint] big_table_rows` and `big_table_size`: your idea of a table big enough to hurt isn't 10,000 rows or 10 MiB.
+- `Op::with_finding(..)`: your op kind has a risk `lint` should report on its table.
 
 ## Enums, domains and composites
 
