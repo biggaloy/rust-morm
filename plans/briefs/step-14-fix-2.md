@@ -1,6 +1,6 @@
 # Brief: step 14, fix round 2 (review 2 and the owner's answer)
 
-Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-14-statements` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done head `63f320b`, CI failing in three integration jobs, R-0981, T-0311, T-0300, R-1238 changed, 2026-12-26. Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-14-statements` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
