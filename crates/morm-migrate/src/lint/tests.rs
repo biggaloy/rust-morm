@@ -48,7 +48,6 @@ fn an_index_definition_parses_into_its_elements() {
     assert_eq!(c.method, "hash");
 }
 
-// covers: R-0988
 #[test]
 fn accepted_findings_are_left_out_and_unused_ones_named() {
     let f = |subject: &str| Finding {

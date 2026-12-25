@@ -1,0 +1,220 @@
+//! Step 31 on a real Postgres: the end-to-end check for `lint`. Each rule
+//! fires on a fixture that breaks it and stays quiet on one that doesn't,
+//! on definitions as the catalog reader reads them from the server, and
+//! with a database's real sizes only tables big enough to matter keep
+//! their statement findings (R-0619, R-0988).
+
+mod common;
+
+use common::{database, run};
+use morm_migrate::lint::{self, Finding, OpFinding, Rule, Sizes, TableSize, Threshold};
+use morm_migrate::schema::QualifiedName;
+use morm_migrate::{diff, plan};
+
+fn keys(findings: &[Finding]) -> Vec<String> {
+    let mut keys: Vec<String> = findings.iter().map(Finding::key).collect();
+    keys.sort();
+    keys
+}
+
+/// Each schema rule's breaking fixtures, in `bad_*`, and fixtures that
+/// keep it, in `good_*`.
+const SCHEMA: &str = "
+    CREATE TABLE parent (id bigint PRIMARY KEY, a int, b int, UNIQUE (a, b));
+    CREATE TABLE bad (id bigint PRIMARY KEY, p bigint REFERENCES parent (id),
+                      pa int, pb int, x int, y int, z int,
+                      FOREIGN KEY (pa, pb) REFERENCES parent (a, b));
+    CREATE INDEX bad_pa ON bad (pa);
+    CREATE INDEX bad_x ON bad (x);
+    CREATE INDEX bad_xy ON bad (x, y);
+    CREATE INDEX bad_z_hash ON bad USING hash (z);
+    CREATE INDEX bad_z ON bad (z);
+    CREATE INDEX bad_id ON bad (id);
+    CREATE INDEX bad_copy_a ON bad (y, z);
+    CREATE INDEX bad_copy_b ON bad (y, z);
+    CREATE TABLE good (id bigint PRIMARY KEY, p bigint REFERENCES parent (id),
+                       q bigint REFERENCES parent (id), pa int, pb int, x int, y int,
+                       w text, v int,
+                       FOREIGN KEY (pa, pb) REFERENCES parent (a, b));
+    CREATE INDEX good_p ON good (p DESC);
+    CREATE INDEX good_q_hash ON good USING hash (q);
+    CREATE INDEX good_pb_pa ON good (pb, pa, x);
+    CREATE UNIQUE INDEX good_x ON good (x);
+    CREATE INDEX good_xy ON good (x, y);
+    CREATE INDEX good_y_part ON good (y) WHERE y > 0;
+    CREATE INDEX good_yx ON good (y, x);
+    CREATE INDEX good_w ON good (w text_pattern_ops);
+    CREATE INDEX good_w_v ON good (w, v);
+    CREATE INDEX good_lower ON good (lower(w));
+    CREATE INDEX good_v_incl ON good (v) INCLUDE (w);
+    CREATE INDEX good_v_w ON good (v, w);
+    CREATE TABLE self_ref (id bigint PRIMARY KEY, up bigint REFERENCES self_ref (id),
+                           UNIQUE (up, id));
+    CREATE FUNCTION bad_definer(n int) RETURNS int LANGUAGE sql SECURITY DEFINER
+        AS 'SELECT n';
+    CREATE FUNCTION good_definer() RETURNS int LANGUAGE sql SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp AS 'SELECT 1';
+    CREATE FUNCTION good_invoker() RETURNS text LANGUAGE sql
+        AS $$SELECT ' SECURITY DEFINER'$$;
+    CREATE PROCEDURE bad_procedure() LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+";
+
+// covers: R-0318, R-0110, R-0619
+#[tokio::test]
+async fn each_schema_rule_fires_on_its_fixture_and_stays_quiet_on_the_others() {
+    let mut db = database(SCHEMA).await;
+    let schema = db.read().await.unwrap();
+    db.drop().await.unwrap();
+    let findings = lint::schema(&schema);
+    assert_eq!(
+        keys(&findings),
+        [
+            "fk-without-index:public.bad(p)",
+            "fk-without-index:public.bad(pa, pb)",
+            "redundant-index:public.bad.bad_copy_b",
+            "redundant-index:public.bad.bad_id",
+            "redundant-index:public.bad.bad_x",
+            "redundant-index:public.bad.bad_z_hash",
+            "security-definer-search-path:public.bad_definer(n integer)",
+            "security-definer-search-path:public.bad_procedure()",
+        ],
+        "{findings:#?}"
+    );
+    // A schema finding is never filtered by size.
+    assert!(findings.iter().all(|f| f.sized_by.is_none()));
+    let id = findings.iter().find(|f| f.subject == "public.bad.bad_id").unwrap();
+    assert!(id.message.contains("primary key bad_pkey"), "{}", id.message);
+    let hash = findings.iter().find(|f| f.subject == "public.bad.bad_z_hash").unwrap();
+    assert!(hash.message.contains("hash index bad_z_hash"), "{}", hash.message);
+}
+
+const BEFORE: &str = "
+    CREATE TABLE big (id bigint PRIMARY KEY, n int, m int, t text);
+    CREATE TABLE small (id bigint PRIMARY KEY, n int, m int, t text);
+    INSERT INTO big SELECT g, g, g, 'x' FROM generate_series(1, 20000) g;
+    INSERT INTO small SELECT g, g, g, 'x' FROM generate_series(1, 10) g;
+";
+
+const AFTER: &str = "
+    CREATE TABLE big (id bigint PRIMARY KEY, n bigint, m int NOT NULL, extra int);
+    CREATE TABLE small (id bigint PRIMARY KEY, n bigint, m int NOT NULL, extra int);
+";
+
+// covers: R-0619, R-0988, T-0349
+#[tokio::test]
+async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
+    let before_db = database(BEFORE).await;
+    // The planner's estimate, as a real database has it once analyzed.
+    run(before_db.session().client(), "ANALYZE").await;
+    let mut before_db = before_db;
+    let before = before_db.read().await.unwrap();
+    let sizes = Sizes::read(before_db.session().client()).await.unwrap();
+    before_db.drop().await.unwrap();
+    let mut after_db = database(AFTER).await;
+    let after = after_db.read().await.unwrap();
+    after_db.drop().await.unwrap();
+
+    let big = QualifiedName::new("public", "big");
+    let small = QualifiedName::new("public", "small");
+    assert_eq!(sizes.get(&big).unwrap().rows, Some(20_000));
+    assert!(!sizes.matters(&small, Threshold::DEFAULT));
+    assert!(sizes.matters(&big, Threshold::DEFAULT));
+
+    // One op declares a finding of its own, as a later op kind would.
+    let mut ops = diff(&before, &after);
+    let declared = ops
+        .iter()
+        .position(|op| op.name() == "add_column")
+        .expect("the diff adds extra");
+    let op = ops.remove(declared).with_finding(OpFinding {
+        code: "test-declared",
+        message: "declared by the op".into(),
+    });
+    ops.insert(declared, op);
+    let plan = plan(ops);
+    let findings = lint::statements(plan.ops());
+    let all = keys(&findings);
+    for table in ["big", "small"] {
+        for key in [
+            format!("table-rewrite:set_type public.{table}"),
+            format!("table-scan:set_not_null public.{table}"),
+            format!("data-loss:drop_column public.{table}"),
+        ] {
+            assert!(all.contains(&key), "{key} in {all:#?}");
+        }
+    }
+    assert!(all.contains(&"test-declared:add_column public.big".to_owned()), "{all:#?}");
+    // Adding a nullable column with no default is a catalog change only.
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.rule != Rule::TableRewrite || !f.subject.starts_with("add_column")),
+        "{findings:#?}"
+    );
+    let rewrite = findings
+        .iter()
+        .find(|f| f.key() == "table-rewrite:set_type public.big")
+        .unwrap();
+    assert!(rewrite.message.contains("ACCESS EXCLUSIVE"), "{}", rewrite.message);
+
+    // --url: only the big table's findings stay, the declared one with them.
+    let kept = lint::by_size(findings.clone(), &sizes, Threshold::DEFAULT);
+    assert!(!kept.is_empty());
+    assert!(
+        kept.iter().all(|f| f.sized_by.as_ref() == Some(&big)),
+        "{kept:#?}"
+    );
+    assert_eq!(
+        kept.len(),
+        findings.iter().filter(|f| f.sized_by.as_ref() == Some(&big)).count()
+    );
+    assert!(kept.iter().any(|f| f.rule == Rule::Op("test-declared")));
+    let declared_small = lint::statements(
+        [&morm_migrate::Op::new(morm_migrate::ops::OpKind::SetNotNull {
+            table: small.clone(),
+            column: "n".into(),
+            from: false,
+            to: true,
+        })
+        .with_finding(OpFinding {
+            code: "test-declared",
+            message: "declared".into(),
+        })]
+        .into_iter(),
+    );
+    assert!(lint::by_size(declared_small, &sizes, Threshold::DEFAULT).is_empty());
+    // A table the database doesn't have, or one under both bounds, is quiet;
+    // one past either bound matters.
+    let mut by_bytes = Sizes::default();
+    by_bytes.insert(
+        small.clone(),
+        TableSize {
+            rows: None,
+            bytes: Threshold::DEFAULT.bytes,
+        },
+    );
+    assert!(by_bytes.matters(&small, Threshold::DEFAULT));
+    assert!(!by_bytes.matters(&big, Threshold::DEFAULT));
+}
+
+// covers: R-0619
+#[tokio::test]
+async fn sizes_count_a_partitioned_table_by_its_partitions() {
+    let db = database(
+        "CREATE TABLE p (id bigint, k int) PARTITION BY RANGE (k);
+         CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (100);
+         CREATE TABLE p2 PARTITION OF p FOR VALUES FROM (100) TO (200);
+         CREATE MATERIALIZED VIEW mv AS SELECT 1 AS one;
+         INSERT INTO p SELECT g, g % 200 FROM generate_series(1, 30000) g;
+         ANALYZE;",
+    )
+    .await;
+    let sizes = Sizes::read(db.session().client()).await.unwrap();
+    db.drop().await.unwrap();
+    let p = sizes.get(&QualifiedName::new("public", "p")).unwrap();
+    assert_eq!(p.rows, Some(30_000));
+    assert!(p.bytes > 0);
+    // Partitions are counted in their table, not on their own.
+    assert!(sizes.get(&QualifiedName::new("public", "p1")).is_none());
+    assert!(sizes.get(&QualifiedName::new("public", "mv")).is_some());
+}

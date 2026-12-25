@@ -88,7 +88,13 @@ impl Finding {
 
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}: {}", self.rule.code(), self.subject, self.message)
+        write!(
+            f,
+            "{}: {}: {}",
+            self.rule.code(),
+            self.subject,
+            self.message
+        )
     }
 }
 
@@ -147,7 +153,9 @@ pub fn statements<'o>(ops: impl IntoIterator<Item = &'o Op>) -> Vec<Finding> {
         }
         let table = op.table();
         let lost = match op.data_effect() {
-            DataEffect::Lossy => Some("drops data: its down brings back the structure, not the values"),
+            DataEffect::Lossy => {
+                Some("drops data: its down brings back the structure, not the values")
+            }
             DataEffect::Irreversible => Some("changes data so that no down can bring it back"),
             _ => None,
         };
@@ -366,7 +374,12 @@ fn element(text: &str) -> Element {
 /// R-0318's first rule: a foreign key whose columns no index or key leads
 /// with, so each delete or key update on the table it references scans
 /// this one. A hash index serves a one-column key.
-fn foreign_keys(name: &QualifiedName, table: &Table, candidates: &[Candidate<'_>], out: &mut Vec<Finding>) {
+fn foreign_keys(
+    name: &QualifiedName,
+    table: &Table,
+    candidates: &[Candidate<'_>],
+    out: &mut Vec<Finding>,
+) {
     for constraint in table.constraints.values() {
         if constraint.kind != ConstraintKind::ForeignKey {
             continue;
@@ -388,8 +401,7 @@ fn foreign_keys(name: &QualifiedName, table: &Table, candidates: &[Candidate<'_>
             lead.sort_unstable();
             let mut wanted: Vec<&str> = columns.iter().map(String::as_str).collect();
             wanted.sort_unstable();
-            lead == wanted
-                && (c.method == "btree" || (c.method == "hash" && columns.len() == 1))
+            lead == wanted && (c.method == "btree" || (c.method == "hash" && columns.len() == 1))
         });
         if !served {
             let list = columns.join(", ");
@@ -431,7 +443,9 @@ fn redundant(name: &QualifiedName, candidates: &[Candidate<'_>], out: &mut Vec<F
             if a.method != "btree" || b.method != "btree" || a.predicate != b.predicate {
                 return false;
             }
-            if a.elements.len() > b.elements.len() || b.elements[..a.elements.len()] != a.elements[..] {
+            if a.elements.len() > b.elements.len()
+                || b.elements[..a.elements.len()] != a.elements[..]
+            {
                 return false;
             }
             if a.elements.len() < b.elements.len() {
@@ -532,7 +546,11 @@ impl Sizes {
                 QualifiedName::new(row.get::<_, String>(0), row.get::<_, String>(1)),
                 TableSize {
                     // An estimate: never negative, and whole.
-                    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "an estimate, checked non-negative")]
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "an estimate, checked non-negative"
+                    )]
                     rows: rows.filter(|r| *r >= 0.0).map(|r| r as u64),
                     bytes: bytes.and_then(|b| u64::try_from(b).ok()).unwrap_or(0),
                 },
@@ -567,13 +585,17 @@ impl Sizes {
 pub fn by_size(findings: Vec<Finding>, sizes: &Sizes, threshold: Threshold) -> Vec<Finding> {
     findings
         .into_iter()
-        .filter(|f| f.sized_by.as_ref().is_none_or(|t| sizes.matters(t, threshold)))
+        .filter(|f| {
+            f.sized_by
+                .as_ref()
+                .is_none_or(|t| sizes.matters(t, threshold))
+        })
         .collect()
 }
 
 /// `findings` without those whose [`Finding::key`] is among `accepted`,
 /// and the accepted keys no finding had, which a project can drop.
-pub fn accept<'a>(findings: Vec<Finding>, accepted: &'a [String]) -> (Vec<Finding>, Vec<&'a str>) {
+pub fn accept(findings: Vec<Finding>, accepted: &[String]) -> (Vec<Finding>, Vec<&str>) {
     let mut used = vec![false; accepted.len()];
     let kept = findings
         .into_iter()
