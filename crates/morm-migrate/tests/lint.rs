@@ -82,10 +82,24 @@ async fn each_schema_rule_fires_on_its_fixture_and_stays_quiet_on_the_others() {
     );
     // A schema finding is never filtered by size.
     assert!(findings.iter().all(|f| f.sized_by.is_none()));
-    let id = findings.iter().find(|f| f.subject == "public.bad.bad_id").unwrap();
-    assert!(id.message.contains("primary key bad_pkey"), "{}", id.message);
-    let hash = findings.iter().find(|f| f.subject == "public.bad.bad_z_hash").unwrap();
-    assert!(hash.message.contains("hash index bad_z_hash"), "{}", hash.message);
+    let id = findings
+        .iter()
+        .find(|f| f.subject == "public.bad.bad_id")
+        .unwrap();
+    assert!(
+        id.message.contains("primary key bad_pkey"),
+        "{}",
+        id.message
+    );
+    let hash = findings
+        .iter()
+        .find(|f| f.subject == "public.bad.bad_z_hash")
+        .unwrap();
+    assert!(
+        hash.message.contains("hash index bad_z_hash"),
+        "{}",
+        hash.message
+    );
 }
 
 const BEFORE: &str = "
@@ -100,7 +114,7 @@ const AFTER: &str = "
     CREATE TABLE small (id bigint PRIMARY KEY, n bigint, m int NOT NULL, extra int);
 ";
 
-// covers: R-0619, R-0988, T-0349
+// covers: R-0619, R-0988
 #[tokio::test]
 async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     let before_db = database(BEFORE).await;
@@ -116,7 +130,7 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
 
     let big = QualifiedName::new("public", "big");
     let small = QualifiedName::new("public", "small");
-    assert_eq!(sizes.get(&big).unwrap().rows, Some(20_000));
+    assert_eq!(sizes.get(&big).unwrap().rows, Some(20_000), "{sizes:?}");
     assert!(!sizes.matters(&small, Threshold::DEFAULT));
     assert!(sizes.matters(&big, Threshold::DEFAULT));
 
@@ -143,7 +157,10 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
             assert!(all.contains(&key), "{key} in {all:#?}");
         }
     }
-    assert!(all.contains(&"test-declared:add_column public.big".to_owned()), "{all:#?}");
+    assert!(
+        all.contains(&"test-declared:add_column public.big".to_owned()),
+        "{all:#?}"
+    );
     // Adding a nullable column with no default is a catalog change only.
     assert!(
         findings
@@ -155,7 +172,11 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         .iter()
         .find(|f| f.key() == "table-rewrite:set_type public.big")
         .unwrap();
-    assert!(rewrite.message.contains("ACCESS EXCLUSIVE"), "{}", rewrite.message);
+    assert!(
+        rewrite.message.contains("ACCESS EXCLUSIVE"),
+        "{}",
+        rewrite.message
+    );
 
     // --url: only the big table's findings stay, the declared one with them.
     let kept = lint::by_size(findings.clone(), &sizes, Threshold::DEFAULT);
@@ -166,20 +187,25 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     );
     assert_eq!(
         kept.len(),
-        findings.iter().filter(|f| f.sized_by.as_ref() == Some(&big)).count()
+        findings
+            .iter()
+            .filter(|f| f.sized_by.as_ref() == Some(&big))
+            .count()
     );
     assert!(kept.iter().any(|f| f.rule == Rule::Op("test-declared")));
     let declared_small = lint::statements(
-        [&morm_migrate::Op::new(morm_migrate::ops::OpKind::SetNotNull {
-            table: small.clone(),
-            column: "n".into(),
-            from: false,
-            to: true,
-        })
-        .with_finding(OpFinding {
-            code: "test-declared",
-            message: "declared".into(),
-        })]
+        [
+            &morm_migrate::Op::new(morm_migrate::ops::OpKind::SetNotNull {
+                table: small.clone(),
+                column: "n".into(),
+                from: false,
+                to: true,
+            })
+            .with_finding(OpFinding {
+                code: "test-declared",
+                message: "declared".into(),
+            }),
+        ]
         .into_iter(),
     );
     assert!(lint::by_size(declared_small, &sizes, Threshold::DEFAULT).is_empty());

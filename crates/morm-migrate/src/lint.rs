@@ -524,17 +524,19 @@ impl Sizes {
         let rows = client
             .query(
                 "SELECT n.nspname::text, c.relname::text, \
-                        (SELECT pg_catalog.sum(CASE WHEN l.reltuples < 0 THEN NULL \
-                                ELSE l.reltuples END)::pg_catalog.float8 \
-                           FROM pg_catalog.pg_partition_tree(c.oid) t \
-                           JOIN pg_catalog.pg_class l ON l.oid = t.relid \
-                          WHERE t.isleaf), \
-                        (SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(t.relid)) \
-                           FROM pg_catalog.pg_partition_tree(c.oid) t \
-                          WHERE t.isleaf)::pg_catalog.int8 \
+                        CASE WHEN c.relkind = 'p' THEN \
+                          (SELECT pg_catalog.sum(NULLIF(l.reltuples, -1)) \
+                             FROM pg_catalog.pg_partition_tree(c.oid) t \
+                             JOIN pg_catalog.pg_class l ON l.oid = t.relid WHERE t.isleaf) \
+                        ELSE NULLIF(c.reltuples, -1) END::pg_catalog.float8, \
+                        CASE WHEN c.relkind = 'p' THEN \
+                          (SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(t.relid)) \
+                             FROM pg_catalog.pg_partition_tree(c.oid) t WHERE t.isleaf) \
+                        ELSE pg_catalog.pg_total_relation_size(c.oid) END::pg_catalog.int8 \
                    FROM pg_catalog.pg_class c \
                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                  WHERE c.relkind IN ('r', 'p', 'm') AND NOT c.relispartition",
+                  WHERE c.relkind IN ('r', 'p', 'm') AND NOT c.relispartition \
+                    AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'",
                 &[],
             )
             .await?;
