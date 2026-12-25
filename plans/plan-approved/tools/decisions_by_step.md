@@ -319,7 +319,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-25 Decisions; 0 read, 25 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -335,6 +335,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's review 2 choices (2026-12-23) (names the step)
 - in text: Step 12's nightly fix (2026-12-23) (names the step)
 - in text: Step 12's nightly-fix check (2026-12-23) (names the step)
+- in text: Step 14 built in part (2026-12-25) (names the step)
+- in text: Step 14's questions (2026-12-25) (names the step)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 1 choices (2026-12-17) (names the step)
@@ -349,7 +351,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-43 Decisions; 0 read, 43 in text.
+45 Decisions; 0 read, 45 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -394,6 +396,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 12's nightly fix (2026-12-23) (names the step)
 - in text: Step 12's nightly-fix check (2026-12-23) (names the step)
 - in text: Step 12's nightly fix merged (2026-12-23) (names the step)
+- in text: Step 14 built in part (2026-12-25) (names the step)
+- in text: Step 14's questions (2026-12-25) (names the step)
 
 ## Step 13: Numbers and special types
 
@@ -450,7 +454,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-88 Decisions; 0 read, 88 in text.
+90 Decisions; 0 read, 90 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -538,6 +542,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 08's fix round 1 (2026-12-24) (names the step)
 - in text: Step 08's review 2 (2026-12-24) (names the step)
 - in text: Step 56's focused check 5 and merge (2026-12-24) (names the step)
+- in text: Step 14 built in part (2026-12-25) (IDs here: T-0152, T-0306, T-0311, T-0314, T-0318)
+- in text: Step 14's questions (2026-12-25) (IDs here: R-1104, T-0151, T-0153, T-0311)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 2 here; `--fast` in 39, 52, 59)
 
@@ -570,7 +576,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -595,6 +601,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's check 4 choice (2026-12-24) (IDs here: R-1301, T-0337)
 - in text: Step 07's focused fix 4 (2026-12-24) (IDs here: R-1301, T-0337)
 - in text: Step 07's focused check 5 and merge (2026-12-24) (IDs here: R-1301, T-0337)
+- in text: Step 14's questions (2026-12-25) (names the step)
 
 ## Step 18: Updates and deletes
 
@@ -612,14 +619,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 19: Upsert
 
-2 Decisions; 0 read, 2 in text.
+3 Decisions; 0 read, 3 in text.
 
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-1203, T-0277; spans: 10 here; `LOCK TABLE ... IN SHARE MODE` in 50)
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0378; spans: 3 here)
+- in text: Step 14's questions (2026-12-25) (names the step)
 
 ## Step 20: Transactions
 
-58 Decisions; 0 read, 58 in text.
+59 Decisions; 0 read, 59 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -679,6 +687,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Cross-step reads (2026-12-04) (names the step; spans: 2 here)
 - in text: Step 14's budget (2026-12-04) (names the step)
 - in text: Step 03's fix round 2 landed (2026-12-09) (IDs here: R-0435; spans: 3 here)
+- in text: Step 14's questions (2026-12-25) (IDs here: T-0312)
 
 ## Step 21: Pool deadlocks
 
@@ -771,7 +780,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-26 Decisions; 0 read, 26 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -798,6 +807,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 29's check 4 choices (2026-12-24) (IDs here: R-0546)
 - in text: Step 29's focused fix 4 (2026-12-25) (IDs here: R-0546)
 - in text: Step 29's focused check 5 and merge (2026-12-25) (names the step)
+- in text: Step 14 built in part (2026-12-25) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 30: Diff and typed ops
