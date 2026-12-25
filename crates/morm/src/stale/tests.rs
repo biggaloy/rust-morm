@@ -752,26 +752,26 @@ fn the_epoch_decides_which_connections_are_old() {
     let after = m.conn_state(None);
     assert!(!m.old(&after, None, None).0);
     // Replacements: the extra first, then in the slot once it's taken.
-    assert_eq!(m.replacement(epoch, true), Replacement::Extra);
+    assert_eq!(m.replacement(epoch, || true), Replacement::Extra);
     assert_eq!(
-        m.replacement(epoch, true),
+        m.replacement(epoch, || true),
         Replacement::InSlot,
         "one extra per pool"
     );
     m.replaced(epoch, Replacement::Extra, Opened::Ok);
     m.replaced(epoch, Replacement::InSlot, Opened::Ok);
     assert_eq!(
-        m.replacement(epoch, false),
+        m.replacement(epoch, || false),
         Replacement::InSlot,
         "budget full"
     );
     m.replaced(epoch, Replacement::InSlot, Opened::Ok);
     // 53300 beside the old connection ends the epoch's extras: four
     // replacements decided one after another make five opens.
-    assert_eq!(m.replacement(epoch, true), Replacement::Extra);
+    assert_eq!(m.replacement(epoch, || true), Replacement::Extra);
     m.replaced(epoch, Replacement::Extra, Opened::TooMany);
     for _ in 0..4 {
-        assert_eq!(m.replacement(epoch, true), Replacement::InSlot);
+        assert_eq!(m.replacement(epoch, || true), Replacement::InSlot);
         m.replaced(epoch, Replacement::InSlot, Opened::Ok);
     }
     assert!(!m.suspended(), "53300 on the extra suspends nothing");
@@ -779,7 +779,7 @@ fn the_epoch_decides_which_connections_are_old() {
     clock.advance(W);
     let (_, next) = m.old(&before, None, None);
     assert_ne!(next, epoch);
-    assert_eq!(m.replacement(next, true), Replacement::Extra);
+    assert_eq!(m.replacement(next, || true), Replacement::Extra);
     // A failed open suspends its epoch: no connection is old then.
     m.replaced(next, Replacement::Extra, Opened::Failed);
     assert!(m.suspended());
@@ -1384,7 +1384,7 @@ fn two_replacements_decided_at_once_open_one_extra() {
                     s.spawn(|| {
                         barrier.wait();
                         // The process's budget has room above max + 1.
-                        m.replacement(epoch, true)
+                        m.replacement(epoch, || true)
                     })
                 })
                 .collect();
@@ -1415,7 +1415,7 @@ fn a_replacement_failing_after_a_newer_epoch_started_leaves_it_unsuspended() {
         let (mr, cr, clk) = (&m, &conn, &clock);
         std::thread::scope(|s| {
             s.spawn(move || {
-                let how = mr.replacement(first, true);
+                let how = mr.replacement(first, || true);
                 decided_tx.send(()).unwrap();
                 let newer = newer_rx.recv().unwrap();
                 assert_ne!(newer, first);

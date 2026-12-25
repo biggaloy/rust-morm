@@ -1659,6 +1659,10 @@ fn log_at(log: &str, pid: i32, what: &str) -> Option<usize> {
         .position(|l| l.contains(&tag) && l.contains(what))
 }
 
+/// Held by each test that turns `log_disconnections` on and resets it, so
+/// one's reset never lands inside another's wait for its log lines.
+static DISCONNECTIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The per-process budget's numerator on the target: `max_connections`
 /// less the reserved slots and the margin of five.
 async fn budget_numerator() -> u32 {
@@ -1677,6 +1681,7 @@ async fn budget_numerator() -> u32 {
 #[tokio::test]
 async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_and_in_the_slot_once_it_is_full()
  {
+    let _disconnections = DISCONNECTIONS.lock().await;
     morm_tests::log_connections().await;
     let admin = morm_tests::connect().await;
     morm_tests::simple_rows(&admin, "ALTER SYSTEM SET log_disconnections = on").await;
@@ -1732,6 +1737,84 @@ async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_a
         );
         drop((db, s));
     }
+    morm_tests::simple_rows(&admin, "ALTER SYSTEM RESET log_disconnections").await;
+    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
+}
+
+// covers: R-0981, R-0650, T-0311
+#[tokio::test]
+async fn two_pools_on_one_server_share_the_budgets_room_for_a_momentary_extra() {
+    // Review 1's S14-7: two pools whose max values leave the budget room for
+    // one connection. While one pool holds the momentary extra, as its
+    // replacement does between its open and the old connection's close, the
+    // other's replacement opens in its slot, so together they never pass the
+    // process's budget; once it's given back, the other may take it.
+    let _disconnections = DISCONNECTIONS.lock().await;
+    morm_tests::log_connections().await;
+    let admin = morm_tests::connect().await;
+    morm_tests::simple_rows(&admin, "ALTER SYSTEM SET log_disconnections = on").await;
+    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A budget of 3 for this process: the numerator over its third.
+    let whole = budget_numerator().await;
+    let processes = whole / 3;
+    let (s, a) = setup(
+        "two_pools",
+        None,
+        &format!("max = 1\nmin = 1\nprocesses = {processes}\n\n[pools.b]\nmax = 1\nmin = 1\n"),
+    )
+    .await;
+    let b = a.pool("b").await.unwrap();
+    assert_eq!((a.__limits().1, b.__limits().1), (1, 1));
+    // Two of three: room for one extra, which either pool may take, but not
+    // both.
+    assert!(morm::__private::take_extra(&b));
+    assert!(
+        !morm::__private::take_extra(&a),
+        "b's extra fills the budget"
+    );
+    morm::__private::give_extra(&b);
+    assert!(morm::__private::take_extra(&a), "a's extra now");
+    assert!(!morm::__private::take_extra(&b));
+    // With a's extra held, b's stale connection is replaced in its slot:
+    // the old one closes before the new one opens.
+    s.sql(F_DECLARE).await;
+    let f = "SELECT f_declare('a') || ':' || pg_backend_pid()";
+    let first = call(&b, f).await.unwrap();
+    let old: i32 = first.split(':').nth(1).unwrap().parse().unwrap();
+    swap(&s.client().await, true, true, false).await;
+    let answer = call(&b, f).await.unwrap();
+    let (label, new) = answer.split_once(':').unwrap();
+    let new: i32 = new.parse().unwrap();
+    assert_eq!(label, "a");
+    assert_ne!(new, old, "answered on a new connection");
+    assert_eq!(b.pool_stats().stale_replacements, 1);
+    let start = std::time::Instant::now();
+    let (opened, closed) = loop {
+        let log = morm_tests::server_log();
+        if let (Some(o), Some(c)) = (
+            log_at(&log, new, "connection authorized"),
+            log_at(&log, old, "disconnection"),
+        ) {
+            break (o, c);
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "no log of {old}'s end or {new}'s start"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(
+        closed < opened,
+        "in its slot: closed at line {closed}, opened at line {opened}"
+    );
+    // b's replacement gave back nothing it didn't take: a's extra still
+    // holds the room until a gives it back.
+    assert!(!morm::__private::take_extra(&b));
+    morm::__private::give_extra(&a);
+    assert!(morm::__private::take_extra(&b));
+    morm::__private::give_extra(&b);
+    drop((b, a, s));
     morm_tests::simple_rows(&admin, "ALTER SYSTEM RESET log_disconnections").await;
     morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
 }
