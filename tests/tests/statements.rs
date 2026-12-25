@@ -553,7 +553,7 @@ async fn database_errors_come_back_typed() {
         panic!("{e:?}")
     };
     assert_eq!((constraint.as_str(), *field), ("__UNQ_child_name", None));
-    let e = morm::__private::with_unique_field(e, &[("__UNQ_child_name", "name")]);
+    let e = morm::__private::with_unique_field(e, &[("__UNQ_child_name", &["name"])]);
     assert!(
         matches!(
             e,
@@ -702,6 +702,109 @@ async fn database_errors_come_back_typed() {
         "{e:?}"
     );
     let _ = pid;
+}
+
+/// R-0434's model: a unique field, a unique pair and a unique expression.
+#[morm::model(
+    base = "bare",
+    table = "uq",
+    indexes(index(cols = "a, b", unique), index(expr = "lower(code)", unique))
+)]
+pub struct Uq {
+    #[col(pk)]
+    pub id: i32,
+    #[col(unique)]
+    pub email: String,
+    pub a: i32,
+    pub b: i32,
+    pub code: String,
+}
+
+/// A write on `uq` through `Conn::run`, its `23505` mapped through the
+/// model's unique indexes, as steps 17 to 19's writes pass them in.
+async fn uq_insert(db: &Db, id: i32, email: &str, a: i32, code: &str) -> Error {
+    let e = q(
+        db,
+        "INSERT INTO uq VALUES (($1::int4), ($2::text), ($3::int4), 0, ($4::text))",
+        &(Free(&id), Free(email), Free(&a), Free(code)),
+        Cache::Statement,
+    )
+    .await
+    .unwrap_err();
+    morm::__private::with_unique_field(e, <Uq as morm::Model>::__UNIQUES)
+}
+
+// covers: R-0434
+#[tokio::test]
+async fn a_unique_violation_names_its_field_through_the_models_unique_indexes() {
+    // #[model] lists every unique index with its fields, the primary key's
+    // first, in a build with no morm_mgr.
+    let uniques = <Uq as morm::Model>::__UNIQUES;
+    let names: Vec<&str> = uniques.iter().map(|(n, _)| *n).collect();
+    assert_eq!(uniques[0], ("uq_pkey", &["id"][..]), "{uniques:?}");
+    let email = uniques
+        .iter()
+        .find(|(_, f)| *f == ["email"])
+        .expect("email's index")
+        .0;
+    let pair = uniques
+        .iter()
+        .find(|(_, f)| *f == ["a", "b"])
+        .expect("the pair's index")
+        .0;
+    let expr = uniques
+        .iter()
+        .find(|(n, f)| f.is_empty() && !n.ends_with("pkey"))
+        .expect("the expression's index")
+        .0;
+    assert_eq!(uniques.len(), 4, "{names:?}");
+    let s = scene("unique_field").await;
+    simple_rows(
+        &s.client().await,
+        &format!(
+            "CREATE TABLE uq (id int, email text NOT NULL, a int NOT NULL, b int NOT NULL, \
+               code text NOT NULL, CONSTRAINT uq_pkey PRIMARY KEY (id), \
+               CONSTRAINT \"{email}\" UNIQUE (email), CONSTRAINT \"{pair}\" UNIQUE (a, b)); \
+             CREATE UNIQUE INDEX \"{expr}\" ON uq (lower(code)); \
+             INSERT INTO uq VALUES (1, 'x@a', 1, 0, 'k')"
+        ),
+    )
+    .await;
+    let db = s.db("max = 2\n").await;
+    let field = |e: &Error| match e {
+        Error::Unique { constraint, field } => (constraint.clone(), *field),
+        other => panic!("{other:?}"),
+    };
+    // A one-field index names its field; the primary key's too.
+    assert_eq!(
+        field(&uq_insert(&db, 2, "x@a", 2, "k2").await),
+        (email.to_owned(), Some("email"))
+    );
+    assert_eq!(
+        field(&uq_insert(&db, 1, "y@a", 3, "k3").await),
+        ("uq_pkey".to_owned(), Some("id"))
+    );
+    // One over several fields, or an expression, names none.
+    assert_eq!(
+        field(&uq_insert(&db, 3, "z@a", 1, "k4").await),
+        (pair.to_owned(), None)
+    );
+    assert_eq!(
+        field(&uq_insert(&db, 4, "w@a", 4, "K").await),
+        (expr.to_owned(), None)
+    );
+    // The shadow an online swap builds beside email's index, on which a
+    // write collides alone: email's field.
+    let shadow = morm_core::names::fit_name(&format!("_morm_new_{email}")).into_owned();
+    simple_rows(
+        &s.client().await,
+        &format!("CREATE UNIQUE INDEX \"{shadow}\" ON uq (upper(email))"),
+    )
+    .await;
+    assert_eq!(
+        field(&uq_insert(&db, 5, "X@A", 5, "k5").await),
+        (shadow, Some("email"))
+    );
 }
 
 // ---------------------------------------------------------------------------

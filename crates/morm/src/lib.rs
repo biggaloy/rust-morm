@@ -190,7 +190,7 @@ pub mod __private {
         crate::errmap::map(e)
     }
 
-    pub use crate::errmap::{unique_field, with_unique_field};
+    pub use crate::errmap::{Uniques, unique_field, with_unique_field};
 }
 
 /// Holds a model's schema metadata, which `#[model]` writes inside it: kept

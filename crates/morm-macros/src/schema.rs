@@ -1534,6 +1534,44 @@ pub(crate) struct SchemaMeta {
     pub(crate) storage: Option<String>,
 }
 
+/// `Model::__UNIQUES` (R-0434): each unique constraint's and unique index's
+/// name, the primary key's first, with the fields of its columns, none for an
+/// expression, so a `23505` names its field in every build, not only
+/// `morm-mgr`'s. Empty when the feature's options have errors, which its
+/// `expand` reports.
+pub(crate) fn uniques(ir: &StructIr, def: &ModelDef) -> TokenStream {
+    let field = |col: &str| {
+        def.cols
+            .iter()
+            .find(|c| c.name == col)
+            .map(|c| c.path.clone())
+    };
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let pk: Vec<String> = def
+        .cols
+        .iter()
+        .filter(|c| c.pk)
+        .map(|c| c.path.clone())
+        .collect();
+    if !pk.is_empty() {
+        out.push((pg_object_name(&def.table, None, PKEY), pk));
+    }
+    if let Ok(sd) = parse(ir, def) {
+        for ix in sd.indexes.iter().filter(|ix| ix.unique) {
+            let fields = if ix.expr.is_some() {
+                Vec::new()
+            } else {
+                ix.cols.iter().filter_map(|c| field(&c.name)).collect()
+            };
+            out.push((ix.name.clone(), fields));
+        }
+    }
+    let entries = out
+        .iter()
+        .map(|(name, fields)| quote!((#name, &[#(#fields),*])));
+    quote!(&[#(#entries),*])
+}
+
 pub(crate) fn meta(ir: &StructIr, def: &ModelDef) -> SchemaMeta {
     match parse(ir, def) {
         Ok(sd) => schema_meta(ir, def, &sd),
