@@ -19,6 +19,8 @@ const fn column(name: &'static str, sql_type: &'static str, nullable: bool) -> C
         was: &[],
         comment: None,
         labels: &[],
+        secret: false,
+        decimal: false,
     }
 }
 

@@ -8,7 +8,7 @@
 
 use morm_tests::models::{Parcel, Purchase, Shipment};
 
-// covers: R-0223
+// covers: R-0223, R-0263, R-0427
 #[test]
 fn morm_mgr_reads_the_metadata_of_a_model_in_another_crate() {
     let meta = Purchase::__MORM_META;
@@ -49,6 +49,28 @@ fn morm_mgr_reads_the_metadata_of_a_model_in_another_crate() {
         col("dest_zip").was,
         ["dest_postcode", "shipping_postcode", "shipping_zip"]
     );
+    // `#[col(secret)]` and a `Decimal` field, in a list or an `Option`
+    // too, are flagged; a `morm::Numeric` isn't (R-0263, R-0427).
+    let meta = Account::__MORM_META;
+    let col = |n: &str| *meta.columns.iter().find(|c| c.name == n).unwrap();
+    assert!(col("password_hash").secret && !col("id").secret);
+    assert!(col("balance").decimal && col("history").decimal);
+    assert!(!col("exact").decimal && !col("id").decimal && !col("password_hash").decimal);
+}
+
+/// A model with a secret and `Decimal` fields, whose flags `lint` reads.
+#[morm::model(table = "account")]
+pub struct Account {
+    #[col(pk)]
+    pub id: i64,
+    #[col(secret)]
+    pub password_hash: String,
+    #[col(sql = "numeric")]
+    pub balance: morm::Decimal,
+    #[col(sql = "numeric(20,4)[]")]
+    pub history: Option<Vec<morm::Decimal>>,
+    #[col(sql = "numeric")]
+    pub exact: morm::Numeric,
 }
 
 /// A model with an enum field, whose type gives its labels.

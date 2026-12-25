@@ -96,6 +96,10 @@ pub struct Column {
     pub comment: Option<String>,
     /// An enum column's labels, in order.
     pub labels: Vec<String>,
+    /// Whether it's `#[col(secret)]`.
+    pub secret: bool,
+    /// Whether its field is a `Decimal`, or a list or `Option` of one.
+    pub decimal: bool,
 }
 
 /// One index: [`IndexMeta`], owned.
@@ -221,6 +225,8 @@ impl From<&ColumnMeta> for Column {
             was: owned(c.was),
             comment: opt(c.comment),
             labels: owned(c.labels),
+            secret: c.secret,
+            decimal: c.decimal,
         }
     }
 }
@@ -365,6 +371,10 @@ impl Manifest {
                 w.opt(c.comment.as_deref());
                 w.key("labels");
                 w.strs(&c.labels);
+                w.key("secret");
+                w.bool(c.secret);
+                w.key("decimal");
+                w.bool(c.decimal);
                 w.close('}');
             });
             w.key("primary_key");
@@ -477,6 +487,8 @@ impl Manifest {
                         was: c.strs("was")?,
                         comment: c.opt("comment")?,
                         labels: c.strs("labels")?,
+                        secret: c.bool("secret")?,
+                        decimal: c.bool("decimal")?,
                     })
                 })?,
                 primary_key: m.strs("primary_key")?,
@@ -756,6 +768,8 @@ const KEYS: &[(&str, &[&str])] = &[
             "was",
             "comment",
             "labels",
+            "secret",
+            "decimal",
         ],
     ),
     (
@@ -798,6 +812,8 @@ mod tests {
                 was: &[],
                 comment: None,
                 labels: &[],
+                secret: false,
+                decimal: false,
             },
             ColumnMeta {
                 name: "mood",
@@ -810,6 +826,8 @@ mod tests {
                 was: &["feeling"],
                 comment: Some("How they \"feel\".\nToday."),
                 labels: &["calm", "cross"],
+                secret: true,
+                decimal: true,
             },
         ],
         primary_key: &["id"],
@@ -884,6 +902,7 @@ mod tests {
 
     // A manifest is sorted however its parts registered, keeps every
     // field, and reads back as it was written.
+    // covers: R-0263, R-0427
     #[test]
     fn a_manifest_round_trips_through_json() {
         let m = Manifest::new(DIR, &[&USER, &TEAM], &[&QUERY, &EARLIER]);
@@ -893,6 +912,9 @@ mod tests {
         // No schema sorts first.
         assert_eq!(m.models[0].table, "team");
         assert_eq!(m.models[1].columns[1].labels, ["calm", "cross"]);
+        // The flags `lint` reads (R-0263, R-0427).
+        assert!(m.models[1].columns[1].secret && m.models[1].columns[1].decimal);
+        assert!(!m.models[1].columns[0].secret && !m.models[1].columns[0].decimal);
         assert_eq!(m.extensions, ["citext", "pg_trgm"]);
         assert_eq!(m.queries[0].line, 3);
         let json = m.to_json();
@@ -925,6 +947,14 @@ mod tests {
         assert_eq!(
             err(&json.replacen("\"kind\":\"free\"", "\"kind\":\"loose\"", 1)),
             "manifest.queries[0].params[1].kind: not a parameter kind"
+        );
+        assert_eq!(
+            err(&json.replacen("\"secret\":false,", "", 1)),
+            "manifest.models[0].columns[0].secret: missing"
+        );
+        assert_eq!(
+            err(&json.replacen("\"decimal\":false", "\"decimal\":\"no\"", 1)),
+            "manifest.models[0].columns[0].decimal: not true or false"
         );
         assert_eq!(
             err(&json.replacen("\"labels\":[]", "\"tags\":[]", 1)),

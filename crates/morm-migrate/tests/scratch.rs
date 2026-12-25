@@ -25,6 +25,8 @@ const fn column(name: &'static str, sql_type: &'static str, nullable: bool) -> C
         was: &[],
         comment: None,
         labels: &[],
+        secret: false,
+        decimal: false,
     }
 }
 
@@ -76,6 +78,8 @@ static CUSTOMER: ModelMeta = ModelMeta {
             },
             ColumnMeta {
                 labels: &["sad", "ok", "happy"],
+                secret: false,
+                decimal: false,
                 default: Some("'ok'"),
                 ..column("mood", "\"shop\".\"mood\"", false)
             },
