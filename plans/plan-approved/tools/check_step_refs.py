@@ -81,11 +81,15 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("16", "45"): (1, _OWN), ("17", "20"): (1, _OWN),
     ("20", "55"): (1, _PROOF),
     ("30", "01"): (1, _HIST), ("30", "51"): (1, _OWN), ("30", "56"): (1, _CTX),
-    ("30", "32"): (3, _TESTED + "; and twice " + _OWN + ": step 32 stores and reads `drop_identity`'s "
-                      "next value"),("30", "33"): (2, _CTX + "; and " + _TESTED), ("30", "34"): (1, _TESTED),
+    ("30", "32"): (1, _TESTED),
+    ("30", "33"): (3, _CTX + "; and " + _TESTED + "; and " + _OWN + ": step 33 records `drop_identity`'s "
+                      "next value"),
+    ("30", "34"): (2, _TESTED + "; and " + _OWN + ": step 34 gives `drop_identity`'s next value back"),
     ("30", "57"): (1, _CTX),
     ("32", "30"): (2, _RUNS), ("32", "53"): (1, _OWN),
-    ("33", "30"): (2, _RUNS), ("33", "34"): (1, _OWN),
+    ("33", "30"): (3, _RUNS + "; and once that it records the value step 30's `Op::stored_value()` names, "
+                      "which this step's text says where and when it reads"),
+    ("33", "34"): (1, _OWN),
     ("34", "01"): (1, _HIST), ("34", "30"): (2, _RUNS), ("34", "49"): (1, _OWN),
     ("35", "41"): (1, _OWN), ("35", "59"): (1, _OWN),
     ("37", "32"): (1, _CTX), ("37", "59"): (1, _OWN),

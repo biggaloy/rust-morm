@@ -148,6 +148,12 @@ use morm as _;
 > - **What you give up:** identity on partitioned tables until the server runs Postgres 17 or later.
 > - **How to proceed:** keep the column as it is (a `serial` default keeps working on every partition) until the server runs Postgres 17 or later, then make the change.
 
+> **The down of taking identity off a column runs only through `rollback`.** When a migration takes identity off a column, `migrate` reads the identity's sequence's next value on your database, inside the step that drops it, and records it in its ledger. The down gives the identity back starting from that value, so no key the sequence gave is given again, even one whose row was deleted. The down's SQL reads the value from a setting that `rollback` gives it, `morm.next_` and a hash. Run by hand, as `sql ID` prints it, the down refuses with an error naming that setting, and changes nothing.
+>
+> - **When it's right:** always: without the value, the down would start after the column's highest key and could give a deleted row's key again.
+> - **What you give up:** running that down's SQL by hand as it is.
+> - **How to proceed:** undo the migration with `morm-admin mgr rollback`. If you have to run it by hand, first run `SELECT set_config('<setting>', '<value>', true)` in the same transaction, with the value `migrate` recorded for that step.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
