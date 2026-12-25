@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use morm::convert::Free;
-use morm::{Cache, Db, Error, Params};
+use morm::{Cache, Conn, Db, Error, Params};
 use morm_tests::scene::{Scene, scene};
 use morm_tests::session::{self, text};
 use tokio_postgres::Client;
@@ -889,6 +889,450 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
         peak.load(std::sync::atomic::Ordering::SeqCst) <= 5,
         "never past max + 1"
     );
+}
+
+// ---------------------------------------------------------------------------
+// T-0311's remaining cases straight to Postgres.
+
+/// How often `pattern` is in the server's log.
+fn logged(pattern: &str) -> usize {
+    morm_tests::server_log().matches(pattern).count()
+}
+
+/// The role the connection-limit cases log in as, with `CONNECTION LIMIT`
+/// at `limit`.
+async fn limited_role(limit: u32) -> &'static str {
+    let admin = morm_tests::connect().await;
+    morm_tests::simple_rows(
+        &admin,
+        &format!(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 's14lim') THEN \
+             CREATE ROLE s14lim LOGIN; END IF; END $$; \
+             ALTER ROLE s14lim CONNECTION LIMIT {limit}"
+        ),
+    )
+    .await;
+    "s14lim"
+}
+
+/// A pool on the scene's database that logs in as `role`.
+async fn db_as(s: &Scene, role: &str, pool: &str) -> Db {
+    let e = morm_tests::endpoints();
+    s.file(&s.config(pool).replace(
+        &format!("user = \"{}\"", e.user),
+        &format!("user = \"{role}\""),
+    ));
+    Db::connect().await.unwrap()
+}
+
+const F_DECLARE: &str = "CREATE FUNCTION f_declare(p text) RETURNS text LANGUAGE plpgsql AS \
+     $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$";
+const F_BAD: &str = "CREATE TABLE bad (v text); INSERT INTO bad VALUES ('_morm_retired_x'); \
+     CREATE FUNCTION f_bad() RETURNS text LANGUAGE plpgsql AS \
+     $$ DECLARE v st; BEGIN SELECT b.v INTO v FROM bad b; RETURN v::text; END $$";
+
+// covers: R-0981, T-0311
+#[tokio::test]
+async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_opens_in_the_slot() {
+    morm_tests::log_connections().await;
+    let role = limited_role(4).await;
+    // A replacement whose open beside its old connection gets 53300: the old
+    // connection is closed, the new one opens in its slot, the call succeeds
+    // and the limit stays.
+    let (s, first) = setup("limit_slot", None, "max = 1\n").await;
+    drop(first);
+    s.sql(&format!(
+        "{F_DECLARE}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
+    ))
+    .await;
+    let db = db_as(&s, role, "max = 4\nmin = 4\n").await;
+    let f = "SELECT f_declare('a')";
+    warm(&db, 4, f).await;
+    let refused = format!("too many connections for role \"{role}\"");
+    let before = logged(&refused);
+    swap(&s.client().await, true, true, false).await;
+    assert_eq!(call(&db, f).await.unwrap(), "a");
+    assert_eq!(logged(&refused), before + 1, "the extra was refused");
+    assert_eq!(db.pool_stats().stale_replacements, 1);
+    assert_eq!(db.pool_stats().size, 4);
+    assert_eq!(
+        morm_tests::simple_rows(
+            &s.client().await,
+            &format!("SELECT rolconnlimit FROM pg_roles WHERE rolname = '{role}'")
+        )
+        .await[0]
+            .get(0),
+        Some("4"),
+        "the limit is still in place"
+    );
+    drop((db, s));
+    // Stored text holding _morm_retired_x on each of the four connections
+    // open at the epoch's start, one after another: five connection
+    // attempts for four replacements, the first beside its old connection
+    // refused with 53300, the other three in their slots.
+    let (s, first) = setup("limit_five", None, "max = 1\n").await;
+    drop(first);
+    s.sql(&format!(
+        "{F_BAD}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
+    ))
+    .await;
+    let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"2s\"\n").await;
+    warm(&db, 4, "SELECT 1").await;
+    let authorized = format!("connection authorized: user={role} database={}", s.name);
+    let (r0, a0) = (logged(&refused), logged(&authorized));
+    // Four calls on four connections, failing 0.4 s apart.
+    let texts: Vec<String> = (0..4)
+        .map(|k| format!("SELECT f_bad() FROM pg_sleep({})", 0.4 * f64::from(k)))
+        .collect();
+    let r = futures_util::future::join_all(texts.iter().map(|t| call(&db, t))).await;
+    assert!(r.iter().all(Result::is_err), "{r:?}");
+    assert_eq!(db.pool_stats().stale_replacements, 4);
+    assert_eq!(
+        (logged(&refused) - r0, logged(&authorized) - a0),
+        (1, 5),
+        "five attempts, each logged as authorized before the role limit is checked: the first beside its old connection refused, the other four in slots"
+    );
+    // Once the epoch has ended, the next replacement tries beside its old
+    // connection first again.
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let (r1, a1) = (logged(&refused), logged(&authorized));
+    call(&db, "SELECT f_bad()").await.unwrap_err();
+    assert_eq!(db.pool_stats().stale_replacements, 5);
+    assert_eq!((logged(&refused) - r1, logged(&authorized) - a1), (1, 2));
+    assert_eq!(db.pool_stats().size, 4);
+}
+
+// covers: R-0981, R-0982, T-0311
+#[tokio::test]
+async fn the_new_connections_run_decides_what_a_replacement_requests() {
+    // Cancelled by statement_timeout before the conversion: 57014, nothing
+    // requested, the slot kept.
+    let (s, db) = setup("run_timeout", None, "max = 3\nmin = 3\n").await;
+    let pids = warm(&db, 3, "SELECT 1").await;
+    s.sql(&format!(
+        "CREATE TABLE oldpids (pid int); INSERT INTO oldpids VALUES ({}); \
+         CREATE FUNCTION f_slow(p text) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN \
+           IF NOT EXISTS (SELECT 1 FROM oldpids WHERE pid = pg_backend_pid()) THEN \
+             PERFORM pg_sleep(3); END IF; \
+           v := p; RETURN v::text; END $$; \
+         ALTER DATABASE {} SET statement_timeout = '300ms'",
+        pids.iter()
+            .map(i32::to_string)
+            .collect::<Vec<_>>()
+            .join("), ("),
+        s.name
+    ))
+    .await;
+    assert_eq!(warm(&db, 3, "SELECT f_slow('a')").await, pids);
+    swap(&s.client().await, true, true, false).await;
+    let e = call(&db, "SELECT f_slow('a')").await.unwrap_err();
+    assert_eq!(code(&e).as_deref(), Some("57014"), "{e:?}");
+    let stats = db.pool_stats();
+    assert_eq!(stats.stale_replacements, 1, "{stats:?}");
+    assert_eq!(
+        (stats.pool_actions_taken, stats.pool_actions_deferred),
+        (0, 0),
+        "{stats:?}"
+    );
+    assert_eq!(stats.size, 3, "the slot kept");
+    drop((db, s));
+    // Past the conversion, a 23505: the caller gets it, replace requested.
+    let (s, db) = setup("run_unique", None, "max = 3\nmin = 3\n").await;
+    s.sql(
+        "CREATE TABLE u (id int PRIMARY KEY); INSERT INTO u VALUES (1); CREATE TABLE flag (x int); \
+         CREATE FUNCTION f_uniq(p text) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN v := p; INSERT INTO u SELECT 1 FROM flag; RETURN v::text; END $$",
+    )
+    .await;
+    warm(&db, 3, "SELECT f_uniq('a')").await;
+    s.sql("INSERT INTO flag VALUES (1)").await;
+    swap(&s.client().await, true, true, false).await;
+    let e = call(&db, "SELECT f_uniq('a')").await.unwrap_err();
+    assert!(matches!(e, Error::Unique { .. }), "{e:?}");
+    let stats = db.pool_stats();
+    assert_eq!(
+        (stats.stale_replacements, stats.pool_actions_taken),
+        (1, 1),
+        "{stats:?}"
+    );
+    drop((db, s));
+    // An UPDATE matching one row, whose run returns only its tag: replace.
+    let (s, db) = setup("run_update", None, "max = 3\nmin = 3\n").await;
+    s.sql(F_DECLARE).await;
+    warm(&db, 3, "SELECT f_declare('a')").await;
+    swap(&s.client().await, true, true, false).await;
+    let n = db
+        .run(
+            morm::Query {
+                text: "UPDATE s SET c = f_declare(($1::text)) WHERE id = 1",
+                params: &(Free("b"),),
+                cache: Cache::Statement,
+                uncounted: false,
+            },
+            session::Count,
+        )
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let stats = db.pool_stats();
+    assert_eq!(
+        (stats.stale_replacements, stats.pool_actions_taken),
+        (1, 1),
+        "{stats:?}"
+    );
+}
+
+/// Runs `calls` from eight clients at once for `span`, sampling
+/// `pool_stats()` every 50 ms: each sample's time, replacements, epochs and
+/// actions taken.
+async fn churn<F, Fut>(db: &Db, span: Duration, calls: F) -> Vec<(Duration, u64, u64, u64)>
+where
+    F: Fn(usize) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let start = std::time::Instant::now();
+    let clients = futures_util::future::join_all((0..8).map(|c| {
+        let calls = &calls;
+        async move {
+            let mut i = c;
+            while start.elapsed() < span {
+                calls(i).await;
+                i += 1;
+            }
+        }
+    }));
+    let samples = async {
+        let mut out = Vec::new();
+        while start.elapsed() < span {
+            let st = db.pool_stats();
+            out.push((
+                start.elapsed(),
+                st.stale_replacements,
+                st.stale_epochs,
+                st.pool_actions_taken,
+            ));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        out
+    };
+    let (_, out) = tokio::join!(clients, samples);
+    out
+}
+
+/// The most a sampled counter rose in any span of `span`.
+fn most_in(samples: &[(Duration, u64)], span: Duration) -> u64 {
+    samples
+        .iter()
+        .map(|&(t, v)| {
+            let later = samples
+                .iter()
+                .filter(|&&(u, _)| u >= t && u - t <= span)
+                .map(|&(_, w)| w)
+                .max()
+                .unwrap_or(v);
+            later - v
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+// covers: R-0981, R-1262, T-0311
+#[tokio::test]
+async fn eight_clients_over_ten_windows_replace_at_most_max_per_epoch() {
+    let (s, db) = setup("eight", None, "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n").await;
+    s.sql(F_BAD).await;
+    warm(&db, 4, "SELECT 1").await;
+    let samples = churn(&db, Duration::from_millis(10_500), |_| async {
+        let e = call(&db, "SELECT f_bad()").await.unwrap_err();
+        assert_eq!(code(&e).as_deref(), Some("22P02"), "{e:?}");
+    })
+    .await;
+    let st = db.pool_stats();
+    assert!(st.stale_epochs >= 9, "{st:?}");
+    assert!(st.stale_replacements <= 4 * st.stale_epochs, "{st:?}");
+    let reps: Vec<(Duration, u64)> = samples.iter().map(|s| (s.0, s.1)).collect();
+    assert!(
+        most_in(&reps, Duration::from_secs(1)) <= 8,
+        "at most twice max in any span of stale_cooldown"
+    );
+    assert!(st.size <= 4, "{st:?}");
+}
+
+// covers: R-0981, R-0982, T-0311
+#[tokio::test]
+async fn a_record_shape_function_fed_two_shapes_in_turn_costs_at_most_max_per_epoch_and_one_action_per_window()
+ {
+    let (s, db) = setup(
+        "shapes",
+        None,
+        "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n",
+    )
+    .await;
+    s.sql(
+        "CREATE TABLE ti (n int); INSERT INTO ti VALUES (1); \
+         CREATE TABLE tb (n bigint); INSERT INTO tb VALUES (2); \
+         CREATE FUNCTION rs(tbl text) RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE r record; BEGIN EXECUTE format('SELECT n FROM %I LIMIT 1', tbl) INTO r; \
+            RETURN (r.n + 0)::text; END $$",
+    )
+    .await;
+    warm(&db, 4, "SELECT 1").await;
+    let failed = std::sync::atomic::AtomicU64::new(0);
+    let samples = churn(&db, Duration::from_millis(10_500), |i| {
+        let failed = &failed;
+        let db = &db;
+        async move {
+            let t = if i % 2 == 0 { "ti" } else { "tb" };
+            match q(db, "SELECT rs(($1::text))", &(Free(t),)).await {
+                Ok(_) => {}
+                Err(e) => {
+                    assert_eq!(code(&e).as_deref(), Some("42804"), "{e:?}");
+                    failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    })
+    .await;
+    let st = db.pool_stats();
+    assert!(
+        failed.load(std::sync::atomic::Ordering::Relaxed) > 0,
+        "the shapes met"
+    );
+    assert!(st.stale_replacements <= 4 * st.stale_epochs, "{st:?}");
+    assert!(
+        st.stale_replacements <= 4 * st.pool_actions_taken.max(1) + 4,
+        "at most max per replace action: {st:?}"
+    );
+    let actions: Vec<(Duration, u64)> = samples.iter().map(|s| (s.0, s.3)).collect();
+    assert!(
+        most_in(&actions, Duration::from_millis(950)) <= 1,
+        "one replace action per window"
+    );
+    assert!(st.pool_actions_taken <= 11, "{st:?}");
+}
+
+// covers: R-0981, R-1245, T-0311
+#[tokio::test]
+async fn a_kept_types_stale_function_returns_its_error_until_the_rename_and_reset() {
+    let (s, db) = setup("kept", None, "max = 1\n").await;
+    s.sql(&format!(
+        "{F_DECLARE}; \
+         CREATE FUNCTION f_const() RETURNS text LANGUAGE plpgsql AS \
+         $$ DECLARE v st; BEGIN v := 'a'; RETURN v::text; END $$; \
+         CREATE TABLE k (id int, s st); INSERT INTO k VALUES (1, 'a'), (2, 'b'); \
+         ALTER DATABASE {} SET log_statement = 'all'",
+        s.name
+    ))
+    .await;
+    drop(db);
+    let db = s.db("max = 5\nmin = 5\nmax_holds = 1\n").await;
+    let held = db.hold().await.unwrap();
+    session::query(&held, "SELECT f_declare('a')", &(), Cache::Statement)
+        .await
+        .unwrap();
+    let old = warm(&db, 4, "SELECT f_declare('a') || f_const()").await;
+    let own = s.client().await;
+    morm_tests::simple_rows(&own, "SELECT f_const()").await;
+    // Kept under another name, its labels not renamed, no reset.
+    swap(&s.client().await, true, false, false).await;
+    let reads = || logged("pg_description");
+    let read0 = reads();
+    // A label only the new type has: the 22P02 naming the kept type, as it
+    // is, at every call, on each old connection and the held one, with no
+    // connection opened, no read of the _morm comment and nothing requested.
+    let label = "SELECT f_declare(($1::text)) FROM pg_sleep(0.2)";
+    for _ in 0..3 {
+        let r = futures_util::future::join_all((0..4).map(|_| q(&db, label, &(Free("d"),)))).await;
+        for e in r {
+            let e = e.unwrap_err();
+            let Error::Postgres(pg) = &e else {
+                panic!("{e:?}")
+            };
+            let m = pg.as_db_error().unwrap();
+            assert_eq!(m.code().code(), "22P02");
+            assert!(m.message().contains("st_old"), "{}", m.message());
+        }
+        let e = session::query(
+            &held,
+            "SELECT f_declare(($1::text))",
+            &(Free("d"),),
+            Cache::Statement,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(&e).as_deref(), Some("22P02"), "{e:?}");
+    }
+    assert_eq!(warm(&db, 4, "SELECT 1").await, old, "the same backends");
+    let st = db.pool_stats();
+    assert_eq!(st.stale_replacements, 0, "{st:?}");
+    assert_eq!(
+        (st.pool_actions_taken, st.pool_actions_deferred),
+        (0, 0),
+        "{st:?}"
+    );
+    assert_eq!(reads(), read0, "no read of the _morm comment");
+    // On a connection opened after the swap, the same call answers.
+    held.release().await;
+    let fresh = s.db("max = 1\n").await;
+    assert_eq!(
+        q(&fresh, "SELECT f_declare(($1::text))", &(Free("d"),))
+            .await
+            .unwrap(),
+        "d"
+    );
+    drop(fresh);
+    // The kept type and its labels renamed with a random part: on a
+    // connection of its own, the constant-label function answers with the
+    // renamed label and no error.
+    let r = "0123456789abcdef";
+    let mut rename = format!("ALTER TYPE st_old RENAME TO _morm_retired_{r}_st; ");
+    for l in ["a", "b", "c"] {
+        rename.push_str(&format!(
+            "ALTER TYPE _morm_retired_{r}_st RENAME VALUE '{l}' TO '_morm_retired_{r}_{l}'; "
+        ));
+    }
+    morm_tests::simple_rows(&s.client().await, &rename).await;
+    assert_eq!(
+        morm_tests::simple_rows(&own, "SELECT f_const()").await[0].get(0),
+        Some(format!("_morm_retired_{r}_a").as_str())
+    );
+    // Then the reset: the next such call on an old connection gets a 22P02
+    // naming _morm_retired_, and is answered on its replacement, and so is
+    // the constant-label function compiled before the swap, each on an old
+    // connection of its own at once.
+    s.sql(RESET).await;
+    let (declared, constant) = tokio::join!(
+        q(&db, label, &(Free("d"),)),
+        call(&db, "SELECT f_const() FROM pg_sleep(0.2)")
+    );
+    assert_eq!(declared.unwrap(), "d");
+    assert_eq!(constant.unwrap(), "a");
+    assert_eq!(db.pool_stats().stale_replacements, 2, "both were old");
+    let fresh_db = s.db("max = 4\nmin = 4\n").await;
+    // A column still on the kept type reads as its renamed labels, and a
+    // query using an old label gets a 22P02 naming _morm_retired_, on a new
+    // connection too.
+    assert_eq!(
+        call(
+            &fresh_db,
+            "SELECT string_agg(s::text, ',' ORDER BY id) FROM k"
+        )
+        .await
+        .unwrap(),
+        format!("_morm_retired_{r}_a,_morm_retired_{r}_b")
+    );
+    for pool in [&db, &fresh_db] {
+        let e = call(pool, "SELECT count(*)::text FROM k WHERE s = 'a'")
+            .await
+            .unwrap_err();
+        let Error::Postgres(pg) = &e else {
+            panic!("{e:?}")
+        };
+        let m = pg.as_db_error().unwrap();
+        assert_eq!(m.code().code(), "22P02");
+        assert!(m.message().contains("_morm_retired_"), "{}", m.message());
+    }
 }
 
 /// A server error's SQLSTATE, or `None` for any other error.
