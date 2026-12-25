@@ -348,9 +348,9 @@ fn pg_code(e: &Error) -> Option<String> {
 // covers: R-1246, R-0718, R-0982, T-0306
 #[tokio::test]
 async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_declare_function() {
-    if !caches_on() {
-        return;
-    }
+    // On 1.20.1, with the caches off, every statement is unnamed and only C2
+    // occurs: every call is right after the reset, apart from the DECLARE
+    // function until the ALTER.
     let _serial = SERIAL.lock().await;
     let direct = direct().await;
     setup(&direct).await;
@@ -374,11 +374,20 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
             &["c"],
         ),
     ];
+    // Behind a PgBouncer with no prepared statements, 1.20.1, a statement
+    // returning a column of a type that isn't built in, such as `s`, can
+    // fail with 26000: tokio-postgres looks the type up through a named
+    // statement of its own, which another server session doesn't have. That
+    // is the PR's open question 9, so with the caches off the statement
+    // returning `s` is left out here until the owner decides.
+    let runs = |k: usize| caches_on() || k != 2;
     let mut pids = std::collections::BTreeSet::new();
     for _ in 0..4 {
         let r = futures_util::future::join_all((0..6).map(|_| async {
-            for (sql, v) in &cases {
-                qt(&db, sql, v).await.unwrap();
+            for (k, (sql, v)) in cases.iter().enumerate() {
+                if runs(k) {
+                    qt(&db, sql, v).await.unwrap();
+                }
             }
             session::pid(&db).await
         }))
@@ -414,7 +423,11 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
             [
                 qt(&db, cases[0].0, cases[0].1).await.unwrap(),
                 qt(&db, cases[1].0, cases[1].1).await.unwrap(),
-                qt(&db, cases[2].0, cases[2].1).await.unwrap(),
+                if runs(2) {
+                    qt(&db, cases[2].0, cases[2].1).await.unwrap()
+                } else {
+                    String::new()
+                },
                 qt(&db, cases[3].0, cases[3].1).await.unwrap(),
                 qt(&db, cases[5].0, cases[5].1).await.unwrap(),
             ]
@@ -423,17 +436,31 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
         for answers in r {
             assert_eq!(answers[0], "b");
             assert_eq!(answers[1], "false", "the new type's order");
-            assert_eq!(answers[2], "1");
+            if runs(2) {
+                assert_eq!(answers[2], "1");
+            }
             assert_eq!(answers[3], "1a");
         }
     }
     let stats = db.pool_stats();
-    assert_eq!(stats.marker, Some(format!("g{}", n + 1)), "{stats:?}");
-    assert_eq!(
-        (stats.markers_adopted, stats.salts_added),
-        (1, 0),
-        "{stats:?}"
-    );
+    if caches_on() {
+        assert_eq!(stats.marker, Some(format!("g{}", n + 1)), "{stats:?}");
+        assert_eq!(
+            (stats.markers_adopted, stats.salts_added),
+            (1, 0),
+            "{stats:?}"
+        );
+    } else {
+        assert_eq!(
+            (
+                stats.stale_statements,
+                stats.markers_adopted,
+                stats.salts_added
+            ),
+            (0, 0, 0),
+            "only C2: {stats:?}"
+        );
+    }
     // The DECLARE function's 22P02 naming the retired type, until a no-op
     // ALTER FUNCTION ... COST by hand fixes it on every server session.
     let e = qt(&db, cases[4].0, cases[4].1).await.unwrap_err();
@@ -450,10 +477,14 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
     // A pool started after the swap prepares under the new marker and gets
     // no stale error, the 0A000 included.
     let late = pool(3).await;
-    assert_eq!(late.pool_stats().marker, Some(format!("g{}", n + 1)));
+    if caches_on() {
+        assert_eq!(late.pool_stats().marker, Some(format!("g{}", n + 1)));
+    }
     for _ in 0..2 {
-        for (sql, v) in &cases {
-            qt(&late, sql, v).await.unwrap();
+        for (k, (sql, v)) in cases.iter().enumerate() {
+            if runs(k) {
+                qt(&late, sql, v).await.unwrap();
+            }
         }
     }
     assert_eq!(late.pool_stats().stale_statements, 0);
@@ -808,5 +839,304 @@ async fn a_cast_stale_in_one_server_session_adds_at_most_one_salt_per_window_ove
         stats.stale_statements >= 1 && stats.salts_added >= 1,
         "the stale session was met: {stats:?}"
     );
+    simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
+}
+
+// ---------------------------------------------------------------------------
+// T-0306's last cases: two processes, another client's search_path, and
+// which connection C2's second run uses.
+
+/// The swap that drops the old type, by hand, with no reset.
+const DROP_SWAP: &str = "BEGIN; ALTER TYPE p14.st RENAME TO st_old; \
+     CREATE TYPE p14.st AS ENUM ('c', 'b', 'a', 'd'); \
+     ALTER TABLE p14.t ALTER s TYPE p14.st USING s::text::p14.st; \
+     DROP TYPE p14.st_old; COMMIT";
+
+/// Set in a child process of the two-process case: the directory the two
+/// processes and the parent signal each other through.
+const CHILD: &str = "MORM_TEST_P14_CHILD";
+
+/// Waits up to 60 s for `path` to exist.
+async fn appears(path: &std::path::Path) {
+    let start = std::time::Instant::now();
+    while !path.exists() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(60),
+            "{} never appeared",
+            path.display()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// One process of the two: caches the cast on its connections, says it's
+/// ready, waits for the parent's swap, then calls it twice and writes its
+/// counts.
+async fn child(dir: &std::path::Path) {
+    let db = pool(3).await;
+    let sql = "SELECT (($1::text)::p14.st)::text FROM pg_sleep(0.05)";
+    for _ in 0..3 {
+        let r = futures_util::future::join_all((0..3).map(|_| qt(&db, sql, &["b"]))).await;
+        r.into_iter().for_each(|r| drop(r.unwrap()));
+    }
+    let me = std::process::id();
+    std::fs::write(dir.join(format!("ready-{me}")), "").unwrap();
+    appears(&dir.join("go")).await;
+    // The first call meets the XX000, answered by its unnamed run; the salt
+    // it requests is taken at the next checkout, and the next call is
+    // right, under the salted marker.
+    let first = qt(&db, sql, &["b"]).await.unwrap();
+    let after_first = db.pool_stats();
+    let second = qt(&db, sql, &["b"]).await.unwrap();
+    let stats = db.pool_stats();
+    std::fs::write(
+        dir.join(format!("result-{me}")),
+        format!(
+            "{first} {second} {} {} {}",
+            after_first.stale_statements, stats.stale_statements, stats.salts_added
+        ),
+    )
+    .unwrap();
+}
+
+// covers: R-1246, R-0718, R-0982, T-0306
+#[tokio::test]
+async fn after_a_drop_two_processes_each_meet_the_xx000_once_and_each_salts() {
+    if !caches_on() {
+        return;
+    }
+    if let Ok(dir) = std::env::var(CHILD) {
+        child(std::path::Path::new(&dir)).await;
+        return;
+    }
+    // Two processes behind 1.26.1 only, as T-0306 says.
+    let admin =
+        connect_to(&std::env::var("MORM_TEST_PGBOUNCER_ADMIN_DSN").expect("the admin console"))
+            .await;
+    let version = simple_rows(&admin, "SHOW VERSION").await[0]
+        .get(0)
+        .unwrap()
+        .to_owned();
+    if version != "PgBouncer 1.26.1" {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let direct = direct().await;
+    setup(&direct).await;
+    let dir = std::env::temp_dir().join(format!("morm-p14-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let spawn = || {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "after_a_drop_two_processes_each_meet_the_xx000_once_and_each_salts",
+                "--nocapture",
+            ])
+            .env(CHILD, &dir)
+            .spawn()
+            .unwrap()
+    };
+    let mut children = [spawn(), spawn()];
+    let pids: Vec<u32> = children.iter().map(std::process::Child::id).collect();
+    for pid in &pids {
+        appears(&dir.join(format!("ready-{pid}"))).await;
+    }
+    let lookup = "cache lookup failed for type";
+    let before = morm_tests::server_log().matches(lookup).count();
+    simple_rows(&direct, DROP_SWAP).await;
+    std::fs::write(dir.join("go"), "").unwrap();
+    for c in &mut children {
+        assert!(c.wait().unwrap().success(), "a child process failed");
+    }
+    for pid in &pids {
+        let result = std::fs::read_to_string(dir.join(format!("result-{pid}"))).unwrap();
+        // Both calls right; one stale statement, met by the first; one salt.
+        assert_eq!(result, "b b 1 1 1", "process {pid}");
+    }
+    let start = std::time::Instant::now();
+    loop {
+        let met = morm_tests::server_log().matches(lookup).count() - before;
+        if met == 2 || start.elapsed() > std::time::Duration::from_secs(5) {
+            assert_eq!(
+                met, 2,
+                "the XX000 once in each process, by the server's log"
+            );
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
+}
+
+// covers: R-1246, R-0718, R-0982, T-0306
+#[tokio::test]
+async fn another_clients_search_path_gives_a_prepare_time_0a000_answered_with_one_salt_per_window()
+{
+    if !caches_on() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let direct = direct().await;
+    setup(&direct).await;
+    // morm's text names `p14x_t` unqualified, which the server sessions'
+    // search_path finds in public; another schema's table of that name has
+    // another shape.
+    simple_rows(
+        &direct,
+        "DROP TABLE IF EXISTS public.p14x_t; DROP SCHEMA IF EXISTS p14o CASCADE; \
+         CREATE TABLE public.p14x_t (id int PRIMARY KEY, n int); \
+         INSERT INTO public.p14x_t VALUES (1, 1); \
+         CREATE SCHEMA p14o; CREATE TABLE p14o.p14x_t (id int PRIMARY KEY, n text); \
+         INSERT INTO p14o.p14x_t VALUES (1, 'other')",
+    )
+    .await;
+    let db = std::sync::Arc::new(pool(6).await);
+    let sql = "SELECT n FROM p14x_t WHERE id = 1";
+    let run = |db: &std::sync::Arc<Db>| {
+        let db = db.clone();
+        async move {
+            let rows = session::query(&*db, sql, &(), Cache::Statement).await?;
+            Ok::<i32, Error>(rows[0].get(0))
+        }
+    };
+    // Another client prepares morm's marked text, as it is now, in its own
+    // transactions under a search_path whose table has another shape: in
+    // each of the three server sessions, three plain clients each holding
+    // one in a transaction. It does so first, before morm's clients call it,
+    // and again each time the marker moves, so PgBouncer finds the text
+    // already prepared in a session when morm's clients prepare it there.
+    let other_prepares = move |marker: String| async move {
+        let text = format!("/* morm {marker} */ {sql}");
+        let mut clients = Vec::new();
+        for _ in 0..3 {
+            let c = bouncer().await;
+            simple_rows(&c, "BEGIN; SET LOCAL search_path = p14o").await;
+            clients.push(c);
+        }
+        let mut prepared = 0_u32;
+        for c in &clients {
+            // A session where morm's text came first refuses it the same
+            // way, which is fine.
+            if let Ok(s) = c.prepare(&text).await
+                && c.query(&s, &[]).await.is_ok()
+            {
+                prepared += 1;
+            }
+            simple_rows(c, "ROLLBACK").await;
+        }
+        prepared
+    };
+    let marker = || db.pool_stats().marker.expect("a marker behind PgBouncer");
+    let first = other_prepares(marker()).await;
+    assert_eq!(
+        first, 3,
+        "the other client prepared it first in every session"
+    );
+    // Then six of morm's clients call it outside a transaction, over ten
+    // windows of stale_cooldown, while the other client prepares each new
+    // marked text.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let other = {
+        let stop = stop.clone();
+        let db = db.clone();
+        tokio::spawn(async move {
+            let mut prepared = first;
+            let mut last = db.pool_stats().marker;
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let now = db.pool_stats().marker;
+                if now != last {
+                    prepared += other_prepares(now.clone().expect("a marker")).await;
+                    last = now;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            prepared
+        })
+    };
+    let start = std::time::Instant::now();
+    let mut samples = Vec::new();
+    while start.elapsed() < std::time::Duration::from_millis(10_500) {
+        let r = futures_util::future::join_all((0..6).map(|_| run(&db))).await;
+        for v in r {
+            assert_eq!(v.unwrap(), 1, "answered right outside a transaction");
+        }
+        samples.push((start.elapsed(), db.pool_stats().salts_added));
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let prepared = other.await.unwrap();
+    assert!(prepared > 0, "the other client prepared morm's text");
+    let window = std::time::Duration::from_millis(950);
+    let most = samples
+        .iter()
+        .map(|&(t, v)| {
+            samples
+                .iter()
+                .filter(|&&(u, _)| u >= t && u - t <= window)
+                .map(|&(_, w)| w - v)
+                .max()
+                .unwrap_or(0)
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(most <= 1, "at most one salt per window: {samples:?}");
+    let stats = db.pool_stats();
+    assert!(
+        stats.stale_statements >= 1 && stats.salts_added >= 1,
+        "the 0A000 was met and salted: {stats:?}"
+    );
+    assert!(stats.salts_added <= 11, "{stats:?}");
+    simple_rows(
+        &direct,
+        "DROP TABLE public.p14x_t; DROP SCHEMA p14o CASCADE; DROP SCHEMA p14 CASCADE",
+    )
+    .await;
+}
+
+// covers: R-1246, T-0306
+#[tokio::test]
+async fn c2s_second_run_is_on_another_idle_connection_and_with_max_1_on_its_own() {
+    let _serial = SERIAL.lock().await;
+    let direct = direct().await;
+    setup(&direct).await;
+    // The DECLARE function stale in every server session.
+    everywhere(
+        &pool(3).await,
+        "SELECT p14.f_declare('a') FROM pg_sleep(0.05)",
+        3,
+        3,
+    )
+    .await;
+    simple_rows(
+        &direct,
+        "BEGIN; ALTER TYPE p14.st RENAME TO _morm_retired_0123456789abcdef_st; \
+         CREATE TYPE p14.st AS ENUM ('c', 'b', 'a', 'd'); \
+         ALTER TABLE p14.t ALTER s TYPE p14.st USING s::text::p14.st; \
+         ALTER TYPE p14._morm_retired_0123456789abcdef_st RENAME VALUE 'a' TO '_morm_retired_0123456789abcdef_a'; COMMIT",
+    )
+    .await;
+    for max in [2, 1] {
+        let db = pool_with(max, "stale_cooldown = \"60s\"\n").await;
+        // Every client connection open and idle.
+        let sleep = || session::rows(&db, "SELECT pg_sleep(0.2)");
+        let (a, b) = tokio::join!(sleep(), sleep());
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(db.pool_stats().size, max as usize);
+        let _ = db.__runs();
+        let e = qt(&db, "SELECT p14.f_declare('a')", &[]).await.unwrap_err();
+        assert_eq!(pg_code(&e).as_deref(), Some("22P02"), "{e:?}");
+        // Its first run, then C2's second, by the hook on the pool's
+        // connections.
+        let runs = db.__runs();
+        let tail = &runs[runs.len() - 2..];
+        if max == 2 {
+            assert_ne!(tail[0], tail[1], "on the other idle connection: {runs:?}");
+        } else {
+            assert_eq!(tail[0], tail[1], "on its own: {runs:?}");
+        }
+        assert_eq!(db.pool_stats().cool_down_entries, 1);
+    }
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }
