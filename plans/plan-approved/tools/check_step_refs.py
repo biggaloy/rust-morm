@@ -55,7 +55,8 @@ _HIST = "a record of what an earlier step ran"
 _PROOF = "names a proof's record in `proofs.md`, which this step's \"Reads\" list names"
 _TESTED = "says which steps test that their commands run this step's `Op::preflight()` checks"
 _RUNS = ("says this step's command runs step 30's `Op::preflight()` checks; this step's text states how it "
-         "finds and runs them, and each check carries its own SQL and message")
+         "finds and runs them, and each check carries its own SQL, in the form `Preflight::to_op_data()` gives, "
+         "and builds its message from the rows it finds")
 NOT_READ = {   # (step, step it names): (mentions, why this step needs none of that step's text)
     ("04", "41"): (1, "says which step refuses a `SQL_ASCII` database; how this step counts characters is its "
                       "own"),
