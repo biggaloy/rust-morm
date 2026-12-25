@@ -352,7 +352,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 12: `db.hold()`, jobs and PgBouncer
 
-47 Decisions; 0 read, 47 in text.
+48 Decisions; 0 read, 48 in text.
 
 - in text: Step 02, DG1 to DG4 (IDs here: R-0670; spans: 10 here; `$1::text[]` in 02, 10, 13, 14; 2 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0670; spans: 24 here; `($n::type)` in 14, 20; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -401,6 +401,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's questions (2026-12-25) (names the step)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: R-0697)
 - in text: Step 14's review 1 (2026-12-25) (names the step)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 
 ## Step 13: Numbers and special types
 
@@ -458,7 +459,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-98 Decisions; 0 read, 98 in text.
+99 Decisions; 0 read, 99 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -556,6 +557,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's review 1 (2026-12-25) (names the step)
 - in text: Step 14's review 1 choices (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (names the step)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
 - in text: Same-meaning checks and `USING` views (IDs here: R-0981, R-0983; spans: 2 here; `--fast` in 39, 52, 59)
 
@@ -837,7 +839,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-25 Decisions; 0 read, 25 in text.
+26 Decisions; 0 read, 26 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -864,6 +866,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's review 2 choices (2026-12-25) (IDs here: R-1132, T-0274)
 - in text: Step 30's fix round 5 (2026-12-25) (IDs here: R-1132, R-1199, T-0274)
 - in text: Step 30's fix 5 question and step 41's room (2026-12-25) (names the step)
+- in text: Step 30's focused fix 6 (2026-12-25) (IDs here: R-1132, T-0274)
 
 ## Step 31: `lint`
 
@@ -873,7 +876,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-24 Decisions; 0 read, 24 in text.
+25 Decisions; 0 read, 25 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -899,10 +902,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 3 (2026-12-25) (IDs here: R-0989, T-0209)
 - in text: Step 30's review 2 (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (IDs here: R-0989)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 
 ## Step 33: Migration execution and recovery
 
-15 Decisions; 0 read, 15 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -919,10 +923,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix 2 questions (2026-12-25) (names the step)
 - in text: Step 30's focused fix 3 (2026-12-25) (IDs here: R-0598, T-0211)
 - in text: Step 30's fix round 5 (2026-12-25) (IDs here: R-0598, R-0608)
+- in text: Step 30's focused fix 6 (2026-12-25) (IDs here: R-0598, T-0211)
 
 ## Step 34: Rollback and crash recovery
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -938,6 +943,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 3 (2026-12-25) (IDs here: R-1098, T-0212)
 - in text: Step 30's review 2 (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (IDs here: R-1098, R-1177, T-0212)
+- in text: Step 30's focused fix 6 (2026-12-25) (IDs here: R-1098, T-0212)
 
 ## Step 35: Managed objects: declarations
 
@@ -983,7 +989,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 39: Safe forms
 
-20 Decisions; 0 read, 20 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Online column swap carries views (IDs here: R-0566, R-1061, T-0187; spans: 2 here)
 - in text: Cutover and view rewrites (IDs here: R-1061, T-0187; spans: 6 here; `%TYPE` in 14, 59; `integer out of range` in 14, 52, 59)
@@ -1002,22 +1008,24 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 29's fix round 1 (2026-12-24) (IDs here: R-1064)
 - in text: Step 30's questions (2026-12-25) (names the step)
 - in text: Step 30's fix round 1 (2026-12-25) (IDs here: R-1168, T-0254)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Widening a referenced key is online in 0.1 (IDs here: R-0567; spans: 2 here; 1 explained below)
 - in text: Cutover defaults and pushing through (IDs here: R-1061, R-1072, T-0196; spans: 5 here)
 - in text: Same-meaning checks and `USING` views (IDs here: R-1070, R-1071, T-0194, T-0195; spans: 3 here)
 
 ## Step 40: Production mode, revert and squash
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Fourth review corrections (names the step; spans: 1 here; `down_map` in 51, 58)
 - in text: What the walk lists, and its limit (IDs here: R-0952, R-1101, T-0217; spans: 3 here)
 - in text: Online widening of a referenced key, designed (IDs here: T-0236; spans: 5 here)
 - in text: Step 55 fifth review, EI1 to EI9 (IDs here: R-0583, R-0618, R-0996, T-0157; spans: 1 here)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 
 ## Step 41: Rolling deploys
 
-73 Decisions; 0 read, 73 in text.
+74 Decisions; 0 read, 74 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1090,6 +1098,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's review 2 choices (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (names the step)
 - in text: Step 30's fix 5 question and step 41's room (2026-12-25) (names the step)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
@@ -1439,7 +1448,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 60: Online widening of a referenced key
 
-9 Decisions; 0 read, 9 in text.
+10 Decisions; 0 read, 10 in text.
 
 - in text: Online widening of a referenced key, designed (IDs here: R-1121, R-1126, T-0230; spans: 5 here)
 - in text: Step 60's scope and edge cases (BE to BH) (names the step; spans: 8 here)
@@ -1450,6 +1459,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Final check, CJ1 to CJ8 (IDs here: R-1127, R-1150, T-0233, T-0239; spans: 9 here; 2 explained below)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
 - in text: Workflow scope (2026-12-23) (names the step)
+- in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 
 ## Decisions that name no step and no ID
 
