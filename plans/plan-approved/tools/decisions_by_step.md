@@ -822,7 +822,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-18 Decisions; 0 read, 18 in text.
+20 Decisions; 0 read, 20 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -842,6 +842,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix 2 questions (2026-12-25) (names the step)
 - in text: Step 30's focused fix 3 (2026-12-25) (IDs here: R-1132, R-1199, T-0274)
 - in text: Step 30's fix 3 question (2026-12-25) (names the step)
+- in text: Step 30's focused fix 4 (2026-12-25) (IDs here: R-1132, T-0274)
+- in text: Step 30's fix 4 question (2026-12-25) (IDs here: R-1132, T-0274)
 
 ## Step 31: `lint`
 
@@ -990,7 +992,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-66 Decisions; 0 read, 66 in text.
+67 Decisions; 0 read, 67 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1056,6 +1058,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix round 1 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 2 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 3 (2026-12-25) (names the step)
+- in text: Step 30's focused fix 4 (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
 
