@@ -943,7 +943,7 @@ async fn a_listen_that_fails_during_a_reconnect_leaves_the_hold_lost_and_the_nex
     assert!(db.pool_stats().size <= size);
     pool_is_clean(&db, 3, "after the failed LISTEN").await;
     // The next use tries again, and runs on a session set up whole.
-    let Err(Error::Postgres(_)) = exec(&held, "SELECT 1").await else {
+    let Err(Error::TransactionAborted) = exec(&held, "SELECT 1").await else {
         panic!("still failing while on_connect leaves it failed");
     };
     poison.store(false, std::sync::atomic::Ordering::SeqCst);

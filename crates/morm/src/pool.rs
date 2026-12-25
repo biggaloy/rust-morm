@@ -231,6 +231,17 @@ impl Manager {
     }
 }
 
+/// The stale-session machine's servers bit for a pool, set once as it
+/// starts from its settings, its URL and fields merged (R-1289).
+fn servers_bit(opened: &Opened) -> bool {
+    stale::several(
+        opened.pool.servers,
+        opened.pool.read_only,
+        opened.connection.hosts.len(),
+        opened.connection.target_session_attrs,
+    )
+}
+
 /// Reads `<n>` on a connection, R-0981's one statement, or its error.
 async fn read_or_error(client: &Client) -> Result<Read> {
     let messages = client
@@ -402,12 +413,7 @@ impl Pool {
         let machine = Arc::new(Machine::new(stale::Cfg {
             pooled,
             marker: pooled && caches_on,
-            several: stale::several(
-                settings.servers,
-                settings.read_only,
-                opened.connection.hosts.len(),
-                opened.connection.target_session_attrs,
-            ),
+            several: servers_bit(&opened),
             cooldown: settings.stale_cooldown,
             cooldown_max: settings.stale_cooldown_max as usize,
             pending_expiry: settings.stale_pending_expiry,
@@ -1713,6 +1719,174 @@ mod tests {
         assert_eq!(limits(&opened(file)).unwrap(), (2, 9));
         // Straight to Postgres, "auto" stays.
         limits(&opened("")).unwrap();
+    }
+
+    fn load(file: &str, vars: &[(&str, &str)], name: Option<&str>) -> Result<Opened> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let env = move |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let config = Config::load_from(
+            Some(File {
+                path: "morm.toml",
+                text: file,
+            }),
+            &env,
+        )?;
+        Ok(config.open(name)?)
+    }
+
+    fn bit(file: &str) -> bool {
+        servers_bit(&load(file, &[], None).unwrap())
+    }
+
+    // covers: R-1289, T-0329
+    #[test]
+    fn the_servers_setting_sets_each_pools_servers_bit() {
+        use morm_core::config::Servers;
+        assert_eq!(load("", &[], None).unwrap().pool.servers, Servers::Auto);
+        let two = "[database]\nhost = \"a,b\"\nport = \"1,2\"\n";
+        let two_url = "[database]\nurl = \"postgres://u@a:1,b:2/d\"\n";
+        // "auto": several for a read_only pool, and for two hosts whatever
+        // target_session_attrs is but "read-write".
+        assert!(servers_bit(
+            &load("[pools.r]\nread_only = true\n", &[], Some("r")).unwrap()
+        ));
+        for attrs in [
+            "",
+            "target_session_attrs = \"any\"\n",
+            "target_session_attrs = \"read-only\"\n",
+        ] {
+            assert!(bit(&format!("{two}{attrs}")), "{attrs}");
+            assert!(bit(&format!("{two_url}{attrs}")), "{attrs}");
+        }
+        assert!(!bit(""), "one host");
+        assert!(!bit(&format!(
+            "{two}target_session_attrs = \"read-write\"\n"
+        )));
+        // "several" and "one".
+        assert!(bit("[pool]\nservers = \"several\"\n"));
+        assert!(bit(&format!(
+            "{two}target_session_attrs = \"read-write\"\n[pool]\nservers = \"several\"\n"
+        )));
+        assert!(!servers_bit(
+            &load(
+                "[pools.r]\nread_only = true\nservers = \"one\"\n",
+                &[],
+                Some("r")
+            )
+            .unwrap()
+        ));
+        assert!(!bit(&format!("{two}[pool]\nservers = \"one\"\n")));
+        assert!(!servers_bit(
+            &load(
+                &format!("{two}[pools.r]\nread_only = true\nservers = \"one\"\n"),
+                &[],
+                Some("r")
+            )
+            .unwrap()
+        ));
+        // [pool]'s value reaches a profile that sets none; a profile's own
+        // overrides it; MORM_POOL_SERVERS overrides both for the startup
+        // pool only.
+        let file = "[pool]\nservers = \"several\"\n[pools.a]\n[pools.b]\nservers = \"one\"\n";
+        assert_eq!(
+            load(file, &[], Some("a")).unwrap().pool.servers,
+            Servers::Several
+        );
+        assert_eq!(
+            load(file, &[], Some("b")).unwrap().pool.servers,
+            Servers::One
+        );
+        let env = [("MORM_POOL_SERVERS", "one")];
+        assert_eq!(load(file, &env, None).unwrap().pool.servers, Servers::One);
+        let env = [("MORM_POOL", "a"), ("MORM_POOL_SERVERS", "one")];
+        assert_eq!(load(file, &env, None).unwrap().pool.servers, Servers::One);
+        let config = Config::load_from(
+            Some(File {
+                path: "morm.toml",
+                text: file,
+            }),
+            &|k| (k == "MORM_POOL_SERVERS").then(|| "one".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(
+            config.profile("a").unwrap().pool.servers,
+            Servers::Several,
+            "db.pool"
+        );
+        // Values it refuses, naming the key, its table and the three values.
+        for bad in ["\"Several\"", "\"two\"", "\"\"", "true", "2"] {
+            for (table, file) in [
+                ("[pool]", format!("[pool]\nservers = {bad}\n")),
+                ("[pools.a]", format!("[pools.a]\nservers = {bad}\n")),
+            ] {
+                let Err(Error::Config { message }) = load(&file, &[], None) else {
+                    panic!("{table} {bad}: refused");
+                };
+                assert!(message.contains("servers"), "{message}");
+                assert!(
+                    message.contains("\"several\"") && message.contains("\"one\""),
+                    "{message}"
+                );
+            }
+        }
+        let Err(Error::Config { message }) = load("", &[("MORM_POOL_SERVERS", "many")], None)
+        else {
+            panic!("MORM_POOL_SERVERS=many: refused");
+        };
+        assert!(message.contains("MORM_POOL_SERVERS"), "{message}");
+        for file in [
+            "[database]\nservers = \"one\"\n",
+            "[server]\nservers = \"one\"\n",
+        ] {
+            let Err(Error::Config { message }) = load(file, &[], None) else {
+                panic!("{file}: refused");
+            };
+            assert!(message.contains("unknown key"), "{message}");
+        }
+        for file in [
+            "[pool]\nserver = \"several\"\n",
+            "[pools.a]\nserver = \"several\"\n",
+        ] {
+            let Err(Error::Config { message }) = load(file, &[], None) else {
+                panic!("{file}: refused");
+            };
+            assert!(message.contains("servers"), "{file}: {message}");
+        }
+        // The machine set up with each loaded bit: a lower <n> from a read
+        // that doesn't overlap is refused with "several" on one host, and
+        // adopted for a read_only pool with "one".
+        for (file, name, adopts) in [
+            ("[pool]\nservers = \"several\"\n", None, false),
+            (
+                "[pools.r]\nread_only = true\nservers = \"one\"\n",
+                Some("r"),
+                true,
+            ),
+        ] {
+            let opened = load(file, &[], name).unwrap();
+            let m = Machine::new(stale::Cfg {
+                pooled: false,
+                marker: false,
+                several: servers_bit(&opened),
+                cooldown: Duration::from_secs(60),
+                cooldown_max: 64,
+                pending_expiry: None,
+                pending_max: 0,
+            });
+            let r = |n| Read {
+                n,
+                xmin: Some(1),
+                lowest: 1,
+                next: 1,
+            };
+            let t = m.ticket();
+            m.arrive(t, Some(&r(5)));
+            let t = m.ticket();
+            assert_eq!(m.arrive(t, Some(&r(3))), adopts, "{file}");
+        }
     }
 
     // covers: R-0450

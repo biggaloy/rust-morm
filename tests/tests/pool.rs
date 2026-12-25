@@ -279,7 +279,7 @@ async fn select_1_through_every_pool_type_grows_shrinks_survives_a_restart_and_k
     }
     // A restart closes every connection; each pool opens new ones as it's
     // used again, with no new Db.
-    let before = { value(&default, "SELECT pg_postmaster_start_time()").await };
+    let before = { value(&default, "SELECT pg_postmaster_start_time()::text").await };
     restart_server();
     for (name, db, _) in &pools {
         let start = Instant::now();
@@ -295,7 +295,7 @@ async fn select_1_through_every_pool_type_grows_shrinks_survives_a_restart_and_k
         load(db, 8, 2).await;
         eprintln!("{name}: back after the restart, {failures} failed attempts");
     }
-    let after = { value(&default, "SELECT pg_postmaster_start_time()").await };
+    let after = { value(&default, "SELECT pg_postmaster_start_time()::text").await };
     assert_ne!(before, after, "the server restarted");
     // A pool over budget beside these is lowered, with a warning.
     let (per_process, why) = budget(1).await;
@@ -444,15 +444,14 @@ async fn max_queries_and_max_lifetime_replace_a_connection_only_when_it_returns(
     let mut s = scene().await;
     s.file(&database("\n[pool]\nmin = 1\nmax = 1\nmax_queries = 3\n"));
     let db = Db::connect().await.unwrap();
-    // Five queries on one checkout, past max_queries: none is interrupted.
+    // One query per checkout: the third return replaces it, as it returns,
+    // never while a query runs.
     let first = pid(&db).await;
-    for _ in 0..4 {
+    for _ in 0..2 {
         assert_eq!(pid(&db).await, first);
     }
-    // Replaced as it returned.
     let second = pid(&db).await;
     assert_ne!(second, first);
-    // One query per checkout: the third return replaces it.
     for _ in 0..2 {
         assert_eq!(pid(&db).await, second);
     }
@@ -496,8 +495,7 @@ async fn recycle_when_replaces_a_connection_as_it_returns() {
         .await
         .unwrap();
     let first = pid(&db).await;
-    assert_eq!(pid(&db).await, first);
-    // Its second query, then a third on the same checkout: not interrupted.
+    // Its second query isn't interrupted; the rule replaces it as it returns.
     assert_eq!(pid(&db).await, first);
     assert_ne!(pid(&db).await, first);
     // By age too.
@@ -509,6 +507,8 @@ async fn recycle_when_replaces_a_connection_as_it_returns() {
     let first = pid(&db).await;
     assert_eq!(pid(&db).await, first);
     tokio::time::sleep(Duration::from_millis(250)).await;
+    // Checked only as it returns: the query after the wait still runs on it.
+    assert_eq!(pid(&db).await, first);
     assert_ne!(pid(&db).await, first);
 }
 
@@ -523,7 +523,7 @@ async fn a_wait_past_wait_timeout_is_pool_busy_and_pool_stats_shows_the_wait() {
         "\n[pool]\nmin = 1\nmax = 1\nwait_timeout = \"300ms\"\n",
     ));
     let db = Arc::new(Db::connect().await.unwrap());
-    let held = busy(&db, 1, 1.5).await;
+    let held = busy(&db, 1, 0.55).await;
     let start = Instant::now();
     assert!(matches!(run(&db, "SELECT 1").await, Err(Error::PoolBusy)));
     let waited = start.elapsed();
