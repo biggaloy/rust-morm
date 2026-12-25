@@ -263,3 +263,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S14-14** (stale machine): `end_read` checks the epoch in force rather than the call's epoch.
 - **S14-15** (PR #35's body): stale numbers.
 
+### From step 30's focused check 6 (`reviews/step-30-check-6.md`, 2026-12-25), nits
+
+- **S30-33** (README, S30-30's route): when the table is made again under a different owner, the restore gives the old owner its privileges as an ordinary grant and the new owner none on its own sequence; the route should say to revoke the old owner's grant and grant the new owner its own.
+- **S30-34** (README, S30-30's route): with several roles dropped, each refused `migrate` names one; say to repeat until `migrate` runs.
+

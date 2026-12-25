@@ -461,7 +461,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-101 Decisions; 0 read, 101 in text.
+102 Decisions; 0 read, 102 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -560,6 +560,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's review 1 choices (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
+- in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
@@ -843,7 +844,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-35 Decisions; 0 read, 35 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -879,13 +880,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's check 4 choice (2026-12-25) (IDs here: R-1132)
 - in text: Step 30's focused check 5 (2026-12-25) (names the step)
 - in text: Step 30's check 5 choice (2026-12-25) (IDs here: R-1132)
+- in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 
 ## Step 31: `lint`
 
-1 Decisions; 0 read, 1 in text.
+2 Decisions; 0 read, 2 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
+- in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
 
 ## Step 32: Proof pipeline, files and decisions
 
