@@ -843,7 +843,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-33 Decisions; 0 read, 33 in text.
+35 Decisions; 0 read, 35 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -877,6 +877,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix 7 question (2026-12-25) (names the step)
 - in text: Step 30's focused check 4 (2026-12-25) (names the step)
 - in text: Step 30's check 4 choice (2026-12-25) (IDs here: R-1132)
+- in text: Step 30's focused check 5 (2026-12-25) (names the step)
+- in text: Step 30's check 5 choice (2026-12-25) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 
 ## Step 31: `lint`

@@ -1,6 +1,6 @@
 # Brief: step 30, focused check 5 (the S30-30 notice)
 
-Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-30-check-5.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-30-check-5.md` at `75fbb5b`, S30-31 and S30-32 block (wording), 2026-12-25. Started 2026-12-25 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-30-check-5.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 
