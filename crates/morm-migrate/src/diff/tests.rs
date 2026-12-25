@@ -629,6 +629,37 @@ fn every_op_has_an_inverse_whose_inverse_is_the_op() {
     }
 }
 
+// S30-28: the ops that drop or make t.a, either way, end the setting
+// add_identity on t.a reads, and no other kind ends one.
+// covers: T-0274, R-1132
+#[test]
+fn a_drop_or_a_make_ends_its_columns_stored_value() {
+    let given = every_kind()
+        .into_iter()
+        .find_map(|op| op.given_value())
+        .unwrap();
+    let mut ending = std::collections::BTreeSet::new();
+    for op in every_kind() {
+        for op in [op.clone(), op.inverse()] {
+            let ended = op.ended_values();
+            if !ended.is_empty() {
+                assert_eq!(ended, std::slice::from_ref(&given), "{}", op.name());
+                ending.insert(op.name());
+            }
+        }
+    }
+    assert_eq!(
+        ending.into_iter().collect::<Vec<_>>(),
+        [
+            "add_column",
+            "create_table",
+            "drop_column",
+            "drop_table",
+            "set_expression"
+        ]
+    );
+}
+
 // What each op does to data: a dropped table or column is lossy, a
 // dropped generated column isn't, a type change is lossy unless it widens,
 // and the rest change no row. Retires and irreversible are the values the

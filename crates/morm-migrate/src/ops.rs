@@ -876,8 +876,9 @@ impl Op {
 
     /// The settings whose record ends when the op runs, in either
     /// direction: each column's for `create_table` and `drop_table`, the
-    /// column's for `add_column` and `drop_column`, and none for every other
-    /// kind. A setting names a column by its schema, table and column name,
+    /// column's for `add_column` and `drop_column`, and for `set_expression`
+    /// making a plain column generated, which drops it and adds it back on
+    /// every version; none for every other kind. A setting names a column by its schema, table and column name,
     /// not by its object, so a table or column dropped or made under that
     /// name is a new one whose identity starts fresh. The command running
     /// the op records [`StoredValue::EMPTY`] for each of these settings its
@@ -896,6 +897,9 @@ impl Op {
             OpKind::AddColumn { table, name, .. } | OpKind::DropColumn { table, name, .. } => {
                 vec![of(table, name)]
             }
+            OpKind::SetExpression {
+                table, name, from, ..
+            } if from.generated.is_none() => vec![of(table, name)],
             _ => Vec::new(),
         }
     }
