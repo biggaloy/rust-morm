@@ -780,6 +780,7 @@ fn column_ops(
                     default: default.clone(),
                     owned: owned_sequence(before, table, name),
                     identity: identity.clone(),
+                    restores: false,
                 }));
             } else {
                 push(OpKind::AddIdentity {
@@ -799,6 +800,7 @@ fn column_ops(
                     default: default.clone(),
                     owned: owned_sequence(after, table, name),
                     identity: identity.clone(),
+                    restores: false,
                 }));
             } else {
                 push(OpKind::DropIdentity {

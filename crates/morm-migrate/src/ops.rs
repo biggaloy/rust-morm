@@ -221,7 +221,8 @@ pub enum OpKind {
         identity: Identity,
         /// `true` as [`OpKind::DropIdentity`]'s inverse, which refuses,
         /// changing nothing, when no value is given; `false` from the diff,
-        /// which runs as from an empty value when none is given. Either way
+        /// which runs as from an empty value when none is given; given
+        /// [`StoredValue::EMPTY`], either runs as from nothing. Either way
         /// it reads the dropped identity's next value, privileges and
         /// comment from the setting [`StoredValue::setting`] names, which
         /// the command running it gives ([`StoredValue::give`]).
@@ -405,6 +406,13 @@ pub struct IdentitySwap {
     pub owned: Option<(QualifiedName, Sequence)>,
     /// The identity.
     pub identity: Identity,
+    /// `true` on [`OpKind::ReplaceDefaultWithIdentity`] as the inverse of
+    /// [`OpKind::ReplaceIdentityWithDefault`], as the down of a model that
+    /// goes back to `serial` is: it only puts back the identity the up took
+    /// off, so it carries no partitioned check (S30-26), as `add_identity`'s
+    /// `stored` form carries none. `false` from the diff, and on the other
+    /// inverse.
+    pub restores: bool,
 }
 
 /// What a [`OpKind::SetComment`] is on.
@@ -739,6 +747,14 @@ pub struct StoredValue {
 }
 
 impl StoredValue {
+    /// The empty value: what a command records for a setting whose table or
+    /// column an op drops or creates ([`Op::ended_values`]), and gives as
+    /// that setting's latest value. `add_identity`, either form, given it
+    /// starts as on a column no identity was dropped from: past the
+    /// column's highest, with the default privileges and no comment
+    /// (S30-28).
+    pub const EMPTY: &'static str = "{}";
+
     /// The value kept in `setting`, a name [`StoredValue::setting`] gave, as
     /// step 32 stores it in `op_data` (R-0989), for `migrate` and
     /// `rollback`, which hold no ops. A name that isn't `morm.next_` and 16
@@ -855,6 +871,32 @@ impl Op {
                 setting: stored_setting(table, column),
             }),
             _ => None,
+        }
+    }
+
+    /// The settings whose record ends when the op runs, in either
+    /// direction: each column's for `create_table` and `drop_table`, the
+    /// column's for `add_column` and `drop_column`, and none for every other
+    /// kind. A setting names a column by its schema, table and column name,
+    /// not by its object, so a table or column dropped or made under that
+    /// name is a new one whose identity starts fresh. The command running
+    /// the op records [`StoredValue::EMPTY`] for each of these settings its
+    /// ledger holds a value for, in the step's transaction, in op order, as
+    /// it records [`Op::stored_value`], so a later `add_identity` on that
+    /// name is given the empty value and carries no old sequence's
+    /// position, privileges or comment (S30-28).
+    pub fn ended_values(&self) -> Vec<StoredValue> {
+        let of = |table: &QualifiedName, column: &str| StoredValue {
+            setting: stored_setting(table, column),
+        };
+        match &self.kind {
+            OpKind::CreateTable { name, table } | OpKind::DropTable { name, table } => {
+                table.columns.keys().map(|c| of(name, c)).collect()
+            }
+            OpKind::AddColumn { table, name, .. } | OpKind::DropColumn { table, name, .. } => {
+                vec![of(table, name)]
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -1890,8 +1932,18 @@ impl OpKind {
                 from: to,
                 to: from,
             },
-            OpKind::ReplaceDefaultWithIdentity(s) => OpKind::ReplaceIdentityWithDefault(s),
-            OpKind::ReplaceIdentityWithDefault(s) => OpKind::ReplaceDefaultWithIdentity(s),
+            OpKind::ReplaceDefaultWithIdentity(s) => {
+                OpKind::ReplaceIdentityWithDefault(IdentitySwap {
+                    restores: false,
+                    ..s
+                })
+            }
+            OpKind::ReplaceIdentityWithDefault(s) => {
+                OpKind::ReplaceDefaultWithIdentity(IdentitySwap {
+                    restores: true,
+                    ..s
+                })
+            }
             OpKind::AddPrimaryKey { table, key } => OpKind::DropPrimaryKey { table, key },
             OpKind::DropPrimaryKey { table, key } => OpKind::AddPrimaryKey { table, key },
             OpKind::ChangePrimaryKey { table, from, to } => OpKind::ChangePrimaryKey {
@@ -2360,6 +2412,13 @@ impl OpKind {
 
     fn preflight(&self) -> Vec<Preflight> {
         match self {
+            // As the down of a forward replace_identity_with_default it only
+            // puts back the identity the up took off, so on Postgres 15 and
+            // 16 it leaves a partitioned table's partitions as they were
+            // before the up (S30-26, by S30-20's rule).
+            OpKind::ReplaceDefaultWithIdentity(s) if s.restores => {
+                vec![owned_sequence_check(s)]
+            }
             OpKind::ReplaceDefaultWithIdentity(s) => vec![
                 partitioned_check(&s.table, &s.column),
                 owned_sequence_check(s),
@@ -2562,7 +2621,9 @@ fn direction(inc: i64) -> Direction {
 /// when the command running it gave them ([`Op::given_value`]): as
 /// `drop_identity`'s inverse (`stored`), refusing, with nothing changed,
 /// when no value was given; from the diff, `rollback`'s record, given by
-/// `migrate`, or nothing. It starts the identity from that value when it's
+/// `migrate`, or nothing. Given [`StoredValue::EMPTY`], recorded when the
+/// table or column was dropped or made since, either form runs as from
+/// nothing (S30-28). It starts the identity from that value when it's
 /// further along, and gives the identity's new sequence those privileges
 /// and that comment; a value given in hand (`next`) is given to that
 /// setting first.
@@ -2592,7 +2653,7 @@ fn add_identity_sql(
     if stored {
         let _ = write!(
             body,
-            "  IF nxt IS NULL THEN
+            "  IF kept IS NULL THEN
     RAISE EXCEPTION 'the next value drop_identity read for %.% isn''t given in the setting %', tbl, col, {set}
       USING HINT = 'run this down through morm-admin mgr rollback, which gives it from the ledger';
   END IF;

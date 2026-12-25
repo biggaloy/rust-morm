@@ -241,6 +241,12 @@ fn identity_changes_pick_their_op() {
         names(&diff(&with_identity, &with_serial)),
         ["replace_identity_with_default"]
     );
+    // That forward op's down only puts back the identity the up took off,
+    // so it carries R-1200's check and no partitioned one (S30-26).
+    let back = diff(&with_identity, &with_serial)[0].inverse();
+    assert_eq!(back.name(), "replace_default_with_identity");
+    assert_eq!(back.preflight().len(), 1);
+    assert!(!back.preflight()[0].to_op_data().contains("\"partitioned\""));
     assert_eq!(names(&diff(&bare, &with_identity)), ["add_identity"]);
     let drop = diff(&with_identity, &bare);
     assert_eq!(names(&drop), ["drop_identity"]);
@@ -449,6 +455,7 @@ fn every_kind() -> Vec<Op> {
         default: "0".to_owned(),
         owned: None,
         identity: identity(),
+        restores: false,
     };
     let ty = |n: &str| crate::ops::ColumnType {
         type_name: n.to_owned(),
@@ -598,6 +605,14 @@ fn every_op_has_an_inverse_whose_inverse_is_the_op() {
                 stored: true,
                 next: next.clone(),
             }),
+            // Likewise replace_identity_with_default's inverse is the form
+            // that restores, with no partitioned check (S30-26).
+            OpKind::ReplaceDefaultWithIdentity(s) if !s.restores => {
+                Op::new(OpKind::ReplaceDefaultWithIdentity(IdentitySwap {
+                    restores: true,
+                    ..s.clone()
+                }))
+            }
             _ => op.clone(),
         };
         assert_eq!(back.inverse(), again, "{}", op.name());
