@@ -1,0 +1,433 @@
+//! Step 15 behind PgBouncer, in the `pooler` job: reads of columns whose
+//! types aren't built in, with no prepared statements (T-0304, T-0348,
+//! R-1314). Changes run straight on Postgres, by `MORM_TEST_DIRECT_DSN`.
+//!
+//! Which PgBouncer: with `MORM_TEST_PGBOUNCER_CACHES=off`, 1.20.1, which
+//! keeps no prepared statements, at `MORM_TEST_DSN`; with
+//! `MORM_TEST_PGBOUNCER_NO_PREPARED` set, 1.26.1's instance with
+//! `max_prepared_statements = 0` at that `host:port`, besides 1.26.1's own
+//! at `MORM_TEST_DSN`, whose caches are on. Each has three server
+//! connections and `server_round_robin = 1`.
+
+use std::collections::BTreeSet;
+
+use morm::{Conn, Db, PgComposite, PgDomain, PgEnum, model};
+use morm_tests::session;
+use morm_tests::{connect_to, simple_rows, target};
+use tokio::sync::Mutex;
+use tokio_postgres::Client;
+
+static SERIAL: Mutex<()> = Mutex::const_new(());
+
+#[derive(PgEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "p15_state")]
+pub enum P15State {
+    #[default]
+    New,
+    Paid,
+    Shipped,
+}
+
+#[derive(PgComposite, Clone, Debug, Default, PartialEq)]
+#[pg_type(name = "p15_addr")]
+pub struct P15Addr {
+    pub street: String,
+    pub zip: Option<i32>,
+}
+
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "p15_dstate")]
+pub struct P15DState(pub P15State);
+
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "p15_pos")]
+pub struct P15Pos(pub i32);
+
+/// Every kind of column the driver would look up.
+#[model(table = "p15_t", extensions = "citext")]
+pub struct P15Row {
+    #[col(pk)]
+    pub id: i64,
+    pub state: P15State,
+    pub states: Vec<P15State>,
+    pub addr: P15Addr,
+    pub addrs: Vec<P15Addr>,
+    pub dstate: P15DState,
+    pub poses: Vec<P15Pos>,
+    #[col(sql = "citext")]
+    pub email: String,
+}
+
+/// T-0348's model: an enum, a composite and a domain over the enum.
+#[model(table = "p15_s")]
+pub struct P15Swap {
+    #[col(pk)]
+    pub id: i64,
+    pub state: P15State,
+    pub addr: P15Addr,
+    pub dstate: P15DState,
+}
+
+async fn direct() -> Client {
+    connect_to(&std::env::var("MORM_TEST_DIRECT_DSN").expect("MORM_TEST_DIRECT_DSN")).await
+}
+
+fn caches_off() -> bool {
+    std::env::var("MORM_TEST_PGBOUNCER_CACHES").as_deref() == Ok("off")
+}
+
+/// The `host:port` of a PgBouncer with no prepared statements, with whether
+/// it's 1.20.1.
+fn no_prepared() -> (String, String, &'static str) {
+    if caches_off() {
+        let dsn = &target().dsn;
+        let field = |key: &str| {
+            dsn.split_whitespace()
+                .find_map(|kv| kv.strip_prefix(key))
+                .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
+                .to_owned()
+        };
+        return (field("host="), field("port="), "1.20.1");
+    }
+    let at = std::env::var("MORM_TEST_PGBOUNCER_NO_PREPARED").expect(
+        "this test runs behind 1.20.1 (MORM_TEST_PGBOUNCER_CACHES=off) or 1.26.1 with \
+         MORM_TEST_PGBOUNCER_NO_PREPARED",
+    );
+    let (host, port) = at.split_once(':').expect("host:port");
+    (
+        host.to_owned(),
+        port.to_owned(),
+        "1.26.1 max_prepared_statements = 0",
+    )
+}
+
+/// A pool on `host:port` in transaction mode, its caches off or on.
+async fn pool(host: &str, port: &str, caches: bool, max: u32) -> Db {
+    let caches = if caches {
+        ""
+    } else {
+        "statement_cache = 0\nshape_cache = 0\n"
+    };
+    let text = format!(
+        "[database]\nhost = \"{host}\"\nport = {port}\nuser = \"postgres\"\nname = \"postgres\"\n\
+         sslmode = \"disable\"\npooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = {max}\n{caches}"
+    );
+    let dir = std::env::temp_dir().join(format!("morm-pooler-reads-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("morm.toml");
+    std::fs::write(&path, text).unwrap();
+    // SAFETY: every test here holds SERIAL while it touches the environment.
+    unsafe { std::env::set_var("MORM_CONFIG", &path) };
+    Db::connect().await.unwrap()
+}
+
+const TYPES: &str = "
+    CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
+    DROP TABLE IF EXISTS p15_t, p15_s;
+    DROP TYPE IF EXISTS p15_addr, p15_dstate, p15_pos CASCADE;
+    DO $$ DECLARE t text; BEGIN
+        FOR t IN SELECT typname FROM pg_type WHERE typname LIKE '%p15_state' AND typtype = 'e' LOOP
+            EXECUTE format('DROP TYPE %I CASCADE', t);
+        END LOOP;
+    END $$;
+    CREATE TYPE p15_state AS ENUM ('new', 'paid', 'shipped');
+    CREATE TYPE p15_addr AS (street text, zip integer);
+    CREATE DOMAIN p15_dstate AS p15_state;
+    CREATE DOMAIN p15_pos AS integer CHECK (VALUE > 0);
+";
+
+/// Each answering server session's pid, and whether it holds a statement
+/// the driver prepared: through `db`, `rounds` times from `clients` clients.
+/// How many server sessions each PgBouncer here keeps for the test
+/// database: `default_pool_size` in `.github/pgbouncer/*.ini`.
+const SERVER_POOL: usize = 3;
+
+/// How many server sessions answered in `seen`.
+fn server_pids(seen: &BTreeSet<(i32, i64)>) -> usize {
+    seen.iter()
+        .map(|(pid, _)| pid)
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+async fn sessions(db: &Db, clients: usize, rounds: usize) -> BTreeSet<(i32, i64)> {
+    let mut seen = BTreeSet::new();
+    for _ in 0..rounds {
+        let r = futures_util::future::join_all((0..clients).map(|_| async {
+            let rows = session::rows(
+                db,
+                "SELECT pg_backend_pid(), (SELECT count(*) FROM pg_prepared_statements)",
+            )
+            .await
+            .unwrap();
+            (rows[0].get::<_, i32>(0), rows[0].get::<_, i64>(1))
+        }))
+        .await;
+        seen.extend(r);
+    }
+    seen
+}
+
+// Eight clients each read 50 times by get, a list and filter_cols, a model
+// with an enum, an enum array, a composite, a composite array, a domain over
+// an enum, a list of a domain over integer and a String on citext: every
+// read decodes, none fails, on at least two server sessions, and none of the
+// pool's three server sessions, each sampled until it answered, holds a
+// statement the driver prepared to look a type up.
+// covers: T-0304, R-1314
+#[tokio::test]
+async fn enum_and_composite_reads_need_no_prepared_statements() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    simple_rows(&d, TYPES).await;
+    simple_rows(
+        &d,
+        "CREATE TABLE p15_t (id int8 PRIMARY KEY, state p15_state NOT NULL, \
+         states p15_state[] NOT NULL, addr p15_addr NOT NULL, addrs p15_addr[] NOT NULL, \
+         dstate p15_dstate NOT NULL, poses p15_pos[] NOT NULL, email citext NOT NULL);
+         INSERT INTO p15_t VALUES
+           (1, 'paid', '{new,shipped}', ROW('a \"b\", c', 10), ARRAY[ROW('x', NULL)::p15_addr],
+            'shipped', '{1,2}', 'Ann@Example.com'),
+           (2, 'new', '{}', ROW('', NULL), '{}', 'new', '{3}', 'bob@example.com');",
+    )
+    .await;
+    let (host, port, which) = no_prepared();
+    let db = pool(&host, &port, false, 8).await;
+    let want_one = P15Row {
+        id: 1,
+        state: P15State::Paid,
+        states: vec![P15State::New, P15State::Shipped],
+        addr: P15Addr {
+            street: "a \"b\", c".into(),
+            zip: Some(10),
+        },
+        addrs: vec![P15Addr {
+            street: "x".into(),
+            zip: None,
+        }],
+        dstate: P15DState(P15State::Shipped),
+        poses: vec![P15Pos(1), P15Pos(2)],
+        email: "Ann@Example.com".into(),
+    };
+    let same = |a: &P15Row, b: &P15Row| {
+        (
+            a.id, a.state, &a.states, &a.addr, &a.addrs, a.dstate, &a.poses, &a.email,
+        ) == (
+            b.id, b.state, &b.states, &b.addr, &b.addrs, b.dstate, &b.poses, &b.email,
+        )
+    };
+    let pids = futures_util::future::join_all((0..8).map(|_| async {
+        let mut pids = BTreeSet::new();
+        for _ in 0..50 {
+            let one = db.get::<P15Row>(1).await.unwrap().unwrap();
+            assert!(same(&one, &want_one), "{which}: {one:?}");
+            let list = db
+                .select::<P15Row>()
+                .filter()
+                .q("id > 0", &[])
+                .order()
+                .limit(10)
+                .fetch()
+                .await
+                .unwrap();
+            assert_eq!(list.len(), 2, "{which}");
+            assert!(same(&list[0], &want_one), "{which}");
+            assert_eq!(list[1].addr.street, "", "{which}");
+            let cols: Vec<(P15State, Vec<P15Addr>, String)> = db
+                .select::<P15Row>()
+                .filter_cols((P15Row::F.dstate, P15Row::F.addrs, P15Row::F.email))
+                .by(P15Row::F.email, "ANN@example.com")
+                .all()
+                .fetch()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(d, a, e)| (d.0, a, e))
+                .collect();
+            assert_eq!(cols.len(), 1, "{which}: citext compares by its own type");
+            assert_eq!(cols[0].0, P15State::Shipped);
+            pids.insert(session::pid(&db).await);
+        }
+        pids
+    }))
+    .await;
+    let pids: BTreeSet<i32> = pids.into_iter().flatten().collect();
+    assert!(pids.len() >= 2, "{which}: {pids:?}");
+    // Sample until every server session in the pooler's pool answered, with
+    // a bound on tries, so the check covers all of them (S15-7).
+    let mut seen = BTreeSet::new();
+    for _ in 0..20 {
+        seen.extend(sessions(&db, 8, 5).await);
+        if server_pids(&seen) >= SERVER_POOL {
+            break;
+        }
+    }
+    assert!(
+        server_pids(&seen) >= SERVER_POOL,
+        "{which}: only {} of the pool's {SERVER_POOL} server sessions answered: {seen:?}",
+        server_pids(&seen)
+    );
+    assert!(
+        seen.iter().all(|(_, prepared)| *prepared == 0),
+        "{which}: a server session holds a statement the driver prepared: {seen:?}"
+    );
+    db.close().await;
+}
+
+// Six clients read an enum, a composite and a domain over the enum until at
+// least two server sessions answered: never failing, each value right, and,
+// by the server's log, the SQL is the text the select list already writes,
+// each of those columns cast to text once, no cast added. After a hand-run
+// swap that keeps the old type and relabels it, every read by an old client
+// and by a pool opened after it is right. Behind 1.26.1 with the caches on,
+// the same reads are right and send the same text, no cast added.
+// covers: T-0348, R-1314
+#[tokio::test]
+async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    simple_rows(&d, TYPES).await;
+    simple_rows(
+        &d,
+        "CREATE TABLE p15_s (id int8 PRIMARY KEY, state p15_state NOT NULL, \
+         addr p15_addr NOT NULL, dstate p15_dstate NOT NULL);
+         INSERT INTO p15_s VALUES (1, 'paid', ROW('main st', 7), 'new'), \
+                                  (2, 'shipped', ROW('side', NULL), 'paid');",
+    )
+    .await;
+    // The select list morm writes for the model, in every mode: each column
+    // of a type that isn't built in read from its text, once.
+    let casts = ["\"state\"::text", "\"addr\"::text", "\"dstate\"::text"];
+    for col in casts {
+        assert_eq!(
+            P15Swap::SELECT.matches(col).count(),
+            1,
+            "{}",
+            P15Swap::SELECT
+        );
+    }
+    let in_list = P15Swap::SELECT.matches("::").count();
+    // The caches off (1.20.1) or on (1.26.1's own instance), with a tag of
+    // its own in each, since the server's log holds both runs.
+    let caches = !caches_off();
+    let tag = if caches { "p15.swap.on" } else { "p15.swap" };
+    // ALTER SYSTEM can't run inside the simple protocol's implicit
+    // transaction of several statements.
+    simple_rows(&d, "ALTER SYSTEM SET log_statement = 'all'").await;
+    simple_rows(&d, "SELECT pg_reload_conf()").await;
+    let db = pool_on_target(caches).await;
+    let mut pids = BTreeSet::new();
+    for _ in 0..10 {
+        let r = futures_util::future::join_all((0..6).map(|_| read_swap(&db, tag))).await;
+        pids.extend(r);
+        if pids.len() >= 2 {
+            break;
+        }
+    }
+    assert!(pids.len() >= 2, "{pids:?}");
+    let log = morm_tests::server_log();
+    let marker = format!("/* {tag} */");
+    let sent: Vec<&str> = log.lines().filter(|l| l.contains(&marker)).collect();
+    assert!(!sent.is_empty(), "the reads aren't in the server's log");
+    for l in &sent {
+        // The same text the select list already writes, whole, and no cast
+        // added: the statement has only its select list's casts.
+        let sql = &l[l.find(&marker).unwrap()..];
+        assert!(sql.contains(P15Swap::SELECT), "{l}");
+        assert_eq!(sql.matches("::").count(), in_list, "{l}");
+        for col in casts {
+            assert_eq!(sql.matches(col).count(), 1, "{l}");
+        }
+    }
+    // ALTER SYSTEM can't run inside the simple protocol's implicit
+    // transaction of several statements.
+    simple_rows(&d, "ALTER SYSTEM RESET log_statement").await;
+    simple_rows(&d, "SELECT pg_reload_conf()").await;
+    if caches {
+        db.close().await;
+        return;
+    }
+    // The swap, as a migration's tx step makes it: the old type kept and
+    // relabelled, the column changed, then the reset and a raised
+    // generation.
+    let n: u64 = simple_rows(
+        &d,
+        "SELECT coalesce((SELECT substring(d.description FROM 'morm statement generation (\\d+)') \
+         FROM pg_description d JOIN pg_namespace n ON d.objoid = n.oid \
+         WHERE n.nspname = '_morm' AND d.classoid = 'pg_namespace'::regclass), '0')",
+    )
+    .await[0]
+        .get(0)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let r = "0123456789abcdef";
+    let mut swap = format!(
+        "BEGIN; ALTER TYPE p15_state RENAME TO _morm_retired_{r}_p15_state; \
+         CREATE TYPE p15_state AS ENUM ('shipped', 'paid', 'new', 'refunded'); \
+         ALTER DOMAIN p15_dstate RENAME TO _morm_retired_{r}_p15_dstate; \
+         CREATE DOMAIN p15_dstate AS p15_state; \
+         ALTER TABLE p15_s ALTER state TYPE p15_state USING state::text::p15_state, \
+                           ALTER dstate TYPE p15_dstate USING dstate::text::p15_dstate; "
+    );
+    for l in ["new", "paid", "shipped"] {
+        swap.push_str(&format!(
+            "ALTER TYPE _morm_retired_{r}_p15_state RENAME VALUE '{l}' TO '_morm_retired_{r}_{l}'; "
+        ));
+    }
+    swap.push_str(&format!(
+        "CREATE SCHEMA IF NOT EXISTS _morm; \
+         CREATE OPERATOR _morm.### (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq); \
+         DROP OPERATOR _morm.### (int4, int4); \
+         COMMENT ON SCHEMA _morm IS 'morm statement generation {}'; COMMIT",
+        n + 1
+    ));
+    simple_rows(&d, &swap).await;
+    // Old clients, then a pool opened after the swap.
+    for _ in 0..3 {
+        futures_util::future::join_all((0..6).map(|_| read_swap(&db, "p15.swap"))).await;
+    }
+    let fresh = pool_on_target(false).await;
+    for _ in 0..3 {
+        futures_util::future::join_all((0..6).map(|_| read_swap(&fresh, "p15.swap"))).await;
+    }
+    db.close().await;
+    fresh.close().await;
+}
+
+/// A pool through the PgBouncer `MORM_TEST_DSN` names.
+async fn pool_on_target(caches: bool) -> Db {
+    let dsn = &target().dsn;
+    let field = |key: &str| {
+        dsn.split_whitespace()
+            .find_map(|kv| kv.strip_prefix(key))
+            .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
+            .to_owned()
+    };
+    pool(&field("host="), &field("port="), caches, 6).await
+}
+
+/// T-0348's read: both rows, each value right, and the pid that answered.
+async fn read_swap(db: &Db, tag: &'static str) -> i32 {
+    let rows = db
+        .select::<P15Swap>()
+        .filter()
+        .tag(tag)
+        .order()
+        .all()
+        .fetch()
+        .await
+        .unwrap();
+    let got: Vec<(i64, P15State, String, Option<i32>, P15State)> = rows
+        .into_iter()
+        .map(|r| (r.id, r.state, r.addr.street, r.addr.zip, r.dstate.0))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (1, P15State::Paid, "main st".into(), Some(7), P15State::New),
+            (2, P15State::Shipped, "side".into(), None, P15State::Paid)
+        ]
+    );
+    session::pid(db).await
+}

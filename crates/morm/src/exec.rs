@@ -18,6 +18,7 @@ use tokio_postgres::{Client, SimpleQueryMessage, Statement};
 use crate::conn::{Cache, Query, RowSink};
 use crate::param::Params;
 use crate::pool::{Manager, Slot};
+use crate::reads::Choice;
 use crate::stale::{
     self, Action, AfterFresh, Ctx, First, FreshRequest, Machine, Opened, Outcome, Read,
     Replacement, Req, SessionDecision, Signal,
@@ -85,6 +86,9 @@ struct Lru {
 struct Cached {
     text: Box<str>,
     statement: Statement,
+    /// The statement's choice of decoders, made once when it was prepared
+    /// (R-1309).
+    choice: Choice,
     used: u64,
 }
 
@@ -97,17 +101,25 @@ impl Lru {
         }
     }
 
-    fn get(&mut self, hash: u64, text: &str) -> Option<Statement> {
+    fn get(&mut self, hash: u64, text: &str) -> Option<(Statement, Choice)> {
         self.tick += 1;
         let tick = self.tick;
         let c = self.map.get_mut(&hash).filter(|c| &*c.text == text)?;
         c.used = tick;
-        Some(c.statement.clone())
+        Some((c.statement.clone(), c.choice.clone()))
+    }
+
+    /// Keeps another choice with a statement, when a sink of another model
+    /// ran the same text.
+    fn set_choice(&mut self, hash: u64, choice: Choice) {
+        if let Some(c) = self.map.get_mut(&hash) {
+            c.choice = choice;
+        }
     }
 
     /// Inserts a statement, evicting the least recently used at the cap;
     /// the evicted one closes when it drops (R-0703).
-    fn insert(&mut self, hash: u64, text: &str, statement: Statement) {
+    fn insert(&mut self, hash: u64, text: &str, statement: Statement, choice: Choice) {
         if self.map.len() >= self.cap && !self.map.contains_key(&hash) {
             let oldest = self
                 .map
@@ -123,6 +135,7 @@ impl Lru {
             Cached {
                 text: text.into(),
                 statement,
+                choice,
                 used: self.tick,
             },
         );
@@ -296,10 +309,12 @@ pub(crate) fn casts_custom(text: &str) -> bool {
     false
 }
 
-/// A sink that counts the rows it has taken.
+/// A sink that counts the rows it has taken, and whether it has its
+/// statement's choice of decoders for this run.
 struct Counted<S> {
     sink: S,
     delivered: u64,
+    chosen: bool,
 }
 
 /// One run of `q` on `h`, rows to `sink`: the rows it affected or returned.
@@ -334,6 +349,7 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
         }
     }
     h.in_flight(true);
+    sink.chosen = false;
     let result = if prepared {
         prepared_run(h, machine, q, sink, hash).await
     } else {
@@ -384,7 +400,18 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
     let slot = h.slot();
     let found = slot.caches.lru(q.cache).expect("on").get(hash, q.text);
     let statement = match found {
-        Some(s) => s,
+        Some((s, choice)) => {
+            if !sink.sink.chosen(&choice) {
+                let choice = sink.sink.choose(s.columns());
+                sink.sink.chosen(&choice);
+                slot.caches
+                    .lru(q.cache)
+                    .expect("on")
+                    .set_choice(hash, choice);
+            }
+            sink.chosen = true;
+            s
+        }
         None => {
             // Behind PgBouncer the text starts with the marker, read after
             // the generation word (R-1246).
@@ -402,10 +429,15 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
                 .prepare_typed(&text, &carriers(q.params))
                 .await
                 .map_err(prepare_failed)?;
+            // R-1309: the choice is made once, from the description the
+            // prepare returned, and kept with the statement.
+            let choice = sink.sink.choose(s.columns());
+            sink.sink.chosen(&choice);
+            sink.chosen = true;
             slot.caches
                 .lru(q.cache)
                 .expect("on")
-                .insert(hash, q.text, s.clone());
+                .insert(hash, q.text, s.clone(), choice);
             s
         }
     };
@@ -450,6 +482,13 @@ async fn drain<S: RowSink>(
             cached,
             delivered: sink.delivered,
         })?;
+        // An unnamed run chooses once, from its own result's description,
+        // before its first row (R-1309).
+        if !sink.chosen {
+            let choice = sink.sink.choose(row.columns());
+            sink.sink.chosen(&choice);
+            sink.chosen = true;
+        }
         sink.sink.row(row).map_err(Fail::Sink)?;
         sink.delivered += 1;
         count += 1;
@@ -477,7 +516,11 @@ pub(crate) async fn run<H: Hand, P: Params + ?Sized, S: RowSink>(
     sink: S,
 ) -> Result<S::Output> {
     let machine = Arc::clone(&h.core().manager().machine);
-    let mut sink = Counted { sink, delivered: 0 };
+    let mut sink = Counted {
+        sink,
+        delivered: 0,
+        chosen: false,
+    };
     let hash = stale::hash(q.text.as_bytes());
     let r = cached_run(h, &machine, &q, &mut sink, hash).await;
     let r = match r {

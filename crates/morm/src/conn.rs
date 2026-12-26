@@ -57,10 +57,7 @@ pub trait Conn: Send + Sync {
         &self,
         id: impl KeyArg<M::Pk>,
     ) -> impl Future<Output = Result<Option<M>>> + Send {
-        async move {
-            one_value("get", id.is_list())?;
-            unimplemented!("step 15")
-        }
+        crate::reads::get(self, id)
     }
 
     /// One row of `M` by any column, `M` taken from the column:
@@ -68,16 +65,12 @@ pub trait Conn: Send + Sync {
     /// a [`List`](crate::List) is refused with
     /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
     /// anything is sent.
-    #[expect(unused_variables, reason = "step 15 implements it")]
     fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
         &self,
         column: Column<M, T, Cap>,
         value: &V,
     ) -> impl Future<Output = Result<Option<M>>> + Send {
-        async move {
-            one_value("get_by", value.is_list())?;
-            unimplemented!("step 15")
-        }
+        crate::reads::get_by(self, column, value)
     }
 
     /// One row of `M` by any comparison on a column, `M` taken from the
@@ -86,21 +79,20 @@ pub trait Conn: Send + Sync {
     /// list is passed as [`List`](crate::List), as in
     /// `db.get_where(User::F.id, "<> ALL($1)", &[&morm::List(&ids)])`, and
     /// gets the column's list cast. A bare list doesn't compile.
-    #[expect(unused_variables, reason = "step 15 implements it")]
     fn get_where<'v, M: Model, T, Cap: cap::By>(
         &self,
         column: Column<M, T, Cap>,
         comp: &'static str,
         values: &'v [&'v dyn Fits<T>],
     ) -> impl Future<Output = Result<Option<M>>> + Send {
-        async { unimplemented!("step 15") }
+        crate::reads::get_where(self, column, comp, values)
     }
 
     /// The rows of `M` whose column equals a value, a list, `M` taken from the
     /// column: `db.get_all_by(Order::F.user_id, &7).limit(50).fetch()`. The
     /// value is one value: its ending refuses a [`List`](crate::List) with
     /// [`Error::ListOutsideComp`](crate::Error::ListOutsideComp) before
-    /// anything is sent (step 15).
+    /// anything is sent.
     fn get_all_by<'a, M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
         &'a self,
         column: Column<M, T, Cap>,
@@ -397,6 +389,20 @@ pub trait RowSink: Send {
     fn row(&mut self, row: Row) -> Result<()>;
     /// Finishes, with the number of rows the statement affected or returned.
     fn finish(self, rows: u64) -> Result<Self::Output>;
+    /// The choice of decoders for a statement with these result columns,
+    /// made once when it's prepared, and kept with it in its cache entry, or
+    /// for an unnamed run from its first row's description (R-1309). A sink
+    /// that reads no model makes none.
+    fn choose(&self, columns: &[tokio_postgres::Column]) -> crate::reads::Choice {
+        let _ = columns;
+        crate::reads::Choice::default()
+    }
+    /// Takes the statement's choice before the first row: `false` when it
+    /// was another sink's, which makes `run` choose again.
+    fn chosen(&mut self, choice: &crate::reads::Choice) -> bool {
+        let _ = choice;
+        true
+    }
 }
 
 /// The database: a pool of connections, each query on one checked out for it.

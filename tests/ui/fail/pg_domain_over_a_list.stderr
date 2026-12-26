@@ -2,7 +2,7 @@ error[E0080]: evaluation panicked: `Tags` is a `PgDomain` over a list, `Vec<Stri
  --> $WORKSPACE/crates/morm/src/param.rs
   |
   |                 list_cast_of(T::CAST_LIST);
-  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::CARRIER` failed inside this call
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::READ_AS` failed inside this call
 ...
   | list_sql_type!(Vec<T>);
   | ---------------------- in this macro invocation
@@ -29,7 +29,7 @@ error[E0080]: evaluation panicked: `Tags` is a `PgDomain` over a list, `Vec<Stri
  --> $WORKSPACE/crates/morm/src/param.rs
   |
   |                 list_cast_of(T::CAST_LIST);
-  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::READ_AS` failed inside this call
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<Tags> as morm::SqlType>::CARRIER` failed inside this call
 ...
   | list_sql_type!(Vec<T>);
   | ---------------------- in this macro invocation
@@ -67,7 +67,7 @@ error[E0080]: evaluation panicked: `ShortTags` is a `PgDomain` over a list, `Tag
  --> $WORKSPACE/crates/morm/src/param.rs
   |
   |                 list_cast_of(T::CAST_LIST);
-  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::CARRIER` failed inside this call
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::READ_AS` failed inside this call
 ...
   | list_sql_type!(Vec<T>);
   | ---------------------- in this macro invocation
@@ -94,7 +94,7 @@ error[E0080]: evaluation panicked: `ShortTags` is a `PgDomain` over a list, `Tag
  --> $WORKSPACE/crates/morm/src/param.rs
   |
   |                 list_cast_of(T::CAST_LIST);
-  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::READ_AS` failed inside this call
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<std::vec::Vec<ShortTags> as morm::SqlType>::CARRIER` failed inside this call
 ...
   | list_sql_type!(Vec<T>);
   | ---------------------- in this macro invocation

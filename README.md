@@ -170,6 +170,30 @@ use morm as _;
 > - **What you give up:** the default privileges and no comment on the new identity's sequence, and a `migrate` that runs while a role the old record names is dropped.
 > - **How to proceed:** make such a drop and re-create through the models, so the diff's ops end the record. If it has already happened, the record stays in the ledger until a newer one replaces it: a later `drop_identity` on that column, or an op that drops or makes the table or column. So go through `migrate`: if a role the error names was dropped, create it again; run `migrate`; then revoke the grants you don't want on the new sequence, set its comment to `NULL` (`COMMENT ON SEQUENCE ... IS NULL`), and drop the role again.
 
+> **`q_unchecked` turns off the check that a read's SQL text is fixed at compile time.** `.q()` takes only `&'static str`, so text built with `format!` doesn't compile and a request's value can't become SQL. `.q_unchecked(String)` takes any string, as it is, into the read's `WHERE`.
+>
+> - **When it's right:** a name known only at run time, such as a column a config file picks, quoted with `morm::quote_ident(name)`.
+> - **What you give up:** the compile-time guarantee: a value pasted into the string is SQL, an injection. Its text is also put together on every call, where a fixed read's is kept.
+> - **How to proceed:** put values in `.qc(column, op, &value)`, bound through the column, or `.q(text, &[&value])`, and sort columns a request names through `.order_by_allowed(..)`.
+
+> **`get_by`, `get_where` and `get_q(..).one()` return the first matching row when several match.** They read with `LIMIT 1` and no error for a second match, so on a column that isn't unique the row you get is whichever Postgres finds first.
+>
+> - **When it's right:** a lookup by a unique column, or a check that any row matches.
+> - **What you give up:** being told the column wasn't unique.
+> - **How to proceed:** use them on unique columns; for several rows use `get_all_by(..)` or `select()` with `.limit(n)`, and `.exists()` or `.count()` to test for rows.
+
+To read the rows where a column is NULL, write `.q("col IS NULL", &[])` in a `select()`, or `get_where(F.col, "IS NULL", &[])` for one row. `.by`, `get_by` and `get_all_by` compare with `=`, which never matches NULL, so they refuse `None` with an error naming the call and the column, before anything is sent.
+
+A list's `.limit(n)` caps `.count()` and `.exists()` too, so they agree with the rows `.fetch()` reads. `.fetch_one()` and `.fetch_opt()` always read with `LIMIT 1`, and under `.limit(0)` find no row without sending anything. A negative limit is refused before anything is sent.
+
+`.order_by_allowed(&input, (F.name, F.age))` takes a tuple of columns, and the request names their Rust field names (`"name"`, `"-age"`), each mapped to its column, so a field whose column is renamed is sorted by the field's name.
+
+> **Behind a pooler with morm's caches off, a column of your own extension type with no text form can fail every read.** With `pooler = "transaction"` and both `statement_cache` and `shape_cache` at `0`, as behind a PgBouncer that keeps no prepared statements, such as 1.20.1, every statement runs unnamed. morm reads each enum, composite and domain over one, and a `String` field on a type it doesn't know, as `::text`, so the driver never looks a type up. A type of your own whose `impl morm::SqlType` is for an extension's type read in binary, such as PostGIS's `geometry`, has `READ_AS = ""`, so morm adds no cast and its column comes back as that type. tokio-postgres then looks the type up through a named statement of its own, prepared once per client, which another server session doesn't have, and the read can fail with `26000` (prepared statement does not exist), at random, depending on which server session answers.
+>
+> - **When it's right:** never behind such a pooler. With the caches on behind a PgBouncer that keeps prepared statements (1.21 or later, `max_prepared_statements` above `0`), or straight to Postgres, the lookup's statement stays on its session and the read works.
+> - **What you give up:** morm can't cast such a type to text for you, since its `FromSql` reads the binary form, so the select list stays the same text in every mode.
+> - **How to proceed:** behind a pooler with no prepared statements, give the type a text form: set `READ_AS = "text"` and read Postgres's text form in its `FromSql`, or make the field a `String` with `#[col(sql = "<type>")]`, which morm reads as `::text`; or use a PgBouncer that keeps prepared statements and turn the caches on.
+
 > **`[lint] accept` silences a `lint` finding.** `mgr lint` leaves out each finding whose key, `<rule>:<subject>` as it prints them, `[lint] accept` in `morm.toml` lists, such as `"redundant-index:public.orders.orders_customer"`.
 >
 > - **When it's right:** when you've looked at the finding and the risk is one you mean to take, such as a rewrite of a table you know is quiet when it runs.

@@ -327,7 +327,9 @@ jobs:
           MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
           # Step 14: 1.20.1 keeps no prepared statements, so the caches are off.
           MORM_TEST_PGBOUNCER_CACHES: "off"
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
+        # Step 15: reads of types that aren't built in, with the caches off.
+        # covers: T-0304, T-0348
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale --test pooler_reads
       - name: PgBouncer 1.22
         if: steps.pgbouncer.outputs.pgbouncer_1_22 != 'skipped'
         env:
@@ -344,7 +346,10 @@ jobs:
           # Step 14 counts errors in Postgres's log.
           MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
           MORM_TEST_PGBOUNCER_DROPS_TIMEZONE: 127.0.0.1:6436
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone --test pooler_stale
+          # Step 15: the instance with max_prepared_statements = 0.
+          MORM_TEST_PGBOUNCER_NO_PREPARED: 127.0.0.1:6446
+        # covers: T-0304, T-0348
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone --test pooler_stale --test pooler_reads
 
   # A primary, the job's postgres service, and a streaming hot standby of it
   # made with pg_basebackup -R, in a container from the same image, on each of

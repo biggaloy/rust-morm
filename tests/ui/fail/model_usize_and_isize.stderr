@@ -50,6 +50,78 @@ error[E0277]: the trait bound `usize: SqlType` is not satisfied
              u128
            and $N others
 
+error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/model_usize_and_isize.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^ the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `usize`
+   |
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             f32
+             f64
+             i16
+             i32
+             i64
+             i8
+             u32
+note: required by a bound in `morm::__private::ReadFromSql::accepts`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn accepts<'r, const C: u32>(ty: &Type) -> bool
+   |        ------- required by a bound in this associated function
+   |     where
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::accepts`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/model_usize_and_isize.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^ the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `usize`
+   |
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             f32
+             f64
+             i16
+             i32
+             i64
+             i8
+             u32
+note: required by a bound in `morm::__private::ReadFromSql::read_as`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ------- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/model_usize_and_isize.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^ the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `usize`
+   |
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             f32
+             f64
+             i16
+             i32
+             i64
+             i8
+             u32
+note: required by a bound in `morm::__private::ReadFromSql::read`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ---- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0599]: the associated function or constant `LIST_CAST` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
   --> ui/fail/model_usize_and_isize.rs:18:1
    |
@@ -80,54 +152,6 @@ error[E0599]: the associated function or constant `LIST_CARRIER` exists for stru
    = note: the following trait bounds were not satisfied:
            `usize: SqlType`
            which is required by `morm::__private::Probe<usize>: morm::__private::ListOf`
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
-  --> ui/fail/model_usize_and_isize.rs:18:1
-   |
-18 | #[model]
-   | ^^^^^^^^ the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `usize`
-   |
-   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
-             f32
-             f64
-             i16
-             i32
-             i64
-             i8
-             u32
-note: required by a bound in `morm::__private::ReadFromSql::read`
-  --> $WORKSPACE/crates/morm/src/decode.rs
-   |
-   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
-   |        ---- required by a bound in this associated function
-...
-   |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
-  --> ui/fail/model_usize_and_isize.rs:18:1
-   |
-18 | #[model]
-   | ^^^^^^^^ the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `usize`
-   |
-   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
-             f32
-             f64
-             i16
-             i32
-             i64
-             i8
-             u32
-note: required by a bound in `morm::__private::ReadFromSql::read_as`
-  --> $WORKSPACE/crates/morm/src/decode.rs
-   |
-   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
-   |        ------- required by a bound in this associated function
-...
-   |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `len`'s type `Len` isn't a type morm can store in a column: it doesn't implement `morm::SqlType`

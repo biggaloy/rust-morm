@@ -1568,7 +1568,7 @@ enum Part {
 pub(crate) struct Sql(Vec<Part>);
 
 impl Sql {
-    fn text(&mut self, s: &str) -> &mut Self {
+    pub(crate) fn text(&mut self, s: &str) -> &mut Self {
         match self.0.last_mut() {
             Some(Part::Text(t)) => t.push_str(s),
             _ => self.0.push(Part::Text(s.to_owned())),
@@ -1576,12 +1576,12 @@ impl Sql {
         self
     }
 
-    fn constant(&mut self, t: TokenStream) -> &mut Self {
+    pub(crate) fn constant(&mut self, t: TokenStream) -> &mut Self {
         self.0.push(Part::Const(t));
         self
     }
 
-    fn append(&mut self, other: &Sql) -> &mut Self {
+    pub(crate) fn append(&mut self, other: &Sql) -> &mut Self {
         for part in &other.0 {
             match part {
                 Part::Text(t) => self.text(t),
@@ -1645,7 +1645,7 @@ fn param(sql: &mut Sql, n: usize, col: &ColDef) {
 }
 
 /// One result column with its read cast, as `SELECT` and `RETURNING` list it.
-fn result_column(sql: &mut Sql, col: &ColDef) {
+pub(crate) fn result_column(sql: &mut Sql, col: &ColDef) {
     let t = sql_type(col);
     match &col.expr {
         Some(expr) => {
@@ -1685,7 +1685,7 @@ pub(crate) fn column_list<'a>(sql: &mut Sql, cols: impl Iterator<Item = &'a ColD
 }
 
 /// `"a" = ($1::cast) AND "b" = ($2::cast)` over the primary key.
-fn pk_condition(sql: &mut Sql, def: &ModelDef) {
+pub(crate) fn pk_condition(sql: &mut Sql, def: &ModelDef) {
     for (i, col) in def.cols.iter().filter(|c| c.pk).enumerate() {
         if i > 0 {
             sql.text(" AND ");
@@ -1748,19 +1748,7 @@ fn statements(def: &ModelDef) -> Statements {
         returning.text("RETURNING ");
         column_list(&mut returning, def.cols.iter().filter(|c| c.returned()));
     }
-    let order_by = if def.ordering.is_empty() {
-        String::new()
-    } else {
-        let items: Vec<String> = def
-            .ordering
-            .iter()
-            .map(|(name, desc)| {
-                let dir = if *desc { " DESC" } else { "" };
-                format!("{}{dir}", quote_ident(name))
-            })
-            .collect();
-        format!("ORDER BY {}", items.join(", "))
-    };
+    let order_by = order_by(def);
     let auto_now: Vec<String> = def
         .cols
         .iter()
@@ -1776,6 +1764,114 @@ fn statements(def: &ModelDef) -> Statements {
         order_by,
         auto_now: auto_now.join(", "),
     }
+}
+
+/// The model's default sort, `ORDER BY ..`, or empty when it has none.
+pub(crate) fn order_by(def: &ModelDef) -> String {
+    if def.ordering.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> = def
+        .ordering
+        .iter()
+        .map(|(name, desc)| {
+            let dir = if *desc { " DESC" } else { "" };
+            format!("{}{dir}", quote_ident(name))
+        })
+        .collect();
+    format!("ORDER BY {}", items.join(", "))
+}
+
+/// Step 15's per-column read items (R-0217, R-1309): each read column's
+/// name, its source in a select list (the quoted name, or `(expr)::type`
+/// for a computed column) and its read cast (`::text` or empty), for
+/// `__private::Reads`.
+pub(crate) fn read_items<'a>(cols: impl Iterator<Item = &'a ColDef>) -> Vec<TokenStream> {
+    cols.map(|c| {
+        let name = &c.name;
+        let source = match &c.expr {
+            Some(expr) => match &c.sql {
+                Some(ty) => format!("({expr})::{ty}"),
+                None => format!("({expr})"),
+            },
+            None => quote_ident(&c.name),
+        };
+        let mut cast = Sql::default();
+        let t = sql_type(c);
+        let read_as = match c.sql.as_deref().map(column_type) {
+            Some(ct) if !morm_core::cast::is_built_in(&ct.element) => {
+                let text = if ct.list { "text[]" } else { "text" };
+                quote!(if #t::TEXT_FORM { #text } else { #t::READ_AS })
+            }
+            _ => quote!(#t::READ_AS),
+        };
+        cast.constant(quote!(::morm::__private::cast_sep(#read_as)))
+            .constant(read_as);
+        let cast = cast.tokens();
+        quote!((#name, #source, #cast))
+    })
+    .collect()
+}
+
+/// `__decoders`' body over the read columns in `cols`, in select order
+/// (R-1309): `None` when each column's type is the one its field was built
+/// against, else one slot per column, at its position, with its real type.
+pub(crate) fn decoders_body<'a>(cols: impl Iterator<Item = &'a ColDef>) -> TokenStream {
+    let checks: Vec<TokenStream> = cols
+        .enumerate()
+        .map(|(i, c)| {
+            let ty = &c.emit_ty;
+            let code = crate::model_types::read_code(c);
+            quote!(::morm::__private::Probe::<#ty>::accepts::<{ #code }>(columns[#i].type_()))
+        })
+        .collect();
+    let n = checks.len();
+    quote!(
+        #[allow(unused_imports)]
+        use ::morm::__private::ReadFromSql as _;
+        if columns.len() != #n || (true #(&& #checks)*) {
+            return ::core::option::Option::None;
+        }
+        ::core::option::Option::Some(::morm::__private::decoders_of(columns))
+    )
+}
+
+/// `__decoders_named`' body over the read columns in `cols`, in select order
+/// (S15-5): each field's column found by name, in a row whose columns may be
+/// in any order or more numerous (`SELECT *`). `None` when a column is
+/// missing, which `from_row_named` then names, or when each found column's
+/// type is the one its field was built against, so the row reads through
+/// `from_row_named`; else one slot per field at its column's position, with
+/// its real type, for `from_row_as`.
+pub(crate) fn decoders_named_body<'a>(cols: impl Iterator<Item = &'a ColDef>) -> TokenStream {
+    let mut finds = Vec::new();
+    let mut slots = Vec::new();
+    for (i, c) in cols.enumerate() {
+        let at = format_ident!("at_{i}");
+        let (ty, name) = (&c.emit_ty, &c.name);
+        let code = crate::model_types::read_code(c);
+        finds.push(quote!(
+            let #at = columns.iter().position(|c| c.name() == #name)?;
+            changed |= !::morm::__private::Probe::<#ty>::accepts::<{ #code }>(columns[#at].type_());
+        ));
+        slots.push(quote!(::morm::DecodeSlot {
+            column: #at,
+            ty: ::core::clone::Clone::clone(columns[#at].type_()),
+        }));
+    }
+    quote!(
+        #[allow(unused_imports)]
+        use ::morm::__private::ReadFromSql as _;
+        #[allow(unused_mut)]
+        let mut changed = false;
+        #(#finds)*
+        if !changed {
+            return ::core::option::Option::None;
+        }
+        ::core::option::Option::Some(::morm::Decoders::from_slots(::std::boxed::Box::new([
+            #(#slots),*
+        ])))
+    )
 }
 
 /// The type a literal is checked against: the field's value type, inside
@@ -2392,6 +2488,17 @@ pub(crate) fn marker(ident: &Ident, def: &ModelDef, c: &ColDef) -> TokenStream {
     }
 }
 
+/// A key column's carrier, as a `&'static Type` const expression: the one
+/// its `Column` in `F` holds (R-1222).
+pub(crate) fn key_carrier(c: &ColDef) -> TokenStream {
+    let v = column_value(c);
+    let ty = &c.emit_ty;
+    quote!({
+        const COLUMN: ::morm::Column<(), #ty, ()> = #v;
+        COLUMN.carrier()
+    })
+}
+
 /// `c`'s `Column` value in `F`: its name, casts and carriers (R-1207,
 /// R-0186). A view's `F` builds its columns the same way.
 pub(crate) fn column_value(c: &ColDef) -> TokenStream {
@@ -2494,7 +2601,8 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
                 impl ::morm::cap::SetExpr for #m {}
             )
         });
-        quote!(#by #set)
+        let read = crate::model_types::column_read(&m, c);
+        quote!(#by #set #read)
     });
     let column_type = |c: &ColDef| {
         let ty = &c.emit_ty;
@@ -2622,7 +2730,17 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             quote!((#(#tys,)*))
         }
     };
-    let has_pk = (!pk.is_empty()).then(|| quote!(impl ::morm::HasPk for #ident {}));
+    let get_text = st.get.as_ref().map(Sql::tokens);
+    let has_pk = (!pk.is_empty()).then(|| {
+        let carriers = pk.iter().map(|c| key_carrier(c));
+        quote!(
+            impl ::morm::HasPk for #ident {
+                const __GET: &'static str = #get_text;
+                const __KEY: &'static [&'static ::morm::__private::tokio_postgres::types::Type] =
+                    &[#(#carriers),*];
+            }
+        )
+    });
     let table_quoted = def.qualified();
     let uniques = crate::schema::uniques(ir, &def);
     // Each read column's position among the result columns.
@@ -2655,6 +2773,11 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
         false,
     );
     let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column), true);
+    let at_offset = reads(&|i, _| quote!(at + #i), false);
+    let read_cols = || def.cols.iter().filter(|c| c.read());
+    let decoders = decoders_body(read_cols());
+    let decoders_named = decoders_named_body(read_cols());
+    let items = read_items(read_cols());
     let meta = metadata(ir, &def);
     let row = quote!(::morm::__private::tokio_postgres::Row);
     // Step 08: the group masks' types, from the model's groups.
@@ -2738,6 +2861,37 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             ) -> ::morm::Result<Self> {
                 #scope
                 ::core::result::Result::Ok(#ident { #(#by_decoder),* })
+            }
+
+            fn __decoders(
+                columns: &[::morm::__private::tokio_postgres::Column],
+            ) -> ::core::option::Option<::morm::Decoders<Self>> {
+                #decoders
+            }
+
+            fn __decoders_named(
+                columns: &[::morm::__private::tokio_postgres::Column],
+            ) -> ::core::option::Option<::morm::Decoders<Self>> {
+                #decoders_named
+            }
+        }
+
+        impl ::morm::__private::Reads for #ident {
+            const ORDER_BY: &'static str = #ident::ORDER_BY;
+            const ITEMS: &'static [(&'static str, &'static str, &'static str)] = &[#(#items),*];
+
+            fn from_row_at(row: &#row, at: usize) -> ::morm::Result<Self> {
+                #scope
+                ::core::result::Result::Ok(#ident { #(#at_offset),* })
+            }
+        }
+
+        impl #columns_ty {
+            /// The model's columns under the table alias `prefix`, for a
+            /// JOIN that reads two models in one row: `Product::F.alias("p")`
+            /// (R-0217).
+            pub const fn alias(&self, prefix: &'static str) -> ::morm::Alias<#ident> {
+                ::morm::Alias::new(prefix)
             }
         }
 

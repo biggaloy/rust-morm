@@ -1624,7 +1624,7 @@ Totals: 1315 requirements, 348 test obligations.
 | T-0292 | trybuild | 24 | **`Overrides` can't be written by hand:** an `impl Hooks` without `#[morm::hooks]` fails w… |
 | T-0293 | integration | 41 | **Casts checked at startup, on Postgres 15–18:** a model whose enum cast resolves to nothi… |
 | T-0294 | integration | 45 | **The typing pass, on Postgres 15–18:** at least 57 queries, as morm writes them with thei… |
-| T-0295 | integration | 45 | **`#[morm::test]`'s check:** a test that runs `.q("email = $1")` with a free `String` agai… |
+| T-0295 | integration | 45 | **`#[morm::test]`'s check:** a test that runs `.q("email = $1", &[&email])` with a free `S… |
 | T-0296 | integration | 45 | **The parameter matrix's free values are reported, on Postgres 15–18:** each free value fr… |
 | T-0297 | integration | 41 | **The session's zone at startup, on Postgres 15–18:** a pool with `pooler = "transaction"`… |
 | T-0298 | integration | 10 | **A `timezone` key is refused:** `timezone` in `[database]`, in `[database.migration]`, in… |
