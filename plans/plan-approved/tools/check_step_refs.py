@@ -92,6 +92,7 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
                       "next value"),
     ("30", "34"): (2, _TESTED + "; and " + _OWN + ": step 34 gives `drop_identity`'s next value back"),
     ("30", "57"): (1, _CTX),
+    ("31", "32"): (1, _OWN),
     ("32", "30"): (2, _RUNS), ("32", "53"): (1, _OWN),
     ("33", "30"): (3, _RUNS + "; and once that it records the value step 30's `Op::stored_value()` names, "
                       "which this step's text says where and when it reads"),
