@@ -3,9 +3,9 @@ error[E0597]: `input` does not live long enough
    |
 16 | async fn calls<C: Conn>(c: &C, input: String, comp: String) -> morm::Result<()> {
    |                                ----- binding `input` declared here
-17 |     c.select::<P>().filter().q(&format!("name = '{input}'")).all().fetch().await?;
-18 |     c.select::<P>().filter().q(input.as_str()).all().fetch().await?;
-   |     ---------------------------^^^^^----------
+17 |     c.select::<P>().filter().q(&format!("name = '{input}'"), &[]).all().fetch().await?;
+18 |     c.select::<P>().filter().q(input.as_str(), &[]).all().fetch().await?;
+   |     ---------------------------^^^^^---------------
    |     |                          |
    |     |                          borrowed value does not live long enough
    |     argument requires that `input` is borrowed for `'static`
@@ -31,8 +31,8 @@ error[E0597]: `comp` does not live long enough
 error[E0716]: temporary value dropped while borrowed
   --> ui/fail/reads_sql_text_is_static.rs:17:33
    |
-17 |     c.select::<P>().filter().q(&format!("name = '{input}'")).all().fetch().await?;
-   |     ----------------------------^^^^^^^^^^^^^^^^^^^^^^^^^^^-                     - temporary value is freed at the end of this statement
+17 |     c.select::<P>().filter().q(&format!("name = '{input}'"), &[]).all().fetch().await?;
+   |     ----------------------------^^^^^^^^^^^^^^^^^^^^^^^^^^^------                     - temporary value is freed at the end of this statement
    |     |                           |
    |     |                           creates a temporary value which is freed while still in use
    |     argument requires that borrow lasts for `'static`

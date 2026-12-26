@@ -1,0 +1,7 @@
+error[E0515]: cannot return value referencing local variable `rows`
+  --> ui/fail/reads_view_refs_borrow_their_rows.rs:19:5
+   |
+18 |     let r: MOutRef<'_> = rows.get(0).unwrap()?;
+   |                          ---- `rows` is borrowed here
+19 |     Ok(r.name)
+   |     ^^^^^^^^^^ returns a value referencing data owned by the current function
