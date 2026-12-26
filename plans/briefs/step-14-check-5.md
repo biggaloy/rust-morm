@@ -1,6 +1,6 @@
 # Brief: step 14, focused check 5 (fix 4)
 
-Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-14-check-5.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-14-check-5.md` at `2d5fcf2`, nothing blocks, three nits; PR #35 merged as `af4a655`, 2026-12-26. Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-14-check-5.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 

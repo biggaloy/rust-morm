@@ -281,7 +281,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S31-13** (step 32's R-0594): could name the function and test it removes.
 - **S31-14** (PR #39's body): the CI line leaves out the failing `ci` summary job.
 
-### From step 14's focused check 4 (`reviews/step-14-check-4.md`, 2026-12-26), nits (to be fixed in fix 4)
+### From step 14's focused check 4 (`reviews/step-14-check-4.md`, 2026-12-26), nits (fixed in fix 4, `af9b155`)
 
 - **S14-26** (`exec.rs`): the old connection's close wait is capped at 60 s even when `wait_timeout` is longer.
 - **S14-27** (`connect.rs`): cancel sockets use the driver's default keepalives.
@@ -298,4 +298,10 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S31-21** (lint sizes): `Sizes::read`'s rustdoc says every difference from the planner errs toward reporting; false for narrow typmod columns (a never-analyzed 30,000-row table read as 8,476). Correct the doc or count typmod widths.
 - **S31-22** (README, `contracts.md`): a relative `MORM_MIGRATIONS_DIR` also resolves against the loaded file's folder; say so.
 - **S31-23** (PR #39's body): the member-folder question still listed as open; the owner answered (a).
+
+### From step 14's focused check 5 (`reviews/step-14-check-5.md`, 2026-12-26), nits
+
+- **S14-29** (`connect.rs`), owner chose (c) for the hardening pass: when an earlier address's server answer (53300, no TLS, old PgBouncer) is followed by the last address failing another way, keep the per-address list but still retry on 53300, give the `sslmode` notice and the old-PgBouncer `Error::Config` when any address said so.
+- **S14-30** (`connect.rs`): a host name rustls can't use as a server name reads "error communicating with the server" instead of "error performing TLS handshake".
+- **S14-31** (S14-25's tests, CI): a skip only prints and returns, so CI can't show they ran; make a CI-only variable turn the skip into a failure.
 
