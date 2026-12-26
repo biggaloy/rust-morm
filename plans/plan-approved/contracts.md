@@ -666,7 +666,9 @@ Step 28's interface, which `sql!` (step 45) and managed objects (step 35) regist
 
 ## `morm-admin` layout
 
-Each command is its own module, registered in one table, so steps adding commands don't edit the same code. Step 31 creates this dispatcher. It uses no CLI framework.
+Each command is its own module, registered in one table, so steps adding commands don't edit the same code. Step 31 creates this dispatcher. It uses no CLI framework. A command takes a `cli::Context`, whose config loads when the command first asks for it, so an explicit help request (`--help`, `-h`, `help`) works beside a broken `morm.toml`.
+
+Every command that reads `[migrations] dir` resolves a relative one against the Cargo workspace's root, `mgr::workspace_root` (`cargo locate-project --workspace`), never against the current directory or the loaded `morm.toml`'s folder, so it's the same folder from any member's folder and with `MORM_CONFIG` (step 31's review 1, S31-7).
 
 ## Approved key decisions
 
