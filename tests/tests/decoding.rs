@@ -20,7 +20,7 @@ fn since(before: (u64, u64, u64, u64)) -> (u64, u64, u64) {
     (now.0 - before.0, now.1 - before.1, now.2 - before.2)
 }
 
-// covers: T-0347, R-1309
+// covers: T-0347, R-1309, R-0389
 #[tokio::test]
 async fn decoding_follows_the_columns_real_type() {
     let s = scene("r15_decoding", None).await;
@@ -124,4 +124,52 @@ async fn decoding_follows_the_columns_real_type() {
     let last: DOutRef<'_> = refs.get(9_999).unwrap().unwrap();
     assert_eq!((last.id, last.n), (10_000, 10_000));
     assert_eq!(since(c).0, 1);
+
+    // A partial row follows the column's real type the same way (S15-1):
+    // `filter_cols` on the bigint column reads its i32 through the family
+    // decoder, in every ending, with one choice per prepare or unnamed run
+    // and none per row.
+    const F: __DColumns = D::F;
+    let cols = || db.select::<D>().filter_cols((F.id, F.n)).order();
+    for run in 0..3 {
+        let c = morm::__private::counters();
+        let rows = cols().all().fetch().await.unwrap();
+        assert_eq!(rows.len(), 10_000);
+        assert_eq!(rows[9_999], (10_000, 10_000));
+        let (choices, native, family) = since(c);
+        assert!(choices <= 1, "run {run}: {choices} choices");
+        assert_eq!((native, family), (0, 1), "run {run}");
+    }
+    let refs = cols().all().fetch_ref().await.unwrap();
+    assert_eq!(refs.get(4).unwrap().unwrap(), (5, 5));
+    let val = || {
+        db.select::<D>()
+            .filter_cols((F.n,))
+            .by(F.id, &42)
+            .fetch_val()
+    };
+    assert_eq!(val().await.unwrap(), 42);
+    let one = cols().by(F.id, &43).fetch_one().await.unwrap();
+    assert_eq!(one, (43, 43));
+    let mut sum = 0_i64;
+    let streamed = cols()
+        .stream(|(_, n)| {
+            sum += i64::from(n);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!((streamed, sum), (10_000, 50_005_000));
+
+    // And back to integer: each column through its own decoder again.
+    s.sql("ALTER TABLE d ALTER n TYPE integer").await;
+    for run in 0..3 {
+        let c = morm::__private::counters();
+        let rows = cols().all().fetch().await.unwrap();
+        assert_eq!(rows[0], (1, 1));
+        let (choices, native, family) = since(c);
+        assert!(choices <= 1, "run {run}: {choices} choices");
+        assert_eq!((native, family), (1, 0), "run {run}");
+    }
+    assert_eq!(val().await.unwrap(), 42);
 }
