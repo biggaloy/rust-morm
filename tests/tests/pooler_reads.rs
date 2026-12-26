@@ -249,11 +249,12 @@ async fn enum_and_composite_reads_need_no_prepared_statements() {
 }
 
 // Six clients read an enum, a composite and a domain over the enum until at
-// least two server sessions answered: never failing, each value right, the
-// SQL casting each to text, by the server's log. After a hand-run swap that
-// keeps the old type and relabels it, every read by an old client and by a
-// pool opened after it is right. Behind 1.26.1 with the caches on, the same
-// reads are right too.
+// least two server sessions answered: never failing, each value right, and,
+// by the server's log, the SQL is the text the select list already writes,
+// each of those columns cast to text once, no cast added. After a hand-run
+// swap that keeps the old type and relabels it, every read by an old client
+// and by a pool opened after it is right. Behind 1.26.1 with the caches on,
+// the same reads are right and send the same text, no cast added.
 // covers: T-0348, R-1314
 #[tokio::test]
 async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
@@ -268,32 +269,30 @@ async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
                                   (2, 'shipped', ROW('side', NULL), 'paid');",
     )
     .await;
-    // Every column of a type that isn't built in is read from its text.
-    for col in ["\"state\"::text", "\"addr\"::text", "\"dstate\"::text"] {
-        assert!(P15Swap::SELECT.contains(col), "{}", P15Swap::SELECT);
+    // The select list morm writes for the model, in every mode: each column
+    // of a type that isn't built in read from its text, once.
+    let casts = ["\"state\"::text", "\"addr\"::text", "\"dstate\"::text"];
+    for col in casts {
+        assert_eq!(
+            P15Swap::SELECT.matches(col).count(),
+            1,
+            "{}",
+            P15Swap::SELECT
+        );
     }
-    if !caches_off() {
-        // 1.26.1's own instance, the caches on: the reads are right, and the
-        // text is the same, every such column cast to text (open question
-        // in the PR: R-1314's "no cast" with the caches on).
-        let db = pool_on_target(true).await;
-        let mut pids = BTreeSet::new();
-        for _ in 0..4 {
-            let r = futures_util::future::join_all((0..6).map(|_| read_swap(&db))).await;
-            pids.extend(r);
-        }
-        assert!(pids.len() >= 2, "{pids:?}");
-        db.close().await;
-        return;
-    }
+    let in_list = P15Swap::SELECT.matches("::").count();
+    // The caches off (1.20.1) or on (1.26.1's own instance), with a tag of
+    // its own in each, since the server's log holds both runs.
+    let caches = !caches_off();
+    let tag = if caches { "p15.swap.on" } else { "p15.swap" };
     // ALTER SYSTEM can't run inside the simple protocol's implicit
     // transaction of several statements.
     simple_rows(&d, "ALTER SYSTEM SET log_statement = 'all'").await;
     simple_rows(&d, "SELECT pg_reload_conf()").await;
-    let db = pool_on_target(false).await;
+    let db = pool_on_target(caches).await;
     let mut pids = BTreeSet::new();
     for _ in 0..10 {
-        let r = futures_util::future::join_all((0..6).map(|_| read_swap(&db))).await;
+        let r = futures_util::future::join_all((0..6).map(|_| read_swap(&db, tag))).await;
         pids.extend(r);
         if pids.len() >= 2 {
             break;
@@ -301,20 +300,27 @@ async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
     }
     assert!(pids.len() >= 2, "{pids:?}");
     let log = morm_tests::server_log();
-    let sent: Vec<&str> = log
-        .lines()
-        .filter(|l| l.contains("/* p15.swap */"))
-        .collect();
+    let marker = format!("/* {tag} */");
+    let sent: Vec<&str> = log.lines().filter(|l| l.contains(&marker)).collect();
     assert!(!sent.is_empty(), "the reads aren't in the server's log");
     for l in &sent {
-        for col in ["\"state\"::text", "\"addr\"::text", "\"dstate\"::text"] {
-            assert!(l.contains(col), "{l}");
+        // The same text the select list already writes, whole, and no cast
+        // added: the statement has only its select list's casts.
+        let sql = &l[l.find(&marker).unwrap()..];
+        assert!(sql.contains(P15Swap::SELECT), "{l}");
+        assert_eq!(sql.matches("::").count(), in_list, "{l}");
+        for col in casts {
+            assert_eq!(sql.matches(col).count(), 1, "{l}");
         }
     }
     // ALTER SYSTEM can't run inside the simple protocol's implicit
     // transaction of several statements.
     simple_rows(&d, "ALTER SYSTEM RESET log_statement").await;
     simple_rows(&d, "SELECT pg_reload_conf()").await;
+    if caches {
+        db.close().await;
+        return;
+    }
     // The swap, as a migration's tx step makes it: the old type kept and
     // relabelled, the column changed, then the reset and a raised
     // generation.
@@ -353,11 +359,11 @@ async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
     simple_rows(&d, &swap).await;
     // Old clients, then a pool opened after the swap.
     for _ in 0..3 {
-        futures_util::future::join_all((0..6).map(|_| read_swap(&db))).await;
+        futures_util::future::join_all((0..6).map(|_| read_swap(&db, "p15.swap"))).await;
     }
     let fresh = pool_on_target(false).await;
     for _ in 0..3 {
-        futures_util::future::join_all((0..6).map(|_| read_swap(&fresh))).await;
+        futures_util::future::join_all((0..6).map(|_| read_swap(&fresh, "p15.swap"))).await;
     }
     db.close().await;
     fresh.close().await;
@@ -376,11 +382,11 @@ async fn pool_on_target(caches: bool) -> Db {
 }
 
 /// T-0348's read: both rows, each value right, and the pid that answered.
-async fn read_swap(db: &Db) -> i32 {
+async fn read_swap(db: &Db, tag: &'static str) -> i32 {
     let rows = db
         .select::<P15Swap>()
         .filter()
-        .tag("p15.swap")
+        .tag(tag)
         .order()
         .all()
         .fetch()

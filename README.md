@@ -182,6 +182,12 @@ use morm as _;
 > - **What you give up:** being told the column wasn't unique.
 > - **How to proceed:** use them on unique columns; for several rows use `get_all_by(..)` or `select()` with `.limit(n)`, and `.exists()` or `.count()` to test for rows.
 
+> **Behind a pooler with morm's caches off, a column of your own extension type with no text form can fail every read.** With `pooler = "transaction"` and both `statement_cache` and `shape_cache` at `0`, as behind a PgBouncer that keeps no prepared statements, such as 1.20.1, every statement runs unnamed. morm reads each enum, composite and domain over one, and a `String` field on a type it doesn't know, as `::text`, so the driver never looks a type up. A type of your own whose `impl morm::SqlType` is for an extension's type read in binary, such as PostGIS's `geometry`, has `READ_AS = ""`, so morm adds no cast and its column comes back as that type. tokio-postgres then looks the type up through a named statement of its own, prepared once per client, which another server session doesn't have, and the read can fail with `26000` (prepared statement does not exist), at random, depending on which server session answers.
+>
+> - **When it's right:** never behind such a pooler. With the caches on behind a PgBouncer that keeps prepared statements (1.21 or later, `max_prepared_statements` above `0`), or straight to Postgres, the lookup's statement stays on its session and the read works.
+> - **What you give up:** morm can't cast such a type to text for you, since its `FromSql` reads the binary form, so the select list stays the same text in every mode.
+> - **How to proceed:** behind a pooler with no prepared statements, give the type a text form: set `READ_AS = "text"` and read Postgres's text form in its `FromSql`, or make the field a `String` with `#[col(sql = "<type>")]`, which morm reads as `::text`; or use a PgBouncer that keeps prepared statements and turn the caches on.
+
 > **`[lint] accept` silences a `lint` finding.** `mgr lint` leaves out each finding whose key, `<rule>:<subject>` as it prints them, `[lint] accept` in `morm.toml` lists, such as `"redundant-index:public.orders.orders_customer"`.
 >
 > - **When it's right:** when you've looked at the finding and the risk is one you mean to take, such as a rewrite of a table you know is quiet when it runs.
