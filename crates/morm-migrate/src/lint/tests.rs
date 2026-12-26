@@ -51,6 +51,17 @@ fn a_column_name_splits_into_words() {
     assert_eq!(secret_word("apiKeyId"), Some("apikey"));
     assert_eq!(secret_word("api_version"), None);
     assert_eq!(secret_word("keyApi"), None);
+    // Plurals match: the word with an `s` after it, and `api` then `keys`.
+    assert_eq!(secret_word("passwords"), Some("password"));
+    assert_eq!(secret_word("refresh_tokens"), Some("token"));
+    assert_eq!(secret_word("client_secrets"), Some("secret"));
+    assert_eq!(secret_word("api_keys"), Some("apikey"));
+    assert_eq!(secret_word("apiKeys"), Some("apikey"));
+    assert_eq!(secret_word("apikeys"), Some("apikey"));
+    assert_eq!(secret_word("max_tokens"), Some("token"));
+    assert_eq!(secret_word("secretary_id"), None);
+    assert_eq!(secret_word("tokenizer"), None);
+    assert_eq!(secret_word("api_keyring"), None);
 }
 
 // covers: R-0318
@@ -241,10 +252,15 @@ fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
             column("apiKey", "text", false, false),
             column("auth_token", "jsonb", false, false),
             column("recovery_token", "varchar(64)[]", false, false),
+            column("passwords", "text", false, false),
+            column("refresh_tokens", "text[]", false, false),
+            column("api_keys", "jsonb", false, false),
+            column("apiKeys", "text", false, false),
+            column("client_secrets", "jsonb", false, false),
             column("name", "text", false, false),
             // Quiet: no word is a secret's, or the type holds no text.
             column("secretary_id", "text", false, false),
-            column("max_tokens", "text", false, false),
+            column("max_tokens", "integer", false, false),
             column("tokenizer", "text", false, false),
             column("token_count", "integer", false, false),
             column("password_changed_at", "timestamptz", false, false),
@@ -284,6 +300,11 @@ fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
             "secret-name:app.account.apiKey",
             "secret-name:app.account.auth_token",
             "secret-name:app.account.recovery_token",
+            "secret-name:app.account.passwords",
+            "secret-name:app.account.refresh_tokens",
+            "secret-name:app.account.api_keys",
+            "secret-name:app.account.apiKeys",
+            "secret-name:app.account.client_secrets",
             "unbounded-decimal:public.prices.a",
             "unbounded-decimal:public.prices.b",
             "unbounded-decimal:public.prices.c",
@@ -297,8 +318,8 @@ fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
         found[0].message
     );
     assert!(
-        found[7].message.contains("morm::Numeric"),
+        found[12].message.contains("morm::Numeric"),
         "{}",
-        found[7].message
+        found[12].message
     );
 }

@@ -261,8 +261,9 @@ pub fn schema(schema: &Schema) -> Vec<Finding> {
 }
 
 /// The words, in lowercase, that make a column named like a secret when
-/// one of its name's words ([`name_words`]) is one of them (R-0263); a
-/// word `api` followed by `key` counts as `apikey`.
+/// one of its name's words ([`name_words`]) is one of them or its plural,
+/// the word with an `s` after it (R-0263); a word `api` followed by `key`
+/// or `keys` counts as `apikey` or `apikeys`.
 pub const SECRET_NAMES: &[&str] = &["password", "token", "secret", "apikey"];
 
 /// The type keys ([`morm_core::cast::type_key`]) of the column types that
@@ -303,16 +304,25 @@ pub fn name_words(name: &str) -> Vec<String> {
     words
 }
 
-/// The word of [`SECRET_NAMES`] a column named `name` is named like, if any.
+/// The word of [`SECRET_NAMES`] a column named `name` is named like, if
+/// any: one of its words is that word or its plural, `api` followed by
+/// `key` or `keys` read as one word.
 fn secret_word(name: &str) -> Option<&'static str> {
     let words = name_words(name);
     words.iter().enumerate().find_map(|(i, w)| {
-        let w = if w == "api" && words.get(i + 1).is_some_and(|k| k == "key") {
-            "apikey"
-        } else {
-            w.as_str()
+        let joined;
+        let w = match words.get(i + 1) {
+            Some(k) if w == "api" && (k == "key" || k == "keys") => {
+                joined = format!("api{k}");
+                joined.as_str()
+            }
+            _ => w.as_str(),
         };
-        SECRET_NAMES.iter().copied().find(|s| *s == w)
+        let singular = w.strip_suffix('s').unwrap_or(w);
+        SECRET_NAMES
+            .iter()
+            .copied()
+            .find(|s| *s == w || *s == singular)
     })
 }
 

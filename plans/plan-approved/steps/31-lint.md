@@ -44,7 +44,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Views and groups / Public input and output
 
-- **R-0263** `lint` warns about columns named like `password`, `token`, `secret` or `api_key` that aren't `secret`: `#[col(secret)]` reaches it as the manifest column's `secret` flag. A name is matched by its whole words, split at `_`, `-` and changes of case and lowercased, `api` followed by `key` counting as `apikey`, so `apiKey` matches and `secretary_id` and `max_tokens` don't, and only on a column whose type can hold text, `text`, `varchar`, `char`, `citext`, `bytea`, `json`, `jsonb` or a list of one, so `token_count integer` doesn't. Owner decisions: step 31's question 1 and review 1's S31-6.
+- **R-0263** `lint` warns about columns named like `password`, `token`, `secret` or `api_key` that aren't `secret`: `#[col(secret)]` reaches it as the manifest column's `secret` flag. A name is matched by its whole words, split at `_`, `-` and changes of case and lowercased: a word that is `password`, `token`, `secret` or `apikey`, or one of them with an `s` after it, `api` followed by `key` or `keys` counting as `apikey` or `apikeys`, so `apiKey`, `passwords`, `refresh_tokens`, `api_keys` and `apiKeys` match and `secretary_id` and `tokenizer` don't, and only on a column whose type can hold text, `text`, `varchar`, `char`, `citext`, `bytea`, `json`, `jsonb` or a list of one, so `token_count integer` and `max_tokens integer` don't. Owner decisions: step 31's question 1 and review 1's S31-6 and review 2's S31-16.
 
 ### Indexes
 
