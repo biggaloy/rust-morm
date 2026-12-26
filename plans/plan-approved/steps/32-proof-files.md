@@ -51,6 +51,9 @@ Owned elsewhere, and quoted so this step needs no other file. Nothing here needs
 
 - Running migrations (step 33)
 - Answering a decision at `migrate` (step 33) and `rollback` (step 34)
+- Deciding a migration's `phase`: `meta.json` holds `phase` as `null` until step 41 decides it. Owner decision: step 32's question 1.
+- Asking about a down's lossy changes: `makemigrations` asks about the up's only, and `rollback` refuses a lossy down unless `--accept-data-loss` is given (step 34). Owner decision: step 32's question 2.
+- Rename evidence about rows and sizes, which reads "not known on scratch", since scratch holds no rows: `migrate`'s preflight reads them on the live database (step 33). Owner decision: step 32's question 3.
 
 ## Requirements
 
@@ -66,7 +69,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Migrations / Decisions
 
-**R-0587** Every rename, retire, purge, lossy change and missing backfill is a decision with an id, evidence (type match, name similarity, row presence, dependents, size) and options. They're answered interactively, by `--decide ID=OPT`, or by file. `--json` suits CI and agents. `was` is a pre-answered rename, ignored once the old name is gone. An op can declare decisions of its own through this same flow, so later steps add kinds such as enum value changes.
+**R-0587** Every rename, retire, purge, lossy change and missing backfill is a decision with an id, evidence (type match, name similarity, row presence, dependents, size) and options. They're answered interactively, by `--decide ID=OPT`, or by file. `--json` suits CI and agents. `was` is a pre-answered rename, ignored once the old name is gone. An op can declare decisions of its own through this same flow, so later steps add kinds such as enum value changes. A table's rename also renames, in the up, the table's key, constraint, index and sequence names that follow morm's naming from the old table name to the same names from the new one, and a column's rename, alone or with its table's, the names morm derived from the old column name to the same names from the new one: its `serial` or identity sequence, which the default's `nextval` follows, the unique, index, foreign key and check names of that one column, and Postgres 18's `NOT NULL` name. The down renames them back, and a name a user wrote by hand is left alone. Owner decisions: step 32's questions 4 and 5.
 
 **R-0588** Exit codes: `0` ok, `1` error or drift, `2` refused by a guard, `3` open decisions. A run with both a refusal and an open decision exits `2`, because answering the decision wouldn't let it through.
 

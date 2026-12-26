@@ -248,12 +248,21 @@ jobs:
       # inverse, with rows and without, the end-to-end check, and
       # identity's op (T-0274). The grep fails the step unless the op tests
       # ran and passed, so a run of zero tests can't pass it (T-0135).
-      # covers: T-0327, R-1286, T-0135
+      # Step 32's end-to-end check, makemigrations writing the same files on
+      # a rerun and nothing when a proof part fails, and T-0209's and
+      # T-0210's tests, on each of Postgres 15 to 18, which the greps prove
+      # ran.
+      # covers: T-0327, R-1286, T-0135, R-0589, T-0209, T-0210
       - name: Migration suite
         shell: bash
         run: |
           cargo test --locked -p morm-migrate --all-features 2>&1 | tee migrate.out
           grep -q "test every_op_and_its_inverse_move_a_database_between_both_states ... ok" migrate.out
+          grep -q "test a_changed_model_writes_the_same_files_and_a_failed_proof_none ... ok" migrate.out
+          grep -q "test decision_ids_hold_across_runs_and_change_with_their_source ... ok" migrate.out
+          grep -q "test a_refusal_and_an_open_decision_together ... ok" migrate.out
+          grep -q "test a_table_rename_carries_the_names_morm_gave_it ... ok" migrate.out
+          grep -q "test a_column_rename_carries_the_names_morm_gave_it ... ok" migrate.out
           cargo test --locked -p morm-migrate --no-default-features --features postgres-tests
       # Step 31's end-to-end check: `mgr lint` replays a migration chain and
       # builds models on this server as its scratch server, and with --url

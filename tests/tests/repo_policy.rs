@@ -382,6 +382,19 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm-migrate --all-features 2>&1 | tee migrate.out",
                 "grep -q \"test every_op_and_its_inverse_move_a_database_between_both_states ... \
                  ok\" migrate.out",
+                // Step 32: makemigrations' end-to-end check, T-0209's and
+                // T-0210's tests, and a table's and a column's rename's
+                // carried names on Postgres 15 to 18, which the greps prove
+                // ran.
+                "grep -q \"test a_changed_model_writes_the_same_files_and_a_failed_proof_none ... \
+                 ok\" migrate.out",
+                "grep -q \"test decision_ids_hold_across_runs_and_change_with_their_source ... \
+                 ok\" migrate.out",
+                "grep -q \"test a_refusal_and_an_open_decision_together ... ok\" migrate.out",
+                "grep -q \"test a_table_rename_carries_the_names_morm_gave_it ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_column_rename_carries_the_names_morm_gave_it ... ok\" \
+                 migrate.out",
                 "cargo test --locked -p morm-migrate --no-default-features --features \
                  postgres-tests",
                 // Step 31: `mgr lint` end to end, which the grep proves ran.
