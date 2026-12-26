@@ -24,7 +24,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 31:** done, PR #39 merged as `2ddb2dc` on 2026-12-27.
 - **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. **Running:** build part 2, `briefs/step-32-part-2.md` (no new IDs); then review 1.
 - **Flaky test fix:** **Running:** `briefs/fix-scratch-flake.md` (step 29's autovacuum drop test); then merge, and the open PRs take main in.
-- **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. **Running:** build part 2, `briefs/step-15-part-2.md` (IDs from R-1316, T-0349); then review 1. Then 16 and 17.
+- **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. Part 2 done (head `13d75cc`). **Running:** review 1, `briefs/step-15-review-1.md` (IDs from R-1316, T-0349 for its fix round). Then 16 and 17.
 - **Step 56:** done. PR #33 merged 2026-12-24 as `17c9ecf` after three reviews, fix rounds 1 to 4 and focused check 5 (INDEX Decisions from "Step 56 built" to "Step 56's focused check 5 and merge"). New IDs R-1308, T-0343 to T-0346.
 - **Step 14:** done, PR #35 merged as `af4a655` on 2026-12-26.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.

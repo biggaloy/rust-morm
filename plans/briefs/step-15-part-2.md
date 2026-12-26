@@ -1,6 +1,6 @@
 # Brief: step 15, build part 2 (the owner's answers)
 
-Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-15-reads` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `13d75cc`, CI green, R-0387, R-1314, T-0295, T-0348 changed, one question, 2026-12-27. Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-15-reads` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

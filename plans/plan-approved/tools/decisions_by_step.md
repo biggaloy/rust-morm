@@ -587,7 +587,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -607,6 +607,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15 built (2026-12-27) (IDs here: R-1309)
 - in text: Step 15's questions (2026-12-27) (IDs here: R-0387, R-1314, T-0348)
+- in text: Step 15's part 2 (2026-12-27) (IDs here: R-0387, R-1314, T-0348)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
@@ -1100,7 +1101,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-78 Decisions; 0 read, 78 in text.
+79 Decisions; 0 read, 79 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1176,6 +1177,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1195, T-0272)
+- in text: Step 15's part 2 (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
@@ -1209,13 +1211,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 45: `sql!`, `check-sql`, test support and the loop detector
 
-7 Decisions; 0 read, 7 in text.
+8 Decisions; 0 read, 8 in text.
 
 - in text: Step 02's proofs, DA to DE (names the step; spans: 12 here; `db.transaction(f).retry(n)` in 02; `spikes/` in 02)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0431, T-0296; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1243, T-0303; spans: 5 here; 3 explained below)
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1243; spans: 5 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `standard_conforming_strings` in 12, 14, 20, 39, 50, 52, 59; `standard_conforming_strings = on` in 14, 20, 39, 59)
 - in text: Step 15's questions (2026-12-27) (IDs here: T-0295)
+- in text: Step 15's part 2 (2026-12-27) (IDs here: R-1232, T-0295)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0431)
 
