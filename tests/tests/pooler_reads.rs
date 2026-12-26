@@ -138,6 +138,18 @@ const TYPES: &str = "
 
 /// Each answering server session's pid, and whether it holds a statement
 /// the driver prepared: through `db`, `rounds` times from `clients` clients.
+/// How many server sessions each PgBouncer here keeps for the test
+/// database: `default_pool_size` in `.github/pgbouncer/*.ini`.
+const SERVER_POOL: usize = 3;
+
+/// How many server sessions answered in `seen`.
+fn server_pids(seen: &BTreeSet<(i32, i64)>) -> usize {
+    seen.iter()
+        .map(|(pid, _)| pid)
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
 async fn sessions(db: &Db, clients: usize, rounds: usize) -> BTreeSet<(i32, i64)> {
     let mut seen = BTreeSet::new();
     for _ in 0..rounds {
@@ -159,8 +171,9 @@ async fn sessions(db: &Db, clients: usize, rounds: usize) -> BTreeSet<(i32, i64)
 // Eight clients each read 50 times by get, a list and filter_cols, a model
 // with an enum, an enum array, a composite, a composite array, a domain over
 // an enum, a list of a domain over integer and a String on citext: every
-// read decodes, none fails, on at least two server sessions, and no server
-// session holds a statement the driver prepared to look a type up.
+// read decodes, none fails, on at least two server sessions, and none of the
+// pool's three server sessions, each sampled until it answered, holds a
+// statement the driver prepared to look a type up.
 // covers: T-0304, R-1314
 #[tokio::test]
 async fn enum_and_composite_reads_need_no_prepared_statements() {
@@ -240,7 +253,20 @@ async fn enum_and_composite_reads_need_no_prepared_statements() {
     .await;
     let pids: BTreeSet<i32> = pids.into_iter().flatten().collect();
     assert!(pids.len() >= 2, "{which}: {pids:?}");
-    let seen = sessions(&db, 8, 10).await;
+    // Sample until every server session in the pooler's pool answered, with
+    // a bound on tries, so the check covers all of them (S15-7).
+    let mut seen = BTreeSet::new();
+    for _ in 0..20 {
+        seen.extend(sessions(&db, 8, 5).await);
+        if server_pids(&seen) >= SERVER_POOL {
+            break;
+        }
+    }
+    assert!(
+        server_pids(&seen) >= SERVER_POOL,
+        "{which}: only {} of the pool's {SERVER_POOL} server sessions answered: {seen:?}",
+        server_pids(&seen)
+    );
     assert!(
         seen.iter().all(|(_, prepared)| *prepared == 0),
         "{which}: a server session holds a statement the driver prepared: {seen:?}"
