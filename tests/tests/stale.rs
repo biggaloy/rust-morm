@@ -946,6 +946,13 @@ const F_DECLARE: &str = "CREATE FUNCTION f_declare(p text) RETURNS text LANGUAGE
 const F_BAD: &str = "CREATE TABLE bad (v text); INSERT INTO bad VALUES ('_morm_retired_x'); \
      CREATE FUNCTION f_bad() RETURNS text LANGUAGE plpgsql AS \
      $$ DECLARE v st; BEGIN SELECT b.v INTO v FROM bad b; RETURN v::text; END $$";
+/// `slow_exit(n)` makes `n` temporary tables on the session that calls it,
+/// which its server process drops as it exits, so that process ends well
+/// after the client has closed the connection (review 3's S14-22).
+const F_SLOW_EXIT: &str = "CREATE FUNCTION slow_exit(n int) RETURNS int LANGUAGE plpgsql AS \
+     $$ BEGIN FOR i IN 1..n LOOP \
+     EXECUTE format('CREATE TEMP TABLE slow_%s (a int, b text)', i); \
+     END LOOP; RETURN n; END $$";
 
 // covers: R-0981, T-0311
 #[tokio::test]
@@ -986,14 +993,17 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     // open at the epoch's start, one after another: five connection
     // attempts for four replacements, the first beside its old connection
     // refused with 53300, the other three in their slots.
+    // Each of the four makes 400 temporary tables first, so its server
+    // process exits slowly once closed: an open in its slot waits for that
+    // exit, and the role limit never refuses it (review 3's S14-22).
     let (s, first) = setup("limit_five", None, "max = 1\n").await;
     drop(first);
     s.sql(&format!(
-        "{F_BAD}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
+        "{F_BAD}; {F_SLOW_EXIT}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
     ))
     .await;
     let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"5s\"\n").await;
-    warm(&db, 4, "SELECT 1").await;
+    warm(&db, 4, "SELECT slow_exit(400)").await;
     let authorized = format!("connection authorized: user={role} database={}", s.name);
     let (r0, a0) = (logged(&refused), logged(&authorized));
     // Four calls on four connections, failing 0.4 s apart, all inside the
@@ -1008,7 +1018,7 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     assert_eq!(
         (logged(&refused) - r0, logged(&authorized) - a0),
         (1, 5),
-        "five attempts, each logged as authorized before the role limit is checked: the first beside its old connection refused, the other four in slots"
+        "five attempts, each logged as authorized before the role limit is checked: the first beside its old connection refused, the other four in slots, each after its old connection's slow exit"
     );
     // Once the epoch has ended, the next replacement tries beside its old
     // connection first again.
@@ -1692,20 +1702,34 @@ async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_a
     let f = "SELECT f_declare('a') || ':' || pg_backend_pid()";
     // The pool at its max of one; then the budget at one too, by `processes`
     // set to the budget's numerator, so no extra fits beside it.
+    // In the third case the old connection first makes 800 temporary
+    // tables, so its server process exits slowly once closed: the new one
+    // still opens only after it has gone (review 3's S14-22).
     let whole = budget_numerator().await;
-    for (name, pool, room) in [
-        ("slot_room", "max = 1\nmin = 1\n".to_owned(), true),
+    for (name, pool, room, slow) in [
+        ("slot_room", "max = 1\nmin = 1\n".to_owned(), true, false),
         (
             "slot_full",
             format!("max = 1\nmin = 1\nprocesses = {whole}\n"),
             false,
+            false,
+        ),
+        (
+            "slot_full_slow",
+            format!("max = 1\nmin = 1\nprocesses = {whole}\n"),
+            false,
+            true,
         ),
     ] {
         let (s, db) = setup(name, None, &pool).await;
         assert_eq!(db.__limits().1, 1, "{name}");
         s.sql(F_DECLARE).await;
+        s.sql(F_SLOW_EXIT).await;
         let first = call(&db, f).await.unwrap();
         let old: i32 = first.split(':').nth(1).unwrap().parse().unwrap();
+        if slow {
+            assert_eq!(call(&db, "SELECT slow_exit(800)::text").await.unwrap(), "800");
+        }
         swap(&s.client().await, true, true, false).await;
         let answer = call(&db, f).await.unwrap();
         let (label, new) = answer.split_once(':').unwrap();
@@ -1880,4 +1904,63 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     assert!(morm::__private::take_extra(&a));
     morm::__private::give_extra(&a);
     drop((b, a, s));
+}
+
+// covers: R-0981, R-0650, R-0652, T-0311
+#[tokio::test]
+async fn a_pool_started_while_an_extra_fills_the_budget_waits_for_it_then_opens_unmarked() {
+    // Review 3's S14-23, the owner's choice (b): a budget of 3, two pools at
+    // max 1, and one's momentary extra open. A third pool, which would find
+    // nothing left only because of that extra, waits until it's given back,
+    // then opens at max 1 with no mark over the budget; a fourth, which then
+    // finds the pools' max values filling the budget, keeps 1 over it with
+    // the warning, and isn't refused.
+    let _disconnections = DISCONNECTIONS.lock().await;
+    let whole = budget_numerator().await;
+    let processes = whole / 3;
+    let (s, a) = setup(
+        "extra_wait",
+        None,
+        &format!(
+            "max = 1\nmin = 1\nprocesses = {processes}\n\n[pools.b]\nmax = 1\nmin = 1\n\n\
+             [pools.c]\nmax = 1\nmin = 1\n\n[pools.d]\nmax = 1\nmin = 1\n"
+        ),
+    )
+    .await;
+    let b = a.pool("b").await.unwrap();
+    assert_eq!((a.__limits().1, b.__limits().1), (1, 1));
+    assert!(morm::__private::take_extra(&a), "room for one extra");
+    let capture = morm_core::warn::Capture::start();
+    let c = {
+        let c = a.pool("c");
+        let mut c = std::pin::pin!(c);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), c.as_mut())
+                .await
+                .is_err(),
+            "c waits while a's extra fills the budget"
+        );
+        morm::__private::give_extra(&a);
+        tokio::time::timeout(Duration::from_secs(10), c)
+            .await
+            .expect("c starts once the extra is given back")
+            .unwrap()
+    };
+    assert_eq!(c.__limits().1, 1);
+    let warnings = capture.finish();
+    assert!(
+        warnings.iter().all(|w| !w.contains("over the connection budget")),
+        "{warnings:?}"
+    );
+    let capture = morm_core::warn::Capture::start();
+    let d = a.pool("d").await.expect("d opens, keeping 1 over the budget");
+    assert_eq!(d.__limits().1, 1);
+    let warnings = capture.finish();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("pool `d` keeps 1 connection over the connection budget")),
+        "{warnings:?}"
+    );
+    drop((d, c, b, a, s));
 }
