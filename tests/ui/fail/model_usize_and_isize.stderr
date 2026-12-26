@@ -64,46 +64,14 @@ error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::Fr
              i64
              i8
              u32
-note: required by a bound in `morm::__private::ReadFromSql::read`
+note: required by a bound in `morm::__private::ReadFromSql::accepts`
   --> $WORKSPACE/crates/morm/src/decode.rs
    |
-   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
-   |        ---- required by a bound in this associated function
-...
+   |     fn accepts<'r, const C: u32>(ty: &Type) -> bool
+   |        ------- required by a bound in this associated function
+   |     where
    |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: the associated function or constant `LIST_CAST` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
-  --> ui/fail/model_usize_and_isize.rs:18:1
-   |
-18 | #[model]
-   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<usize>` due to unsatisfied trait bounds
-   |
-  ::: $WORKSPACE/crates/morm/src/decode.rs
-   |
-   | pub struct Probe<T: ?Sized>(PhantomData<T>);
-   | --------------------------- doesn't satisfy `_: ListOf`
-   |
-   = note: the following trait bounds were not satisfied:
-           `usize: SqlType`
-           which is required by `morm::__private::Probe<usize>: morm::__private::ListOf`
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: the associated function or constant `LIST_CARRIER` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
-  --> ui/fail/model_usize_and_isize.rs:18:1
-   |
-18 | #[model]
-   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<usize>` due to unsatisfied trait bounds
-   |
-  ::: $WORKSPACE/crates/morm/src/decode.rs
-   |
-   | pub struct Probe<T: ?Sized>(PhantomData<T>);
-   | --------------------------- doesn't satisfy `_: ListOf`
-   |
-   = note: the following trait bounds were not satisfied:
-           `usize: SqlType`
-           which is required by `morm::__private::Probe<usize>: morm::__private::ListOf`
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::accepts`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
@@ -144,14 +112,46 @@ error[E0277]: the trait bound `usize: morm::__private::tokio_postgres::types::Fr
              i64
              i8
              u32
-note: required by a bound in `morm::__private::ReadFromSql::accepts`
+note: required by a bound in `morm::__private::ReadFromSql::read`
   --> $WORKSPACE/crates/morm/src/decode.rs
    |
-   |     fn accepts<'r, const C: u32>(ty: &Type) -> bool
-   |        ------- required by a bound in this associated function
-   |     where
+   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ---- required by a bound in this associated function
+...
    |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::accepts`
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the associated function or constant `LIST_CAST` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
+  --> ui/fail/model_usize_and_isize.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<usize>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: ListOf`
+   |
+   = note: the following trait bounds were not satisfied:
+           `usize: SqlType`
+           which is required by `morm::__private::Probe<usize>: morm::__private::ListOf`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the associated function or constant `LIST_CARRIER` exists for struct `morm::__private::Probe<usize>`, but its trait bounds were not satisfied
+  --> ui/fail/model_usize_and_isize.rs:18:1
+   |
+18 | #[model]
+   | ^^^^^^^^ associated function or constant cannot be called on `morm::__private::Probe<usize>` due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/decode.rs
+   |
+   | pub struct Probe<T: ?Sized>(PhantomData<T>);
+   | --------------------------- doesn't satisfy `_: ListOf`
+   |
+   = note: the following trait bounds were not satisfied:
+           `usize: SqlType`
+           which is required by `morm::__private::Probe<usize>: morm::__private::ListOf`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `len`'s type `Len` isn't a type morm can store in a column: it doesn't implement `morm::SqlType`

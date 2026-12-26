@@ -13,6 +13,9 @@ error[E0277]: the trait bound `&mut String: Clone` is not satisfied in `{async c
    = help: within `{async closure@$DIR/ui/fail/retry_needs_a_clone_closure.rs:9:22: 9:38}`, the trait `Clone` is not implemented for `&mut String`
 help: the trait `Clone` is implemented for `String`
   --> $RUST/alloc/src/string.rs
+   |
+   | impl Clone for String {
+   | ^^^^^^^^^^^^^^^^^^^^^
    = note: `Clone` is implemented for `&String`, but not for `&mut String`
 note: required because it's used within this closure
   --> ui/fail/retry_needs_a_clone_closure.rs:9:22

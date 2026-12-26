@@ -31,7 +31,8 @@ error[E0080]: evaluation panicked: model `GeneratedClash`: two of its constraint
 note: inside `morm::__private::no_shared_name`
   --> $RUST/core/src/panic.rs
    |
-   = note: the failure occurred here
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
    |
   ::: $WORKSPACE/crates/morm/src/schema_support.rs
    |
