@@ -705,12 +705,18 @@ impl Sizes {
     /// 24-byte header, a row's width being its fixed-width columns'
     /// lengths, 32 for each other column, and 28 bytes of header and
     /// pointer. It differs from the planner in three ways: a column with a
-    /// typmod, such as `varchar(255)`, counts 32 bytes rather than its
-    /// typmod's width; a table under 10 pages isn't raised to 10; and the
-    /// table's `fillfactor` is ignored, so a table with a fillfactor under
-    /// 100 that was never analyzed is over-counted (by 2 at 50). Each errs
-    /// toward reporting, apart from the 10-page floor, which only touches
-    /// tables far under any bound.
+    /// typmod, such as `varchar(255)`, counts 32 bytes rather than the
+    /// width the planner takes from its typmod; a table under 10 pages
+    /// isn't raised to 10; and the table's `fillfactor` is ignored, so a
+    /// table with a fillfactor under 100 that was never analyzed is
+    /// over-counted (by 2 at 50). The typmod one cuts both ways: a typmod
+    /// wider than 32 bytes over-counts rows, and a narrower one, such as
+    /// `varchar(4)` (20 bytes to the planner) or `char(2)` (12),
+    /// under-counts them, so a never-analyzed table of narrow columns can
+    /// be judged smaller than the planner would judge it. The 10-page
+    /// floor only touches tables far under any bound. Until a table is
+    /// analyzed, the estimate is only an estimate either way; the README
+    /// says to run `ANALYZE` first.
     pub async fn read(client: &impl GenericClient) -> Result<Sizes> {
         let rows = client
             .query(
