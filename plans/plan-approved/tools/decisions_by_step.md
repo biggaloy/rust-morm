@@ -901,7 +901,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 31: `lint`
 
-11 Decisions; 0 read, 11 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -914,6 +914,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-0263, R-0619)
 - in text: Step 31's review 2 (2026-12-26) (names the step)
 - in text: Step 31's review 2 choices (2026-12-26) (names the step)
+- in text: Step 31's fix round 2 (2026-12-26) (IDs here: R-0263, R-0619)
+- in text: Step 31's fix round 2 question (2026-12-26) (names the step)
 
 ## Step 32: Proof pipeline, files and decisions
 
