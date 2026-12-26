@@ -206,12 +206,6 @@ use morm as _;
 > - **What you give up:** a check of values the table leaves out, and of tables that get no rows.
 > - **How to proceed:** read each decision's evidence, and run a risky migration on a copy of production before production.
 
-> **A table renamed through a decision or `was` keeps its key's and constraints' old names.** Postgres renames the table and nothing else, so a key named `<old>_pkey` doesn't match the model's `<new>_pkey`, and the migration drops and adds the key again, which `lint` reports as a table scan.
->
-> - **When it's right:** for a table no foreign key references, where the key is rebuilt in the same step.
-> - **What you give up:** a rename that only renames, and the scan under the table's lock.
-> - **How to proceed:** accept the finding's key in `[lint] accept`, or give the key the old name in the model.
-
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
