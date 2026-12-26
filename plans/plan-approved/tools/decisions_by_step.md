@@ -465,7 +465,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-112 Decisions; 0 read, 112 in text.
+113 Decisions; 0 read, 113 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -574,6 +574,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's focused fix 3 (2026-12-26) (IDs here: R-0981, R-1270, T-0311)
 - in text: Step 14's focused check 4 (2026-12-26) (names the step)
 - in text: Step 14's focused check 4 choice (2026-12-26) (names the step)
+- in text: Step 14's focused fix 4 (2026-12-26) (names the step)
 - in text: Step 31's build part 2 (2026-12-26) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
