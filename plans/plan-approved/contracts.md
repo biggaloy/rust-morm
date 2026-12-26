@@ -668,7 +668,7 @@ Step 28's interface, which `sql!` (step 45) and managed objects (step 35) regist
 
 Each command is its own module, registered in one table, so steps adding commands don't edit the same code. Step 31 creates this dispatcher. It uses no CLI framework. A command takes a `cli::Context`, whose config loads when the command first asks for it, so an explicit help request (`--help`, `-h`, `help`) works beside a broken `morm.toml`.
 
-Every command that reads `[migrations] dir` resolves a relative one against the Cargo workspace's root, `mgr::workspace_root` (`cargo locate-project --workspace`), never against the current directory or the loaded `morm.toml`'s folder, so it's the same folder from any member's folder and with `MORM_CONFIG` (step 31's review 1, S31-7).
+Every command that reads `[migrations] dir` resolves a relative one with `cli::migrations_dir`: against the folder of the `morm.toml` that was loaded, the file `MORM_CONFIG` names or the current directory's, and against the current directory when none was loaded. It never asks cargo, so `migrate`, `rollback`, `status` and `purge` resolve it on a production host with no Rust toolchain (step 33). A `MORM_CONFIG` naming the workspace root's `morm.toml` finds the same folder from any member's folder. A command that says the folder names it in full (step 31's review 1, S31-7, and review 2, S31-17).
 
 ## Approved key decisions
 
