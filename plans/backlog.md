@@ -281,3 +281,15 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S31-13** (step 32's R-0594): could name the function and test it removes.
 - **S31-14** (PR #39's body): the CI line leaves out the failing `ci` summary job.
 
+### From step 14's focused check 4 (`reviews/step-14-check-4.md`, 2026-12-26), nits (to be fixed in fix 4)
+
+- **S14-26** (`exec.rs`): the old connection's close wait is capped at 60 s even when `wait_timeout` is longer.
+- **S14-27** (`connect.rs`): cancel sockets use the driver's default keepalives.
+- **S14-28** (`connect.rs`): a `target_session_attrs` refusal reads "error communicating with the server".
+
+### From step 31's review 2 (`reviews/step-31-review-2.md`, 2026-12-26), nits (to be fixed in fix round 2)
+
+- **S31-18** (lint sizes): the row estimate ignores fillfactor; over-counts, should be documented.
+- **S31-19** (`morm-admin`): `mgr lint help` is refused.
+- **S31-20** (PR #39's body): earlier sections describe the code before fix round 1.
+
