@@ -188,11 +188,29 @@ use morm as _;
 > - **What you give up:** nothing for such a project; if the stderr line names a folder you didn't expect, `[migrations] dir` or the folder you ran it from is wrong, and nothing in the pending migration was checked.
 > - **How to proceed:** run it from the folder that holds your `morm.toml`, or set `MORM_CONFIG` to that file, so the line names your `morm-migrations/`.
 
-> **`mgr lint` refuses a project that has migrations.** It lints the pending migration, the ops from the migration chain to the models, and this `morm-admin` can't read the chain from `[migrations] dir` yet, so a directory that holds a migration stops it with exit code `1` rather than lint against the wrong chain.
+> **`makemigrations` writes nothing until every decision is answered.** Every rename, lossy change (a dropped table or column, a type change that can lose values, a plain column made generated) and missing backfill (a `NOT NULL` column with no default added to a table that has one, or a column made `NOT NULL`) is a decision with an ID, its evidence and options. At a terminal it asks each one; with `--json`, or with no terminal, it prints each, its ID quoted for the shell, and exits `3`, writing nothing. Answer by pasting the printed ID: `--decide '<ID>'=<option>`, once per answer, or a `--decisions` file of `ID=OPT` lines. The ID holds the migration's id and a hash of what it's about, so a rerun on the same models asks the same IDs, and an edit to the object, or another target for a rename, asks again. An ID no decision of the run has is named on stderr and ignored.
 >
-> - **When it's right:** always: linting against an empty chain would miss every risky statement in the pending migration.
-> - **What you give up:** `mgr lint` on a project that has migrations, until `morm-admin` reads the chain.
-> - **How to proceed:** run it on a project with no migrations yet, where the chain is empty.
+> - **When it's right:** always: a rename taken for a drop and an add, or a drop you didn't mean, loses data.
+> - **What you give up:** a `makemigrations` that writes with no question asked. Evidence about rows and sizes is "not known on scratch", which holds no rows: `migrate`'s preflight reads the live database.
+> - **How to proceed:** answer `rename` or `drop` for a rename, `accept` or `refuse` for a lossy change, and `empty-table` or `refuse` for a backfill; answered `refuse`, the run stops with exit code `2`. Give a field or a model `was = "<old name>"` to answer a rename in the code, where it's reviewed; a `was` whose old name is gone is ignored.
+
+> **`makemigrations` refuses a migration whose `lint` finding isn't accepted.** Before it writes, it runs `lint`'s checks on the models and the pending migration. Any finding stops it with exit code `2`, naming the finding and the `[lint] accept` key that would accept it, unless `[lint] accept` lists it. A data-loss finding on a change you answered `accept` as a lossy decision is accepted by that answer. So a type change that rewrites its table, or a key given identity, which reads its table under a lock, needs its key in `[lint] accept`.
+>
+> - **When it's right:** always: a migration with a risk nobody looked at shouldn't be written.
+> - **What you give up:** writing such a migration without saying so in `morm.toml`; a key you add there accepts that op on that object in every later migration too.
+> - **How to proceed:** read the finding, then fix the model or add its key to `[lint] accept`, and run it again.
+
+> **`makemigrations`' rows don't hold every value a type can.** Its proof fills database A with rows from a table of values per column type (NULLs, boundaries, empties and a few distinct ones) before the up. It leaves out a value the column's type refuses, one that wouldn't come back unchanged through a type change the up makes, a column type's largest value where the up gives the column identity, any value an op says must not appear, and a row the table's constraints or triggers refuse. A column of a type the table doesn't know gets only NULL, and a table with a `NOT NULL` column of such a type, or whose columns a backfill decision covers, gets no rows. So the proof shows that the rows it wrote survive up and down, not that every row of your database will.
+>
+> - **When it's right:** always: a proof needs values the migration can carry; a lossy change is a decision of its own.
+> - **What you give up:** a check of values the table leaves out, and of tables that get no rows.
+> - **How to proceed:** read each decision's evidence, and run a risky migration on a copy of production before production.
+
+> **A table renamed through a decision or `was` keeps its key's and constraints' old names.** Postgres renames the table and nothing else, so a key named `<old>_pkey` doesn't match the model's `<new>_pkey`, and the migration drops and adds the key again, which `lint` reports as a table scan.
+>
+> - **When it's right:** for a table no foreign key references, where the key is rebuilt in the same step.
+> - **What you give up:** a rename that only renames, and the scan under the table's lock.
+> - **How to proceed:** accept the finding's key in `[lint] accept`, or give the key the old name in the model.
 
 ## Views and secrets
 
@@ -267,6 +285,31 @@ Use this when:
 Use this when:
 
 - `catalog::read_in(&tx)`: the schema must be read in the same transaction as other work, such as a migration's before it commits; roll `tx` back if the read is cancelled. Otherwise use `catalog::read(&mut client)`, which reads in a transaction of its own.
+
+## Migrations
+
+- `morm-admin mgr makemigrations` reads `morm-migrations/`, replays its chain into one temporary database and builds the models in another on the scratch server, and plans the ops between them. It writes the next migration, `NNNN_<name>/` with `up.sql`, `down.sql` and `meta.json`, only once its proof passes on scratch: the up reaches the models exactly, the down returns to the schema before it exactly, the up again gives the same fingerprint, the rows it wrote before the up are the same after up and down, rows written after the up (and then rolled back) go in, each op's own checks pass, and `lint` passes or each finding is accepted.
+- It refuses, with exit code `2`, a model whose `extensions` the scratch server doesn't have, naming the model and the extension, since a proof on a scratch that differs from production proves nothing, and a model calling a function `[migrations] min_postgres` (default 15) can't run, such as `uuidv7()` before 18. Postgres itself checks every index's filter and expression when the models are built, and a bad one stops the run with exit code `1`, naming the statement.
+- The same models write the same bytes on a rerun: every list is sorted, and nothing depends on the order macros registered models. `id` is permanent and `parent` forms the chain; the folder number is cosmetic. A chain where two migrations follow the same one, as when two branches each added one and were merged, is `diverged`: `makemigrations` refuses it, and `mgr rebase-chain` puts the branch whose first folder sorts last after the other, once its ups and downs replay after it on scratch, renumbering its folders and writing its fingerprints and checksum again. `checksum` covers all three files, so an edited migration is refused.
+- `meta.json` records each answer with its direction, `up` or `down`, and under `op_data`, for the up's ops and the down's, each op's preflight checks and the settings an identity change leaves or reads its value in, so `migrate` and `rollback` need no models. `phase` is `null` until rolling deploys split migrations.
+- Exit codes: `0` ok, `1` error or drift, `2` refused by a guard, `3` open decisions; a refusal beside an open decision is `2`.
+- `mgr lint` reads the same chain, so its risky statements are the pending migration's.
+
+Use this when:
+
+- `morm-admin mgr makemigrations`: you changed your models and want the next migration, proven.
+- `makemigrations --plan`: you want to see the migration, and its proof's result, without writing it.
+- `makemigrations --json`: a script, CI or an agent runs it, and reads the outcome and open decisions as JSON; nothing is asked.
+- `makemigrations -n <name>`: you want the folder named for what the migration does, not `migration`.
+- `makemigrations --decide '<ID>'=<option>`: you answer a decision it printed, in a script or a rerun.
+- `makemigrations --decisions <file>`: you keep a migration's answers in a file, one `ID=OPT` per line, beside it.
+- `makemigrations --empty`: you write a migration's SQL by hand, such as a data fix.
+- `makemigrations --fast`: you want the one-transaction form where a form for live tables exists; every op so far has only that form, so it changes nothing yet.
+- `morm-admin mgr rebase-chain`: two branches each added a migration, and the merged chain is diverged.
+- `#[col(was = "..")]` or `#[model(was = "..")]`: you renamed a column or a table, and want the rename answered in the code.
+- `Op::with_decision(..)`: your op kind needs an answer before it runs, about an object it reads on scratch.
+- `Op::with_rows(..)`: your op kind needs values in, or out of, the proof's synthetic rows of a column.
+- `Op::with_check(..)`: your op kind has a check of its own to run after the proof's up, on the database the rows are in.
 
 ## Lint
 
