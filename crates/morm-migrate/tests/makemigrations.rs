@@ -1166,10 +1166,13 @@ async fn every_path_drops_the_runs_temporary_databases() {
     for path in ["error", "timeout", "panic", "stop"] {
         let scratch = Arc::new(Scratch::from_config(&cfg).unwrap());
         let made = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (s, m) = (scratch.clone(), made.clone());
+        // Ctrl-C comes once the database is made, however slow the server.
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let (s, m, r) = (scratch.clone(), made.clone(), ready.clone());
         let work = async move {
             let db = s.create().await?;
             m.lock().unwrap().push(db.name().to_owned());
+            r.notify_one();
             match path {
                 "error" => {
                     drop(db);
@@ -1187,12 +1190,13 @@ async fn every_path_drops_the_runs_temporary_databases() {
         };
         let stop = async move {
             if path == "stop" {
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                ready.notified().await;
             } else {
                 std::future::pending::<()>().await;
             }
         };
-        let timeout = (path == "timeout").then_some(Duration::from_millis(300));
+        // Long enough for the database to be made first.
+        let timeout = (path == "timeout").then_some(Duration::from_secs(10));
         let (result, finished) = guarded(&scratch, work, stop, timeout).await;
         finished.unwrap();
         match (path, result) {
