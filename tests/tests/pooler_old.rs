@@ -1,7 +1,8 @@
 //! The pooler job's PgBouncer 1.19.1, older than morm supports, in front of
 //! each of Postgres 15 to 18 (T-0300): `MORM_TEST_PGBOUNCER_REFUSES` names the
 //! instance with `ignore_startup_parameters` empty, as `host:port`, and
-//! `MORM_TEST_PGBOUNCER_IGNORES` the one with `options` in it.
+//! `MORM_TEST_PGBOUNCER_IGNORES` the one with `options` in it, which leaves
+//! the role's settings: its zone, and its `standard_conforming_strings`.
 
 use std::path::PathBuf;
 
@@ -108,15 +109,48 @@ async fn with_options_ignored_the_role_at_utc_starts_the_pool_in_utc() {
     ));
     let db = Db::connect().await.unwrap();
     for _ in 0..10 {
-        let mut c = db.__client().await.unwrap();
-        let result = c
-            .start()
-            .simple_query("SELECT current_setting('TimeZone')")
-            .await;
-        let rows = c.finished(result).unwrap();
-        let tokio_postgres::SimpleQueryMessage::Row(row) = &rows[1] else {
-            panic!("one row");
-        };
-        assert_eq!(row.get(0), Some("UTC"));
+        assert_eq!(
+            morm_tests::session::one(&db, "SELECT current_setting('TimeZone')").await,
+            "UTC"
+        );
     }
+}
+
+// covers: R-1221
+#[tokio::test]
+async fn with_options_ignored_the_roles_standard_conforming_strings_off_refuses_the_pool() {
+    // Review 1's S14-2 (a): where the startup option can't reach the server,
+    // the check at start refuses a session that has it off, naming the
+    // setting and both fixes, before any of the app's statements.
+    let _serial = SERIAL.lock().await;
+    let ignores = instance("MORM_TEST_PGBOUNCER_IGNORES");
+    write_config(&format!(
+        "{}\n{POOL}",
+        profile("database", &ignores, "morm_nonstandard", "transaction")
+    ));
+    let Err(Error::Config { message }) = Db::connect().await else {
+        panic!("a pool whose sessions have standard_conforming_strings off refuses to start");
+    };
+    assert!(
+        message.contains("standard_conforming_strings 'off', not on"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Let the pooler pass standard_conforming_strings"),
+        "{message}"
+    );
+    assert!(
+        message.contains("ALTER ROLE \"morm_nonstandard\" SET standard_conforming_strings = on"),
+        "{message}"
+    );
+    // A role with it on, through the same instance, starts.
+    write_config(&format!(
+        "{}\n{POOL}",
+        profile("database", &ignores, "morm_utc", "transaction")
+    ));
+    let db = Db::connect().await.unwrap();
+    assert_eq!(
+        morm_tests::session::one(&db, "SHOW standard_conforming_strings").await,
+        "on"
+    );
 }

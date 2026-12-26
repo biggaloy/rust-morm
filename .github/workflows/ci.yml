@@ -68,6 +68,15 @@ jobs:
           cargo test --locked -p morm --lib --no-default-features --features time
           cargo test --locked -p morm --lib --features chrono
           cargo test --locked -p morm --doc --no-default-features --features time,decimal
+      # Step 14: the stale-session machine's lock-free words under every
+      # interleaving loom finds, through their own atomics (cfg(morm_loom),
+      # since tokio reads --cfg loom for its own tests).
+      # covers: T-0318, R-1270
+      - name: The stale-session machine under loom
+        env:
+          RUSTFLAGS: --cfg morm_loom
+          CARGO_TARGET_DIR: target/morm-loom
+        run: cargo test --locked --release -p morm --lib stale::loom
       # A crate built as morm-mgr builds morm reads a model's schema
       # metadata, and every model registers itself with its enum labels
       # (step 28); ui/fail/model_metadata_only_in_morm_mgr.rs shows an app's
@@ -171,11 +180,19 @@ jobs:
         env:
           SERVER: ${{ job.services.postgres.id }}
         run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
+      # Step 14's stale-session tests set lc_messages to German and Spanish.
+      # covers: R-1245
+      - name: German and Spanish locales, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$SERVER" sh -s < .github/scripts/message_locales.sh
       # Step 11's end-to-end check restarts the server: the service container,
       # whose data survives a restart.
       - run: cargo test --locked -p morm-tests
         env:
           MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
+          # Step 14 counts connection attempts and statements in the server's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
       # Step 06: tables built from models' schema metadata, which only a
       # build with morm-mgr's flag has, on each version. The test file is
       # empty without the flag, so the step fails unless the test ran.
@@ -295,20 +312,28 @@ jobs:
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6420 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6420 user=postgres dbname=pgbouncer
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+          # Step 14 counts errors in Postgres's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
+          # Step 14: 1.20.1 keeps no prepared statements, so the caches are off.
+          MORM_TEST_PGBOUNCER_CACHES: "off"
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
       - name: PgBouncer 1.22
         if: steps.pgbouncer.outputs.pgbouncer_1_22 != 'skipped'
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6422 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6422 user=postgres dbname=pgbouncer
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler
+          # Step 14 counts errors in Postgres's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_stale
       - name: PgBouncer 1.26.1
         if: steps.pgbouncer.outputs.pgbouncer_1_26_1 != 'skipped'
         env:
           MORM_TEST_DSN: host=127.0.0.1 port=6426 user=postgres dbname=postgres
           MORM_TEST_PGBOUNCER_ADMIN_DSN: host=127.0.0.1 port=6426 user=postgres dbname=pgbouncer
+          # Step 14 counts errors in Postgres's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
           MORM_TEST_PGBOUNCER_DROPS_TIMEZONE: 127.0.0.1:6436
-        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone
+        run: cargo test --locked -p morm-tests --features pooler --test smoke --test pooler --test pooler_timezone --test pooler_stale
 
   # A primary, the job's postgres service, and a streaming hot standby of it
   # made with pg_basebackup -R, in a container from the same image, on each of
@@ -337,6 +362,10 @@ jobs:
       MORM_TEST_PG_MAJOR: ${{ matrix.pg }}
       MORM_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
       MORM_TEST_STANDBY: 127.0.0.1:5433
+      # Step 14's tests count the standby's reads of <n> in its log.
+      MORM_TEST_STANDBY_LOG: docker logs morm-standby
+      # Step 14: a second primary and standby, their xid counter wrapped.
+      MORM_TEST_WRAPPED: 127.0.0.1:5434,127.0.0.1:5435
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -347,7 +376,11 @@ jobs:
           SERVER: ${{ job.services.postgres.id }}
           PG_MAJOR: ${{ matrix.pg }}
         run: bash .github/scripts/start_standby.sh
-      - run: cargo test --locked -p morm-tests --features standby --test standby
+      - name: Start the wrapped primary and standby
+        env:
+          PG_MAJOR: ${{ matrix.pg }}
+        run: bash .github/scripts/start_wrapped.sh
+      - run: cargo test --locked -p morm-tests --features standby --test standby --test standby_stale
 
   # R-0603 on a real server below 15: Db::connect() refuses it.
   old-server:

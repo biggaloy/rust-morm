@@ -117,7 +117,14 @@ pub(crate) fn read(path: &str, text: &str, env: &Env<'_>) -> Result<FileTables, 
                     let mut values = ProfileValues::default();
                     if let Some(server) = profile.get("server") {
                         let header = format!("[pools.{name}.server]");
-                        let server = reader.table(server, &header)?;
+                        // A `server` that isn't a table is a misspelt
+                        // `servers`, the pool setting (R-1289): say so.
+                        let server = reader.table(server, &header).map_err(|e| {
+                            ConfigError::new(format!(
+                                "{e}; for how many servers the pool reaches, the setting is \
+                                 `servers`, as in servers = \"several\""
+                            ))
+                        })?;
                         values.server = Some(reader.values(server, &[Table::Server], &header)?);
                     }
                     let rest: toml::Table = profile

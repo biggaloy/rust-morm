@@ -13,7 +13,9 @@ mod connect;
 pub mod convert;
 mod decode;
 mod encode;
+mod errmap;
 mod error;
+mod exec;
 mod groups;
 mod hold;
 mod hooks;
@@ -28,7 +30,9 @@ mod pool;
 pub mod query;
 mod rules;
 mod schema_support;
+mod shapes;
 mod sqltext;
+mod stale;
 mod stats;
 mod text_time;
 #[cfg(feature = "time")]
@@ -120,6 +124,40 @@ pub mod __private {
     pub use serde;
     pub use tokio_postgres;
 
+    /// What a connection's read at open found, as `Db::__opens()` reports
+    /// it: `<n>`, the comment row's `xmin` and `C`.
+    pub type Under = (u64, Option<u32>, u64);
+
+    pub use crate::pool::C2Pause;
+
+    /// Sets row C2's pause on `db`'s pool, for morm's tests: from then on
+    /// each C2 call stops after giving its connection back and before its
+    /// second checkout until the test releases it (T-0306, review 1's S14-9).
+    pub fn pause_second_checkout(db: &crate::Db) -> std::sync::Arc<C2Pause> {
+        db.pool.c2_pause()
+    }
+
+    /// Sets a pause on `db`'s pool before each replacement opens the
+    /// momentary extra beside the old connection, for morm's tests: the call
+    /// stops there until the test releases it, so a test can drop it during
+    /// the extra's open (R-0981, review 2's S14-16).
+    pub fn pause_extra_open(db: &crate::Db) -> std::sync::Arc<C2Pause> {
+        db.pool.extra_pause()
+    }
+
+    /// Takes the momentary extra against the process's connection budget on
+    /// `db`'s server, as a replacement's step does, for morm's tests: whether
+    /// there was room. [`give_extra`] gives it back (R-0981, review 1's
+    /// S14-7).
+    pub fn take_extra(db: &crate::Db) -> bool {
+        db.pool.take_extra()
+    }
+
+    /// Gives back an extra [`take_extra`] took.
+    pub fn give_extra(db: &crate::Db) {
+        db.pool.give_extra();
+    }
+
     pub use crate::decode::{
         Decode, Decodes, Elem, OutOfRange, Probe, Read, ReadAs, ReadFromSql, col, read_error,
     };
@@ -160,6 +198,7 @@ pub mod __private {
         BaseField, BaseFk, ColumnSql, Fitted, column_sql, fit_all, fitted, no_shared_name,
         same_column_type, same_str,
     };
+    pub use crate::shapes::{BUILT, BuiltSql, push_tag};
     pub use crate::sqltext::{cast_sep, join, join_len, utf8};
     pub use crate::values::{
         Body, DeserializeProbe, FieldSeed, NoDeserialize, NotNullOption, PlainBody, PlainSeed,
@@ -167,21 +206,25 @@ pub mod __private {
     };
     #[cfg(feature = "decimal")]
     pub use crate::values::{ExactDecimal, ExactSeed, ExactShape, bypasses_exact};
+    pub use morm_core::scan::{ScanError, scan_fragment};
 
     /// The built-in bases, by the names `base = ".."` takes.
     pub mod bases {
         pub use crate::bases::{Common, CommonUuid, PkOnly, PkUuidOnly};
     }
 
-    /// A driver error reading a row, as `#[model]`'s `from_row` returns it.
-    /// One of morm's own errors an encoder or decoder returned comes back as
-    /// itself, such as `Error::UnknownEnumValue` (R-0979).
+    /// A driver error as morm's typed error, as every statement's error and
+    /// `#[model]`'s `from_row` map it (R-0434): one of morm's own errors an
+    /// encoder or decoder returned comes back as itself, such as
+    /// `Error::UnknownEnumValue` (R-0979); a lost connection is
+    /// `ConnectionLost`; a SQLSTATE a variant names, that variant, such as
+    /// `Error::Unique` for `23505` or `Error::InvalidText` for a NUL byte in
+    /// text (R-0208); anything else `Error::Postgres`.
     pub fn pg_error(e: tokio_postgres::Error) -> crate::Error {
-        match crate::pg_types::own_error(&e) {
-            Some(own) => own,
-            None => crate::Error::Postgres(Box::new(e)),
-        }
+        crate::errmap::map(e)
     }
+
+    pub use crate::errmap::{Uniques, unique_field, with_unique_field};
 }
 
 /// Holds a model's schema metadata, which `#[model]` writes inside it: kept

@@ -24,7 +24,11 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         // for Decimal (the decimal feature, R-0052), time for the time feature
         // (R-0049). Step 28: inventory, morm-mgr's distributed list of
         // models and sql! queries (R-0046, proof 10), a dependency only
-        // under --cfg morm_mgr, with none of its own.
+        // under --cfg morm_mgr, with none of its own. Step 14: socket2, to
+        // set the driver's keepalives and user timeout on the sockets morm
+        // now opens itself, so each connection's task can wait for the
+        // server's close (review 3's S14-22); already built for
+        // tokio-postgres.
         &[
             "morm-core",
             "morm-macros",
@@ -43,6 +47,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "rust_decimal",
             "time",
             "inventory",
+            "socket2",
         ],
     ),
     // Step 10: toml, to read morm.toml.

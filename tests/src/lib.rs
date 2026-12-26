@@ -35,6 +35,8 @@ pub mod bases;
 pub mod contracts;
 pub mod groups;
 pub mod models;
+pub mod scene;
+pub mod session;
 
 use std::env;
 use std::fs;
@@ -231,6 +233,46 @@ pub fn target() -> &'static Target {
             dsn,
         }
     })
+}
+
+/// The target server's log so far, for tests that count what it logged,
+/// such as connection attempts or the statements a session sent: with
+/// `MORM_TEST_DSN`, the output of the shell command `MORM_TEST_LOG`, which
+/// ci.yml sets to the service container's `docker logs`; with no
+/// `MORM_TEST_DSN`, the local server's log file.
+pub fn server_log() -> String {
+    match env::var("MORM_TEST_LOG") {
+        Ok(command) => {
+            let out = Command::new("sh")
+                .args(["-c", &command])
+                .output()
+                .unwrap_or_else(|e| panic!("MORM_TEST_LOG: can't run {command:?}: {e}"));
+            assert!(out.status.success(), "MORM_TEST_LOG: {command:?} failed");
+            let mut log = String::from_utf8_lossy(&out.stdout).into_owned();
+            log.push_str(&String::from_utf8_lossy(&out.stderr));
+            log
+        }
+        Err(_) => {
+            assert!(
+                env::var("MORM_TEST_DSN").is_err(),
+                "with MORM_TEST_DSN, the tests that read the server's log need MORM_TEST_LOG: \
+                 a shell command that prints it"
+            );
+            target();
+            let (dir, _) = FIRST.get().expect("the local server");
+            fs::read_to_string(dir.join("postgres.log")).unwrap_or_default()
+        }
+    }
+}
+
+/// Turns on the target server's `log_connections`, for every connection
+/// opened from now on, so [`server_log`] holds each attempt.
+pub async fn log_connections() {
+    let admin = connect().await;
+    simple_rows(&admin, "ALTER SYSTEM SET log_connections = on").await;
+    simple_rows(&admin, "SELECT pg_reload_conf()").await;
+    // The postmaster rereads its config asynchronously.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 }
 
 /// Connects to the target.

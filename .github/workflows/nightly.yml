@@ -62,12 +62,19 @@ jobs:
         env:
           SERVER: ${{ job.services.postgres.id }}
         run: docker exec -i "$SERVER" sh -s /usr/lib/locale/morm_space.ISO-8859-1 < .github/scripts/space_locale.sh
+      # Step 14's stale-session tests set lc_messages to German and Spanish.
+      - name: German and Spanish locales, in the server's container
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$SERVER" sh -s < .github/scripts/message_locales.sh
       # Steps 11 and 12 restart the server (the pool's and a hold's restart
       # checks): the service container, whose data survives a restart, as in
       # ci.yml's integration job.
       - run: cargo test --locked --workspace
         env:
           MORM_TEST_RESTART: docker restart ${{ job.services.postgres.id }}
+          # Step 14 counts connection attempts and statements in the server's log.
+          MORM_TEST_LOG: docker logs ${{ job.services.postgres.id }}
       # Step 13: the run above is morm's default build, with the time
       # crate's types; chrono's, behind its opt-in feature, round-trip in
       # tests/types.rs here, as in ci.yml's integration job. It doesn't reach

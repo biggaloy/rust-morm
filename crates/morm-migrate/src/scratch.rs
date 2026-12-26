@@ -9,7 +9,10 @@
 //! holds reads into either, under a name of its own, `morm_scratch_` and 16
 //! hex digits: the scratch server's clock when it was made, in seconds since
 //! 1970, as 8, then 8 that set it apart from any other made in that second.
-//! It's dropped with `WITH (FORCE)` when it's done.
+//! It's dropped with `WITH (FORCE)` when it's done, or, when the server
+//! refuses that because an autovacuum worker the role may not signal is on
+//! it, after ending its own sessions on it, without `FORCE`, which ends
+//! the worker.
 //!
 //! A cancel or a panic leaves its drop to a task, which [`Scratch::finish`]
 //! waits for, so a caller that awaits `finish` before it exits, on every
@@ -465,13 +468,42 @@ impl ScratchDb {
     }
 }
 
+/// Drops `name`, ending every session on it. `WITH (FORCE)` refuses, with
+/// `insufficient_privilege`, a role that may not signal every process on
+/// the database, and on Postgres 15 to 18 an autovacuum worker is one a
+/// `CREATEDB` role may not signal (its process has no role), so a scratch
+/// role's drop failed whenever autovacuum was working there. Refused, it
+/// ends the sessions on it of every role that isn't a superuser and whose
+/// privileges this role has, its own among them, and drops it without
+/// `FORCE`, which ends an autovacuum worker on its own and waits up to 5
+/// seconds for the ended sessions to exit. A session of any other role
+/// still on it fails that drop with `55006`, which gives only a count of
+/// the sessions left, not which they are (review 3's S14-24).
 async fn drop_database(admin: &Session, name: &str) -> Result<()> {
-    admin
-        .client()
+    let client = admin.client();
+    let forced = client
         .batch_execute(&format!(
             "DROP DATABASE IF EXISTS {} WITH (FORCE)",
             quote(name)
         ))
+        .await;
+    match forced {
+        Ok(()) => return Ok(()),
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE) => {}
+        Err(e) => return Err(e.into()),
+    }
+    client
+        .query(
+            "SELECT pg_catalog.pg_terminate_backend(a.pid) \
+             FROM pg_catalog.pg_stat_activity a \
+             JOIN pg_catalog.pg_roles r ON r.oid = a.usesysid \
+             WHERE a.datname::text = $1 AND a.pid <> pg_catalog.pg_backend_pid() \
+             AND NOT r.rolsuper AND pg_catalog.pg_has_role(a.usesysid, 'USAGE')",
+            &[&name],
+        )
+        .await?;
+    client
+        .batch_execute(&format!("DROP DATABASE IF EXISTS {}", quote(name)))
         .await?;
     Ok(())
 }

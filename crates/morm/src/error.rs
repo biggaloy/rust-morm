@@ -234,8 +234,13 @@ impl fmt::Display for Error {
             Error::Connect(e) => {
                 // The driver's own text leaves out its cause, which says what
                 // happened, such as "Connection refused" or which host didn't
-                // offer TLS.
-                write!(f, "connecting failed: {e}")?;
+                // offer TLS. A failure to connect morm found itself reads as
+                // the driver's own connect kind.
+                if crate::connect::is_connecting(e) {
+                    write!(f, "connecting failed: error connecting to server")?;
+                } else {
+                    write!(f, "connecting failed: {e}")?;
+                }
                 match std::error::Error::source(&**e) {
                     Some(cause) => write!(f, ": {cause}"),
                     None => Ok(()),

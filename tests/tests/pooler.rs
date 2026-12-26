@@ -83,22 +83,43 @@ fn write_config(text: &str) -> std::path::PathBuf {
     path
 }
 
-// covers: T-0300, R-0670, R-0669
+// covers: T-0300, R-0670, R-0669, R-1221
 #[tokio::test]
 async fn every_session_shows_the_binarys_name_and_reports_utc_with_the_role_in_berlin() {
     let _serial = SERIAL.lock().await;
-    // The role's own zone is Europe/Berlin: morm's TimeZone wins, through
-    // PgBouncer, on every server session the pool's clients reach.
+    // The role's own zone is Europe/Berlin and its standard_conforming_strings
+    // off: morm's TimeZone and standard_conforming_strings win, through
+    // PgBouncer, on every server session the pool's clients reach, after
+    // another client's SET on it too (review 2's S14-18).
     let direct = connect_to(&direct_dsn()).await;
-    let role_zone = simple_rows(
+    let role_settings = simple_rows(
         &direct,
-        "SELECT array_to_string(setconfig, ',') FROM pg_db_role_setting s JOIN pg_roles r ON \
-         r.oid = s.setrole WHERE r.rolname = 'morm_berlin'",
+        "SELECT string_agg(c, ',' ORDER BY c COLLATE \"C\") FROM pg_db_role_setting s JOIN \
+         pg_roles r ON r.oid = s.setrole, unnest(s.setconfig) c WHERE r.rolname = 'morm_berlin'",
     )
     .await;
-    assert_eq!(role_zone[0].get(0), Some("TimeZone=Europe/Berlin"));
+    assert_eq!(
+        role_settings[0].get(0),
+        Some("TimeZone=Europe/Berlin,standard_conforming_strings=off")
+    );
     write_config(&config("morm_berlin", "min = 3\nmax = 3\n"));
     let db = Db::connect().await.unwrap();
+    // Plain clients of the role, sending no options, get its setting, and
+    // each SETs it off again on a server session the pool's clients share.
+    let (host, port) = pgbouncer();
+    let plain = format!("host={host} port={port} user=morm_berlin dbname=morm_berlin");
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        let other = connect_to(&plain).await;
+        let rows = simple_rows(
+            &other,
+            "SET standard_conforming_strings = off; SELECT \
+             current_setting('standard_conforming_strings'), pg_sleep(0.05)",
+        )
+        .await;
+        assert_eq!(rows[0].get(0), Some("off"));
+        others.push(other);
+    }
     let name = db.__opened().connection.application_name.clone();
     let exe = std::env::current_exe().unwrap();
     assert_eq!(
@@ -108,35 +129,30 @@ async fn every_session_shows_the_binarys_name_and_reports_utc_with_the_role_in_b
     );
     let mut backends = BTreeSet::new();
     for _ in 0..10 {
-        let mut held = Vec::new();
-        for _ in 0..3 {
-            held.push(db.__client().await.unwrap());
-        }
-        // At once, so PgBouncer gives each client its own server session.
-        let rows = futures_util::future::join_all(held.iter_mut().map(|c| async move {
-            let result = c
-                .start()
-                .simple_query(
-                    "SELECT current_setting('TimeZone'), a.application_name, a.pid::text FROM \
-                     pg_stat_activity a, pg_sleep(0.05) WHERE a.pid = pg_backend_pid()",
-                )
-                .await;
-            c.finished(result).unwrap()
+        // Three at once, through Conn::run, so PgBouncer gives each client
+        // its own server session.
+        let rows = futures_util::future::join_all((0..3).map(|_| {
+            morm_tests::session::rows(
+                &db,
+                "SELECT current_setting('TimeZone'), a.application_name::text, a.pid::text, \
+                 current_setting('standard_conforming_strings') FROM pg_stat_activity a, \
+                 pg_sleep(0.05) WHERE a.pid = pg_backend_pid()",
+            )
         }))
         .await;
         for rows in rows {
-            let tokio_postgres::SimpleQueryMessage::Row(row) = &rows[1] else {
-                panic!("one row");
-            };
-            assert_eq!(row.get(0), Some("UTC"));
-            assert_eq!(row.get(1), Some(name.as_str()));
-            backends.insert(row.get(2).unwrap().to_owned());
+            let row = &rows.unwrap()[0];
+            assert_eq!(row.get::<_, &str>(0), "UTC");
+            assert_eq!(row.get::<_, &str>(1), name.as_str());
+            assert_eq!(row.get::<_, &str>(3), "on");
+            backends.insert(row.get::<_, String>(2));
         }
     }
     assert!(
         backends.len() > 1,
         "the clients reached one server session only: {backends:?}"
     );
+    drop(others);
 }
 
 /// The job's Postgres, straight.

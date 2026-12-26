@@ -28,6 +28,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::connect::{Connector, Watch};
+use crate::stale::{self, Checkout, ConnState, Counters, Machine, OpenedUnder, Read};
 use crate::stats::{HoldStat, PoolStats};
 use crate::{Error, Result};
 
@@ -58,33 +59,62 @@ pub(crate) struct Slot {
     tls: bool,
     /// Whether it reaches the server over TCP.
     pub(crate) tcp: bool,
+    /// Where its socket reached the server, where its cancel requests go.
+    peer: Arc<crate::connect::Peer>,
     /// The error that closed it, kept by its task (R-0697), and where a
     /// hold's notifications go (R-1303).
     pub(crate) watch: Arc<Watch>,
     /// Its entry in [`Tasks`], removed when it drops.
     _entry: TaskEntry,
-    /// The pool's statement generation when it opened (R-0975).
-    generation: u64,
+    /// Its two statement caches and shape table (R-0703, R-0707).
+    pub(crate) caches: crate::exec::Caches,
+    /// What the stale-session machine keeps for it: when it opened, what
+    /// it opened under, and the two generations it last saw (R-1270).
+    pub(crate) stale: ConnState,
+    /// R-0981's read at open, in a pool that reaches several servers, which
+    /// on the pool's first connection is its start read too.
+    pub(crate) open_read: Option<Read>,
     /// The queries it has run, through [`Pooled::finished`].
     queries: u64,
     /// When it last returned to the pool, or opened, for idle shrinking.
     returned: Instant,
     /// Set by a failover error: closed when it returns, never reused.
-    discard: bool,
+    pub(crate) discard: bool,
 }
+
+/// How many opens `Db::__opens()` keeps.
+const OPENS: usize = 64;
 
 /// morm's connection manager for `deadpool`.
 pub(crate) struct Manager {
     connector: Connector,
-    /// The statement generation (R-0975): one atomic word, read once per
-    /// checkout, with no lock.
-    generation: AtomicU64,
+    /// The stale-session machine, whose generation word holds the statement
+    /// and connection generations (R-0975, R-1270): read once per checkout,
+    /// with no lock.
+    pub(crate) machine: Arc<Machine>,
+    /// `statement_cache` and `shape_cache`.
+    caches: (u32, u32),
     /// How long a new connection keeps retrying "too many clients".
     wait_timeout: Duration,
     /// The total time tasks waited for a connection, in nanoseconds.
     wait_nanos: AtomicU64,
     /// Connections replaced at checkout for a stale generation.
     replaced_stale_generation: AtomicU64,
+    /// The connection each run used, by its id, once a test asked through
+    /// `Db::__runs()`: unset otherwise, so a run checks one pointer.
+    pub(crate) runs: std::sync::OnceLock<Mutex<Vec<u64>>>,
+    /// The last [`OPENS`] connections opened, by id, with what each read at
+    /// open found, for `Db::__opens()`: one lock taken as a connection
+    /// opens, never by a query.
+    pub(crate) opens: Mutex<std::collections::VecDeque<(u64, Option<OpenedUnder>)>>,
+    /// Row C2's pause, once a test set it through
+    /// `__private::pause_second_checkout`: unset otherwise, so a C2 checks
+    /// one pointer (T-0306).
+    pub(crate) c2_pause: std::sync::OnceLock<Arc<C2Pause>>,
+    /// The pause before a replacement's open beside the old connection, once
+    /// a test set it through `__private::pause_extra_open`: unset otherwise,
+    /// so a replacement checks one pointer (review 2's S14-16).
+    pub(crate) extra_pause: std::sync::OnceLock<Arc<C2Pause>>,
     /// The task of every connection open now, so `db.close()` can end the
     /// ones still busy when `shutdown_timeout` runs out.
     tasks: Arc<Tasks>,
@@ -148,31 +178,7 @@ impl managed::Manager for Manager {
     /// is the real limit, it retries with a short backoff, within the pool's
     /// `wait_timeout`, before returning the error (R-0653).
     async fn create(&self) -> Result<Slot> {
-        let start = Instant::now();
-        let mut pause = FIRST_PAUSE;
-        loop {
-            match self.connector.open().await {
-                Ok(link) => {
-                    return Ok(Slot {
-                        client: Some(link.client),
-                        _entry: self.tasks.add(&link.task),
-                        task: link.task,
-                        tls: link.tls,
-                        tcp: link.tcp,
-                        watch: link.watch,
-                        generation: self.generation.load(Ordering::Acquire),
-                        queries: 0,
-                        returned: Instant::now(),
-                        discard: false,
-                    });
-                }
-                Err(e) if too_many_clients(&e) && start.elapsed() + pause < self.wait_timeout => {
-                    tokio::time::sleep(pause).await;
-                    pause = (pause * 2).min(MAX_PAUSE);
-                }
-                Err(e) => return Err(e),
-            }
-        }
+        self.open_slot(true).await
     }
 
     /// The health check at checkout: `client.is_closed()`, with no query, so
@@ -183,13 +189,114 @@ impl managed::Manager for Manager {
         if slot.client.as_ref().is_none_or(Client::is_closed) {
             return Err(RecycleError::message("closed"));
         }
-        if slot.generation < self.generation.load(Ordering::Acquire) {
-            self.replaced_stale_generation
-                .fetch_add(1, Ordering::Relaxed);
-            return Err(RecycleError::message("behind the statement generation"));
+        match self.machine.checkout(&mut slot.stale) {
+            Checkout::Replace => {
+                self.replaced_stale_generation
+                    .fetch_add(1, Ordering::Relaxed);
+                return Err(RecycleError::message("behind the connection generation"));
+            }
+            Checkout::Clear => slot.caches.clear(),
+            Checkout::Keep => {}
         }
         Ok(())
     }
+}
+
+impl Manager {
+    /// Waits until the server has closed a connection whose client was just
+    /// dropped, by its socket task's end, at most the pool's
+    /// `wait_timeout`: so a connection opened next in its place never
+    /// finds the old server process still counted against the budget,
+    /// `max_connections` or the role's `CONNECTION LIMIT` (review 3's
+    /// S14-22).
+    pub(crate) async fn closed(&self, task: &mut tokio::task::JoinHandle<()>) {
+        if !task.is_finished() {
+            let _ = tokio::time::timeout(self.wait_timeout, task).await;
+        }
+    }
+
+    /// Opens a connection. With `retry`, when the server has no slot left
+    /// ("too many clients", `53300`) it retries with a short backoff, within
+    /// the pool's `wait_timeout` (R-0653); without, as for a replacement
+    /// beside an old connection, `53300` returns at once (R-0981). In a pool
+    /// that reaches several servers straight to Postgres it reads `<n>` on
+    /// the connection before any call runs on it, R-0981's read at open, and
+    /// the open fails if that read does.
+    pub(crate) async fn open_slot(&self, retry: bool) -> Result<Slot> {
+        let start = Instant::now();
+        let mut pause = FIRST_PAUSE;
+        let link = loop {
+            match self.connector.open().await {
+                Ok(link) => break link,
+                Err(e)
+                    if retry
+                        && too_many_clients(&e)
+                        && start.elapsed() + pause < self.wait_timeout =>
+                {
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(MAX_PAUSE);
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let cfg = &self.machine.cfg;
+        let open_read = if cfg.several && !cfg.pooled {
+            Some(read_or_error(&link.client).await?)
+        } else {
+            None
+        };
+        let under = open_read.as_ref().map(OpenedUnder::from_read);
+        {
+            let mut opens = self.opens.lock().unwrap_or_else(|e| e.into_inner());
+            if opens.len() == OPENS {
+                opens.pop_front();
+            }
+            opens.push_back((link.watch.id, under));
+        }
+        Ok(Slot {
+            client: Some(link.client),
+            _entry: self.tasks.add(&link.task),
+            task: link.task,
+            tls: link.tls,
+            tcp: link.tcp,
+            peer: link.peer,
+            watch: link.watch,
+            caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
+            stale: self.machine.conn_state(under),
+            open_read,
+            queries: 0,
+            returned: Instant::now(),
+            discard: false,
+        })
+    }
+}
+
+/// The stale-session machine's servers bit for a pool, set once as it
+/// starts from its settings, its URL and fields merged (R-1289).
+fn servers_bit(opened: &Opened) -> bool {
+    stale::several(
+        opened.pool.servers,
+        opened.pool.read_only,
+        opened.connection.hosts.len(),
+        opened.connection.target_session_attrs,
+    )
+}
+
+/// Reads `<n>` on a connection, R-0981's one statement, or its error.
+async fn read_or_error(client: &Client) -> Result<Read> {
+    let messages = client
+        .simple_query(stale::READ_N)
+        .await
+        .map_err(crate::__private::pg_error)?;
+    Ok(messages
+        .iter()
+        .find_map(|m| match m {
+            SimpleQueryMessage::Row(row) => {
+                Some(Read::parse(row.get(0), row.get(1), row.get(2), row.get(3)))
+            }
+            _ => None,
+        })
+        .unwrap_or(Read::parse(None, None, None, None)))
 }
 
 impl Slot {
@@ -200,23 +307,73 @@ impl Slot {
 
 /// Whether opening failed because the server, or the role, has no
 /// connection slot left.
-fn too_many_clients(e: &Error) -> bool {
+pub(crate) fn too_many_clients(e: &Error) -> bool {
     matches!(e, Error::Connect(e) if e.code() == Some(&SqlState::TOO_MANY_CONNECTIONS))
 }
 
 /// Whether a statement's error means its connection must not be reused
-/// (R-0642): the connection closed; an admin shutdown (`57P01`), which ends
-/// the session; or, on a pool that isn't `read_only`, a read-only
+/// (R-0642): the connection closed; an admin shutdown (`57P01`), or any
+/// other error the server sent as `FATAL`, such as `transaction_timeout`'s
+/// `25P04`, which ended the session before the socket task saw it close; or,
+/// on a pool that isn't `read_only`, a read-only
 /// transaction (`25006`), which after a primary switch means the server
 /// became a standby. A replacement then opens through the host list, which
 /// with `target_session_attrs = "read-write"` finds the new primary.
 fn must_discard(e: &tokio_postgres::Error, read_only: bool) -> bool {
+    use tokio_postgres::error::Severity;
     e.is_closed()
+        || e.as_db_error().is_some_and(|db| {
+            matches!(
+                db.parsed_severity(),
+                Some(Severity::Fatal | Severity::Panic)
+            )
+        })
         || match e.code() {
             Some(code) if *code == SqlState::ADMIN_SHUTDOWN => true,
             Some(code) if *code == SqlState::READ_ONLY_SQL_TRANSACTION => !read_only,
             _ => false,
         }
+}
+
+/// Row C2's pause, for morm's tests: each C2 call stops after it gives its
+/// connection back and before it checks out again, until the test releases
+/// it, so a test can choose which server session the second run can reach
+/// (T-0306). The same pause stops a replacement before it opens the
+/// momentary extra, so a test can drop its call there (review 2's S14-16).
+/// Not public API.
+pub struct C2Pause {
+    reached: tokio::sync::Semaphore,
+    go: tokio::sync::Semaphore,
+}
+
+impl Default for C2Pause {
+    fn default() -> Self {
+        C2Pause {
+            reached: tokio::sync::Semaphore::new(0),
+            go: tokio::sync::Semaphore::new(0),
+        }
+    }
+}
+
+impl C2Pause {
+    pub(crate) async fn wait(&self) {
+        self.reached.add_permits(1);
+        if let Ok(p) = self.go.acquire().await {
+            p.forget();
+        }
+    }
+
+    /// Waits until a C2 call has stopped at the pause.
+    pub async fn reached(&self) {
+        if let Ok(p) = self.reached.acquire().await {
+            p.forget();
+        }
+    }
+
+    /// Lets one stopped C2 call go on.
+    pub fn release(&self) {
+        self.go.add_permits(1);
+    }
 }
 
 /// The pool behind a `Db`.
@@ -339,13 +496,31 @@ impl Pool {
     /// The pool with its settings checked and no connection open.
     pub(crate) fn build(opened: Opened, config: Arc<Config>, rule: Option<Rule>) -> Result<Pool> {
         let limits = limits(&opened)?;
-        let connector = Connector::new(opened.connection.clone())?;
+        let connector =
+            Connector::new(opened.connection.clone())?.waiting_up_to(opened.pool.wait_timeout);
+        let settings = &opened.pool;
+        let pooled = opened.connection.pooler == Pooler::Transaction;
+        let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
+        let machine = Arc::new(Machine::new(stale::Cfg {
+            pooled,
+            marker: pooled && caches_on,
+            several: servers_bit(&opened),
+            cooldown: settings.stale_cooldown,
+            cooldown_max: settings.stale_cooldown_max as usize,
+            pending_expiry: settings.stale_pending_expiry,
+            pending_max: settings.stale_pending_max as usize,
+        }));
         let manager = Manager {
             connector,
-            generation: AtomicU64::new(0),
+            machine,
+            caches: (settings.statement_cache, settings.shape_cache),
             wait_timeout: opened.pool.wait_timeout,
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
+            runs: std::sync::OnceLock::new(),
+            opens: Mutex::default(),
+            c2_pause: std::sync::OnceLock::new(),
+            extra_pause: std::sync::OnceLock::new(),
             tasks: Arc::default(),
         };
         let shared = Arc::new(Shared {
@@ -377,20 +552,37 @@ impl Pool {
     }
 
     async fn start(mut self) -> Result<Pool> {
-        let first = self.deadpool.get().await.map_err(pool_error)?;
+        let mut first = self.deadpool.get().await.map_err(pool_error)?;
+        // The start read of <n>, on the first connection, in both modes and
+        // with the caches on or off, before any call reaches the gate; one
+        // that fails fails the pool's start with its error (R-1270, R-1246).
+        // Step 41 folds it into its startup statement; in a pool that
+        // reaches several servers it's that connection's read at open.
+        {
+            let machine = &self.deadpool.manager().machine;
+            let ticket = machine.ticket();
+            let read = match first.open_read.take() {
+                Some(r) => r,
+                None => read_or_error(first.client()).await?,
+            };
+            machine.arrive(ticket, Some(&read));
+        }
         let (min, max) = if self.opened.connection.pooler == Pooler::Transaction {
             // Behind PgBouncer, max_connections is Postgres's limit, not the
             // real one, PgBouncer's pool size, which morm can't see: the
             // startup adjustment is skipped, and max was set explicitly
             // (R-0675).
-            check_zone(&read_zone(first.client()).await?, &self.opened)?;
+            let (zone, strings) = read_zone(first.client()).await?;
+            check_zone(&zone, &self.opened)?;
+            check_strings(&strings, &self.opened)?;
             self.limits
         } else {
             let server = Server::read(first.client()).await?;
             check_zone(&server.zone, &self.opened)?;
+            check_strings(&server.strings, &self.opened)?;
             let (min, max) = self.limits;
             let (min, max, share) =
-                fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
+                fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max).await?;
             self.share = Some(Arc::new(share));
             (min, max)
         };
@@ -509,8 +701,8 @@ impl Pool {
         }
         self.deadpool
             .manager()
-            .generation
-            .fetch_add(1, Ordering::AcqRel);
+            .machine
+            .raise_connection_generation();
     }
 
     /// The pool's counters now: plain atomics and `deadpool`'s status,
@@ -519,6 +711,8 @@ impl Pool {
         let status = self.deadpool.status();
         let manager = self.deadpool.manager();
         let settings = &self.opened.pool;
+        let c = &manager.machine.counters;
+        let (pending_entries, cool_down_entries) = manager.machine.table_sizes();
         PoolStats {
             wait_time: Duration::from_nanos(manager.wait_nanos.load(Ordering::Relaxed)),
             busy: status.size - status.available,
@@ -527,6 +721,18 @@ impl Pool {
             size: status.size,
             holds: self.shared.hold_stats(),
             replaced_stale_generation: manager.replaced_stale_generation.load(Ordering::Relaxed),
+            stale_statements: Counters::get(&c.stale_statements),
+            pending_unnamed_direct: Counters::get(&c.pending_unnamed_direct),
+            pending_unnamed_pooler: Counters::get(&c.pending_unnamed_pooler),
+            stale_epochs: Counters::get(&c.stale_epochs),
+            stale_replacements: Counters::get(&c.stale_replacements),
+            pool_actions_taken: Counters::get(&c.actions_taken),
+            pool_actions_deferred: Counters::get(&c.actions_deferred),
+            salts_added: Counters::get(&c.salts_added),
+            markers_adopted: Counters::get(&c.markers_adopted),
+            pending_entries,
+            cool_down_entries,
+            marker: manager.machine.marker_stat(),
             stale_cooldown: settings.stale_cooldown,
             stale_cooldown_max: settings.stale_cooldown_max as usize,
             stale_pending_expiry: settings.stale_pending_expiry,
@@ -548,6 +754,69 @@ impl Pool {
     /// `min` and `max` as it runs them.
     pub(crate) fn limits(&self) -> (u32, u32) {
         self.limits
+    }
+
+    /// The connections opened since the last call, at most the last
+    /// [`OPENS`], by id, oldest first, each with `<n>`, the comment row's
+    /// `xmin` and `C` from its read at open, or none with no read at open.
+    pub(crate) fn opens(&self) -> Vec<(u64, Option<crate::__private::Under>)> {
+        let mut opens = self
+            .deadpool
+            .manager()
+            .opens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        opens
+            .drain(..)
+            .map(|(id, u)| (id, u.map(|u| (u.n, u.xmin, u.c))))
+            .collect()
+    }
+
+    /// Sets row C2's pause on this pool, once; the same one after.
+    pub(crate) fn c2_pause(&self) -> Arc<C2Pause> {
+        Arc::clone(
+            self.deadpool
+                .manager()
+                .c2_pause
+                .get_or_init(|| Arc::new(C2Pause::default())),
+        )
+    }
+
+    /// Sets the pause before a replacement's open of the extra on this pool,
+    /// once; the same one after.
+    pub(crate) fn extra_pause(&self) -> Arc<C2Pause> {
+        Arc::clone(
+            self.deadpool
+                .manager()
+                .extra_pause
+                .get_or_init(|| Arc::new(C2Pause::default())),
+        )
+    }
+
+    /// Takes the momentary extra against the process's budget, as a
+    /// replacement does: whether there was room.
+    pub(crate) fn take_extra(&self) -> bool {
+        self.share.as_ref().is_some_and(|s| s.take_extra())
+    }
+
+    /// Gives back an extra `take_extra` took.
+    pub(crate) fn give_extra(&self) {
+        if let Some(s) = self.share.as_ref() {
+            s.give_extra();
+        }
+    }
+
+    /// The connection each run used since the last call, by its id, oldest
+    /// first; the first call starts the record and returns none.
+    pub(crate) fn runs(&self) -> Vec<u64> {
+        let manager = self.deadpool.manager();
+        match manager.runs.get() {
+            Some(runs) => std::mem::take(&mut *runs.lock().unwrap_or_else(|e| e.into_inner())),
+            None => {
+                let _ = manager.runs.set(Mutex::new(Vec::new()));
+                Vec::new()
+            }
+        }
     }
 }
 
@@ -682,6 +951,9 @@ struct Server {
     id: ServerId,
     /// The session's `TimeZone`, read in the same statement (R-0670).
     zone: String,
+    /// The session's `standard_conforming_strings`, read in the same
+    /// statement (R-1221).
+    strings: String,
 }
 
 /// A server as the budget tells it apart: its `system_identifier`, which
@@ -713,7 +985,8 @@ impl Server {
                  COALESCE(pg_catalog.current_setting('reserved_connections', true), '0'), \
                  (pg_catalog.pg_control_system()).system_identifier, \
                  pg_catalog.pg_is_in_recovery(), \
-                 pg_catalog.current_setting('TimeZone')",
+                 pg_catalog.current_setting('TimeZone'), \
+                 pg_catalog.current_setting('standard_conforming_strings')",
             )
             .await;
         let messages = match messages {
@@ -735,25 +1008,60 @@ impl Server {
                 in_recovery: field(4) == Some("t"),
             },
             zone: field(5).unwrap_or_default().to_owned(),
+            strings: field(6).unwrap_or_default().to_owned(),
         })
     }
 }
 
-/// Reads the session's `TimeZone` behind a pooler, where the budget
-/// statement doesn't run (R-0675): over the simple protocol, which PgBouncer
-/// in transaction mode accepts.
-async fn read_zone(client: &Client) -> Result<String> {
+/// Reads the session's `TimeZone` and `standard_conforming_strings` behind a
+/// pooler, where the budget statement doesn't run (R-0675): over the simple
+/// protocol, which PgBouncer in transaction mode accepts.
+async fn read_zone(client: &Client) -> Result<(String, String)> {
     let messages = client
-        .simple_query("SELECT pg_catalog.current_setting('TimeZone')")
+        .simple_query(
+            "SELECT pg_catalog.current_setting('TimeZone'), \
+             pg_catalog.current_setting('standard_conforming_strings')",
+        )
         .await
         .map_err(|e| Error::Postgres(Box::new(e)))?;
-    Ok(messages
-        .iter()
-        .find_map(|m| match m {
-            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
-            _ => None,
-        })
-        .unwrap_or_default())
+    let field = |i: usize| -> String {
+        messages
+            .iter()
+            .find_map(|m| match m {
+                SimpleQueryMessage::Row(row) => row.get(i).map(str::to_owned),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    Ok((field(0), field(1)))
+}
+
+/// Refuses a pool whose sessions report `standard_conforming_strings` other
+/// than `on` (R-1221): something between morm and Postgres dropped the
+/// `standard_conforming_strings=on` morm sends at startup, as PgBouncer does
+/// with it in `ignore_startup_parameters`, and the role or database has it
+/// off. The fragment scanner reads `'..'` as `on` reads it, so with it off a
+/// backslash before a quote would hide a `$n` from the scanner, or make one
+/// up.
+fn check_strings(value: &str, opened: &Opened) -> Result<()> {
+    if value == "on" {
+        return Ok(());
+    }
+    let role = opened.connection.user.as_deref().unwrap_or("<role>");
+    Err(Error::Config {
+        message: format!(
+            "this pool's sessions report standard_conforming_strings '{value}', not on: \
+             something between morm and Postgres, such as PgBouncer with \
+             standard_conforming_strings in its ignore_startup_parameters, dropped the \
+             standard_conforming_strings=on morm sends at startup, and morm reads every '..' \
+             string in SQL as on reads it, where a backslash is an ordinary character. Let the \
+             pooler pass standard_conforming_strings (take it out of \
+             ignore_startup_parameters), or set it on for the role: ALTER ROLE \"{}\" SET \
+             standard_conforming_strings = on",
+            role.replace('"', "\"\"")
+        )
+        .into(),
+    })
 }
 
 /// The zone names a session may report and still run in UTC: those proven a
@@ -915,11 +1223,19 @@ fn refusal(server: &str, code: &str, [role, text, text_bool]: [Option<String>; 3
 /// one server share its budget (R-0650).
 static SHARES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static NEXT_SHARE: AtomicU64 = AtomicU64::new(0);
+/// Woken whenever a momentary extra is given back or a pool's share goes,
+/// for a pool whose start waits for open extras (review 3's S14-23).
+static EXTRAS_BACK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 struct Entry {
     server: ServerId,
     id: u64,
     max: u32,
+    /// The process's budget on that server, `per_process`.
+    budget: u32,
+    /// The momentary extras this pool has open beside its `max` (R-0981):
+    /// counted against the budget with every pool's on the same server.
+    extras: u32,
     /// Set on the one pool per server that may keep 1 connection over a
     /// used-up budget: what to call it in a refusal.
     over: Option<String>,
@@ -930,10 +1246,80 @@ pub(crate) struct Share {
     id: u64,
 }
 
+impl Share {
+    /// Takes R-0981's momentary extra against the process's budget on this
+    /// pool's server, when it has room for one more connection beside every
+    /// pool's `max` and every extra already open there: whether it did. One
+    /// taken is given back by [`give_extra`](Self::give_extra). So pools on
+    /// one server never together pass the budget (review 1's S14-7).
+    pub(crate) fn take_extra(&self) -> bool {
+        take_extra(self.id)
+    }
+
+    /// Gives back an extra [`take_extra`](Self::take_extra) took.
+    pub(crate) fn give_extra(&self) {
+        give_extra(self.id);
+    }
+
+    /// [`take_extra`](Self::take_extra) as a replacement's step takes it:
+    /// what it took, given back when that drops, so a call dropped during
+    /// the extra's open gives it back too (review 2's S14-16).
+    pub(crate) fn extra(&self) -> Option<ExtraBudget> {
+        take_extra(self.id).then_some(ExtraBudget { id: self.id })
+    }
+}
+
+fn take_extra(id: u64) -> bool {
+    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(me) = shares.iter().find(|e| e.id == id) else {
+        return false;
+    };
+    let (server, budget) = (me.server, me.budget);
+    if used_on(&shares, server) >= budget {
+        return false;
+    }
+    let me = shares.iter_mut().find(|e| e.id == id).expect("found");
+    me.extras += 1;
+    true
+}
+
+fn give_extra(id: u64) {
+    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(me) = shares.iter_mut().find(|e| e.id == id) {
+        me.extras = me.extras.saturating_sub(1);
+    }
+    EXTRAS_BACK.notify_waiters();
+}
+
+/// What this process's pools on `server` use of its budget: every pool's
+/// `max`, and every momentary extra open there now (R-0981, R-0650).
+fn used_on(shares: &[Entry], server: ServerId) -> u32 {
+    shares
+        .iter()
+        .filter(|e| e.server == server)
+        .fold(0_u32, |sum, e| {
+            sum.saturating_add(e.max).saturating_add(e.extras)
+        })
+}
+
+/// One momentary extra taken against the process's budget, given back when
+/// it drops: in the replacement's step after the open, or whenever its call
+/// is dropped first (R-0981, review 2's S14-16).
+pub(crate) struct ExtraBudget {
+    id: u64,
+}
+
+impl Drop for ExtraBudget {
+    fn drop(&mut self) {
+        give_extra(self.id);
+    }
+}
+
 impl Drop for Share {
     fn drop(&mut self) {
         let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
         shares.retain(|e| e.id != self.id);
+        EXTRAS_BACK.notify_waiters();
     }
 }
 
@@ -944,6 +1330,37 @@ impl Drop for Share {
 /// With nothing left, a pool keeps 1 connection over the budget, with a
 /// warning that says so; at most one pool per server may, and a further one
 /// is refused with `Error::Config` (owner decision, step 11's question 1).
+///
+/// A pool that would find nothing left only because of momentary extras
+/// open now waits for them to be given back, at most one connection open
+/// and never past its `wait_timeout`, then is sized as any other: so no
+/// pool is marked over the budget for an extra's moment (review 3's S14-23,
+/// the owner's choice (b)). Past `wait_timeout` it's sized with the extras
+/// still open counted.
+async fn fit_waiting(
+    name: Option<&str>,
+    server: &Server,
+    opened: &Opened,
+    min: u32,
+    max: u32,
+) -> Result<(u32, u32, Share)> {
+    let deadline = tokio::time::Instant::now() + opened.pool.wait_timeout;
+    loop {
+        // Registered before the look at the table, so an extra given back
+        // between the two still wakes it.
+        let back = EXTRAS_BACK.notified();
+        let mut back = std::pin::pin!(back);
+        back.as_mut().enable();
+        let may_wait = tokio::time::Instant::now() < deadline;
+        if let Some(fitted) = fit_or_wait(name, server, opened, min, max, may_wait)? {
+            return Ok(fitted);
+        }
+        let _ = tokio::time::timeout_at(deadline, back).await;
+    }
+}
+
+/// [`fit_waiting`] without the wait, for the unit tests.
+#[cfg(test)]
 fn fit(
     name: Option<&str>,
     server: &Server,
@@ -951,17 +1368,38 @@ fn fit(
     min: u32,
     max: u32,
 ) -> Result<(u32, u32, Share)> {
+    Ok(fit_or_wait(name, server, opened, min, max, false)?.expect("never waits"))
+}
+
+/// One look at the budget table: the pool's `min`, `max` and share, or,
+/// with `may_wait`, `None` when it would find nothing left only because of
+/// momentary extras open now.
+fn fit_or_wait(
+    name: Option<&str>,
+    server: &Server,
+    opened: &Opened,
+    min: u32,
+    max: u32,
+    may_wait: bool,
+) -> Result<Option<(u32, u32, Share)>> {
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
         server.reserved,
         opened.pool.processes,
     ));
     let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
-    let used = shares
+    // Extras open now count as used, so a pool started during another's
+    // replacement can't bring the process past its budget (review 2's
+    // S14-17, the owner's choice (a)).
+    let used = used_on(&shares, server.id);
+    let extras = shares
         .iter()
         .filter(|e| e.server == server.id)
-        .fold(0_u32, |sum, e| sum.saturating_add(e.max));
+        .fold(0_u32, |sum, e| sum.saturating_add(e.extras));
     let left = budget.per_process.saturating_sub(used);
+    if may_wait && left == 0 && extras > 0 && budget.per_process > used.saturating_sub(extras) {
+        return Ok(None);
+    }
     // Every pool needs a connection, so one with nothing left keeps 1.
     let new_max = max.min(left).max(1);
     let new_min = min.min(new_max);
@@ -979,6 +1417,11 @@ fn fit(
     }
     if used > 0 {
         why.push_str(&format!(", {used} used by other pools in this process"));
+        if extras > 0 {
+            why.push_str(&format!(
+                ", {extras} of them a replacement's momentary extra open now"
+            ));
+        }
     }
     if over
         && let Some(other) = shares
@@ -1019,12 +1462,14 @@ fn fit(
         server: server.id,
         id,
         max: new_max,
+        budget: budget.per_process,
+        extras: 0,
         over: over.then(|| match name {
             Some(name) => format!("pool `{name}`"),
             None => "a pool with no name".to_owned(),
         }),
     });
-    Ok((new_min, new_max, Share { id }))
+    Ok(Some((new_min, new_max, Share { id })))
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -1098,6 +1543,14 @@ impl Drop for Pooled<'_> {
     /// reached (R-0636, R-0637, R-0639, R-0640). One with a statement still
     /// running is cancelled and closed by a task of its own (R-0629).
     fn drop(&mut self) {
+        self.give_back();
+    }
+}
+
+impl Pooled<'_> {
+    /// Returns the connection to the pool, or closes it when it must go, as
+    /// its drop does.
+    fn give_back(&mut self) {
         let Some(mut object) = self.object.take() else {
             return;
         };
@@ -1137,6 +1590,71 @@ impl Drop for Pooled<'_> {
     }
 }
 
+impl crate::exec::Hand for Pooled<'_> {
+    fn slot(&mut self) -> &mut Slot {
+        self.object.as_mut().expect("held until drop")
+    }
+
+    fn object(&mut self) -> &mut Object<Manager> {
+        self.object.as_mut().expect("held until drop")
+    }
+
+    fn core(&self) -> &managed::Pool<Manager> {
+        &self.pool.deadpool
+    }
+
+    fn held(&self) -> bool {
+        false
+    }
+
+    fn take_extra(&self) -> Option<ExtraBudget> {
+        self.pool.share.as_ref().and_then(|s| s.extra())
+    }
+
+    fn in_flight(&mut self, on: bool) {
+        self.in_flight = on;
+    }
+
+    fn finished(&mut self, error: Option<&tokio_postgres::Error>) {
+        let read_only = self.pool.opened.pool.read_only;
+        let slot = Pooled::slot(self);
+        slot.queries += 1;
+        if error.is_some_and(|e| must_discard(e, read_only)) {
+            slot.discard = true;
+        }
+    }
+
+    /// Gives the connection back first, to the first call waiting for one,
+    /// then checks out as any call does, at the end of the queue and up to
+    /// `wait_timeout`, taking an idle connection other than the one it gave
+    /// back when there is one (R-1246's row C2). No call waits for a
+    /// connection while it holds one.
+    async fn checkout_again(&mut self) -> Result<()> {
+        let gave = self.object.as_ref().map(|o| o.watch.id);
+        self.give_back();
+        if let Some(pause) = self.pool.deadpool.manager().c2_pause.get() {
+            pause.wait().await;
+        }
+        let got = take(&self.pool.deadpool, &self.pool.shared).await?;
+        if Some(got.watch.id) == gave && self.pool.deadpool.status().available > 0 {
+            // Another is idle: take it without waiting, and give this one
+            // back.
+            let now = managed::Timeouts {
+                wait: Some(Duration::ZERO),
+                create: None,
+                recycle: None,
+            };
+            if let Ok(other) = self.pool.deadpool.timeout_get(&now).await {
+                drop(got);
+                self.object = Some(other);
+                return Ok(());
+            }
+        }
+        self.object = Some(got);
+        Ok(())
+    }
+}
+
 /// The first wait for a cancelled statement's connection to close before
 /// the cancel request is sent again, doubled each time up to
 /// [`MAX_CANCEL_PAUSE`].
@@ -1169,7 +1687,7 @@ pub(crate) async fn cancel_and_close(
     let connector = &pool.manager().connector;
     let mut pause = FIRST_CANCEL_PAUSE;
     loop {
-        connector.cancel(&token, slot.tls).await;
+        connector.cancel(&token, &slot.peer, slot.tls).await;
         if tokio::time::timeout(pause, &mut slot.task).await.is_ok() {
             break;
         }
@@ -1275,7 +1793,145 @@ mod tests {
                 in_recovery,
             },
             zone: "UTC".to_owned(),
+            strings: "on".to_owned(),
         }
+    }
+
+    // covers: R-0981, R-0650
+    #[test]
+    fn pools_on_one_server_share_the_budgets_room_for_momentary_extras() {
+        // Review 1's S14-7: two pools whose max values add up to the budget
+        // less one can't each open an extra at once.
+        let opened = opened("");
+        let one = server(0x7e57_0003, false, 100);
+        let (_, max, a) = fit(Some("a"), &one, &opened, 1, 45).unwrap();
+        assert_eq!(max, 45);
+        let (_, max, b) = fit(Some("b"), &one, &opened, 1, 46).unwrap();
+        assert_eq!(max, 46, "92 less 45");
+        assert!(a.take_extra(), "91 of 92: room for one");
+        assert!(!b.take_extra(), "the other pool's extra fills it");
+        assert!(!a.take_extra());
+        // Another server's budget is its own.
+        let (_, _, other) =
+            fit(Some("o"), &server(0x7e57_0004, false, 100), &opened, 1, 91).unwrap();
+        assert!(other.take_extra());
+        a.give_extra();
+        assert!(b.take_extra(), "given back");
+        b.give_extra();
+        other.give_extra();
+        // A pool that closes gives back its extra with its max.
+        assert!(a.take_extra());
+        drop(a);
+        assert!(b.take_extra());
+    }
+
+    // covers: R-0981, R-0650, R-0652
+    #[test]
+    fn a_pool_started_during_another_pools_replacement_counts_its_extra_as_used() {
+        // Review 2's S14-17, the owner's choice (a): with a budget of 3 and
+        // pool A at max 1 with its extra open, B gets max 1, not 2.
+        let opened = opened("");
+        let one = server(0x7e57_0005, false, 11);
+        let (_, max, a) = fit(Some("a"), &one, &opened, 1, 1).unwrap();
+        assert_eq!(max, 1);
+        let extra = a.extra().expect("room for A's extra");
+        let capture = morm_core::warn::Capture::start();
+        let (_, max, b) = fit(Some("b"), &one, &opened, 1, 3).unwrap();
+        assert_eq!(max, 1, "3 less A's max and its extra");
+        let why = "max_connections=11, reserved=3, margin=5";
+        assert_eq!(
+            capture.finish(),
+            [format!(
+                "pool `b` max 3 lowered to 1 ({why}, 2 used by other pools in this process, 1 \
+                 of them a replacement's momentary extra open now)"
+            )]
+        );
+        // The budget then holds: no room for another extra until A's is
+        // given back.
+        assert!(b.extra().is_none());
+        drop(extra);
+        let extra = b.extra().expect("given back when it drops");
+        assert!(a.extra().is_none());
+        drop(extra);
+        // Once given back, a pool started now gets the whole rest.
+        drop(b);
+        let (_, max, _c) = fit(Some("c"), &one, &opened, 1, 3).unwrap();
+        assert_eq!(max, 2);
+    }
+
+    // covers: R-0981, R-0650, R-0652
+    #[tokio::test]
+    async fn a_pool_that_finds_the_budget_used_up_only_by_open_extras_waits_for_them() {
+        // Review 3's S14-23, the owner's choice (b): a budget of 3, pool A at
+        // max 2 with its extra open. B, asking for 1, would find nothing
+        // left only because of that extra: it waits until it's given back,
+        // then gets 1 with no mark over the budget. C, which then finds the
+        // pools' max values filling the budget, keeps 1 over it with the
+        // warning, and isn't refused.
+        let opened = opened("");
+        let one = server(0x7e57_0006, false, 11);
+        let (_, max, a) = fit(Some("a"), &one, &opened, 1, 2).unwrap();
+        assert_eq!(max, 2);
+        let extra = a.extra().expect("room for A's extra");
+        assert!(
+            fit_or_wait(Some("b"), &one, &opened, 1, 1, true)
+                .unwrap()
+                .is_none(),
+            "B waits"
+        );
+        let capture = morm_core::warn::Capture::start();
+        let b = fit_waiting(Some("b"), &one, &opened, 1, 1);
+        let mut b = std::pin::pin!(b);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), b.as_mut())
+                .await
+                .is_err(),
+            "still waiting while A's extra is open"
+        );
+        drop(extra);
+        let (_, max, b) = tokio::time::timeout(Duration::from_secs(5), b)
+            .await
+            .expect("woken when A's extra is given back")
+            .unwrap();
+        assert_eq!(max, 1);
+        assert_eq!(
+            capture.finish(),
+            Vec::<String>::new(),
+            "no mark, no warning"
+        );
+        let capture = morm_core::warn::Capture::start();
+        let (_, max, c) = fit_waiting(Some("c"), &one, &opened, 1, 1).await.unwrap();
+        assert_eq!(max, 1);
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("pool `c` keeps 1 connection over the connection budget"),
+            "{warnings:?}"
+        );
+        assert!(!warnings[0].contains("momentary extra"), "{warnings:?}");
+        drop((a, b, c));
+        // A pool whose wait_timeout runs out while the extra is still open
+        // is sized with it counted, as before the wait.
+        let short = super::tests::opened("[pool]\nwait_timeout = \"50ms\"\n");
+        let two = server(0x7e57_0007, false, 11);
+        let (_, _, a) = fit(Some("a"), &two, &short, 1, 2).unwrap();
+        let extra = a.extra().expect("room for A's extra");
+        let capture = morm_core::warn::Capture::start();
+        let (_, max, b) = tokio::time::timeout(
+            Duration::from_secs(5),
+            fit_waiting(Some("b"), &two, &short, 1, 1),
+        )
+        .await
+        .expect("bounded by wait_timeout")
+        .unwrap();
+        assert_eq!(max, 1);
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("1 of them a replacement's momentary extra open now"),
+            "{warnings:?}"
+        );
+        drop((extra, a, b));
     }
 
     // covers: R-0650, R-0652
@@ -1506,6 +2162,30 @@ mod tests {
         }
     }
 
+    // covers: R-1221
+    #[test]
+    fn a_session_with_standard_conforming_strings_off_refuses_the_pool() {
+        let o = opened("[database]\nuser = \"app\"\npooler = \"transaction\"\n");
+        check_strings("on", &o).unwrap();
+        for value in ["off", "", "On"] {
+            let Err(Error::Config { message }) = check_strings(value, &o) else {
+                panic!("{value:?} is refused");
+            };
+            assert!(
+                message.contains(&format!("standard_conforming_strings '{value}', not on")),
+                "{message}"
+            );
+            assert!(
+                message.contains("Let the pooler pass standard_conforming_strings"),
+                "{message}"
+            );
+            assert!(
+                message.contains("ALTER ROLE \"app\" SET standard_conforming_strings = on"),
+                "{message}"
+            );
+        }
+    }
+
     // covers: R-0675
     #[test]
     fn behind_a_pooler_max_must_be_set_explicitly() {
@@ -1522,6 +2202,174 @@ mod tests {
         assert_eq!(limits(&opened(file)).unwrap(), (2, 9));
         // Straight to Postgres, "auto" stays.
         limits(&opened("")).unwrap();
+    }
+
+    fn load(file: &str, vars: &[(&str, &str)], name: Option<&str>) -> Result<Opened> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let env = move |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let config = Config::load_from(
+            Some(File {
+                path: "morm.toml",
+                text: file,
+            }),
+            &env,
+        )?;
+        Ok(config.open(name)?)
+    }
+
+    fn bit(file: &str) -> bool {
+        servers_bit(&load(file, &[], None).unwrap())
+    }
+
+    // covers: R-1289, T-0329
+    #[test]
+    fn the_servers_setting_sets_each_pools_servers_bit() {
+        use morm_core::config::Servers;
+        assert_eq!(load("", &[], None).unwrap().pool.servers, Servers::Auto);
+        let two = "[database]\nhost = \"a,b\"\nport = \"1,2\"\n";
+        let two_url = "[database]\nurl = \"postgres://u@a:1,b:2/d\"\n";
+        // "auto": several for a read_only pool, and for two hosts whatever
+        // target_session_attrs is but "read-write".
+        assert!(servers_bit(
+            &load("[pools.r]\nread_only = true\n", &[], Some("r")).unwrap()
+        ));
+        for attrs in [
+            "",
+            "target_session_attrs = \"any\"\n",
+            "target_session_attrs = \"read-only\"\n",
+        ] {
+            assert!(bit(&format!("{two}{attrs}")), "{attrs}");
+            assert!(bit(&format!("{two_url}{attrs}")), "{attrs}");
+        }
+        assert!(!bit(""), "one host");
+        assert!(!bit(&format!(
+            "{two}target_session_attrs = \"read-write\"\n"
+        )));
+        // "several" and "one".
+        assert!(bit("[pool]\nservers = \"several\"\n"));
+        assert!(bit(&format!(
+            "{two}target_session_attrs = \"read-write\"\n[pool]\nservers = \"several\"\n"
+        )));
+        assert!(!servers_bit(
+            &load(
+                "[pools.r]\nread_only = true\nservers = \"one\"\n",
+                &[],
+                Some("r")
+            )
+            .unwrap()
+        ));
+        assert!(!bit(&format!("{two}[pool]\nservers = \"one\"\n")));
+        assert!(!servers_bit(
+            &load(
+                &format!("{two}[pools.r]\nread_only = true\nservers = \"one\"\n"),
+                &[],
+                Some("r")
+            )
+            .unwrap()
+        ));
+        // [pool]'s value reaches a profile that sets none; a profile's own
+        // overrides it; MORM_POOL_SERVERS overrides both for the startup
+        // pool only.
+        let file = "[pool]\nservers = \"several\"\n[pools.a]\n[pools.b]\nservers = \"one\"\n";
+        assert_eq!(
+            load(file, &[], Some("a")).unwrap().pool.servers,
+            Servers::Several
+        );
+        assert_eq!(
+            load(file, &[], Some("b")).unwrap().pool.servers,
+            Servers::One
+        );
+        let env = [("MORM_POOL_SERVERS", "one")];
+        assert_eq!(load(file, &env, None).unwrap().pool.servers, Servers::One);
+        let env = [("MORM_POOL", "a"), ("MORM_POOL_SERVERS", "one")];
+        assert_eq!(load(file, &env, None).unwrap().pool.servers, Servers::One);
+        let config = Config::load_from(
+            Some(File {
+                path: "morm.toml",
+                text: file,
+            }),
+            &|k| (k == "MORM_POOL_SERVERS").then(|| "one".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(
+            config.profile("a").unwrap().pool.servers,
+            Servers::Several,
+            "db.pool"
+        );
+        // Values it refuses, naming the key, its table and the three values.
+        for bad in ["\"Several\"", "\"two\"", "\"\"", "true", "2"] {
+            for (table, file) in [
+                ("[pool]", format!("[pool]\nservers = {bad}\n")),
+                ("[pools.a]", format!("[pools.a]\nservers = {bad}\n")),
+            ] {
+                let Err(Error::Config { message }) = load(&file, &[], None) else {
+                    panic!("{table} {bad}: refused");
+                };
+                assert!(message.contains("servers"), "{message}");
+                assert!(
+                    message.contains("\"several\"") && message.contains("\"one\""),
+                    "{message}"
+                );
+            }
+        }
+        let Err(Error::Config { message }) = load("", &[("MORM_POOL_SERVERS", "many")], None)
+        else {
+            panic!("MORM_POOL_SERVERS=many: refused");
+        };
+        assert!(message.contains("MORM_POOL_SERVERS"), "{message}");
+        for file in [
+            "[database]\nservers = \"one\"\n",
+            "[server]\nservers = \"one\"\n",
+        ] {
+            let Err(Error::Config { message }) = load(file, &[], None) else {
+                panic!("{file}: refused");
+            };
+            assert!(message.contains("unknown key"), "{message}");
+        }
+        for file in [
+            "[pool]\nserver = \"several\"\n",
+            "[pools.a]\nserver = \"several\"\n",
+        ] {
+            let Err(Error::Config { message }) = load(file, &[], None) else {
+                panic!("{file}: refused");
+            };
+            assert!(message.contains("servers"), "{file}: {message}");
+        }
+        // The machine set up with each loaded bit: a lower <n> from a read
+        // that doesn't overlap is refused with "several" on one host, and
+        // adopted for a read_only pool with "one".
+        for (file, name, adopts) in [
+            ("[pool]\nservers = \"several\"\n", None, false),
+            (
+                "[pools.r]\nread_only = true\nservers = \"one\"\n",
+                Some("r"),
+                true,
+            ),
+        ] {
+            let opened = load(file, &[], name).unwrap();
+            let m = Machine::new(stale::Cfg {
+                pooled: false,
+                marker: false,
+                several: servers_bit(&opened),
+                cooldown: Duration::from_secs(60),
+                cooldown_max: 64,
+                pending_expiry: None,
+                pending_max: 0,
+            });
+            let r = |n| Read {
+                n,
+                xmin: Some(1),
+                lowest: 1,
+                next: 1,
+            };
+            let t = m.ticket();
+            m.arrive(t, Some(&r(5)));
+            let t = m.ticket();
+            assert_eq!(m.arrive(t, Some(&r(3))), adopts, "{file}");
+        }
     }
 
     // covers: R-0450

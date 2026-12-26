@@ -32,6 +32,12 @@ pub trait Model: Sized + Send + Sync + 'static {
     /// the statement chose once, from the column's real type, when it was
     /// prepared.
     fn from_row_as(row: &Row, decoders: &Decoders<Self>) -> Result<Self>;
+    /// Each unique constraint's and unique index's name, the primary key's
+    /// included, with its fields, none for an expression: `#[model]` writes
+    /// it in every build, and a write maps a `23505` to `Error::Unique`'s
+    /// field through it (R-0434). Not public API.
+    #[doc(hidden)]
+    const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
 }
 
 /// A model with a primary key. Models with none don't implement it, so calls
