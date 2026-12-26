@@ -94,7 +94,11 @@ fn no_prepared() -> (String, String, &'static str) {
          MORM_TEST_PGBOUNCER_NO_PREPARED",
     );
     let (host, port) = at.split_once(':').expect("host:port");
-    (host.to_owned(), port.to_owned(), "1.26.1 max_prepared_statements = 0")
+    (
+        host.to_owned(),
+        port.to_owned(),
+        "1.26.1 max_prepared_statements = 0",
+    )
 }
 
 /// A pool on `host:port` in transaction mode, its caches off or on.
@@ -193,8 +197,11 @@ async fn enum_and_composite_reads_need_no_prepared_statements() {
         email: "Ann@Example.com".into(),
     };
     let same = |a: &P15Row, b: &P15Row| {
-        (a.id, a.state, &a.states, &a.addr, &a.addrs, a.dstate, &a.poses, &a.email)
-            == (b.id, b.state, &b.states, &b.addr, &b.addrs, b.dstate, &b.poses, &b.email)
+        (
+            a.id, a.state, &a.states, &a.addr, &a.addrs, a.dstate, &a.poses, &a.email,
+        ) == (
+            b.id, b.state, &b.states, &b.addr, &b.addrs, b.dstate, &b.poses, &b.email,
+        )
     };
     let pids = futures_util::future::join_all((0..8).map(|_| async {
         let mut pids = BTreeSet::new();

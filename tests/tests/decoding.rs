@@ -96,7 +96,11 @@ async fn decoding_follows_the_columns_real_type() {
         .await
         .unwrap();
     assert_eq!(rows.len(), 10_000);
-    assert_eq!(since(c), (1, 1, 0), "query_typed: one choice for 10,000 rows");
+    assert_eq!(
+        since(c),
+        (1, 1, 0),
+        "query_typed: one choice for 10,000 rows"
+    );
     // On bigint, the 10,000 rows read through from_row_as, still one choice.
     s.sql("ALTER TABLE d ALTER n TYPE bigint").await;
     let c = morm::__private::counters();

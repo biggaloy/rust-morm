@@ -108,14 +108,14 @@ pub use reads::{
     Alias, All, ByList, Cols, ColumnSet, Every, Filter, GetBy, Limited, Refs, SortColumns,
     Unlimited, quote_ident,
 };
-/// A row as Postgres sent it, its columns read on demand: what
-/// `fetch_raw()` returns (R-0397).
-pub use tokio_postgres::Row;
 /// `rust_decimal`'s `Decimal`, for `numeric` columns: up to 28 significant digits,
 /// 16 bytes, no heap, read and written exactly (R-0420, R-0423).
 #[cfg(feature = "decimal")]
 pub use rust_decimal::Decimal;
 pub use stats::{HoldStat, PoolStats};
+/// A row as Postgres sent it, its columns read on demand: what
+/// `fetch_raw()` returns (R-0397).
+pub use tokio_postgres::Row;
 #[cfg(feature = "uuid")]
 pub use types::Uuid;
 pub use types::{Range, Timestamp};

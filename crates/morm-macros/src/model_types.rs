@@ -1113,12 +1113,14 @@ pub(crate) fn column_read(marker: &TokenStream, c: &ColDef) -> TokenStream {
 
             fn read(row: &#row, at: usize) -> ::morm::Result<#ty> {
                 #scope
-                ::core::result::Result::Ok(#owned)
+                let value = #owned;
+                ::core::result::Result::Ok(value)
             }
 
             fn read_ref<'r>(row: &'r #row, at: usize) -> ::morm::Result<#ref_ty> {
                 #scope
-                ::core::result::Result::Ok(#by_ref)
+                let value = #by_ref;
+                ::core::result::Result::Ok(value)
             }
         }
     )

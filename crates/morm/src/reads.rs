@@ -13,6 +13,10 @@
 //! the statement's choice of decoders, made once when the statement is
 //! prepared or, unnamed, from its first row's description (R-1309).
 
+// Each ending returns `impl Future + Send`, as contracts.md's builders do,
+// so a caller's future is Send by the signature, not by inference.
+#![allow(clippy::manual_async_fn)]
+
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
@@ -501,10 +505,13 @@ impl Key {
 /// How many texts [`TEXTS`] keeps; past it, the map starts over.
 pub(crate) const TEXTS_MAX: usize = 1024;
 
+/// Each key's hash, to the keys with it and their texts.
+type TextMap = HashMap<u64, Vec<(Box<[usize]>, Arc<str>)>>;
+
 /// Built read texts, by key (R-0338, R-0391): one short lock and an `Arc`
 /// clone for a shape seen before.
 struct Texts {
-    map: Mutex<Option<HashMap<u64, Vec<(Box<[usize]>, Arc<str>)>>>>,
+    map: Mutex<Option<TextMap>>,
 }
 
 static TEXTS: Texts = Texts {
@@ -580,9 +587,11 @@ impl W<'_> {
     }
 
     fn scan(&mut self, fragment: &str, casts: &[&str]) -> Result<()> {
-        self.next = morm_core::scan::scan_fragment(fragment, self.next, casts, self.out)
-            .map_err(|e| Error::Config {
-                message: format!("a `.q()` fragment can't be read: {e}").into(),
+        self.next =
+            morm_core::scan::scan_fragment(fragment, self.next, casts, self.out).map_err(|e| {
+                Error::Config {
+                    message: format!("a `.q()` fragment can't be read: {e}").into(),
+                }
             })?;
         Ok(())
     }
@@ -1460,7 +1469,6 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         }
         Ok(())
     }
-
 }
 
 impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, C, M, S, P, L> {
@@ -1561,7 +1569,10 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
     pub fn exists(self) -> impl Future<Output = Result<bool>> + Send {
         async move {
             let sink = Value {
-                read: |row: &Row| row.try_get::<_, bool>(0).map_err(crate::__private::pg_error),
+                read: |row: &Row| {
+                    row.try_get::<_, bool>(0)
+                        .map_err(crate::__private::pg_error)
+                },
                 out: None,
             };
             Ok(self.run_with(Ending::Exists, sink).await?.unwrap_or(false))

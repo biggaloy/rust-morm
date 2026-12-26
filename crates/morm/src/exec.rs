@@ -404,7 +404,10 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
             if !sink.sink.chosen(&choice) {
                 let choice = sink.sink.choose(s.columns());
                 sink.sink.chosen(&choice);
-                slot.caches.lru(q.cache).expect("on").set_choice(hash, choice);
+                slot.caches
+                    .lru(q.cache)
+                    .expect("on")
+                    .set_choice(hash, choice);
             }
             sink.chosen = true;
             s

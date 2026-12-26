@@ -154,7 +154,12 @@ async fn every_read_gives_the_same_rows() {
         .unwrap()
         .unwrap();
     assert_eq!(key(&not), key(&apple));
-    let many = db.get_all_by(F.vendor_id, &7).limit(50).fetch().await.unwrap();
+    let many = db
+        .get_all_by(F.vendor_id, &7)
+        .limit(50)
+        .fetch()
+        .await
+        .unwrap();
     assert_eq!(many.len(), 3);
     let hist = db
         .get_q::<Product>()
@@ -377,7 +382,11 @@ async fn views_read_through_every_read() {
     assert!(!ProductOut::SELECT.contains("old"));
     let one = db.get::<ProductOut>(1).await.unwrap().unwrap();
     assert_eq!(one.name, "apple");
-    let by = db.get_by(V.email, "bob@EXAMPLE.com").await.unwrap().unwrap();
+    let by = db
+        .get_by(V.email, "bob@EXAMPLE.com")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(by.id, 2);
     let w = db
         .get_where(V.price, "> $1", &[&800])
@@ -428,7 +437,13 @@ async fn views_read_through_every_read() {
         .await
         .unwrap();
     assert_eq!(refs.get(0).unwrap().unwrap(), ("fig",));
-    let raw = db.select::<ProductOut>().filter().all().fetch_raw().await.unwrap();
+    let raw = db
+        .select::<ProductOut>()
+        .filter()
+        .all()
+        .fetch_raw()
+        .await
+        .unwrap();
     assert!(raw[0].columns().iter().all(|c| c.name() != "secret"));
     let json = db
         .select::<ProductOut>()
@@ -506,7 +521,14 @@ async fn order_by_allowed_sorts_only_by_the_listed_columns() {
     // Nothing off the list runs: not another column, not SQL.
     let _ = s;
     db.__runs();
-    for bad in ["vendor_id", "secret", "name; DROP TABLE product", "\"name\"", "--name", ""] {
+    for bad in [
+        "vendor_id",
+        "secret",
+        "name; DROP TABLE product",
+        "\"name\"",
+        "--name",
+        "",
+    ] {
         assert!(
             matches!(sorted(bad).await, Err(Error::InvalidOrder)),
             "{bad}"
@@ -633,10 +655,7 @@ async fn every_limit_shares_one_statement() {
     }
     assert!(morm::__private::counters().3 - built <= 1);
     let found = prepared(&db).await;
-    let mine: Vec<_> = found
-        .iter()
-        .filter(|s| s.contains("r15.limit"))
-        .collect();
+    let mine: Vec<_> = found.iter().filter(|s| s.contains("r15.limit")).collect();
     assert_eq!(mine.len(), 1, "{found:?}");
     assert!(mine[0].contains("LIMIT ($1::int8)"), "{mine:?}");
 }
@@ -671,7 +690,10 @@ async fn a_tag_reaches_the_server_log_filtered() {
         .unwrap()
         .unwrap();
     let log = morm_tests::server_log();
-    assert!(log.contains("/* orders.list */ SELECT"), "no tag in the log");
+    assert!(
+        log.contains("/* orders.list */ SELECT"),
+        "no tag in the log"
+    );
     assert!(
         log.contains("/* r15____DROP_TABLE_product____ */ SELECT"),
         "the filtered tag isn't in the log"
@@ -742,10 +764,7 @@ async fn a_list_where_one_value_is_bound_is_refused_before_anything_is_sent() {
         )),
         "by"
     );
-    assert_eq!(
-        call(db.get_by(F.id, &List(&ids)).await.map(drop)),
-        "get_by"
-    );
+    assert_eq!(call(db.get_by(F.id, &List(&ids)).await.map(drop)), "get_by");
     assert_eq!(call(db.get::<Product>(List(&ids)).await.map(drop)), "get");
     assert!(db.__runs().is_empty(), "nothing was sent");
     // One value in the list's place: each runs and gives the right rows.
