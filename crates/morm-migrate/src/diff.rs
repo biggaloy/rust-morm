@@ -601,7 +601,7 @@ struct Context<'s> {
 
 /// A foreign key's columns on its own table, and those it references,
 /// from its definition: `FOREIGN KEY (a, b) REFERENCES s.t(x, y) ...`.
-fn foreign_key_columns(definition: &str) -> Option<(Vec<String>, Vec<String>)> {
+pub(crate) fn foreign_key_columns(definition: &str) -> Option<(Vec<String>, Vec<String>)> {
     let list = |text: &str| -> Option<(Vec<String>, String)> {
         let mut rest = text.strip_prefix('(')?;
         let mut out = Vec::new();

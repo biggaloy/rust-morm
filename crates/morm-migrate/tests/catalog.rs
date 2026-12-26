@@ -105,6 +105,8 @@ const fn int(name: &'static str, nullable: bool) -> ColumnMeta {
         was: &[],
         comment: None,
         labels: &[],
+        secret: false,
+        decimal: false,
     }
 }
 

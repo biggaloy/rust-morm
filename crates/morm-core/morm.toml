@@ -308,3 +308,18 @@ min_postgres = 15
 # A Postgres where makemigrations may CREATE DATABASE; never staging or production.
 # Default: none. Allowed: a postgres:// or postgresql:// URL. Variable: MORM_SCRATCH_URL.
 scratch_url = "${MORM_SCRATCH_URL}"
+
+# Lint, for morm-admin mgr lint.
+[lint]
+
+# Findings the project has accepted, each by the key lint prints, <rule>:<subject>; lint leaves them out.
+# Default: []. Allowed: a list of text, each in quotes, such as ["redundant-index:public.t.t_a"]. Variable: none.
+accept = []
+
+# With --url, a table of this many estimated rows or more is big enough for lint's statement findings on it.
+# Default: 10000. Allowed: a whole number, 0 or more. Variable: MORM_LINT_BIG_TABLE_ROWS.
+big_table_rows = 10000
+
+# With --url, so is a table of this size or more, its indexes and TOAST included.
+# Default: "10M". Allowed: a size with a unit, K, M, G or T, such as "512M" or "8G". Variable: MORM_LINT_BIG_TABLE_SIZE.
+big_table_size = "10M"

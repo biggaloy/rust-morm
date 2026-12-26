@@ -10,3 +10,18 @@ repository.workspace = true
 [dependencies]
 morm-core.workspace = true
 morm-migrate.workspace = true
+# Runs `mgr lint`'s async work: the scratch databases and the database
+# `--url` names. Already in Cargo.lock through morm-migrate.
+tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+
+[dev-dependencies]
+# The Postgres server `mgr lint`'s end-to-end test targets, found or started
+# as morm's own integration tests find it.
+morm-tests = { path = "../../tests" }
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
+
+[features]
+# `mgr lint`'s end-to-end test on a real Postgres, which ci.yml's
+# integration job runs with its servers; the unit job, which has none,
+# leaves it out.
+postgres-tests = []

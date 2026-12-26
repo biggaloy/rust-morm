@@ -182,6 +182,7 @@ fn rows_for(table: &str) -> Vec<&'static Setting> {
         "outbox" => &[Table::Outbox],
         "telemetry" => &[Table::Telemetry],
         "migrations" => &[Table::Migrations],
+        "lint" => &[Table::Lint],
         t if t.starts_with("pools.") && t.ends_with(".server") => &[Table::Server],
         t if t.starts_with("pools.") => &[Table::Database, Table::Pool, Table::Profile],
         t => panic!("no table [{t}] in the settings table"),
@@ -202,6 +203,7 @@ fn file_name(table: Table) -> &'static str {
         Table::Outbox => "outbox",
         Table::Telemetry => "telemetry",
         Table::Migrations => "migrations",
+        Table::Lint => "lint",
     }
 }
 
@@ -230,6 +232,7 @@ fn sample(kind: Kind) -> &'static str {
         Kind::Size => "16G",
         Kind::Fraction => "0.5",
         Kind::Bool => "true",
+        Kind::List => "[]",
     }
 }
 
@@ -284,6 +287,7 @@ fn the_shipped_morm_toml_matches_the_plan_and_the_settings_table() {
         ("outbox", false),
         ("telemetry", false),
         ("migrations", false),
+        ("lint", false),
     ]
     .iter()
     .map(|(n, c)| ((*n).to_owned(), *c))
@@ -1761,4 +1765,56 @@ fn the_settings_table_has_one_row_per_key_and_every_default_is_valid() {
         "250ms"
     );
     assert_eq!(settings::Show(Duration::from_secs(600)).to_string(), "10m");
+}
+
+// ---------------------------------------------------------------------------
+// Step 31: `[lint]`, `mgr lint`'s accepted findings and its bounds.
+
+// covers: R-1315
+#[test]
+fn lint_reads_its_accepted_findings_and_bounds() {
+    let lint = load_ok(None, &[]).lint;
+    assert!(lint.accept.is_empty());
+    assert_eq!(
+        (lint.big_table_rows, lint.big_table_size),
+        (10_000, 10 << 20)
+    );
+
+    let file = "[lint]\naccept = [\"redundant-index:public.t.t_a\", \"data-loss:${WHICH}\"]\n\
+                big_table_rows = 500\nbig_table_size = \"1G\"\n";
+    let lint = load_ok(Some(file), &[("WHICH", "drop_column public.t")]).lint;
+    assert_eq!(
+        lint.accept,
+        [
+            "redundant-index:public.t.t_a",
+            "data-loss:drop_column public.t"
+        ]
+    );
+    assert_eq!((lint.big_table_rows, lint.big_table_size), (500, 1 << 30));
+    // A variable it names that's unset leaves the setting at its default.
+    assert!(load_ok(Some(file), &[]).lint.accept.is_empty());
+    // The bounds' variables win over the file.
+    let lint = load_ok(
+        Some(file),
+        &[
+            ("MORM_LINT_BIG_TABLE_ROWS", "0"),
+            ("MORM_LINT_BIG_TABLE_SIZE", "64K"),
+        ],
+    )
+    .lint;
+    assert_eq!((lint.big_table_rows, lint.big_table_size), (0, 64 << 10));
+
+    // Anything but a list of text that isn't empty is refused, naming the key.
+    for (bad, why) in [
+        ("accept = \"data-loss:x\"", "it must be a list of text"),
+        ("accept = [1]", "it must be a list of text"),
+        ("accept = [\"\"]", "an item can't be empty"),
+        ("big_table_rows = -1", "it must be a whole number"),
+        ("big_table_size = 10", "a size is text"),
+        ("accepts = []", "unknown key `accepts` in [lint]"),
+    ] {
+        let e = load_err(&format!("[lint]\n{bad}\n"), &[]);
+        assert!(e.contains(why), "{bad}: {e}");
+        assert!(e.contains("[lint]"), "{bad}: {e}");
+    }
 }

@@ -23,7 +23,7 @@ Report risky statements and weak schemas, gathered here from every rule in the p
 ## Deliverables
 
 - The `morm-admin mgr` dispatcher, with one module per command
-- `mgr lint` with `--url` and accepted findings, statement risk from `Op` properties, every index, `numeric`, `secret`-name and `SECURITY DEFINER` rule
+- `mgr lint` with `--url` and accepted findings (`[lint]` in `morm.toml`), statement risk from `Op` properties, every index, `numeric`, `secret`-name and `SECURITY DEFINER` rule
 
 ## End-to-end check
 
@@ -32,6 +32,7 @@ Each lint rule fires on a fixture that breaks it and stays quiet on one that doe
 ## Out of scope
 
 - Enforcing `lint` in the proof (step 32)
+- Reading the migration chain from `morm-migrations/` and wiring it into `mgr lint` (step 32)
 
 ## Requirements
 
@@ -43,7 +44,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Views and groups / Public input and output
 
-- **R-0263** `lint` warns about columns named like `password`, `token`, `secret` or `api_key` that aren't `secret`, hidden or write-only.
+- **R-0263** `lint` warns about columns named like `password`, `token`, `secret` or `api_key` that aren't `secret`: `#[col(secret)]` reaches it as the manifest column's `secret` flag. A name is matched by its whole words, split at `_`, `-` and changes of case and lowercased: a word that is `password`, `token`, `secret` or `apikey`, or one of them with an `s` after it, `api` followed by `key` or `keys` counting as `apikey` or `apikeys`, so `apiKey`, `passwords`, `refresh_tokens`, `api_keys` and `apiKeys` match and `secretary_id` and `tokenizer` don't, and only on a column whose type can hold text, `text`, `varchar`, `char`, `citext`, `bytea`, `json`, `jsonb` or a list of one, so `token_count integer` and `max_tokens integer` don't. Owner decisions: step 31's question 1 and review 1's S31-6 and review 2's S31-16.
 
 ### Indexes
 
@@ -51,11 +52,12 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Reading and writing / Decimal
 
-- **R-0427** **Unbounded `numeric`** with `Decimal`: `lint` warns.
+- **R-0427** **Unbounded `numeric`** with `Decimal`: `lint` warns. It knows a `Decimal` field by the manifest column's `decimal` flag, from `Probe::DECIMAL`. Owner decision: step 31's question 2.
 
 ### Migrations / Commands
 
-- **R-0619** `lint`: statement risk, in the style of `squawk`, plus index advice. With `--url` it reads real table sizes and reports risky operations only on tables big enough to matter.
+- **R-0619** `lint`: statement risk, in the style of `squawk`, plus index advice. Its statements are the pending migration's: the ops from the migration chain, replayed on scratch, to the models. With `--url` it reads real table sizes, and nothing else, and reports risky operations, a lock or a rewrite and what an op declares, only on tables big enough to matter: `[lint] big_table_rows` estimated rows (default 10000) or `big_table_size` (default `"10M"`, indexes and TOAST included) or more, the rows estimated as the planner does from the table's pages now, so a table never analyzed is judged by its real size, and a partitioned table's rows are the sum of all its partitions', analyzed or not, while each partition is judged by its own size; a table the chain has and that database doesn't is reported as big, and named on stderr. Without `--url` it reports them on every table. Data loss is reported on every table, with or without `--url`, and a loud README notice says what `--url` and the bounds leave out. A relative `[migrations] dir` is resolved against the folder of the `morm.toml` that was loaded, the one `MORM_CONFIG` names or the current directory's, or the current directory when none was, never through cargo, and an empty chain is said on stderr, with the absolute folder read. Reading the chain from `morm-migrations/` is `makemigrations`' work, so until that is wired in, the chain is empty for a `[migrations] dir` that holds no migration, and `mgr lint` refuses one that holds a migration, with a loud README notice. Owner decisions: step 31's questions 4 and 5, review 1's S31-5 and S31-7, and review 2's S31-17.
+- **R-1315** **Accepted findings.** `morm.toml`'s `[lint]` table holds `accept`, a list of finding keys, `<rule>:<subject>` as `lint` prints them, which `lint` leaves out, matching them before `--url`'s size filter, naming on stderr each key that matched no finding; a statement finding's subject names its op, its table and the column, constraint or index the op names, such as `set_type public.orders.total`, and every subject names its schema; and `big_table_rows` and `big_table_size`, R-0619's bounds, with the variables `MORM_LINT_BIG_TABLE_ROWS` and `MORM_LINT_BIG_TABLE_SIZE`. A loud README notice says what accepting a finding gives up. Owner decisions: step 31's questions 3 and 5, and review 1's S31-10.
 - **R-0956** `morm-admin mgr <command>` runs migration and schema work, and each `mgr` command lives in its own module.
 
 ### Managed enums

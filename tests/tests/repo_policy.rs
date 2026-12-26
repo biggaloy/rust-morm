@@ -384,6 +384,12 @@ fn ci_runs_every_check_the_plan_names() {
                  ok\" migrate.out",
                 "cargo test --locked -p morm-migrate --no-default-features --features \
                  postgres-tests",
+                // Step 31: `mgr lint` end to end, which the grep proves ran.
+                "cargo test --locked -p morm-admin --features postgres-tests --bins lint 2>&1 | \
+                 tee lint.out",
+                "grep -q \"test cli::mgr::lint::pg_tests::\
+                 lint_reports_the_pending_migration_and_with_url_only_big_tables ... ok\" \
+                 lint.out",
                 "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \
                  migrate-tree.out",
                 "grep -q \"rustls v\" migrate-tree.out",

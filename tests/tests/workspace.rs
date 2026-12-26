@@ -67,7 +67,9 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "tokio-rustls",
         ],
     ),
-    ("morm-admin", &["morm-core", "morm-migrate"]),
+    // Step 31: tokio's current-thread runtime runs `mgr lint`'s async work,
+    // the scratch databases and `--url`'s session, through morm-migrate.
+    ("morm-admin", &["morm-core", "morm-migrate", "tokio"]),
 ];
 
 const CLI_FRAMEWORKS: &[&str] = &[

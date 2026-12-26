@@ -910,6 +910,8 @@ const fn column(name: &'static str, field: &'static str) -> ColumnMeta {
         was: &[],
         comment: None,
         labels: &[],
+        secret: false,
+        decimal: false,
     }
 }
 
