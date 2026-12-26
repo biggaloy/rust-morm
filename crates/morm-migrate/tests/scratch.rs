@@ -550,28 +550,44 @@ async fn a_role_that_may_not_end_autovacuum_still_drops_its_database() {
          INSERT INTO slow SELECT generate_series(1, 200000); DELETE FROM slow;",
     )
     .await;
-    // The launcher sends a worker to each database once per
-    // autovacuum_naptime, a minute by default; wait for this one's.
+    let slow: u32 = db
+        .session()
+        .client()
+        .query_one("SELECT 'slow'::regclass::oid", &[])
+        .await
+        .unwrap()
+        .get(0);
+    // Wait for a worker vacuuming `slow`, not just any worker in the
+    // database: until this session's counts of dead rows reach the server
+    // (up to 10 s while it idles), the workers the launcher sends there
+    // find nothing to do, or only a catalog, and leave within milliseconds,
+    // so one seen there could be gone before the drop below, which WITH
+    // (FORCE) then got past (the CI failures on 15 and 16). The launcher
+    // sends one to each database once per autovacuum_naptime, a minute by
+    // default.
     let admin = common::admin().await;
-    let workers = || async {
+    let vacuuming = || async {
         admin
-            .query_one(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = $1 AND backend_type = 'autovacuum worker'",
-                &[&name],
+            .query_opt(
+                "SELECT pid FROM pg_stat_progress_vacuum \
+                 WHERE datname = $1 AND relid = $2",
+                &[&name, &slow],
             )
             .await
             .unwrap()
-            .get::<_, i64>(0)
+            .map(|row| row.get::<_, i32>(0))
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
-    while workers().await == 0 {
+    let worker = loop {
+        if let Some(pid) = vacuuming().await {
+            break pid;
+        }
         assert!(
             std::time::Instant::now() < deadline,
-            "no autovacuum worker reached {name}"
+            "no autovacuum worker vacuumed {name}'s table"
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    };
     // WITH (FORCE) alone is refused to the role while the worker is there.
     let forced = db
         .admin()
@@ -584,7 +600,7 @@ async fn a_role_that_may_not_end_autovacuum_still_drops_its_database() {
         Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE),
         "{forced:?}"
     );
-    assert!(workers().await > 0, "the worker is still there");
+    assert_eq!(vacuuming().await, Some(worker), "the worker is still there");
     // Its drop still drops it, ending the worker and its own session.
     db.drop().await.unwrap();
     let left = admin

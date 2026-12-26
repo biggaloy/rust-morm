@@ -305,3 +305,11 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S14-30** (`connect.rs`): a host name rustls can't use as a server name reads "error communicating with the server" instead of "error performing TLS handshake".
 - **S14-31** (S14-25's tests, CI): a skip only prints and returns, so CI can't show they ran; make a CI-only variable turn the skip into a failure.
 
+### From step 15's review 1 (`reviews/step-15-review-1.md`, 2026-12-27), nits (S15-9 to S15-12 to be fixed in fix round 1)
+
+- **S15-8** (reads): `fetch_json` and `stream_json` include `#[col(secret)]` columns; step 26 builds R-0259 and T-0067, which cover it. Check there.
+- **S15-9** (reads): a negative limit reaches Postgres and fails there.
+- **S15-10** (PR #40's body): two stale lines.
+- **S15-11** (reads): a bad `.q()` fragment or alias returns `Error::Config`.
+- **S15-12** (T-0283's test): uses a `str` where the obligation's example is an interval.
+
