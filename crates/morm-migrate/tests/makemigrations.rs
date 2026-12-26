@@ -1546,12 +1546,17 @@ async fn scratch_dbs(names: &[String]) -> usize {
 
 // R-0595: the work runs in a spawned task, and Scratch::finish runs after
 // it on every path: an error, a timeout, a panic and Ctrl-C, after which
-// none of its temporary databases is left.
+// none of its temporary databases is left. Ctrl-C comes once the database
+// is made, whatever the server's speed. A timeout is a fixed time, so it
+// runs as a role of its own with a timeout of 0 ms, then 1, 2, 4 and so on:
+// each stops the work wherever it is, before, during or after
+// `CREATE DATABASE`, and leaves the role no database, until one stops it
+// after its database is made, which is then gone too.
 // covers: R-0595
 #[tokio::test]
 async fn every_path_drops_the_runs_temporary_databases() {
     let cfg = config("");
-    for path in ["error", "timeout", "panic", "stop"] {
+    for path in ["error", "panic", "stop"] {
         let scratch = Arc::new(Scratch::from_config(&cfg).unwrap());
         let made = Arc::new(std::sync::Mutex::new(Vec::new()));
         // Ctrl-C comes once the database is made, however slow the server.
@@ -1583,13 +1588,10 @@ async fn every_path_drops_the_runs_temporary_databases() {
                 std::future::pending::<()>().await;
             }
         };
-        // Long enough for the database to be made first.
-        let timeout = (path == "timeout").then_some(Duration::from_secs(10));
-        let (result, finished) = guarded(&scratch, work, stop, timeout).await;
+        let (result, finished) = guarded(&scratch, work, stop, None).await;
         finished.unwrap();
         match (path, result) {
             ("error", Err(Stopped::Error(_)))
-            | ("timeout", Err(Stopped::TimedOut))
             | ("panic", Err(Stopped::Panicked(_)))
             | ("stop", Err(Stopped::Interrupted)) => {}
             (p, r) => panic!("{p}: {r:?}"),
@@ -1597,6 +1599,50 @@ async fn every_path_drops_the_runs_temporary_databases() {
         let names = made.lock().unwrap().clone();
         assert_eq!(names.len(), 1, "{path}");
         assert_eq!(scratch_dbs(&names).await, 0, "{path}: {names:?} left");
+    }
+
+    const ROLE: &str = "morm_mm_guard";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    let cfg = config_as(ROLE, "");
+    let owned = || async {
+        let admin = common::admin().await;
+        let n: i64 = admin
+            .query_one(
+                "SELECT count(*) FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba \
+                 WHERE r.rolname = $1",
+                &[&ROLE],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        n
+    };
+    assert_eq!(owned().await, 0);
+    let mut ms = 0;
+    loop {
+        let scratch = Arc::new(Scratch::from_config(&cfg).unwrap());
+        let made = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (s, m) = (scratch.clone(), made.clone());
+        let work = async move {
+            let db = s.create().await?;
+            m.lock().unwrap().push(db.name().to_owned());
+            let _db = db;
+            std::future::pending::<()>().await;
+            Ok(())
+        };
+        let timeout = Some(Duration::from_millis(ms));
+        let (result, finished) = guarded(&scratch, work, std::future::pending(), timeout).await;
+        finished.unwrap();
+        assert!(
+            matches!(result, Err(Stopped::TimedOut)),
+            "{ms} ms: {result:?}"
+        );
+        assert_eq!(owned().await, 0, "{ms} ms: a database is left");
+        if !made.lock().unwrap().is_empty() {
+            break;
+        }
+        assert!(ms < 120_000, "no database was made in 2 minutes");
+        ms = (ms * 2).max(1);
     }
 }
 
