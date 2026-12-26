@@ -734,13 +734,17 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
     let mut s = scene().await;
     let db = s.db("max = 4\nshutdown_timeout = \"300ms\"\n").await;
     let admin = connect().await;
-    // A hold released during the wait: close returns once it's back.
+    // A hold released during the wait: close returns once it's back. The
+    // release frees the slot at once, then waits for the server to close
+    // the connection, so the time taken is when the release starts (fix
+    // round 3, S14-22).
     let held = db.hold().await.unwrap();
     let (released, close) = tokio::join!(
         async {
             tokio::time::sleep(Duration::from_millis(100)).await;
+            let at = Instant::now();
             held.release().await;
-            Instant::now()
+            at
         },
         async {
             db.close().await;

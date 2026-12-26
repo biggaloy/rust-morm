@@ -2,6 +2,7 @@
 //! TCP or TLS, one host at a time, each with its own driver config, so each
 //! host gets its own `sslmode` (R-1277).
 
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -12,6 +13,7 @@ use std::time::Duration;
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
@@ -95,21 +97,34 @@ impl Connector {
         let open = async {
             // The server's version comes with the login, in its
             // server_version parameter, so checking it costs no round trip.
+            // morm opens the socket itself, so the connection's task can read
+            // it to the server's end-of-file once the client drops (review
+            // 3's S14-22).
             let watch = Arc::new(Watch::new());
             let kept = Arc::clone(&watch);
+            let (sock, peer) = match open_socket(host, &config).await {
+                Ok(opened) => opened,
+                Err(e) => return Err(io_error(e).await),
+            };
+            let (stream, back) = Tracked::new(sock);
             let (client, version, task, tls) = async {
                 #[cfg(feature = "tls")]
                 if mode != SslMode::Disable
                     && let Some(tls) = &self.tls
+                    && let HostKind::Tcp(name) = &host.kind
                 {
-                    let (client, connection) = config.connect(tls.maker()).await?;
+                    let connect = match tls.connect_for(name) {
+                        Ok(connect) => connect,
+                        Err(e) => return Err(io_error(e).await),
+                    };
+                    let (client, connection) = config.connect_raw(stream, connect).await?;
                     let version = connection.parameter("server_version").and_then(version_num);
-                    let task = tokio::spawn(drive(connection, kept));
+                    let task = tokio::spawn(drive(connection, kept, back));
                     return Ok::<_, tokio_postgres::Error>((client, version, task, true));
                 }
-                let (client, connection) = config.connect(NoTls).await?;
+                let (client, connection) = config.connect_raw(stream, NoTls).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
-                let task = tokio::spawn(drive(connection, kept));
+                let task = tokio::spawn(drive(connection, kept, back));
                 Ok((client, version, task, false))
             }
             .await?;
@@ -120,6 +135,9 @@ impl Connector {
             {
                 return Ok(Err(Error::ServerTooOld { version_num }));
             }
+            // What the driver's own connect checks after its login, here
+            // since morm opened the socket.
+            check_session_attrs(&client, c.target_session_attrs).await?;
             if let Some(path) = search_path_after_login(c) {
                 // Before anything else runs on the connection. The value is a
                 // bound parameter, so it never becomes SQL, and set_config
@@ -138,6 +156,7 @@ impl Connector {
                 task,
                 tls,
                 tcp: !host.is_socket(),
+                peer: Arc::new(peer),
                 watch,
             }))
         };
@@ -212,13 +231,19 @@ fn driver_config(c: &Connection, host: &Host, mode: SslMode) -> tokio_postgres::
 pub(crate) struct Link {
     pub(crate) client: Client,
     /// Ends once the server has answered everything sent on the connection
-    /// and the socket has closed, which happens only after the client drops.
+    /// and closed its socket, which happens only after the client drops or
+    /// the server ends the session: the task reads the socket to the
+    /// server's end-of-file, so its end means the server process has left
+    /// (review 3's S14-22).
     pub(crate) task: JoinHandle<()>,
     /// Whether it was opened with the TLS connector, which a cancel request
     /// for it then uses too.
     pub(crate) tls: bool,
     /// Whether it reaches its server over TCP, not a Unix socket.
     pub(crate) tcp: bool,
+    /// Where its socket reached the server: where a cancel request for it
+    /// goes.
+    pub(crate) peer: Arc<Peer>,
     /// What its socket task shares with the client's side: the error that
     /// closed it, and where a hold's notifications go.
     pub(crate) watch: Arc<Watch>,
@@ -317,9 +342,18 @@ impl Drop for Ending {
 /// sent to the hold that took the connection, if any (R-1303); a notice,
 /// such as a `RAISE WARNING`, is logged through `log` at `info`, as the
 /// driver's own task logs it.
-async fn drive<S, T>(mut connection: tokio_postgres::Connection<S, T>, watch: Arc<Watch>)
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+///
+/// Once the driver is done, after sending `Terminate` and shutting the
+/// socket's write side when the client dropped, the task reads the socket
+/// to the server's end-of-file, so it ends only once the server has closed
+/// the connection. A backend closes its socket only after it has left the
+/// server's process array, so from then on it counts against neither
+/// `max_connections` nor its role's `CONNECTION LIMIT` (review 3's S14-22).
+async fn drive<T>(
+    mut connection: tokio_postgres::Connection<Tracked, T>,
+    watch: Arc<Watch>,
+    back: oneshot::Receiver<Sock>,
+) where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let ending = Ending(watch);
@@ -346,6 +380,275 @@ where
             None => break,
         }
     }
+    // Dropping the driver's side hands the socket back.
+    drop(connection);
+    if let Ok(sock) = back.await {
+        drain(sock).await;
+    }
+}
+
+/// How long a connection's task waits for the server to close a socket
+/// whose session has ended on morm's side: a server that never does is
+/// let go after as long as TCP's keepalives take to give up on one.
+const CLOSE_LIMIT: Duration = TCP_USER_TIMEOUT;
+
+/// Reads `sock` until the server closes it, or it fails, discarding what
+/// comes, for at most [`CLOSE_LIMIT`].
+async fn drain(mut sock: Sock) {
+    use tokio::io::AsyncReadExt;
+    let mut buf = [0_u8; 512];
+    let _ = tokio::time::timeout(CLOSE_LIMIT, async {
+        while let Ok(1..) = sock.read(&mut buf).await {}
+    })
+    .await;
+}
+
+/// A connection's socket, which morm opens itself (review 3's S14-22).
+pub(crate) enum Sock {
+    Tcp(tokio::net::TcpStream),
+    Unix(tokio::net::UnixStream),
+}
+
+impl AsyncRead for Sock {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Sock::Tcp(s) => Pin::new(s).poll_read(cx, buf),
+            Sock::Unix(s) => Pin::new(s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for Sock {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Sock::Tcp(s) => Pin::new(s).poll_write(cx, buf),
+            Sock::Unix(s) => Pin::new(s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Sock::Tcp(s) => Pin::new(s).poll_flush(cx),
+            Sock::Unix(s) => Pin::new(s).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Sock::Tcp(s) => Pin::new(s).poll_shutdown(cx),
+            Sock::Unix(s) => Pin::new(s).poll_shutdown(cx),
+        }
+    }
+}
+
+/// The socket as the driver holds it: when the driver drops it, it goes back
+/// to the connection's task, which reads it to the server's end-of-file
+/// ([`drive`]).
+pub(crate) struct Tracked {
+    sock: Option<Sock>,
+    back: Option<oneshot::Sender<Sock>>,
+}
+
+impl Tracked {
+    fn new(sock: Sock) -> (Tracked, oneshot::Receiver<Sock>) {
+        let (tx, rx) = oneshot::channel();
+        (
+            Tracked {
+                sock: Some(sock),
+                back: Some(tx),
+            },
+            rx,
+        )
+    }
+
+    fn sock(&mut self) -> Pin<&mut Sock> {
+        Pin::new(self.sock.as_mut().expect("held until it drops"))
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        if let (Some(sock), Some(back)) = (self.sock.take(), self.back.take()) {
+            // No task waiting, as when the login failed: the socket closes.
+            let _ = back.send(sock);
+        }
+    }
+}
+
+impl AsyncRead for Tracked {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.get_mut().sock().poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Tracked {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.get_mut().sock().poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().sock().poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().sock().poll_shutdown(cx)
+    }
+}
+
+/// Where a connection's socket reached its server, so a cancel request for
+/// it reaches the same server: the address, and for TCP the host's name,
+/// which TLS checks the certificate against.
+#[derive(Debug)]
+pub(crate) struct Peer {
+    addr: PeerAddr,
+    #[cfg_attr(not(feature = "tls"), allow(dead_code))]
+    name: Option<String>,
+    connect_timeout: Duration,
+}
+
+#[derive(Debug)]
+enum PeerAddr {
+    Tcp(std::net::SocketAddr),
+    Unix(std::path::PathBuf),
+}
+
+/// Opens a socket to `host` as the driver's own connect does, with
+/// `config`'s connect timeout, TCP keepalives and TCP user timeout, trying
+/// each address a name resolves to in turn.
+async fn open_socket(host: &Host, config: &tokio_postgres::Config) -> io::Result<(Sock, Peer)> {
+    let connect_timeout = config
+        .get_connect_timeout()
+        .copied()
+        .unwrap_or(Duration::MAX);
+    match &host.kind {
+        HostKind::Tcp(name) => {
+            let mut last = None;
+            for addr in tokio::net::lookup_host((name.as_str(), host.port)).await? {
+                match connect_tcp(addr, config, connect_timeout).await {
+                    Ok(sock) => {
+                        let peer = Peer {
+                            addr: PeerAddr::Tcp(addr),
+                            name: Some(name.clone()),
+                            connect_timeout,
+                        };
+                        return Ok((sock, peer));
+                    }
+                    Err(e) => last = Some(e),
+                }
+            }
+            Err(last.unwrap_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name} resolves to no address"),
+                )
+            }))
+        }
+        HostKind::Socket(dir) => {
+            let path = dir.join(format!(".s.PGSQL.{}", host.port));
+            let sock = connect_unix(&path, connect_timeout).await?;
+            let peer = Peer {
+                addr: PeerAddr::Unix(path),
+                name: None,
+                connect_timeout,
+            };
+            Ok((sock, peer))
+        }
+    }
+}
+
+/// `connect` within `limit`, timing out as the driver's own connect does.
+async fn within<T>(limit: Duration, connect: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    match tokio::time::timeout(limit, connect).await {
+        Ok(opened) => opened,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "connection timed out",
+        )),
+    }
+}
+
+async fn connect_tcp(
+    addr: std::net::SocketAddr,
+    config: &tokio_postgres::Config,
+    limit: Duration,
+) -> io::Result<Sock> {
+    let stream = within(limit, tokio::net::TcpStream::connect(addr)).await?;
+    stream.set_nodelay(true)?;
+    let sock = socket2::SockRef::from(&stream);
+    #[cfg(target_os = "linux")]
+    if let Some(timeout) = config.get_tcp_user_timeout() {
+        sock.set_tcp_user_timeout(Some(*timeout))?;
+    }
+    if config.get_keepalives() {
+        let keepalive = socket2::TcpKeepalive::new().with_time(config.get_keepalives_idle());
+        #[cfg(not(any(
+            target_os = "aix",
+            target_os = "redox",
+            target_os = "solaris",
+            target_os = "openbsd"
+        )))]
+        let keepalive = match config.get_keepalives_interval() {
+            Some(interval) => keepalive.with_interval(interval),
+            None => keepalive,
+        };
+        #[cfg(not(any(
+            target_os = "aix",
+            target_os = "redox",
+            target_os = "solaris",
+            target_os = "windows",
+            target_os = "openbsd"
+        )))]
+        let keepalive = match config.get_keepalives_retries() {
+            Some(retries) => keepalive.with_retries(retries),
+            None => keepalive,
+        };
+        sock.set_tcp_keepalive(&keepalive)?;
+    }
+    Ok(Sock::Tcp(stream))
+}
+
+async fn connect_unix(path: &std::path::Path, limit: Duration) -> io::Result<Sock> {
+    Ok(Sock::Unix(
+        within(limit, tokio::net::UnixStream::connect(path)).await?,
+    ))
+}
+
+/// `target_session_attrs` checked on a new connection as the driver's own
+/// connect checks it, by `SHOW transaction_read_only`, with its messages.
+async fn check_session_attrs(
+    client: &Client,
+    attrs: TargetSessionAttrs,
+) -> std::result::Result<(), tokio_postgres::Error> {
+    let refused = match attrs {
+        TargetSessionAttrs::Any => return Ok(()),
+        TargetSessionAttrs::ReadWrite => ("on", "database does not allow writes"),
+        TargetSessionAttrs::ReadOnly => ("off", "database is not read only"),
+    };
+    let rows = client.simple_query("SHOW transaction_read_only").await?;
+    let read_only = rows.iter().find_map(|m| match m {
+        tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
+        _ => None,
+    });
+    if read_only == Some(refused.0) {
+        return Err(io_error(io::Error::new(io::ErrorKind::PermissionDenied, refused.1)).await);
+    }
+    Ok(())
 }
 
 /// TCP keepalives on every connection morm opens over TCP, so a server or
@@ -398,21 +701,35 @@ fn options_refused(message: &str, pooler: Pooler) -> String {
 
 impl Connector {
     /// Sends a cancel request for the statement running on the connection
-    /// `token` came from, over a connection of its own with the same TLS
-    /// setting, bounded by `connect_timeout`. Whether it was sent; a statement
-    /// already finished ignores it.
-    pub(crate) async fn cancel(&self, token: &CancelToken, tls: bool) -> bool {
+    /// `token` came from, over a socket of its own to the same server
+    /// address, `peer`, with the same TLS setting, bounded by
+    /// `connect_timeout`. Whether it was sent; a statement already finished
+    /// ignores it.
+    pub(crate) async fn cancel(&self, token: &CancelToken, peer: &Peer, tls: bool) -> bool {
         let send = async {
+            let sock = match &peer.addr {
+                PeerAddr::Tcp(addr) => {
+                    connect_tcp(*addr, &tokio_postgres::Config::new(), peer.connect_timeout).await
+                }
+                PeerAddr::Unix(path) => connect_unix(path, peer.connect_timeout).await,
+            };
+            let Ok(sock) = sock else { return false };
             #[cfg(feature = "tls")]
-            if tls && let Some(maker) = &self.tls {
-                return token.cancel_query(maker.maker()).await;
+            if tls
+                && let Some(maker) = &self.tls
+                && let Some(name) = &peer.name
+            {
+                let Ok(connect) = maker.connect_for(name) else {
+                    return false;
+                };
+                return token.cancel_query_raw(sock, connect).await.is_ok();
             }
             let _ = tls;
-            token.cancel_query(NoTls).await
+            token.cancel_query_raw(sock, NoTls).await.is_ok()
         };
         matches!(
             tokio::time::timeout(self.connection.connect_timeout, send).await,
-            Ok(Ok(()))
+            Ok(true)
         )
     }
 }
@@ -494,7 +811,13 @@ fn no_tls_offered(e: &tokio_postgres::Error) -> bool {
 /// and the README notice: `tokio-postgres` has no public constructor, so the
 /// message comes back through a stream, in memory, that fails with it at once.
 async fn driver_error(message: String) -> tokio_postgres::Error {
-    let stream = Failing(Some(io::Error::other(message)));
+    io_error(io::Error::other(message)).await
+}
+
+/// The driver's error for `e`, such as a failure opening the socket, built
+/// the same way.
+async fn io_error(e: io::Error) -> tokio_postgres::Error {
+    let stream = Failing(Some(e));
     let mut config = tokio_postgres::Config::new();
     config
         .user("morm")
