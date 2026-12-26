@@ -462,7 +462,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-106 Decisions; 0 read, 106 in text.
+109 Decisions; 0 read, 109 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -566,6 +566,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's review 2 choices (2026-12-25) (names the step)
 - in text: Step 14's fix round 2 (2026-12-26) (IDs here: R-0981, T-0311)
 - in text: Step 14's fix round 2b (2026-12-26) (names the step)
+- in text: Step 14's review 3 (2026-12-26) (names the step)
+- in text: Step 14's review 3 choices (2026-12-26) (names the step)
+- in text: Step 31's build part 2 (2026-12-26) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
@@ -893,16 +896,18 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 31: `lint`
 
-4 Decisions; 0 read, 4 in text.
+6 Decisions; 0 read, 6 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
 - in text: Step 31 built in part (2026-12-26) (IDs here: R-0263, R-0427)
 - in text: Step 31's questions (2026-12-26) (IDs here: R-0263, R-0427)
+- in text: Step 31's build part 2 (2026-12-26) (IDs here: R-0263, R-0427, R-0619)
+- in text: Step 31's part 2 question (2026-12-26) (names the step)
 
 ## Step 32: Proof pipeline, files and decisions
 
-27 Decisions; 0 read, 27 in text.
+29 Decisions; 0 read, 29 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -931,6 +936,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-0989)
 - in text: Step 31's questions (2026-12-26) (names the step)
+- in text: Step 31's build part 2 (2026-12-26) (IDs here: R-0594)
+- in text: Step 31's part 2 question (2026-12-26) (names the step)
 
 ## Step 33: Migration execution and recovery
 

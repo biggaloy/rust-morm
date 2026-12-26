@@ -1,6 +1,6 @@
 # Brief: step 14, review 3 (fix rounds 2 and 2b)
 
-Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-14-review-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-14-review-3.md` at `9220cfc`, S14-22 and S14-23 block, S14-24 nit, 2026-12-26. Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-14-review-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 
