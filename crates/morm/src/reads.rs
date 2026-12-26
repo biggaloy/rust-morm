@@ -98,7 +98,7 @@ pub trait Reader: Send + Sync + Sized {
         true
     }
     /// Reads one row.
-    fn read(&self, row: &Row) -> Result<Self::Out>;
+    fn read(&mut self, row: &Row) -> Result<Self::Out>;
 }
 
 /// Reads rows into `M` (R-1309): through `from_row` when the statement's
@@ -108,13 +108,18 @@ pub trait Reader: Send + Sync + Sized {
 #[doc(hidden)]
 pub struct ModelRead<M: Model> {
     pub(crate) decoders: Option<Arc<Decoders<M>>>,
+    // Whether this run's first row was counted, for morm's tests.
+    counted: bool,
 }
 
 impl<M: Model> Reader for ModelRead<M> {
     type Out = M;
 
     fn new() -> Self {
-        ModelRead { decoders: None }
+        ModelRead {
+            decoders: None,
+            counted: false,
+        }
     }
 
     fn choose(columns: &[tokio_postgres::Column]) -> Choice {
@@ -133,17 +138,21 @@ impl<M: Model> Reader for ModelRead<M> {
             .decoders
             .clone()
             .and_then(|d| d.downcast::<Decoders<M>>().ok());
-        let runs = if self.decoders.is_some() {
-            &AS_RUNS
-        } else {
-            &NATIVE_RUNS
-        };
-        runs.fetch_add(1, Ordering::Relaxed);
+        self.counted = false;
         true
     }
 
     #[inline]
-    fn read(&self, row: &Row) -> Result<M> {
+    fn read(&mut self, row: &Row) -> Result<M> {
+        if !self.counted {
+            self.counted = true;
+            let runs = if self.decoders.is_some() {
+                &AS_RUNS
+            } else {
+                &NATIVE_RUNS
+            };
+            runs.fetch_add(1, Ordering::Relaxed);
+        }
         match &self.decoders {
             None => M::from_row(row),
             Some(d) => M::from_row_as(row, d),
@@ -163,7 +172,7 @@ impl<M: Model, S: ColumnSet<M>> Reader for ColsRead<M, S> {
     }
 
     #[inline]
-    fn read(&self, row: &Row) -> Result<S::Row> {
+    fn read(&mut self, row: &Row) -> Result<S::Row> {
         S::read(row)
     }
 }
