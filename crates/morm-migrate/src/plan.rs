@@ -364,17 +364,23 @@ pub(crate) fn merge(a: LockLevel, b: LockLevel) -> LockLevel {
 /// mode its ops take there, leaving out a table the step itself creates,
 /// sorted by name.
 fn locks(ops: &[Op]) -> Vec<(QualifiedName, LockLevel)> {
-    let created: Vec<&QualifiedName> = ops
+    // A table the step creates, or that a rename in it gives its name, has
+    // no lock to take before the step runs: no other session sees it yet,
+    // and under its new name it isn't there before the rename.
+    let created: Vec<QualifiedName> = ops
         .iter()
         .filter_map(|op| match op.kind() {
-            OpKind::CreateTable { name, .. } => Some(name),
+            OpKind::CreateTable { name, .. } => Some(name.clone()),
+            OpKind::RenameTable { from, to, .. } => {
+                Some(QualifiedName::new(from.schema.clone(), to.clone()))
+            }
             _ => None,
         })
         .collect();
     let mut out: BTreeMap<QualifiedName, LockLevel> = BTreeMap::new();
     for op in ops {
         for (table, level) in op.locks().tables {
-            if created.contains(&&table) {
+            if created.contains(&table) {
                 continue;
             }
             let e = out.entry(table).or_insert(level);

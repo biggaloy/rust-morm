@@ -41,7 +41,7 @@ tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 
 [features]
 # The integration tests on a real Postgres (T-0259, T-0265, T-0327, R-0545,
-# step 30's T-0119 and T-0274, step 31's lint,
+# step 30's T-0119 and T-0274, step 31's lint, step 32's makemigrations,
 # the end-to-end check), which ci.yml's integration job runs with its
 # servers; the unit job, which has none, leaves them out. It adds nothing to
 # the library: rustls is in every build, with or without it.
@@ -69,4 +69,8 @@ required-features = ["postgres-tests"]
 
 [[test]]
 name = "lint"
+required-features = ["postgres-tests"]
+
+[[test]]
+name = "makemigrations"
 required-features = ["postgres-tests"]

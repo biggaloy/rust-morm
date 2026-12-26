@@ -674,6 +674,19 @@ fn op_data(plan: &Plan) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
+/// What the models declare and the diff manages of `schema`: its schemas,
+/// extensions and tables. The up is compared with the models on these
+/// alone, since an object the chain made by hand that no model declares,
+/// such as a view or a function, is left as it is by the up; the down is
+/// compared with the whole schema before it.
+fn managed(schema: &Schema) -> Schema {
+    let mut out = Schema::default();
+    out.schemas = schema.schemas.clone();
+    out.extensions = schema.extensions.clone();
+    out.tables = schema.tables.clone();
+    out
+}
+
 /// Why `got` isn't `want`: the ops that would still move one to the
 /// other.
 fn differs(got: &Schema, want: &Schema) -> String {
@@ -738,8 +751,9 @@ async fn run(
             .await?
             .get(0);
         let major = version.parse::<u32>().unwrap_or(0) / 10000;
-        let mut refusals = feature_refusals(manifest, config.migrations.min_postgres);
+        let mut refusals = Vec::new();
         if !options.empty {
+            refusals = feature_refusals(manifest, config.migrations.min_postgres);
             refusals.extend(extension_refusals(a.session().client(), manifest).await?);
         }
         Ok::<_, Error>((before, major, refusals))
@@ -1058,15 +1072,44 @@ async fn decide(
             backfill.push(table);
         }
     }
-    ops.extend(diffed);
+    ops.extend(diffed.into_iter().map(|op| identity_rows(op, &renamed)));
     if let Some(extra) = &options.extra_ops {
         ops.extend(extra(before));
     }
     Ok((plan(ops), backfill))
 }
 
+/// An op that gives a column identity starts it past the column's highest
+/// value, so the synthetic rows leave out the type's largest, which would
+/// leave the identity no value to give (R-0593's rows an op says must not
+/// appear).
+fn identity_rows(op: Op, before: &Schema) -> Op {
+    let (table, column) = match op.kind() {
+        OpKind::AddIdentity { table, column, .. } => (table.clone(), column.clone()),
+        OpKind::ReplaceDefaultWithIdentity(s) => (s.table.clone(), s.column.clone()),
+        _ => return op,
+    };
+    let Some(c) = before.tables.get(&table).and_then(|t| t.columns.get(&column)) else {
+        return op;
+    };
+    let max = match crate::proof::base_type(&c.type_name).as_str() {
+        "smallint" => "32767",
+        "integer" => "2147483647",
+        "bigint" => "9223372036854775807",
+        _ => return op,
+    };
+    op.with_rows(crate::proof::RowRule {
+        table,
+        column,
+        must: Vec::new(),
+        must_not: vec![max.to_owned()],
+    })
+}
+
 /// R-0594's refusals: each `lint` finding not in `[lint] accept`, and not
-/// a data-loss finding of an op whose lossy decision is answered accept.
+/// a data-loss finding of an op with a lossy decision, which asks about
+/// that loss explicitly: answered `accept`, it's accepted; answered
+/// `refuse`, it refuses; open, the run stops with exit code `3`.
 fn lint_refusals(
     config: &Config,
     manifest: &Manifest,
@@ -1083,8 +1126,8 @@ fn lint_refusals(
         .filter(|op| {
             lossy_object(op).is_some()
                 && book.all.iter().any(|(d, a)| {
+                    let _ = a;
                     d.kind == "lossy"
-                        && a.as_deref() == Some("accept")
                         && d.evidence.first().is_some_and(|(_, v)| v == op.name())
                         && op.table().is_some_and(|t| d.id.contains(&t.name))
                 })
@@ -1213,7 +1256,7 @@ async fn prove(
         }
     }
     let after = db.read().await?;
-    if !after.matches(models) {
+    if !managed(&after).matches(&managed(models)) {
         refusals.push(format!(
             "the up doesn't reach the models exactly: what it leaves still differs from them by \
              {}",

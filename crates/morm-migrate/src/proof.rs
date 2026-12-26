@@ -204,6 +204,23 @@ pub fn values_for(type_name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// How many distinct values past [`VALUES`]'s a column of an integer, text
+/// or `uuid` type gets, so each row's key is its own.
+const FILLERS: u32 = 8;
+
+/// Those values, for `type_name`; none for other types.
+fn fillers(type_name: &str) -> Vec<String> {
+    let base = base_type(type_name);
+    (0..FILLERS)
+        .filter_map(|i| match base.as_str() {
+            "smallint" | "integer" | "bigint" | "numeric" => Some(format!("{}", 100 + i)),
+            "text" | "character varying" => Some(format!("'r{i}'")),
+            "uuid" => Some(format!("'00000000-0000-0000-0000-{:012}'", i + 1)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A string literal, under `standard_conforming_strings = on`.
 fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
@@ -308,6 +325,9 @@ async fn columns(
             }
             candidates.retain(|v| !rule.must_not.contains(v));
         }
+        // Distinct values past the type's own, so a key or a unique column
+        // has one for every row.
+        candidates.extend(fillers(&c.type_name));
         let through = fill.changes.get(&key).map(String::as_str);
         let mut values = Vec::new();
         for v in candidates {
