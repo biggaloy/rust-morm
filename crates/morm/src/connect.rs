@@ -273,8 +273,12 @@ async fn each_failed(
     let each: Vec<String> = failed
         .iter()
         .map(|(addr, e)| {
+            // As `Error::Connect` shows it alone: the driver's kind, such as
+            // "error performing TLS handshake", then its cause; a failure
+            // morm found itself, its cause.
             let why = match std::error::Error::source(e) {
-                Some(cause) => cause.to_string(),
+                Some(cause) if is_connecting(e) => cause.to_string(),
+                Some(cause) => format!("{e}: {cause}"),
                 None => e.to_string(),
             };
             format!("{addr}: {why}")
