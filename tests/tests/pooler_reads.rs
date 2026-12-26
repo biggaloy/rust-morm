@@ -286,11 +286,10 @@ async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
         db.close().await;
         return;
     }
-    simple_rows(
-        &d,
-        "ALTER SYSTEM SET log_statement = 'all'; SELECT pg_reload_conf();",
-    )
-    .await;
+    // ALTER SYSTEM can't run inside the simple protocol's implicit
+    // transaction of several statements.
+    simple_rows(&d, "ALTER SYSTEM SET log_statement = 'all'").await;
+    simple_rows(&d, "SELECT pg_reload_conf()").await;
     let db = pool_on_target(false).await;
     let mut pids = BTreeSet::new();
     for _ in 0..10 {
@@ -312,11 +311,10 @@ async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
             assert!(l.contains(col), "{l}");
         }
     }
-    simple_rows(
-        &d,
-        "ALTER SYSTEM RESET log_statement; SELECT pg_reload_conf();",
-    )
-    .await;
+    // ALTER SYSTEM can't run inside the simple protocol's implicit
+    // transaction of several statements.
+    simple_rows(&d, "ALTER SYSTEM RESET log_statement").await;
+    simple_rows(&d, "SELECT pg_reload_conf()").await;
     // The swap, as a migration's tx step makes it: the old type kept and
     // relabelled, the column changed, then the reset and a raised
     // generation.
