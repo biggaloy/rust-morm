@@ -1074,11 +1074,16 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
                 impl ::morm::cap::SetExpr for #m {}
             )
         });
-        quote!(#by #set)
+        let read = crate::model_types::column_read(&m, c);
+        quote!(#by #set #read)
     });
-    let mut select = Sql::default();
-    column_list(&mut select, read_cols.iter().map(|&i| &def.cols[i]));
-    let select = select.tokens();
+    let mut select_sql = Sql::default();
+    column_list(&mut select_sql, read_cols.iter().map(|&i| &def.cols[i]));
+    let select = select_sql.tokens();
+    // R-1309, R-0217: the view's choice of decoders and its read items.
+    let decoders = crate::model_core::decoders_body(read_cols.iter().map(|&i| &def.cols[i]));
+    let items = crate::model_core::read_items(read_cols.iter().map(|&i| &def.cols[i]));
+    let order_by = crate::model_core::order_by(def);
 
     // The readers: each read field through the model's reader; a write-only
     // one unread, a patch one `Set`.
@@ -1136,6 +1141,7 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
         false,
     );
     let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column), true);
+    let at_offset = reads(&|i, _| quote!(at + #i), false);
     let row = quote!(::morm::__private::tokio_postgres::Row);
 
     let pk: Vec<&ColDef> = def.cols.iter().filter(|c| c.pk).collect();
@@ -1147,8 +1153,24 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
             quote!((#(#tys,)*))
         }
     };
-    let has_pk = (!pk.is_empty()).then(|| quote!(impl ::morm::HasPk for #ident {}));
     let table = def.qualified();
+    // R-0335: `get` on a view reads the view's columns by the model's key.
+    let has_pk = (!pk.is_empty()).then(|| {
+        let mut get = Sql::default();
+        get.text("SELECT ")
+            .append(&select_sql)
+            .text(&format!(" FROM {table} WHERE "));
+        crate::model_core::pk_condition(&mut get, def);
+        let get = get.tokens();
+        let carriers = pk.iter().map(|c| crate::model_core::key_carrier(c));
+        quote!(
+            impl ::morm::HasPk for #ident {
+                const __GET: &'static str = #get;
+                const __KEY: &'static [&'static ::morm::__private::tokio_postgres::types::Type] =
+                    &[#(#carriers),*];
+            }
+        )
+    });
 
     // R-0233: From<Model> for the view, and nothing the other way.
     let from_fields = v.fields.iter().map(|f| {
@@ -1253,6 +1275,30 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
             ) -> ::morm::Result<Self> {
                 #scope
                 ::core::result::Result::Ok(#ident { #(#by_decoder),* })
+            }
+
+            fn __decoders(
+                columns: &[::morm::__private::tokio_postgres::Column],
+            ) -> ::core::option::Option<::morm::Decoders<Self>> {
+                #decoders
+            }
+        }
+
+        impl ::morm::__private::Reads for #ident {
+            const ORDER_BY: &'static str = #order_by;
+            const ITEMS: &'static [(&'static str, &'static str, &'static str)] = &[#(#items),*];
+
+            fn from_row_at(row: &#row, at: usize) -> ::morm::Result<Self> {
+                #scope
+                ::core::result::Result::Ok(#ident { #(#at_offset),* })
+            }
+        }
+
+        impl #columns_ty {
+            /// The view's columns under the table alias `prefix`, for a
+            /// JOIN that reads two models in one row (R-0217).
+            pub const fn alias(&self, prefix: &'static str) -> ::morm::Alias<#ident> {
+                ::morm::Alias::new(prefix)
             }
         }
 
