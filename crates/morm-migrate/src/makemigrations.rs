@@ -1367,6 +1367,185 @@ async fn declare(
     Ok(())
 }
 
+/// What [`rebase_chain`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rebased {
+    /// The chain doesn't fork: nothing to do.
+    NotDiverged,
+    /// The later branch now follows the other: each moved migration's
+    /// folder before and after.
+    Moved(Vec<(PathBuf, PathBuf)>),
+    /// The later branch can't follow the other, and nothing changed: why.
+    Refused(String),
+}
+
+/// One branch of a fork: its migrations, in order, from the one that
+/// names the fork's parent.
+fn branch(found: &[Migration], first: &Path) -> Result<Vec<usize>> {
+    let mut out = vec![
+        found
+            .iter()
+            .position(|m| m.dir == first)
+            .expect("a branch's first migration is found"),
+    ];
+    loop {
+        let at = &found[*out.last().expect("one")].meta.id;
+        let next: Vec<usize> = (0..found.len())
+            .filter(|i| found[*i].meta.parent.as_deref() == Some(at))
+            .collect();
+        match next.as_slice() {
+            [] => return Ok(out),
+            [n] => out.push(*n),
+            _ => {
+                return Err(Error::Chain {
+                    message: format!(
+                        "the migration chain forks again after {}: rebase-chain puts one \
+                         branch after another, so merge the branches one at a time",
+                        found[*out.last().expect("one")].dir.display()
+                    )
+                    .into(),
+                });
+            }
+        }
+    }
+}
+
+/// `rebase-chain` (R-0596, R-0949): when two branches each added
+/// migrations on the same parent and were merged, the chain is `diverged`.
+/// This puts the branch whose first folder sorts last after the other:
+/// its first migration's `parent` becomes the other branch's last id, its
+/// folders are numbered after it, and on `scratch` the new chain is
+/// replayed, each moved migration's up and then, in reverse, its down, so
+/// `schema_before` and `schema_after` are the fingerprints its up now
+/// moves between, and its checksum is written again. Its `id` and its
+/// decisions stay. When a moved migration's up or down fails after the
+/// other branch, nothing is changed, and it's refused: then delete that
+/// branch's migrations and run `makemigrations` again.
+pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
+    let found = files::read_all(dir)?;
+    let Some(fork) = files::fork(&found)? else {
+        // Read it whole, so a broken chain is still named.
+        files::read_chain(dir)?;
+        return Ok(Rebased::NotDiverged);
+    };
+    if fork.branches.len() > 2 {
+        return Err(Error::Chain {
+            message: format!(
+                "{} branches follow the same migration; rebase-chain puts one branch after \
+                 another, so merge them one at a time",
+                fork.branches.len()
+            )
+            .into(),
+        });
+    }
+    let keep = branch(&found, &fork.branches[0])?;
+    let moved = branch(&found, &fork.branches[1])?;
+    // The chain up to the fork, then both branches.
+    let mut base = Vec::new();
+    let mut at = fork.parent.clone();
+    while let Some(id) = at {
+        let i = found
+            .iter()
+            .position(|m| m.meta.id == id)
+            .expect("checked by fork");
+        base.push(i);
+        at = found[i].meta.parent.clone();
+    }
+    base.reverse();
+    let mut order: Vec<Migration> = base
+        .iter()
+        .chain(&keep)
+        .chain(&moved)
+        .map(|i| found[*i].clone())
+        .collect();
+    let first_moved = base.len() + keep.len();
+    order[first_moved].meta.parent = Some(order[first_moved - 1].meta.id.clone());
+    // Replay it: the fingerprints each moved migration moves between.
+    let mut db = scratch.create().await?;
+    let replayed = async {
+        let mut prints = Vec::new();
+        let mut before = String::new();
+        for (i, m) in order.iter().enumerate() {
+            if i == first_moved {
+                before = db.read().await?.fingerprint();
+            }
+            if let Err(e) = db.replay(&[m.chain_migration()?]).await {
+                return Ok(Err(format!(
+                    "{} can't follow {}: {e}",
+                    m.dir.display(),
+                    order[first_moved - 1].dir.display()
+                )));
+            }
+            if i >= first_moved {
+                let after = db.read().await?.fingerprint();
+                prints.push((std::mem::replace(&mut before, after.clone()), after));
+            }
+        }
+        // Each moved down, last first, returns to its schema_before.
+        for (m, (before, _)) in order[first_moved..].iter().zip(&prints).rev() {
+            let down = ChainMigration {
+                id: m.meta.id.clone(),
+                steps: files::split(&m.down).map_err(|e| Error::Chain {
+                    message: format!("{}: {e}", m.dir.join("down.sql").display()).into(),
+                })?,
+            };
+            if let Err(e) = db.replay(&[down]).await {
+                return Ok(Err(format!("{}'s down fails after the rebase: {e}", m.dir.display())));
+            }
+            if db.read().await?.fingerprint() != *before {
+                return Ok(Err(format!(
+                    "{}'s down doesn't return to the schema before it after the rebase",
+                    m.dir.display()
+                )));
+            }
+        }
+        Ok::<_, Error>(Ok(prints))
+    }
+    .await;
+    let dropped = db.drop().await;
+    let prints = match replayed? {
+        Ok(p) => p,
+        Err(why) => {
+            dropped?;
+            return Ok(Rebased::Refused(format!(
+                "{why}; nothing was changed: delete that branch's migrations and run \
+                 makemigrations again"
+            )));
+        }
+    };
+    dropped?;
+    let mut out = Vec::new();
+    for (n, (m, (before, after))) in order[first_moved..].iter_mut().zip(prints).enumerate() {
+        m.meta.schema_before = before;
+        m.meta.schema_after = after;
+        m.meta.checksum = files::checksum(&m.up, &m.down, &m.meta);
+        let name = m
+            .dir
+            .file_name()
+            .and_then(|f| f.to_str())
+            .and_then(|f| f.split_once('_'))
+            .map_or("migration", |(_, rest)| rest)
+            .to_owned();
+        let target = dir.join(files::folder_name(first_moved + n + 1, &name));
+        if target != m.dir && target.exists() {
+            return Err(Error::Chain {
+                message: format!("{} already exists", target.display()).into(),
+            });
+        }
+        let io = |e: std::io::Error| Error::Chain {
+            message: format!("{}: {e}", m.dir.display()).into(),
+        };
+        let staged = m.dir.join(".meta.json.writing");
+        std::fs::write(&staged, m.meta.to_json()).map_err(io)?;
+        std::fs::rename(&staged, m.dir.join("meta.json")).map_err(io)?;
+        if target != m.dir {
+            std::fs::rename(&m.dir, &target).map_err(io)?;
+        }
+        out.push((m.dir.clone(), target));
+    }
+    Ok(Rebased::Moved(out))
+}
+
 /// How a [`guarded`] run stopped short.
 #[derive(Debug)]
 pub enum Stopped {

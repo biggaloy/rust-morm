@@ -1036,3 +1036,90 @@ async fn every_path_drops_the_runs_temporary_databases() {
         assert_eq!(scratch_dbs(&names).await, 0, "{path}: {names:?} left");
     }
 }
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_dir() {
+            copy_dir(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+// R-0596: two branches each adding a migration on the same parent, merged,
+// are found diverged, and rebase-chain puts one after the other; when the
+// moved one can't follow, it's refused and nothing changes.
+// covers: R-0596, R-0949
+#[tokio::test]
+async fn a_diverged_chain_is_found_and_rebased() {
+    use morm_migrate::makemigrations::{Rebased, rebase_chain};
+    let cfg = config("");
+    let main = temp("rebase-main");
+    let base = manifest(vec![model("t", vec![id_col()])]);
+    assert_eq!(mm(&cfg, &main, &base, Options::default()).await.exit_code(), 0);
+    let side = temp("rebase-side");
+    copy_dir(&main, &side);
+    let left = || manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])]);
+    let right = || manifest(vec![model("t", vec![id_col()]), model("u", vec![id_col()])]);
+    let named = |n: &str| Options {
+        name: Some(n.to_owned()),
+        ..Options::default()
+    };
+    assert_eq!(mm(&cfg, &main, &left(), named("left")).await.exit_code(), 0);
+    assert_eq!(mm(&cfg, &side, &right(), named("right")).await.exit_code(), 0);
+    let merged = temp("rebase-merged");
+    copy_dir(&main, &merged);
+    copy_dir(&side, &merged);
+    let both = manifest(vec![
+        model("t", vec![id_col(), col("a", "integer", true)]),
+        model("u", vec![id_col()]),
+    ]);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let e = makemigrations(&scratch, &cfg, &both, &merged, Options::default())
+        .await
+        .unwrap_err();
+    assert_eq!(e.exit_code(), 1);
+    assert!(e.to_string().contains("diverged"), "{e}");
+    let rebased = rebase_chain(&scratch, &merged).await.unwrap();
+    scratch.finish().await.unwrap();
+    let Rebased::Moved(moved) = rebased else {
+        panic!("{rebased:?}");
+    };
+    assert_eq!(moved.len(), 1);
+    assert!(
+        moved[0].0.ends_with("0002_right") && moved[0].1.ends_with("0003_right"),
+        "{moved:?}"
+    );
+    let chain = files::read_chain(&merged).unwrap();
+    assert_eq!(chain.len(), 3);
+    assert_eq!(chain[2].meta.parent.as_deref(), Some(chain[1].meta.id.as_str()));
+    assert_eq!(chain[2].meta.schema_before, chain[1].meta.schema_after);
+    let again = mm(&cfg, &merged, &both, Options::default()).await;
+    assert_eq!(again.status, Status::NoChanges, "{again:#?}");
+
+    // Both branches add the same column: the moved one can't follow.
+    let side2 = temp("rebase-side2");
+    copy_dir(&side, &side2);
+    std::fs::remove_dir_all(side2.join("0002_right")).unwrap();
+    // (The very same change on both would have the same id, which the
+    // chain refuses on its own.)
+    let wider = manifest(vec![model("t", vec![id_col(), col("a", "bigint", true)])]);
+    assert_eq!(mm(&cfg, &side2, &wider, named("same")).await.exit_code(), 0);
+    let clash = temp("rebase-clash");
+    copy_dir(&main, &clash);
+    copy_dir(&side2, &clash);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let refused = rebase_chain(&scratch, &clash).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(
+        matches!(&refused, Rebased::Refused(why) if why.contains("can't follow")),
+        "{refused:?}"
+    );
+    assert!(clash.join("0002_same").exists() && clash.join("0002_left").exists());
+    for d in [main, side, merged, side2, clash] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
