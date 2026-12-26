@@ -30,6 +30,8 @@ pub enum Table {
     Telemetry,
     /// `[migrations]`.
     Migrations,
+    /// `[lint]`: `morm-admin mgr lint`'s accepted findings and bounds.
+    Lint,
 }
 
 impl Table {
@@ -44,6 +46,7 @@ impl Table {
             Table::Outbox => "[outbox]",
             Table::Telemetry => "[telemetry]",
             Table::Migrations => "[migrations]",
+            Table::Lint => "[lint]",
         }
     }
 }
@@ -102,6 +105,8 @@ pub enum Kind {
     Fraction,
     /// `true` or `false`.
     Bool,
+    /// A list of text, each item in quotes and not empty.
+    List,
 }
 
 /// One row of the table: one setting morm reads.
@@ -221,7 +226,7 @@ const fn example(mut setting: Setting, value: &'static str) -> Setting {
     setting
 }
 
-use Table::{Database, Migration, Migrations, Outbox, Pool, Profile, Server, Telemetry};
+use Table::{Database, Lint, Migration, Migrations, Outbox, Pool, Profile, Server, Telemetry};
 
 /// Every setting morm reads, grouped by table in R-0060's order.
 pub const SETTINGS: &[Setting] = &[
@@ -715,6 +720,31 @@ pub const SETTINGS: &[Setting] = &[
         Kind::Url,
         "A Postgres where makemigrations may CREATE DATABASE; never staging or production.",
     ),
+    // [lint]
+    row(
+        Lint,
+        "accept",
+        Some("[]"),
+        None,
+        Kind::List,
+        "Findings the project has accepted, each by the key lint prints, <rule>:<subject>; lint leaves them out.",
+    ),
+    row(
+        Lint,
+        "big_table_rows",
+        Some("10000"),
+        Some("MORM_LINT_BIG_TABLE_ROWS"),
+        count(0, None),
+        "With --url, a table of this many estimated rows or more is big enough for lint's statement findings on it.",
+    ),
+    row(
+        Lint,
+        "big_table_size",
+        Some("\"10M\""),
+        Some("MORM_LINT_BIG_TABLE_SIZE"),
+        Kind::Size,
+        "With --url, so is a table of this size or more, its indexes and TOAST included.",
+    ),
 ];
 
 /// The settings of one table, in the table's order.
@@ -765,6 +795,9 @@ pub fn allowed(kind: Kind) -> String {
         Kind::Size => "a size with a unit, K, M, G or T, such as \"512M\" or \"8G\"".into(),
         Kind::Fraction => "a number from 0 to 1".into(),
         Kind::Bool => "true or false".into(),
+        Kind::List => {
+            "a list of text, each in quotes, such as [\"redundant-index:public.t.t_a\"]".into()
+        }
     }
 }
 
@@ -815,6 +848,7 @@ pub(crate) enum Raw {
     Int(i64),
     Float(f64),
     Bool(bool),
+    List(Vec<String>),
 }
 
 /// A parsed value.
@@ -828,6 +862,7 @@ pub(crate) enum Parsed {
     Fraction(f64),
     Bool(bool),
     Ports(Vec<u16>),
+    List(Vec<String>),
 }
 
 /// Parses `raw` as `kind`, or says why it isn't allowed, without repeating the
@@ -891,7 +926,9 @@ pub(crate) fn parse(kind: Kind, raw: &Raw) -> Result<Parsed, String> {
                         "a duration needs a unit, such as \"5s\"; a bare number isn't one".into(),
                     );
                 }
-                Raw::Bool(_) => return Err("a duration is text, such as \"5s\"".into()),
+                Raw::Bool(_) | Raw::List(_) => {
+                    return Err("a duration is text, such as \"5s\"".into());
+                }
             };
             if s == "off" {
                 return if off {
@@ -925,7 +962,7 @@ pub(crate) fn parse(kind: Kind, raw: &Raw) -> Result<Parsed, String> {
                     .trim()
                     .parse::<f64>()
                     .map_err(|_| "it isn't a number".to_owned())?,
-                Raw::Bool(_) => return Err("it isn't a number".into()),
+                Raw::Bool(_) | Raw::List(_) => return Err("it isn't a number".into()),
             };
             if !(0.0..=1.0).contains(&v) {
                 return Err("it must be from 0 to 1".into());
@@ -937,6 +974,13 @@ pub(crate) fn parse(kind: Kind, raw: &Raw) -> Result<Parsed, String> {
             Raw::Str(s) if s == "true" => Ok(Parsed::Bool(true)),
             Raw::Str(s) if s == "false" => Ok(Parsed::Bool(false)),
             _ => Err("it must be true or false".into()),
+        },
+        Kind::List => match raw {
+            Raw::List(items) if items.iter().any(String::is_empty) => {
+                Err("an item can't be empty".into())
+            }
+            Raw::List(items) => Ok(Parsed::List(items.clone())),
+            _ => Err(format!("it must be {}", allowed(kind))),
         },
     }
 }

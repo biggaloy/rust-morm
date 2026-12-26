@@ -182,6 +182,30 @@ use morm as _;
 > - **What you give up:** being told the column wasn't unique.
 > - **How to proceed:** use them on unique columns; for several rows use `get_all_by(..)` or `select()` with `.limit(n)`, and `.exists()` or `.count()` to test for rows.
 
+> **`[lint] accept` silences a `lint` finding.** `mgr lint` leaves out each finding whose key, `<rule>:<subject>` as it prints them, `[lint] accept` in `morm.toml` lists, such as `"redundant-index:public.orders.orders_customer"`.
+>
+> - **When it's right:** when you've looked at the finding and the risk is one you mean to take, such as a rewrite of a table you know is quiet when it runs.
+> - **What you give up:** `lint` says nothing more about it, though it stays true: a risky statement still locks or rewrites its table, and a weak schema stays weak. A statement's key names its op, its table and the column, constraint or index the op names, such as `"table-rewrite:set_type public.orders.total"`, so accepting it doesn't accept a change to another column, but it does accept the same op on that column in every later migration too.
+> - **How to proceed:** accept by the exact key, one finding at a time, and drop a key once it's fixed; `lint` names each accepted key that matched no finding on stderr. Keys are matched before `--url` leaves out small tables, so a key isn't named unused just because `--url`'s database has a small table.
+
+> **`mgr lint --url` leaves out risky statements on small tables.** With `--url <url>`, `mgr lint` reads that database's table sizes and reports a table rewrite, a scan under a lock that stops writes, and what an op declares of its own, only on tables of `[lint] big_table_rows` estimated rows (10,000 by default) or `[lint] big_table_size` (`"10M"`, indexes and TOAST included) or more. Each bound counts at "or more", and either one is enough. The rows are the planner's estimate: the table's pages now, times the rows per page its last vacuum or analyze counted, or, for a table never analyzed, the rows a page holds by its columns' widths, so an unanalyzed table is still judged by its real size; a partitioned table's are the sum of all its partitions', analyzed or not, and each partition is judged by its own size. The estimate ignores a table's `fillfactor`, so one under 100 on a table never analyzed counts more rows, never fewer.
+>
+> - **When it's right:** when the database `--url` names holds the data the migration will run on, such as production or a copy of it, so a lock on a small table is over before anyone waits.
+> - **What you give up:** reports on tables just under the bounds, where a lock may still be felt, and an estimate that can be off until the table is analyzed. Data lost is never left out: `data-loss` is reported on every table, with or without `--url`, and so are the schema and model findings. A table the migration chain has and that database doesn't is reported as big, and named on stderr, since that database isn't at the chain's state: check that `--url` names the right one. A table the pending migration creates is new, so its statements are left out.
+> - **How to proceed:** run `mgr lint` without `--url` to see every risky statement on every table; lower the bounds in `[lint]` to see more with `--url`; run `ANALYZE` on the database for a closer estimate.
+
+> **`mgr lint` with no migrations lints against an empty chain.** A relative `[migrations] dir`, a relative `MORM_MIGRATIONS_DIR` too, is resolved against the folder of the `morm.toml` that was loaded, the one `MORM_CONFIG` names or the one in the current directory, and against the current directory when none was loaded; morm-admin never asks cargo for it. So run from a workspace member's folder, which has no `morm.toml` of its own, it reads `morm-migrations/` in that folder, not the root's. When that folder doesn't exist or holds no migration, `mgr lint` says so on stderr, with the absolute folder it read, and takes every model's table as new, so it reports no risky statement.
+>
+> - **When it's right:** for a project with no migrations yet.
+> - **What you give up:** nothing for such a project; if the stderr line names a folder you didn't expect, `[migrations] dir` or the folder you ran it from is wrong, and nothing in the pending migration was checked.
+> - **How to proceed:** run it from the folder that holds your `morm.toml`, or set `MORM_CONFIG` to that file, so the line names your `morm-migrations/`.
+
+> **`mgr lint` refuses a project that has migrations.** It lints the pending migration, the ops from the migration chain to the models, and this `morm-admin` can't read the chain from `[migrations] dir` yet, so a directory that holds a migration stops it with exit code `1` rather than lint against the wrong chain.
+>
+> - **When it's right:** always: linting against an empty chain would miss every risky statement in the pending migration.
+> - **What you give up:** `mgr lint` on a project that has migrations, until `morm-admin` reads the chain.
+> - **How to proceed:** run it on a project with no migrations yet, where the chain is empty.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
@@ -255,6 +279,22 @@ Use this when:
 Use this when:
 
 - `catalog::read_in(&tx)`: the schema must be read in the same transaction as other work, such as a migration's before it commits; roll `tx` back if the read is cancelled. Otherwise use `catalog::read(&mut client)`, which reads in a transaction of its own.
+
+## Lint
+
+- `morm-admin mgr lint` reports text columns named like a secret that aren't `#[col(secret)]`, a `Decimal` on a `numeric` with no precision, foreign keys with no index, redundant indexes and `SECURITY DEFINER` functions with no `SET search_path` of their own, and the risky statements of the pending migration: a table rewrite, a scan under a lock that stops writes, data lost, and what an op declares of its own.
+- A column is named like a secret when one of its name's words, split at `_`, `-` and changes of case, is `password`, `token` or `secret`, or `api` then `key` (`api_key`, `apiKey`, `apikey`), or a plural of one (`passwords`, `refresh_tokens`, `client_secrets`, `api_keys`, `apiKeys`), and its type can hold text (`text`, `varchar`, `char`, `citext`, `bytea`, `json`, `jsonb` or a list of one). So `secretary_id`, `tokenizer`, `token_count integer` and `max_tokens integer` aren't; a text column such as `max_tokens text` that holds no secret is reported, and accepted by its key in `[lint] accept`.
+- With `--url`, it reads that database's table sizes, and nothing else from it, and reports risky statements, apart from data lost, only on tables of `[lint] big_table_rows` estimated rows (10,000 by default) or `[lint] big_table_size` (`"10M"`, indexes and TOAST included) or more (see the notice above).
+- `--help` at any level works without reading `morm.toml`.
+- Each finding prints as `<rule>: <subject>: <message>`; it exits `1` when there's any.
+
+Use this when:
+
+- `morm-admin mgr lint`: you want to know whether your models' schema has weak spots, or the pending migration a risky statement.
+- `morm-admin mgr lint --url <url>`: you want only the risky statements that matter on that database, by its real table sizes (see the notice above for what it leaves out).
+- `[lint] accept`: you've looked at a finding and mean to take its risk (see the notice above).
+- `[lint] big_table_rows` and `big_table_size`: your idea of a table big enough to hurt isn't 10,000 rows or 10 MiB.
+- `Op::with_finding(..)`: your op kind has a risk `lint` should report on its table.
 
 ## Enums, domains and composites
 

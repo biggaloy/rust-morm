@@ -2327,6 +2327,15 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
         let comment = opt_str(c.comment.as_ref());
         // An enum's labels, from its field type (step 28's manifest).
         let labels = self::sql_type(c);
+        // What `lint` reads: `#[col(secret)]` (R-0263), and whether the
+        // field is a `Decimal` (R-0427).
+        let secret = crate::views::secret(c);
+        let ty = value_ty(c);
+        let decimal = quote!({
+            #[allow(unused_imports)]
+            use ::morm::__private::NotDecimal as _;
+            ::morm::__private::Probe::<#ty>::DECIMAL
+        });
         quote!(#meta::ColumnMeta {
             name: #name,
             field: #field,
@@ -2338,6 +2347,8 @@ fn metadata(ir: &StructIr, def: &ModelDef) -> TokenStream {
             was: #was,
             comment: #comment,
             labels: #labels::LABELS,
+            secret: #secret,
+            decimal: #decimal,
         })
     });
     let pk = def.cols.iter().filter(|c| c.pk).map(|c| &c.name);

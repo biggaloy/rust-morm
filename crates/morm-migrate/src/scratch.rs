@@ -688,6 +688,8 @@ mod tests {
             was: &[],
             comment: None,
             labels: &[],
+            secret: false,
+            decimal: false,
         }
     }
 

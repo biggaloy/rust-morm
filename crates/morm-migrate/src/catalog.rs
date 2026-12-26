@@ -741,7 +741,8 @@ impl Reader<'_, '_> {
     async fn routines(&self, schema: &mut Schema) -> Result<()> {
         let sql = format!(
             "SELECT n.nspname::text, p.proname::text, pg_get_function_identity_arguments(p.oid), \
-             p.prokind::text, pg_get_functiondef(p.oid), obj_description(p.oid, 'pg_proc') \
+             p.prokind::text, pg_get_functiondef(p.oid), obj_description(p.oid, 'pg_proc'), \
+             p.prosecdef, coalesce(p.proconfig, '{{}}')::text[] \
              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
              WHERE p.prokind IN ('f', 'p') AND {USER_NS} AND {}",
             not_extension("pg_proc", "p.oid")
@@ -761,6 +762,8 @@ impl Reader<'_, '_> {
                     },
                     definition: row.get(4),
                     comment: row.get(5),
+                    security_definer: row.get(6),
+                    config: row.get(7),
                 },
             );
         }

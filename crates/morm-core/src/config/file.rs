@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::settings::{self, REMOVED, Raw, SETTINGS, TIMEZONE, Table};
+use super::settings::{self, Kind, REMOVED, Raw, SETTINGS, TIMEZONE, Table};
 use super::{ConfigError, Env};
 
 /// One value written in the file.
@@ -46,6 +46,7 @@ pub(crate) struct FileTables {
     pub(crate) outbox: Values,
     pub(crate) telemetry: Values,
     pub(crate) migrations: Values,
+    pub(crate) lint: Values,
 }
 
 /// The tables at the top of the file.
@@ -57,6 +58,7 @@ const TOP: &[&str] = &[
     "outbox",
     "telemetry",
     "migrations",
+    "lint",
 ];
 
 /// Where the shipped file is, for every unknown-key message.
@@ -147,6 +149,7 @@ pub(crate) fn read(path: &str, text: &str, env: &Env<'_>) -> Result<FileTables, 
             "migrations" => {
                 out.migrations = reader.values(table, &[Table::Migrations], "[migrations]")?;
             }
+            "lint" => out.lint = reader.values(table, &[Table::Lint], "[lint]")?,
             _ => unreachable!("TOP lists every table"),
         }
     }
@@ -241,6 +244,9 @@ impl Reader<'_> {
                 toml::Value::Integer(n) => literal(Raw::Int(*n), at),
                 toml::Value::Float(f) => literal(Raw::Float(*f), at),
                 toml::Value::Boolean(b) => literal(Raw::Bool(*b), at),
+                toml::Value::Array(items) if setting.kind == Kind::List => {
+                    self.list(items, &setting.allowed(), at)?
+                }
                 toml::Value::Table(_) | toml::Value::Array(_) | toml::Value::Datetime(_) => {
                     return Err(ConfigError::new(format!(
                         "{at}: it must be {}",
@@ -251,6 +257,38 @@ impl Reader<'_> {
             out.insert(setting.key, fv);
         }
         Ok(out)
+    }
+
+    /// A list of text, each item's `${VAR}` placeholders filled in; a
+    /// variable that's unset leaves the setting unset, as for text (R-0061).
+    fn list(
+        &self,
+        items: &[toml::Value],
+        allowed: &str,
+        at: String,
+    ) -> Result<FileValue, ConfigError> {
+        let mut out = Vec::with_capacity(items.len());
+        let mut vars = Vec::new();
+        let mut unset = false;
+        for item in items {
+            let Some(text) = item.as_str() else {
+                return Err(ConfigError::new(format!("{at}: it must be {allowed}")));
+            };
+            let (filled, named) =
+                interpolate(text, self.env).map_err(|e| ConfigError::new(format!("{at}: {e}")))?;
+            vars.extend(named);
+            match filled {
+                Some(f) => out.push(f),
+                None => unset = true,
+            }
+        }
+        Ok(FileValue {
+            raw: (!unset).then_some(Raw::List(out)),
+            literal: vars.is_empty(),
+            vars,
+            whole_var: None,
+            at,
+        })
     }
 
     /// `table` is whether the unknown key holds a table, such as

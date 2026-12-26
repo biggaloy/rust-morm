@@ -133,7 +133,7 @@ struct ViewDef {
 }
 
 /// `#[col(secret)]` on `c`.
-fn secret(c: &ColDef) -> bool {
+pub(crate) fn secret(c: &ColDef) -> bool {
     flag(&c.metas, "secret").unwrap_or(false)
 }
 

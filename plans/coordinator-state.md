@@ -2,7 +2,7 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-26: steps 01–14, 28, 29, 30, 55 and 56 done; step 31 taking main in; step 15 started.
+**Last updated:** 2026-12-27: steps 01–14, 28–31, 55 and 56 done; steps 15 and 32 being built side by side.
 
 ## Where things stand
 
@@ -21,7 +21,8 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 28:** done. PR #29 merged 2026-12-24 as `2f0b5e0` after three reviews, fix rounds 1 to 6 and focused checks 5 to 7 (INDEX Decisions from "Step 28 built" to "Step 28's focused check 7 and merge").
 - **Step 29:** done. PR #32 merged 2026-12-25 as `c1f1f4d` after three reviews, fix rounds 1 to 4 and focused checks 4 and 5 (INDEX Decisions from "Step 29 built" to "Step 29's focused check 5 and merge").
 - **Step 30:** done. PR #34 merged 2026-12-25 as `16427e4` after three reviews, fix rounds 1 to 7 and focused checks 4 to 6 (INDEX Decisions from "Step 30 built" to "Step 30's focused check 6 and merge").
-- **Step 31:** built in part, PR #39 (head `68fe920`, CI failing); the owner answered its five questions. Part 2 done (head `d597519`, new R-1315; coverage contiguity waits on PR #35); the owner chose Q6 (a). Review 1 done (S31-1 to S31-10; the owner took every recommendation). Fix round 1 done (head `6c92e92`; main still to be taken in after PR #35 merges). Review 2 found S31-15 to S31-17 (owner: plurals match; morm.toml's folder). Fix round 2 done (head `75e0755`; owner chose (a) on its member-folder question). Check 3 done, nothing blocks (nits S31-21 to S31-23). **Running:** main in and nits S31-21 to S31-23, `briefs/step-31-main-in.md`; then the coordinator merges PR #39, then step 32.
+- **Step 31:** done, PR #39 merged as `2ddb2dc` on 2026-12-27.
+- **Step 32:** **Running:** build, `briefs/step-32.md` (no new IDs until step 15 merges); then review 1.
 - **Step 15:** **Running:** build, `briefs/step-15.md` (IDs from R-1316, T-0349); then review 1. Then 16 and 17.
 - **Step 56:** done. PR #33 merged 2026-12-24 as `17c9ecf` after three reviews, fix rounds 1 to 4 and focused check 5 (INDEX Decisions from "Step 56 built" to "Step 56's focused check 5 and merge"). New IDs R-1308, T-0343 to T-0346.
 - **Step 14:** done, PR #35 merged as `af4a655` on 2026-12-26.

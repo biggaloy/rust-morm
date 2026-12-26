@@ -84,12 +84,17 @@ pub struct Env {
 
 impl Env {
     /// Sets `key` for the commands.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests set variables"))]
     pub fn set(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.vars.push((key.into(), Some(value.into())));
         self
     }
 
     /// Removes `key` for the commands.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the tests remove variables")
+    )]
     pub fn remove(mut self, key: impl Into<OsString>) -> Self {
         self.vars.push((key.into(), None));
         self
@@ -1382,13 +1387,6 @@ pub fn run(exe: &Path, mgr_dir: &Path, env: &Env) -> Result<Manifest, RunError> 
 }
 
 /// The manifest of `project`'s models, with morm-admin's own environment.
-#[cfg_attr(
-    test,
-    expect(
-        dead_code,
-        reason = "tests call manifest_with, each with its own environment"
-    )
-)]
 pub fn manifest(project: &Path) -> Result<Manifest, MgrError> {
     manifest_with(project, &Env::default())
 }

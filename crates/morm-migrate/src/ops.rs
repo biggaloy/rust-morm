@@ -19,6 +19,7 @@ use morm_core::json::{self, Value};
 use tokio_postgres::GenericClient;
 
 use crate::error::{Error, Result};
+use crate::lint::OpFinding;
 use crate::schema::{
     Column, Constraint, ConstraintKind, Identity, Index, Key, QualifiedName, Sequence,
     SequenceOptions, Table,
@@ -31,6 +32,7 @@ pub struct Op {
     kind: OpKind,
     mode: TxMode,
     ends_step: bool,
+    findings: Vec<OpFinding>,
 }
 
 /// What an op does. Each kind's inverse is another kind, built from the
@@ -924,6 +926,7 @@ impl Op {
             kind,
             mode: TxMode::Tx,
             ends_step: false,
+            findings: Vec::new(),
         }
     }
 
@@ -976,7 +979,23 @@ impl Op {
             kind: self.kind.inverse(),
             mode: self.mode,
             ends_step: self.ends_step,
+            findings: Vec::new(),
         }
+    }
+
+    /// This op, declaring `finding` of its own (R-0988), which `lint`
+    /// reports on its table and `--url` filters by that table's size like
+    /// any other statement finding, so a later op kind adds a rule with no
+    /// change to `lint`. Its inverse declares none of these; the op that
+    /// builds a down adds its own.
+    pub fn with_finding(mut self, finding: OpFinding) -> Op {
+        self.findings.push(finding);
+        self
+    }
+
+    /// The findings it declared of its own (R-0988).
+    pub fn findings(&self) -> &[OpFinding] {
+        &self.findings
     }
 
     /// The locks it takes, and whether it may rewrite or scan (R-0554).

@@ -60,6 +60,11 @@ pub struct ColumnMeta {
     /// An enum column's labels, in order, from its field type's
     /// `SqlType::LABELS`; empty for any other column (step 28, the manifest).
     pub labels: &'static [&'static str],
+    /// Whether it's `#[col(secret)]`, which `lint` reads (R-0263).
+    pub secret: bool,
+    /// Whether its field is a `Decimal`, or a list or `Option` of one, as
+    /// `Probe::DECIMAL` says, which `lint` reads (R-0427).
+    pub decimal: bool,
 }
 
 /// One index.
@@ -171,6 +176,8 @@ mod tests {
             was: &[],
             comment: None,
             labels: &[],
+            secret: false,
+            decimal: false,
         }],
         primary_key: &["id"],
         indexes: &[],
