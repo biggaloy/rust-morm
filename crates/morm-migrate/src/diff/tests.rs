@@ -576,6 +576,27 @@ fn every_kind() -> Vec<Op> {
             to: "u".into(),
             restores: false,
         },
+        OpKind::RenameObject {
+            table: t.clone(),
+            what: crate::ops::Renamed::Constraint,
+            from: "t_pkey".into(),
+            to: "u_pkey".into(),
+            restores: false,
+        },
+        OpKind::RenameObject {
+            table: t.clone(),
+            what: crate::ops::Renamed::Index,
+            from: "__IDX_t_a_btree__".into(),
+            to: "__IDX_u_a_btree__".into(),
+            restores: false,
+        },
+        OpKind::RenameObject {
+            table: t.clone(),
+            what: crate::ops::Renamed::Sequence,
+            from: "t_a_seq".into(),
+            to: "u_a_seq".into(),
+            restores: false,
+        },
         OpKind::RenameColumn {
             table: t.clone(),
             from: "a".into(),

@@ -507,10 +507,12 @@ fn rename_ops(renames: &[Rename]) -> Vec<Op> {
 /// `{table}_{column}_seq` and, on Postgres 18, a `NOT NULL` column's
 /// `{table}_{column}_not_null`. A name a user wrote by hand doesn't follow
 /// it and is left alone, and so is a name whose new form is already taken.
+/// `columns` are the table's columns before the migration.
 async fn carried_names(
     client: &tokio_postgres::Client,
     from: &QualifiedName,
     to: &str,
+    columns: &[&str],
     models: &Schema,
 ) -> Result<Vec<Op>> {
     use crate::ops::Renamed;
@@ -576,7 +578,7 @@ async fn carried_names(
         let name: String = row.get(1);
         let kind: String = row.get(2);
         let definition: String = row.get(3);
-        let columns: String = row.get(4);
+        let on: String = row.get(4);
         let what = match what {
             "c" => Renamed::Constraint,
             "i" => Renamed::Index,
@@ -590,13 +592,13 @@ async fn carried_names(
         let carried = match (what, kind.as_str()) {
             (Renamed::Constraint, "p") => (name == pg_object_name(&from.name, None, "pkey"))
                 .then(|| pg_object_name(to, None, "pkey")),
-            (Renamed::Sequence, _) => pg_named(&name, &from.name, to, &columns, "seq"),
-            (Renamed::Constraint, "n") => pg_named(&name, &from.name, to, &columns, "not_null"),
+            (Renamed::Sequence, _) => pg_named(&name, &from.name, to, &on, columns, "seq"),
+            (Renamed::Constraint, "n") => pg_named(&name, &from.name, to, &on, columns, "not_null"),
             (_, method) => {
                 let part = if what == Renamed::Index {
-                    format!("{columns}_{method}")
+                    format!("{on}_{method}")
                 } else {
-                    columns.clone()
+                    on.clone()
                 };
                 morm_named(&name, &from.name, to, &part, &definition, &targets)
             }
@@ -661,17 +663,18 @@ fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> String {
 }
 
 /// A `{table}_{column}_{label}` name on the table `old`, as the same name
-/// on `new`: the column is the one the object is on now, or the middle of
-/// the name, for a column renamed in the same migration.
-fn pg_named(name: &str, old: &str, new: &str, column: &str, label: &str) -> Option<String> {
-    let middle = name
-        .strip_prefix(old)
-        .and_then(|r| r.strip_prefix('_'))
-        .and_then(|r| r.strip_suffix(label))
-        .and_then(|r| r.strip_suffix('_'));
-    [Some(column), middle]
-        .into_iter()
-        .flatten()
+/// on `new`, keeping its column: the one the object is on now, or one of
+/// the table's columns before the migration, for a column renamed in it.
+fn pg_named(
+    name: &str,
+    old: &str,
+    new: &str,
+    column: &str,
+    before: &[&str],
+    label: &str,
+) -> Option<String> {
+    std::iter::once(column)
+        .chain(before.iter().copied())
         .find(|c| pg_object_name(old, Some(c), label) == name)
         .map(|c| pg_object_name(new, Some(c), label))
 }
@@ -1307,7 +1310,13 @@ async fn decide(
         let mut carried = Vec::new();
         for r in &renames {
             if let Rename::Table { from, to } = r {
-                carried.extend(carried_names(a.session().client(), from, to, models).await?);
+                let columns: Vec<&str> = before.tables[from]
+                    .columns
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                carried
+                    .extend(carried_names(a.session().client(), from, to, &columns, models).await?);
             }
         }
         for op in &carried {
@@ -1925,6 +1934,88 @@ fn panic_text(e: tokio::task::JoinError) -> String {
 mod tests {
     use super::*;
     use morm_core::meta::{ColumnMeta, IndexMeta, ModelMeta};
+    use morm_core::names::{NameKind, object_name};
+
+    // Step 32's question 4: the names a table rename carries, as Postgres
+    // 18.6 and 17.11 named them on a 60-byte table (Postgres's own, cut at
+    // 63 bytes, never inside a character), and morm's, cut with a hash;
+    // names written by hand aren't carried.
+    // covers: R-0587
+    #[test]
+    fn a_renamed_tables_names_follow_morms_naming() {
+        let long = "a".repeat(60);
+        assert_eq!(
+            pg_object_name(&long, None, "pkey"),
+            format!("{}_pkey", "a".repeat(58))
+        );
+        assert_eq!(
+            pg_object_name(&long, Some("identity_column_with_a_long_name"), "seq"),
+            format!("{}_identity_column_with_a_long_n_seq", "a".repeat(29))
+        );
+        assert_eq!(
+            pg_object_name(&long, Some(&"ñ".repeat(19)), "not_null"),
+            format!("{}_{}_not_null", "a".repeat(27), "ñ".repeat(13))
+        );
+        assert_eq!(
+            pg_named("old_id_seq", "old", "new", "id", &["id"], "seq").as_deref(),
+            Some("new_id_seq")
+        );
+        // A column renamed in the same migration keeps its old name's part.
+        assert_eq!(
+            pg_named("old_a_seq", "old", "new", "b", &["a"], "seq").as_deref(),
+            Some("new_a_seq")
+        );
+        let cut = pg_object_name(&long, Some("id"), "seq");
+        assert_eq!(
+            pg_named(&cut, &long, "b", "id", &["id"], "seq").as_deref(),
+            Some("b_id_seq")
+        );
+        // Hand-written: no column `custom`.
+        assert_eq!(
+            pg_named("old_custom_seq", "old", "new", "id", &["id"], "seq"),
+            None
+        );
+
+        let none: &[(String, String)] = &[];
+        assert_eq!(
+            morm_named("__UNQ_old_p__", "old", "new", "p", "UNIQUE (p)", none).as_deref(),
+            Some("__UNQ_new_p__")
+        );
+        assert_eq!(
+            morm_named("__IDX_old_c_btree__", "old", "new", "c_btree", "", none).as_deref(),
+            Some("__IDX_new_c_btree__")
+        );
+        assert_eq!(
+            morm_named("old_h_by_hand", "old", "new", "h", "CHECK (h > 0)", none),
+            None
+        );
+        assert_eq!(
+            morm_named("__FK_other_o__", "old", "new", "o", "", none),
+            None
+        );
+        // A check's own `name`, on a long old table: cut there, so its part
+        // is read from the model's name on the short new one.
+        let (old, new) = ("o".repeat(60), "n".repeat(60));
+        let part = "ends_after_starts";
+        let from = object_name(&old, NameKind::Check, &[part]);
+        assert_eq!(from.len(), 63);
+        let short = object_name("t", NameKind::Check, &[part]);
+        let def = "CHECK (b > a)".to_owned();
+        assert_eq!(
+            morm_named(&from, &old, "t", "", &def, &[(short.clone(), def.clone())]),
+            Some(short)
+        );
+        // Cut on both: the one model name cut the same way, with the same
+        // definition.
+        let to = object_name(&new, NameKind::Check, &[part]);
+        let targets = [(to.clone(), def.clone())];
+        assert_eq!(
+            morm_named(&from, &old, &new, "", &def, &targets),
+            Some(to.clone())
+        );
+        let other = [(to, "CHECK (b > 0)".to_owned())];
+        assert_eq!(morm_named(&from, &old, &new, "", &def, &other), None);
+    }
 
     // covers: R-0602
     #[test]
