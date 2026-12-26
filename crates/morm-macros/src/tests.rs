@@ -64,7 +64,7 @@ fn a_model_expands_to_its_items() {
         "impl :: morm :: __private :: serde :: Serialize for Order",
         "impl :: morm :: Model for Order",
         "type Pk = i64 ;",
-        "impl :: morm :: HasPk for Order { }",
+        "impl :: morm :: HasPk for Order { const __GET",
         "pub fn new (id : i64 , kind : String) -> Self",
         ":: morm :: __model_meta !",
         "pub const GET",
