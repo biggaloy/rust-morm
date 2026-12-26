@@ -1,6 +1,6 @@
 # Brief: step 32, build part 2 (the owner's answers)
 
-Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-32-proof-files` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `d40d8da`, CI green, R-0587 and R-0619 changed, Q5 raised (answered (a)); part 3 sent to the same agent, 2026-12-27. Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-32-proof-files` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

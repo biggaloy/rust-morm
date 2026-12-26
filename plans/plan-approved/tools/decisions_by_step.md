@@ -877,7 +877,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 30: Diff and typed ops
 
-38 Decisions; 0 read, 38 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -916,11 +916,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
 - in text: Step 14's review 2 (2026-12-25) (names the step)
 - in text: Step 14's fix round 2 (2026-12-26) (names the step)
+- in text: Step 32's part 2 (2026-12-27) (names the step)
+- in text: Step 32's part 2 question (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 
 ## Step 31: `lint`
 
-18 Decisions; 0 read, 18 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -940,10 +942,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15 built (2026-12-27) (names the step)
 - in text: Step 32 built (2026-12-27) (IDs here: R-0619)
+- in text: Step 32's part 2 (2026-12-27) (IDs here: R-0619)
 
 ## Step 32: Proof pipeline, files and decisions
 
-34 Decisions; 0 read, 34 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -979,10 +982,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
+- in text: Step 32's part 2 (2026-12-27) (IDs here: R-0587)
+- in text: Step 32's part 2 question (2026-12-27) (names the step)
 
 ## Step 33: Migration execution and recovery
 
-20 Decisions; 0 read, 20 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1004,10 +1009,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-0598, T-0211)
 - in text: Step 31's review 2 (2026-12-26) (names the step)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
+- in text: Step 32's part 2 (2026-12-27) (names the step)
 
 ## Step 34: Rollback and crash recovery
 
-17 Decisions; 0 read, 17 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -1026,6 +1032,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (IDs here: R-1098, T-0212)
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1098, T-0212)
+- in text: Step 32's part 2 (2026-12-27) (names the step)
+- in text: Step 32's part 2 question (2026-12-27) (names the step)
 
 ## Step 35: Managed objects: declarations
 
