@@ -1836,6 +1836,44 @@ pub(crate) fn decoders_body<'a>(cols: impl Iterator<Item = &'a ColDef>) -> Token
     )
 }
 
+/// `__decoders_named`' body over the read columns in `cols`, in select order
+/// (S15-5): each field's column found by name, in a row whose columns may be
+/// in any order or more numerous (`SELECT *`). `None` when a column is
+/// missing, which `from_row_named` then names, or when each found column's
+/// type is the one its field was built against, so the row reads through
+/// `from_row_named`; else one slot per field at its column's position, with
+/// its real type, for `from_row_as`.
+pub(crate) fn decoders_named_body<'a>(cols: impl Iterator<Item = &'a ColDef>) -> TokenStream {
+    let mut finds = Vec::new();
+    let mut slots = Vec::new();
+    for (i, c) in cols.enumerate() {
+        let at = format_ident!("at_{i}");
+        let (ty, name) = (&c.emit_ty, &c.name);
+        let code = crate::model_types::read_code(c);
+        finds.push(quote!(
+            let #at = columns.iter().position(|c| c.name() == #name)?;
+            changed |= !::morm::__private::Probe::<#ty>::accepts::<{ #code }>(columns[#at].type_());
+        ));
+        slots.push(quote!(::morm::DecodeSlot {
+            column: #at,
+            ty: ::core::clone::Clone::clone(columns[#at].type_()),
+        }));
+    }
+    quote!(
+        #[allow(unused_imports)]
+        use ::morm::__private::ReadFromSql as _;
+        #[allow(unused_mut)]
+        let mut changed = false;
+        #(#finds)*
+        if !changed {
+            return ::core::option::Option::None;
+        }
+        ::core::option::Option::Some(::morm::Decoders::from_slots(::std::boxed::Box::new([
+            #(#slots),*
+        ])))
+    )
+}
+
 /// The type a literal is checked against: the field's value type, inside
 /// `OrDefault` and `Option` too.
 fn held_ty(col: &ColDef) -> TokenStream {
@@ -2738,6 +2776,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let at_offset = reads(&|i, _| quote!(at + #i), false);
     let read_cols = || def.cols.iter().filter(|c| c.read());
     let decoders = decoders_body(read_cols());
+    let decoders_named = decoders_named_body(read_cols());
     let items = read_items(read_cols());
     let meta = metadata(ir, &def);
     let row = quote!(::morm::__private::tokio_postgres::Row);
@@ -2828,6 +2867,12 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
                 columns: &[::morm::__private::tokio_postgres::Column],
             ) -> ::core::option::Option<::morm::Decoders<Self>> {
                 #decoders
+            }
+
+            fn __decoders_named(
+                columns: &[::morm::__private::tokio_postgres::Column],
+            ) -> ::core::option::Option<::morm::Decoders<Self>> {
+                #decoders_named
             }
         }
 

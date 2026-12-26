@@ -136,7 +136,8 @@ pub mod __private {
     // statement's choice of decoders, and the parts a read is built from.
     pub use crate::reads::{
         Any_, Args, Borrowed, By, Choice, ColumnOf, ColumnRead, Key, Limit, Listable, ModelRead,
-        Part, Q, QUnchecked, Qc, Reader, Reads, RefShape, Shape, Then, W, counters, decoders_of,
+        ModelReadNamed, Part, Q, QUnchecked, Qc, Reader, Reads, RefShape, Shape, Then, W, counters,
+        decoders_of,
     };
 
     /// What a connection's read at open found, as `Db::__opens()` reports

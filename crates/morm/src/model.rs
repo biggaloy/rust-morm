@@ -50,6 +50,19 @@ pub trait Model: Sized + Send + Sync + 'static {
         let _ = columns;
         None
     }
+    /// The same choice for a row read by column name (`SELECT *`, `raw`,
+    /// `sql`), whose columns may be in any order or more numerous: each
+    /// field's column found by name. `None` when each found column has the
+    /// type this binary was built against, or a field's column is missing,
+    /// so its rows read through [`from_row_named`](Model::from_row_named),
+    /// which names a missing one; otherwise one slot per read field at its
+    /// column's position, for [`from_row_as`](Model::from_row_as). `#[model]`
+    /// and `#[view]` write it. Not public API.
+    #[doc(hidden)]
+    fn __decoders_named(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> {
+        let _ = columns;
+        None
+    }
 }
 
 /// A model with a primary key. Models with none don't implement it, so calls

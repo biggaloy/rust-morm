@@ -1218,3 +1218,53 @@ async fn more_shapes_than_the_cap_keep_the_hot_set() {
         assert_eq!(n, 4);
     }
 }
+
+/// Reads `rows` through the by-name reader, as step 16's `raw::<M>` will:
+/// one choice from the first row's columns, then each row.
+fn read_named<M: Model>(rows: &[morm::Row]) -> morm::Result<Vec<M>> {
+    use morm::__private::{ModelReadNamed, Reader};
+    let choice = <ModelReadNamed<M> as Reader>::choose(rows[0].columns());
+    let mut reader = <ModelReadNamed<M> as Reader>::new();
+    assert!(reader.chosen(&choice));
+    rows.iter().map(|row| reader.read(row)).collect()
+}
+
+// The by-name choice step 16's `raw::<M>` relies on (S15-5): a `SELECT *`
+// row, its columns in another order than the model's and more of them,
+// reads each field from its own column by name, and after a column widens
+// it reads through the column's real type, where `from_row_named` can't.
+// covers: R-1309, T-0347
+#[tokio::test]
+async fn a_row_read_by_name_finds_each_field_and_follows_its_type() {
+    let (s, db) = setup("by_name", "").await;
+    let sql = "SELECT price AS extra, secret, note, price, *, 1 AS more FROM product ORDER BY id";
+    let rows = morm_tests::session::rows(&db, sql).await.unwrap();
+    let want = db.select::<Product>().filter().all().fetch().await.unwrap();
+    let mut want = want;
+    want.sort_by_key(|p| p.id);
+    let got = read_named::<Product>(&rows).unwrap();
+    assert_eq!(
+        got.iter().map(key).collect::<Vec<_>>(),
+        want.iter().map(key).collect::<Vec<_>>()
+    );
+    // Its columns' types are the model's: no choice of decoders is made.
+    assert!(Product::__decoders_named(rows[0].columns()).is_none());
+    // A missing column is named by from_row_named.
+    let partial = morm_tests::session::rows(&db, "SELECT id, name FROM product")
+        .await
+        .unwrap();
+    assert!(read_named::<Product>(&partial).is_err());
+
+    // price widens to bigint: by name, through its real type.
+    s.sql("ALTER TABLE product ALTER price TYPE int8").await;
+    let rows = morm_tests::session::rows(&db, sql).await.unwrap();
+    assert!(Product::from_row_named(&rows[0]).is_err());
+    let d = Product::__decoders_named(rows[0].columns()).expect("a choice");
+    let price = d.slots()[3].column;
+    assert_eq!(rows[0].columns()[price].name(), "price");
+    let got = read_named::<Product>(&rows).unwrap();
+    assert_eq!(
+        got.iter().map(key).collect::<Vec<_>>(),
+        want.iter().map(key).collect::<Vec<_>>()
+    );
+}

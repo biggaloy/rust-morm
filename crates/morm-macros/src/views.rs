@@ -1088,6 +1088,8 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     let select = select_sql.tokens();
     // R-1309, R-0217: the view's choice of decoders and its read items.
     let decoders = crate::model_core::decoders_body(read_cols.iter().map(|&i| &def.cols[i]));
+    let decoders_named =
+        crate::model_core::decoders_named_body(read_cols.iter().map(|&i| &def.cols[i]));
     let items = crate::model_core::read_items(read_cols.iter().map(|&i| &def.cols[i]));
     let order_by = crate::model_core::order_by(def);
 
@@ -1355,6 +1357,12 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
                 columns: &[::morm::__private::tokio_postgres::Column],
             ) -> ::core::option::Option<::morm::Decoders<Self>> {
                 #decoders
+            }
+
+            fn __decoders_named(
+                columns: &[::morm::__private::tokio_postgres::Column],
+            ) -> ::core::option::Option<::morm::Decoders<Self>> {
+                #decoders_named
             }
         }
 

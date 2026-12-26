@@ -164,6 +164,72 @@ impl<M: Model> Reader for ModelRead<M> {
     }
 }
 
+/// Reads rows into `M` by column name (R-1309, S15-5): for a row whose
+/// columns may be in any order or more numerous than `M::SELECT`'s, such as
+/// `SELECT *` through step 16's `raw::<M>`. Through `from_row_named` when
+/// each field's column has the type the binary was built against, else
+/// through `from_row_as` with each field's column found by name, decided
+/// once before the first row. [`ModelRead`] serves rows in `M::SELECT`'s
+/// order only.
+#[doc(hidden)]
+pub struct ModelReadNamed<M: Model> {
+    decoders: Option<Arc<Named<M>>>,
+    counted: bool,
+}
+
+/// What a [`ModelReadNamed`]'s choice is kept as, so it isn't taken for a
+/// [`ModelRead`]'s.
+struct Named<M: Model>(Decoders<M>);
+
+impl<M: Model> Reader for ModelReadNamed<M> {
+    type Out = M;
+
+    fn new() -> Self {
+        ModelReadNamed {
+            decoders: None,
+            counted: false,
+        }
+    }
+
+    fn choose(columns: &[tokio_postgres::Column]) -> Choice {
+        CHOICES.fetch_add(1, Ordering::Relaxed);
+        Choice {
+            model: Some(TypeId::of::<Self>()),
+            decoders: M::__decoders_named(columns)
+                .map(|d| Arc::new(Named(d)) as Arc<dyn Any + Send + Sync>),
+        }
+    }
+
+    fn chosen(&mut self, choice: &Choice) -> bool {
+        if choice.model != Some(TypeId::of::<Self>()) {
+            return false;
+        }
+        self.decoders = choice
+            .decoders
+            .clone()
+            .and_then(|d| d.downcast::<Named<M>>().ok());
+        self.counted = false;
+        true
+    }
+
+    #[inline]
+    fn read(&mut self, row: &Row) -> Result<M> {
+        if !self.counted {
+            self.counted = true;
+            let runs = if self.decoders.is_some() {
+                &AS_RUNS
+            } else {
+                &NATIVE_RUNS
+            };
+            runs.fetch_add(1, Ordering::Relaxed);
+        }
+        match &self.decoders {
+            None => M::from_row_named(row),
+            Some(d) => M::from_row_as(row, &d.0),
+        }
+    }
+}
+
 /// The choice a [`ColsRead`] keeps when some column's type changed: its rows
 /// read through each column's family decoder.
 struct ColsAs;
