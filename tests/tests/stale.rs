@@ -1728,7 +1728,10 @@ async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_a
         let first = call(&db, f).await.unwrap();
         let old: i32 = first.split(':').nth(1).unwrap().parse().unwrap();
         if slow {
-            assert_eq!(call(&db, "SELECT slow_exit(800)::text").await.unwrap(), "800");
+            assert_eq!(
+                call(&db, "SELECT slow_exit(800)::text").await.unwrap(),
+                "800"
+            );
         }
         swap(&s.client().await, true, true, false).await;
         let answer = call(&db, f).await.unwrap();
@@ -1949,11 +1952,16 @@ async fn a_pool_started_while_an_extra_fills_the_budget_waits_for_it_then_opens_
     assert_eq!(c.__limits().1, 1);
     let warnings = capture.finish();
     assert!(
-        warnings.iter().all(|w| !w.contains("over the connection budget")),
+        warnings
+            .iter()
+            .all(|w| !w.contains("over the connection budget")),
         "{warnings:?}"
     );
     let capture = morm_core::warn::Capture::start();
-    let d = a.pool("d").await.expect("d opens, keeping 1 over the budget");
+    let d = a
+        .pool("d")
+        .await
+        .expect("d opens, keeping 1 over the budget");
     assert_eq!(d.__limits().1, 1);
     let warnings = capture.finish();
     assert!(

@@ -581,8 +581,7 @@ impl Pool {
             check_strings(&server.strings, &self.opened)?;
             let (min, max) = self.limits;
             let (min, max, share) =
-                fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max)
-                    .await?;
+                fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max).await?;
             self.share = Some(Arc::new(share));
             (min, max)
         };
@@ -1894,7 +1893,11 @@ mod tests {
             .expect("woken when A's extra is given back")
             .unwrap();
         assert_eq!(max, 1);
-        assert_eq!(capture.finish(), Vec::<String>::new(), "no mark, no warning");
+        assert_eq!(
+            capture.finish(),
+            Vec::<String>::new(),
+            "no mark, no warning"
+        );
         let capture = morm_core::warn::Capture::start();
         let (_, max, c) = fit_waiting(Some("c"), &one, &opened, 1, 1).await.unwrap();
         assert_eq!(max, 1);

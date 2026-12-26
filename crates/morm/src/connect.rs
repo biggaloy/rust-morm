@@ -423,7 +423,11 @@ impl AsyncRead for Sock {
 }
 
 impl AsyncWrite for Sock {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             Sock::Tcp(s) => Pin::new(s).poll_write(cx, buf),
             Sock::Unix(s) => Pin::new(s).poll_write(cx, buf),
@@ -490,7 +494,11 @@ impl AsyncRead for Tracked {
 }
 
 impl AsyncWrite for Tracked {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         self.get_mut().sock().poll_write(cx, buf)
     }
 
@@ -638,15 +646,10 @@ async fn check_session_attrs(
         _ => None,
     });
     if read_only == Some(refused.0) {
-        return Err(io_error(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            refused.1,
-        ))
-        .await);
+        return Err(io_error(io::Error::new(io::ErrorKind::PermissionDenied, refused.1)).await);
     }
     Ok(())
 }
-
 
 /// TCP keepalives on every connection morm opens over TCP, so a server or
 /// network that has gone away is noticed within about a minute: the first
