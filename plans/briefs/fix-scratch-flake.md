@@ -1,6 +1,6 @@
 # Brief: fix step 29's flaky autovacuum test
 
-Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its PR isn't open after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: a race in the test, PR #42 merged, 2026-12-27. Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its PR isn't open after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
