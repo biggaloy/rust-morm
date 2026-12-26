@@ -52,7 +52,12 @@ fn was(mut c: ColumnMeta, old: &str) -> ColumnMeta {
 }
 
 fn labels(mut c: ColumnMeta, l: &[&str]) -> ColumnMeta {
-    c.labels = Box::leak(l.iter().map(|s| leak(*s)).collect::<Vec<_>>().into_boxed_slice());
+    c.labels = Box::leak(
+        l.iter()
+            .map(|s| leak(*s))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
     c
 }
 
@@ -256,14 +261,24 @@ async fn a_changed_model_writes_the_same_files_and_a_failed_proof_none() {
     assert_eq!(files::read_chain(&dir).unwrap().len(), 1);
     let a = mm(&cfg, &dir, &v2, named("add_price")).await;
     let b = mm(&cfg, &copy, &v2, named("add_price")).await;
-    assert!(matches!(&a.status, Status::Written(p) if p.ends_with("0002_add_price")), "{a:#?}");
+    assert!(
+        matches!(&a.status, Status::Written(p) if p.ends_with("0002_add_price")),
+        "{a:#?}"
+    );
     assert!(matches!(b.status, Status::Written(_)), "{b:#?}");
     let (ra, rb) = (read(&dir), read(&copy));
     assert_eq!(ra, rb, "byte-identical on a repeat run");
-    assert!(ra[1].0.contains("ADD COLUMN \"price\" numeric(12,2)"), "{}", ra[1].0);
+    assert!(
+        ra[1].0.contains("ADD COLUMN \"price\" numeric(12,2)"),
+        "{}",
+        ra[1].0
+    );
     assert!(ra[1].1.contains("DROP COLUMN"), "{}", ra[1].1);
     let chain = files::read_chain(&dir).unwrap();
-    assert_eq!(chain[1].meta.parent.as_deref(), Some(chain[0].meta.id.as_str()));
+    assert_eq!(
+        chain[1].meta.parent.as_deref(),
+        Some(chain[0].meta.id.as_str())
+    );
     assert_eq!(chain[1].meta.schema_before, chain[0].meta.schema_after);
     assert_ne!(chain[1].meta.schema_before, chain[1].meta.schema_after);
     assert_eq!(chain[1].meta.format, 1);
@@ -294,7 +309,10 @@ async fn a_changed_model_writes_the_same_files_and_a_failed_proof_none() {
     assert_eq!(failed.status, Status::Refused, "{failed:#?}");
     assert_eq!(failed.exit_code(), 2);
     assert!(
-        failed.refusals.iter().any(|r| r.contains("the down doesn't return")),
+        failed
+            .refusals
+            .iter()
+            .any(|r| r.contains("the down doesn't return")),
         "{failed:#?}"
     );
     assert_eq!(files::read_chain(&dir).unwrap().len(), 2, "nothing written");
@@ -347,13 +365,14 @@ async fn rows_are_kept_through_up_and_down_and_a_broken_trigger_fails() {
                 must_not: vec!["''".to_owned()],
             })
             .with_check(ProofCheck {
-                sql: "SELECT 'no marked row' WHERE NOT EXISTS (SELECT 1 FROM t WHERE s = 'marked') \
+                sql:
+                    "SELECT 'no marked row' WHERE NOT EXISTS (SELECT 1 FROM t WHERE s = 'marked') \
                       UNION ALL SELECT 'an empty s' WHERE EXISTS (SELECT 1 FROM t WHERE s = '') \
                       UNION ALL SELECT 'no happy row' WHERE NOT EXISTS \
                       (SELECT 1 FROM t WHERE m = 'happy') \
                       UNION ALL SELECT 'no big n' WHERE NOT EXISTS \
                       (SELECT 1 FROM t WHERE n = 2147483647)"
-                    .to_owned(),
+                        .to_owned(),
                 subject: "the rows".to_owned(),
                 opens: None,
             }),
@@ -384,7 +403,12 @@ async fn rows_are_kept_through_up_and_down_and_a_broken_trigger_fails() {
     };
     let refused = mm(&cfg, &dir, &wide(), failing(None)).await;
     assert_eq!(refused.exit_code(), 2, "{refused:#?}");
-    assert!(refused.refusals.iter().any(|r| r.contains("an op's check: always")));
+    assert!(
+        refused
+            .refusals
+            .iter()
+            .any(|r| r.contains("an op's check: always"))
+    );
     let decl = Declared {
         kind: "check".into(),
         object: Object::Table(QualifiedName::new("public", "t")),
@@ -421,7 +445,13 @@ async fn rows_are_kept_through_up_and_down_and_a_broken_trigger_fails() {
     let dropped = manifest(vec![model("t", vec![id_col()])]);
     let open = mm(&cfg, &dir2, &dropped, plan(Options::default())).await;
     let lossy = open_of(&open, "lossy");
-    let out = mm(&cfg, &dir2, &dropped, plan(answered(&[&format!("{lossy}=accept")]))).await;
+    let out = mm(
+        &cfg,
+        &dir2,
+        &dropped,
+        plan(answered(&[&format!("{lossy}=accept")])),
+    )
+    .await;
     assert_eq!(out.status, Status::Refused, "{out:#?}");
     assert!(
         out.refusals
@@ -441,9 +471,8 @@ async fn rows_are_kept_through_up_and_down_and_a_broken_trigger_fails() {
 async fn a_refusal_and_an_open_decision_together() {
     // R-0594: giving a key identity reads the table under its lock, a lint
     // finding accepted here.
-    let cfg = config(
-        "[lint]\naccept = [\"table-scan:replace_default_with_identity public.s.id\"]\n",
-    );
+    let cfg =
+        config("[lint]\naccept = [\"table-scan:replace_default_with_identity public.s.id\"]\n");
     let dir = temp("t0209");
     hand(
         &dir,
@@ -453,7 +482,11 @@ async fn a_refusal_and_an_open_decision_together() {
         "CREATE TABLE t (id bigint PRIMARY KEY, gone text);",
         "DROP TABLE t;",
     );
-    let missing = || manifest(vec![model("t", vec![id_col()]).extension("morm_no_such_ext")]);
+    let missing = || {
+        manifest(vec![
+            model("t", vec![id_col()]).extension("morm_no_such_ext"),
+        ])
+    };
     let fixed = || manifest(vec![model("t", vec![id_col()])]);
     let both = mm(&cfg, &dir, &missing(), Options::default()).await;
     assert_eq!(both.exit_code(), 2, "{both:#?}");
@@ -510,8 +543,18 @@ async fn a_refusal_and_an_open_decision_together() {
     // A migration that passes holds each op's checks under op_data, both
     // ways: serial to identity, and back is the down.
     let dir3 = temp("t0209-opdata");
-    hand(&dir3, "0001_init", "f0", None, "CREATE TABLE s (id serial PRIMARY KEY);", "DROP TABLE s;");
-    let ident = manifest(vec![model("s", vec![identity(col("id", "integer", false))])]);
+    hand(
+        &dir3,
+        "0001_init",
+        "f0",
+        None,
+        "CREATE TABLE s (id serial PRIMARY KEY);",
+        "DROP TABLE s;",
+    );
+    let ident = manifest(vec![model(
+        "s",
+        vec![identity(col("id", "integer", false))],
+    )]);
     let out = mm(&cfg, &dir3, &ident, Options::default()).await;
     assert_eq!(out.exit_code(), 0, "{out:#?}");
     let m = &files::read_chain(&dir3).unwrap()[1].meta;
@@ -520,11 +563,7 @@ async fn a_refusal_and_an_open_decision_together() {
     for side in [up, down] {
         let checks = side[0].get("preflight").unwrap().as_array().unwrap();
         assert!(!checks.is_empty(), "{:?}", m.op_data);
-        let text = morm_core::json::parse(&format!(
-            "{}",
-            files_value(&checks[0])
-        ))
-        .unwrap();
+        let text = morm_core::json::parse(&format!("{}", files_value(&checks[0]))).unwrap();
         assert!(text.get("check").is_some());
     }
     std::fs::remove_dir_all(&dir3).unwrap();
@@ -598,12 +637,9 @@ fn objects_chain(dir: &Path, parts: [&str; 7]) {
 }
 
 fn objects_models() -> Manifest {
-    let t = model(
-        "t",
-        vec![id_col(), default(col("n", "integer", true), "0")],
-    )
-    .schema("app")
-    .check("t_n", "CHECK (n > 0)");
+    let t = model("t", vec![id_col(), default(col("n", "integer", true), "0")])
+        .schema("app")
+        .check("t_n", "CHECK (n > 0)");
     manifest(vec![t, model("marker", vec![id_col()])])
 }
 
@@ -662,14 +698,18 @@ fn declared() -> Vec<Declared> {
             },
             Direction::Up,
         ),
-        d("list2", Object::List(vec![sf.clone(), view.clone()]), Direction::Up),
-        d("list2r", Object::List(vec![view.clone(), sf.clone()]), Direction::Up),
-        d("list3", Object::List(vec![sf, view, atomic]), Direction::Up),
         d(
-            "downonly",
-            Object::Table(t("t")),
-            Direction::Down,
+            "list2",
+            Object::List(vec![sf.clone(), view.clone()]),
+            Direction::Up,
         ),
+        d(
+            "list2r",
+            Object::List(vec![view.clone(), sf.clone()]),
+            Direction::Up,
+        ),
+        d("list3", Object::List(vec![sf, view, atomic]), Direction::Up),
+        d("downonly", Object::Table(t("t")), Direction::Down),
     ]
 }
 
@@ -690,7 +730,13 @@ fn with_declared(mut o: Options) -> Options {
 
 /// Each declared decision's ID, by kind, from a `--plan` run on `dir`.
 async fn ids(cfg: &Config, dir: &Path) -> std::collections::BTreeMap<String, String> {
-    let out = mm(cfg, dir, &objects_models(), with_declared(plan(Options::default()))).await;
+    let out = mm(
+        cfg,
+        dir,
+        &objects_models(),
+        with_declared(plan(Options::default())),
+    )
+    .await;
     assert_eq!(out.exit_code(), 3, "{out:#?}");
     out.decisions
         .iter()
@@ -728,19 +774,34 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
     let mid = |m: &str| m.split('/').next().unwrap().to_owned();
     let migration = mid(&first["fn"]);
     assert!(first.values().all(|i| mid(i) == migration));
-    assert!(first["fn"].contains("/fn/app.sf(app.ty,integer)/"), "{first:?}");
+    assert!(
+        first["fn"].contains("/fn/app.sf(app.ty,integer)/"),
+        "{first:?}"
+    );
     assert!(first["list2"].contains("/list2/list/"), "{first:?}");
     assert_eq!(hash(&first["list2"]), hash(&first["list2r"]), "any order");
-    assert_ne!(hash(&first["list2"]), hash(&first["list3"]), "a third joins");
+    assert_ne!(
+        hash(&first["list2"]),
+        hash(&first["list3"]),
+        "a third joins"
+    );
     // Under another search_path, set on the scratch role the URL names.
     let theirs = {
-        let out = mm(&other, &dir, &objects_models(), with_declared(plan(Options::default()))).await;
+        let out = mm(
+            &other,
+            &dir,
+            &objects_models(),
+            with_declared(plan(Options::default())),
+        )
+        .await;
         out.decisions
             .iter()
             .map(|(d, _)| (d.kind.clone(), d.id.clone()))
             .collect::<std::collections::BTreeMap<_, _>>()
     };
-    for kind in ["fn", "atomic", "ret", "view", "default", "check", "domain", "list2"] {
+    for kind in [
+        "fn", "atomic", "ret", "view", "default", "check", "domain", "list2",
+    ] {
         assert_eq!(
             hash(&first[kind]),
             hash(&theirs[kind]),
@@ -748,7 +809,15 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
             first[kind],
             theirs[kind]
         );
-        let sig = |i: &str| i.rsplitn(2, '/').nth(1).unwrap().split_once('/').unwrap().1.to_owned();
+        let sig = |i: &str| {
+            i.rsplitn(2, '/')
+                .nth(1)
+                .unwrap()
+                .split_once('/')
+                .unwrap()
+                .1
+                .to_owned()
+        };
         assert_eq!(sig(&first[kind]), sig(&theirs[kind]), "{kind}");
     }
     // An edit to each object's source gives it a new hash, and the lists
@@ -767,15 +836,27 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
         parts[part] = text;
         objects_chain(&dir, parts);
         let now = ids(&cfg, &dir).await;
-        for kind in ["fn", "atomic", "ret", "view", "default", "check", "domain", "list2", "list3"] {
+        for kind in [
+            "fn", "atomic", "ret", "view", "default", "check", "domain", "list2", "list3",
+        ] {
             let same = hash(&now[kind]) == hash(&first[kind]);
-            assert_eq!(!same, changed.contains(&kind), "editing part {part}: {kind}");
+            assert_eq!(
+                !same,
+                changed.contains(&kind),
+                "editing part {part}: {kind}"
+            );
         }
     }
     objects_chain(&dir, BASE);
     // Answered by pasting the IDs morm printed, through a shell, every
     // one, the function whose name holds a space and an `=` among them.
-    let out = mm(&cfg, &dir, &objects_models(), with_declared(plan(Options::default()))).await;
+    let out = mm(
+        &cfg,
+        &dir,
+        &objects_models(),
+        with_declared(plan(Options::default())),
+    )
+    .await;
     let mut answers = Answers::new();
     for d in out.open() {
         let printed = d.quoted_id();
@@ -785,7 +866,9 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
             .arg(format!("printf %s {printed}=accept"))
             .output()
             .unwrap();
-        answers.add(&String::from_utf8(pasted.stdout).unwrap()).unwrap();
+        answers
+            .add(&String::from_utf8(pasted.stdout).unwrap())
+            .unwrap();
     }
     assert!(answers.get(&first["atomic"]).is_some(), "{first:?}");
     let written = mm(
@@ -808,7 +891,11 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
         .map(|d| d.kind.as_str())
         .collect();
     assert_eq!(downs, ["downonly"], "{:#?}", meta.decisions);
-    assert!(meta.decisions.iter().any(|d| d.kind == "list2" && d.lines.len() == 2));
+    assert!(
+        meta.decisions
+            .iter()
+            .any(|d| d.kind == "list2" && d.lines.len() == 2)
+    );
     // Answered another way, the migration's id is still the same.
     let mut other_way = Answers::new();
     for id in answers.ids() {
@@ -861,27 +948,67 @@ async fn renames_and_backfills_are_decisions() {
     assert_eq!(open.exit_code(), 3, "{open:#?}");
     let rename = open.open().find(|d| d.kind == "rename").unwrap().clone();
     let evidence: Vec<&str> = rename.evidence.iter().map(|(k, _)| k.as_str()).collect();
-    for k in ["type match", "name similarity", "row presence", "dependents", "size"] {
+    for k in [
+        "type match",
+        "name similarity",
+        "row presence",
+        "dependents",
+        "size",
+    ] {
         assert!(evidence.contains(&k), "{evidence:?}");
     }
-    assert!(rename.id.contains("/rename/public.t.old_name/"), "{}", rename.id);
-    let out = mm(&cfg, &dir, &renamed(false), answered(&[&format!("{}=rename", rename.id)])).await;
+    assert!(
+        rename.id.contains("/rename/public.t.old_name/"),
+        "{}",
+        rename.id
+    );
+    let out = mm(
+        &cfg,
+        &dir,
+        &renamed(false),
+        answered(&[&format!("{}=rename", rename.id)]),
+    )
+    .await;
     assert_eq!(out.exit_code(), 0, "{out:#?}");
-    assert!(out.up.contains("RENAME COLUMN \"old_name\" TO \"new_name\""), "{}", out.up);
-    assert!(out.down.contains("RENAME COLUMN \"new_name\" TO \"old_name\""), "{}", out.down);
+    assert!(
+        out.up
+            .contains("RENAME COLUMN \"old_name\" TO \"new_name\""),
+        "{}",
+        out.up
+    );
+    assert!(
+        out.down
+            .contains("RENAME COLUMN \"new_name\" TO \"old_name\""),
+        "{}",
+        out.down
+    );
     assert!(!out.up.contains("DROP COLUMN"), "{}", out.up);
 
     // A `was` answers it: nothing is open.
     let dir2 = temp("rename-was");
-    hand(&dir2, "0001_init", "r1", None, "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
-         CREATE TABLE a (id bigint PRIMARY KEY, x integer);", "DROP TABLE t; DROP TABLE a;");
+    hand(
+        &dir2,
+        "0001_init",
+        "r1",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
     let out = mm(&cfg, &dir2, &renamed(true), Options::default()).await;
     assert_eq!(out.exit_code(), 0, "{out:#?}");
     assert!(out.up.contains("RENAME COLUMN"), "{}", out.up);
     // Once the old name is gone, the `was` is ignored: it's a plain add.
     let dir3 = temp("rename-gone");
-    hand(&dir3, "0001_init", "r2", None, "CREATE TABLE t (id bigint PRIMARY KEY);
-         CREATE TABLE a (id bigint PRIMARY KEY, x integer);", "DROP TABLE t; DROP TABLE a;");
+    hand(
+        &dir3,
+        "0001_init",
+        "r2",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
     let out = mm(&cfg, &dir3, &renamed(true), Options::default()).await;
     assert_eq!(out.exit_code(), 0, "{out:#?}");
     assert!(out.up.contains("ADD COLUMN \"new_name\""), "{}", out.up);
@@ -889,8 +1016,15 @@ async fn renames_and_backfills_are_decisions() {
     // A table renamed by its model's `was`. Its key keeps the old name, so
     // the models' key under the new one is added again, a lint finding.
     let dir4 = temp("rename-table");
-    hand(&dir4, "0001_init", "r3", None, "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
-         CREATE TABLE a (id bigint PRIMARY KEY, x integer);", "DROP TABLE t; DROP TABLE a;");
+    hand(
+        &dir4,
+        "0001_init",
+        "r3",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
     let cfg_b = config("[lint]\naccept = [\"table-scan:add_primary_key public.b\"]\n");
     let moved = manifest(vec![
         model("t", vec![id_col(), col("old_name", "text", true)]),
@@ -898,20 +1032,44 @@ async fn renames_and_backfills_are_decisions() {
     ]);
     let out = mm(&cfg_b, &dir4, &moved, plan(Options::default())).await;
     assert_eq!(out.exit_code(), 0, "{out:#?}");
-    assert!(out.up.contains("ALTER TABLE \"public\".\"a\" RENAME TO \"b\""), "{}", out.up);
+    assert!(
+        out.up
+            .contains("ALTER TABLE \"public\".\"a\" RENAME TO \"b\""),
+        "{}",
+        out.up
+    );
 
     // A NOT NULL column with no default is a backfill decision.
     let filled = manifest(vec![
         // `dir`'s chain has the rename written by now.
-        model("t", vec![id_col(), col("new_name", "text", true), col("n", "integer", false)]),
+        model(
+            "t",
+            vec![
+                id_col(),
+                col("new_name", "text", true),
+                col("n", "integer", false),
+            ],
+        ),
         model("a", vec![id_col(), col("x", "integer", true)]),
     ]);
     let open = mm(&cfg, &dir, &filled, plan(Options::default())).await;
     let backfill = open_of(&open, "backfill");
     assert!(backfill.contains("/backfill/public.t.n/"), "{backfill}");
-    let ok = mm(&cfg, &dir, &filled, plan(answered(&[&format!("{backfill}=empty-table")]))).await;
+    let ok = mm(
+        &cfg,
+        &dir,
+        &filled,
+        plan(answered(&[&format!("{backfill}=empty-table")])),
+    )
+    .await;
     assert_eq!(ok.exit_code(), 0, "{ok:#?}");
-    let no = mm(&cfg, &dir, &filled, plan(answered(&[&format!("{backfill}=refuse")]))).await;
+    let no = mm(
+        &cfg,
+        &dir,
+        &filled,
+        plan(answered(&[&format!("{backfill}=refuse")])),
+    )
+    .await;
     assert_eq!(no.exit_code(), 2, "{no:#?}");
     for d in [dir, dir2, dir3, dir4] {
         std::fs::remove_dir_all(d).unwrap();
@@ -926,21 +1084,29 @@ async fn scratch_checks_filters_and_min_postgres_refuses_new_features() {
     let cfg = config("");
     let dir = temp("filter");
     let bad = |key: &str, predicate: Option<&str>| {
-        manifest(vec![model("t", vec![id_col(), col("n", "integer", true)]).index(IndexMeta {
-            name: leak("t_n"),
-            key: leak(key),
-            unique: false,
-            method: "btree",
-            predicate: predicate.map(leak),
-            include: None,
-            nulls_not_distinct: false,
-        })])
+        manifest(vec![
+            model("t", vec![id_col(), col("n", "integer", true)]).index(IndexMeta {
+                name: leak("t_n"),
+                key: leak(key),
+                unique: false,
+                method: "btree",
+                predicate: predicate.map(leak),
+                include: None,
+                nulls_not_distinct: false,
+            }),
+        ])
     };
     for (key, predicate) in [("n", Some("nope > 1")), ("lower(nope)", None)] {
         let scratch = Scratch::from_config(&cfg).unwrap();
-        let e = makemigrations(&scratch, &cfg, &bad(key, predicate), &dir, Options::default())
-            .await
-            .unwrap_err();
+        let e = makemigrations(
+            &scratch,
+            &cfg,
+            &bad(key, predicate),
+            &dir,
+            Options::default(),
+        )
+        .await
+        .unwrap_err();
         scratch.finish().await.unwrap();
         assert_eq!(e.exit_code(), 1);
         let text = e.to_string();
@@ -966,7 +1132,10 @@ async fn scratch_checks_filters_and_min_postgres_refuses_new_features() {
         },
     )
     .await;
-    assert!(matches!(&out.status, Status::Written(p) if p.ends_with("0001_by_hand")), "{out:#?}");
+    assert!(
+        matches!(&out.status, Status::Written(p) if p.ends_with("0001_by_hand")),
+        "{out:#?}"
+    );
     let chain = files::read_chain(&dir).unwrap();
     assert_eq!(chain[0].up, "-- morm:step tx\n");
     assert_eq!(chain[0].meta.schema_before, chain[0].meta.schema_after);
@@ -1059,7 +1228,10 @@ async fn a_diverged_chain_is_found_and_rebased() {
     let cfg = config("");
     let main = temp("rebase-main");
     let base = manifest(vec![model("t", vec![id_col()])]);
-    assert_eq!(mm(&cfg, &main, &base, Options::default()).await.exit_code(), 0);
+    assert_eq!(
+        mm(&cfg, &main, &base, Options::default()).await.exit_code(),
+        0
+    );
     let side = temp("rebase-side");
     copy_dir(&main, &side);
     let left = || manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])]);
@@ -1069,7 +1241,10 @@ async fn a_diverged_chain_is_found_and_rebased() {
         ..Options::default()
     };
     assert_eq!(mm(&cfg, &main, &left(), named("left")).await.exit_code(), 0);
-    assert_eq!(mm(&cfg, &side, &right(), named("right")).await.exit_code(), 0);
+    assert_eq!(
+        mm(&cfg, &side, &right(), named("right")).await.exit_code(),
+        0
+    );
     let merged = temp("rebase-merged");
     copy_dir(&main, &merged);
     copy_dir(&side, &merged);
@@ -1095,7 +1270,10 @@ async fn a_diverged_chain_is_found_and_rebased() {
     );
     let chain = files::read_chain(&merged).unwrap();
     assert_eq!(chain.len(), 3);
-    assert_eq!(chain[2].meta.parent.as_deref(), Some(chain[1].meta.id.as_str()));
+    assert_eq!(
+        chain[2].meta.parent.as_deref(),
+        Some(chain[1].meta.id.as_str())
+    );
     assert_eq!(chain[2].meta.schema_before, chain[1].meta.schema_after);
     let again = mm(&cfg, &merged, &both, Options::default()).await;
     assert_eq!(again.status, Status::NoChanges, "{again:#?}");

@@ -332,7 +332,10 @@ impl Meta {
             ));
         }
         let mut decisions = Vec::new();
-        for d in get("decisions").as_array().ok_or("`decisions` isn't a list")? {
+        for d in get("decisions")
+            .as_array()
+            .ok_or("`decisions` isn't a list")?
+        {
             let field = |k: &str| {
                 d.get(k)
                     .and_then(Value::as_str)
@@ -362,7 +365,9 @@ impl Meta {
             id: text("id")?,
             parent: opt("parent")?,
             phase: opt("phase")?,
-            pg_major: get("pg_major").as_u32().ok_or("`pg_major` isn't a number")?,
+            pg_major: get("pg_major")
+                .as_u32()
+                .ok_or("`pg_major` isn't a number")?,
             schema_before: text("schema_before")?,
             schema_after: text("schema_after")?,
             checksum: text("checksum")?,
@@ -623,7 +628,11 @@ mod tests {
                 ChainStep::new(StepKind::Batch, "D;\n"),
             ]
         );
-        assert!(split("SELECT 1;\n").unwrap_err().contains("before the first"));
+        assert!(
+            split("SELECT 1;\n")
+                .unwrap_err()
+                .contains("before the first")
+        );
         assert!(
             split("-- morm:step batch size=0\n")
                 .unwrap_err()

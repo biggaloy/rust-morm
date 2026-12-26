@@ -141,8 +141,12 @@ impl Order {
 /// ops name them as the up left them.
 fn rank(op: &Op, order: &Order) -> u8 {
     match op.kind() {
-        OpKind::RenameTable { restores: false, .. } => 0,
-        OpKind::RenameColumn { restores: false, .. } => 1,
+        OpKind::RenameTable {
+            restores: false, ..
+        } => 0,
+        OpKind::RenameColumn {
+            restores: false, ..
+        } => 1,
         OpKind::RenameColumn { restores: true, .. } => 30,
         OpKind::RenameTable { restores: true, .. } => 31,
         _ => 2 + rank_of(op, order),

@@ -191,7 +191,12 @@ impl Decision {
     }
 
     /// The decision `declared` describes, about what `resolved` read.
-    pub fn declared(migration: &str, declared: &Declared, resolved: Resolved, dir: Direction) -> Self {
+    pub fn declared(
+        migration: &str,
+        declared: &Declared,
+        resolved: Resolved,
+        dir: Direction,
+    ) -> Self {
         let mut d = Decision::new(migration, &declared.kind, resolved, dir);
         d.question = declared.question.to_string();
         d.evidence = declared
@@ -225,11 +230,7 @@ impl Decision {
             let _ = writeln!(out, "  {k}: {v}");
         }
         let _ = writeln!(out, "  options: {}", self.options.join(", "));
-        let _ = write!(
-            out,
-            "  answer with --decide {}=<option>",
-            self.quoted_id()
-        );
+        let _ = write!(out, "  answer with --decide {}=<option>", self.quoted_id());
         out
     }
 }

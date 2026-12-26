@@ -18,8 +18,8 @@ use std::fmt::Write as _;
 use morm_core::json::{self, Value};
 use tokio_postgres::GenericClient;
 
-use crate::error::{Error, Result};
 use crate::decision::{self, Declared};
+use crate::error::{Error, Result};
 use crate::lint::OpFinding;
 use crate::proof::{ProofCheck, RowRule};
 use crate::schema::{
@@ -1898,7 +1898,11 @@ impl OpKind {
                 out
             }
             OpKind::RenameTable { from, to, .. } => {
-                vec![format!("ALTER TABLE {} RENAME TO {}", qualified(from), quote(to))]
+                vec![format!(
+                    "ALTER TABLE {} RENAME TO {}",
+                    qualified(from),
+                    quote(to)
+                )]
             }
             OpKind::RenameColumn {
                 table, from, to, ..
@@ -2546,7 +2550,10 @@ impl OpKind {
             OpKind::RenameTable { from, to, .. } => format!(
                 "to_regclass({}) IS NULL AND to_regclass({}) IS NOT NULL",
                 literal(&qualified(from)),
-                literal(&qualified(&QualifiedName::new(from.schema.clone(), to.clone())))
+                literal(&qualified(&QualifiedName::new(
+                    from.schema.clone(),
+                    to.clone()
+                )))
             ),
             OpKind::RenameColumn {
                 table, from, to, ..

@@ -259,7 +259,11 @@ pub fn feature_refusals(manifest: &Manifest, min_postgres: u32) -> Vec<String> {
             }
         }
         for c in &m.constraints {
-            check(&m.rust_name, format!("constraint {}", c.name), &c.definition);
+            check(
+                &m.rust_name,
+                format!("constraint {}", c.name),
+                &c.definition,
+            );
         }
     }
     out
@@ -369,8 +373,15 @@ const NO_ROWS: &str = "not known on scratch, which holds no rows; migrate's pref
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Rename {
-    Table { from: QualifiedName, to: String },
-    Column { table: QualifiedName, from: String, to: String },
+    Table {
+        from: QualifiedName,
+        to: String,
+    },
+    Column {
+        table: QualifiedName,
+        from: String,
+        to: String,
+    },
 }
 
 fn qualified(m: &morm_core::manifest::Model) -> QualifiedName {
@@ -402,9 +413,11 @@ fn candidates(before: &Schema, models: &Schema, manifest: &Manifest) -> Vec<(Ren
                 continue;
             }
             let hinted = was.iter().any(|w| *w == old.name);
-            let same = before.tables[*old].columns.iter().map(|(n, c)| (n, &c.type_name)).eq(
-                table.columns.iter().map(|(n, c)| (n, &c.type_name)),
-            );
+            let same = before.tables[*old]
+                .columns
+                .iter()
+                .map(|(n, c)| (n, &c.type_name))
+                .eq(table.columns.iter().map(|(n, c)| (n, &c.type_name)));
             if hinted || same {
                 if hinted {
                     renamed_tables.insert(new.clone(), (*old).clone());
@@ -556,7 +569,9 @@ fn backfill_object(op: &Op, before: &Schema) -> Option<(QualifiedName, Object)> 
 async fn ask(prompt: &Option<Prompt>, decision: &Decision) -> Option<String> {
     let prompt = prompt.clone()?;
     let d = decision.clone();
-    let answer = tokio::task::spawn_blocking(move || prompt(d)).await.ok()??;
+    let answer = tokio::task::spawn_blocking(move || prompt(d))
+        .await
+        .ok()??;
     decision.options.contains(&answer).then_some(answer)
 }
 
@@ -585,7 +600,10 @@ struct Book {
 
 impl Book {
     async fn add(&mut self, mut d: Decision, options: &mut Options) -> Result<Option<String>> {
-        if let Some((_, a)) = self.all.iter().find(|(x, _)| x.id == d.id && x.direction == d.direction)
+        if let Some((_, a)) = self
+            .all
+            .iter()
+            .find(|(x, _)| x.id == d.id && x.direction == d.direction)
         {
             return Ok(a.clone());
         }
@@ -723,8 +741,17 @@ pub async fn makemigrations(
         .map(Migration::chain_migration)
         .collect::<Result<_>>()?;
     let parent = chain.last().map(|m| m.meta.id.clone());
-    let mut outcome = run(scratch, config, manifest, dir, &chain, &replay, parent, &mut options)
-        .await?;
+    let mut outcome = run(
+        scratch,
+        config,
+        manifest,
+        dir,
+        &chain,
+        &replay,
+        parent,
+        &mut options,
+    )
+    .await?;
     outcome.swept = swept;
     Ok(outcome)
 }
@@ -848,8 +875,8 @@ async fn run(
     // The proof, in a fresh database A.
     let mut db = scratch.create().await?;
     let proven = prove(
-        &mut db, replay, &before, &models, manifest, &up_plan, &down_plan, &backfill, &id,
-        options, &mut book,
+        &mut db, replay, &before, &models, manifest, &up_plan, &down_plan, &backfill, &id, options,
+        &mut book,
     )
     .await;
     let dropped = db.drop().await;
@@ -937,7 +964,10 @@ async fn decide(
                 vec![
                     ev("rename", format!("table {from} to {}.{to}", from.schema)),
                     ev("type match", "the same columns, of the same types"),
-                    ev("name similarity", format!("{}%", similarity(&from.name, to))),
+                    ev(
+                        "name similarity",
+                        format!("{}%", similarity(&from.name, to)),
+                    ),
                     ev("row presence", NO_ROWS),
                     ev("dependents", dependents(before, from, None)),
                     ev("size", NO_ROWS),
@@ -996,14 +1026,10 @@ async fn decide(
     let mut seen = BTreeSet::new();
     for r in &renames {
         let keys = match r {
-            Rename::Table { from, to } => [
-                format!("t<{from}"),
-                format!("t>{}.{to}", from.schema),
-            ],
-            Rename::Column { table, from, to } => [
-                format!("c<{table}.{from}"),
-                format!("c>{table}.{to}"),
-            ],
+            Rename::Table { from, to } => [format!("t<{from}"), format!("t>{}.{to}", from.schema)],
+            Rename::Column { table, from, to } => {
+                [format!("c<{table}.{from}"), format!("c>{table}.{to}")]
+            }
         };
         for k in keys {
             if !seen.insert(k.clone()) {
@@ -1089,7 +1115,11 @@ fn identity_rows(op: Op, before: &Schema) -> Op {
         OpKind::ReplaceDefaultWithIdentity(s) => (s.table.clone(), s.column.clone()),
         _ => return op,
     };
-    let Some(c) = before.tables.get(&table).and_then(|t| t.columns.get(&column)) else {
+    let Some(c) = before
+        .tables
+        .get(&table)
+        .and_then(|t| t.columns.get(&column))
+    else {
         return op;
     };
     let max = match crate::proof::base_type(&c.type_name).as_str() {
@@ -1344,9 +1374,8 @@ async fn prove(
     }
     let again = db.read().await?.fingerprint();
     if again != after_fp {
-        refusals.push(
-            "the up run a second time, after the down, gives another fingerprint".to_owned(),
-        );
+        refusals
+            .push("the up run a second time, after the down, gives another fingerprint".to_owned());
     }
     Ok((refusals, after_fp))
 }
@@ -1490,7 +1519,10 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
                 })?,
             };
             if let Err(e) = db.replay(&[down]).await {
-                return Ok(Err(format!("{}'s down fails after the rebase: {e}", m.dir.display())));
+                return Ok(Err(format!(
+                    "{}'s down fails after the rebase: {e}",
+                    m.dir.display()
+                )));
             }
             if db.read().await?.fingerprint() != *before {
                 return Ok(Err(format!(
