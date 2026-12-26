@@ -1,6 +1,6 @@
 # Brief: step 31, fix round 1 (review 1 and the owner's answers)
 
-Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-31-lint` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `6c92e92`, CI green but the contiguity check (PR #35 not merged yet), 2026-12-26. Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-31-lint` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
