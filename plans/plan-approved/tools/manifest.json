@@ -3094,8 +3094,8 @@
 "kind": "code",
 "step": "reads",
 "line": 809,
-"text": "```rust\nlet rows = db.select::<Product>()\n    .filter()\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .q(\" AND \").qc(F.price, \"<\", &max_price)\n    .order()                         // model's default ordering\n    .limit(50)\n    .fetch_ref().await?;\n\n// only some columns; the row type comes from the columns\nlet rows: Vec<(i64, String)> = db.select::<Product>()\n    .filter_cols((F.id, F.name))\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .limit(50)\n    .fetch().await?;\n\nlet key = \"color\";\nlet products: Vec<Product> = db.raw::<Product>(sql!(\"SELECT * FROM products WHERE attrs ? ${key: &str}\"))\n    .limit(50).fetch().await?;\n```",
-"block": "**R-0387**\n\n```rust\nlet rows = db.select::<Product>()\n    .filter()\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .q(\" AND \").qc(F.price, \"<\", &max_price)\n    .order()                         // model's default ordering\n    .limit(50)\n    .fetch_ref().await?;\n\n// only some columns; the row type comes from the columns\nlet rows: Vec<(i64, String)> = db.select::<Product>()\n    .filter_cols((F.id, F.name))\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .limit(50)\n    .fetch().await?;\n\nlet key = \"color\";\nlet products: Vec<Product> = db.raw::<Product>(sql!(\"SELECT * FROM products WHERE attrs ? ${key: &str}\"))\n    .limit(50).fetch().await?;\n```"
+"text": "```rust\nlet rows = db.select::<Product>()\n    .filter()\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .q(\" AND \", &[]).qc(F.price, \"<\", &max_price)\n    .order()                         // model's default ordering\n    .limit(50)\n    .fetch_ref().await?;\n\n// only some columns; the row type comes from the columns\nlet rows: Vec<(i64, String)> = db.select::<Product>()\n    .filter_cols((F.id, F.name))\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .limit(50)\n    .fetch().await?;\n\nlet key = \"color\";\nlet products: Vec<Product> = db.raw::<Product>(sql!(\"SELECT * FROM products WHERE attrs ? ${key: &str}\"))\n    .limit(50).fetch().await?;\n```",
+"block": "**R-0387**\n\n```rust\nlet rows = db.select::<Product>()\n    .filter()\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .q(\" AND \", &[]).qc(F.price, \"<\", &max_price)\n    .order()                         // model's default ordering\n    .limit(50)\n    .fetch_ref().await?;\n\n// only some columns; the row type comes from the columns\nlet rows: Vec<(i64, String)> = db.select::<Product>()\n    .filter_cols((F.id, F.name))\n    .qc(F.vendor_id, \"=\", &vendor_id)\n    .limit(50)\n    .fetch().await?;\n\nlet key = \"color\";\nlet products: Vec<Product> = db.raw::<Product>(sql!(\"SELECT * FROM products WHERE attrs ? ${key: &str}\"))\n    .limit(50).fetch().await?;\n```"
 },
 {
 "id": "R-0388",
@@ -12586,7 +12586,7 @@
 "step": "query-tooling",
 "kind": "integration",
 "line": 0,
-"text": "**`#[morm::test]`'s check:** a test that runs `.q(\"email = $1\")` with a free `String` against a `citext` column fails with the typing pass's finding, the same query bound through the field with `.qc` passes, a `sql!` query only compiled under `cfg(test)` is checked when a test runs it, and each shape is checked once per test process"
+"text": "**`#[morm::test]`'s check:** a test that runs `.q(\"email = $1\", &[&email])` with a free `String` against a `citext` column fails with the typing pass's finding, the same query bound through the field with `.qc` passes, a `sql!` query only compiled under `cfg(test)` is checked when a test runs it, and each shape is checked once per test process"
 },
 {
 "id": "T-0296",

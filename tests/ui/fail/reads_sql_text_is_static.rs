@@ -14,8 +14,8 @@ pub struct P {
 }
 
 async fn calls<C: Conn>(c: &C, input: String, comp: String) -> morm::Result<()> {
-    c.select::<P>().filter().q(&format!("name = '{input}'")).all().fetch().await?;
-    c.select::<P>().filter().q(input.as_str()).all().fetch().await?;
+    c.select::<P>().filter().q(&format!("name = '{input}'"), &[]).all().fetch().await?;
+    c.select::<P>().filter().q(input.as_str(), &[]).all().fetch().await?;
     c.get_where(P::F.id, &comp, &[&1_i64]).await?;
     Ok(())
 }

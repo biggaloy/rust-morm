@@ -211,7 +211,7 @@ async fn enum_and_composite_reads_need_no_prepared_statements() {
             let list = db
                 .select::<P15Row>()
                 .filter()
-                .q("id > 0")
+                .q("id > 0", &[])
                 .order()
                 .limit(10)
                 .fetch()

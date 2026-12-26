@@ -84,7 +84,7 @@ db.get_q::<Hist>().by(F.owner_id, &1).by(F.app, &"chat").one().await?;
 let rows = db.select::<Product>()
     .filter()
     .qc(F.vendor_id, "=", &vendor_id)
-    .q(" AND ").qc(F.price, "<", &max_price)
+    .q(" AND ", &[]).qc(F.price, "<", &max_price)
     .order()                         // model's default ordering
     .limit(50)
     .fetch_ref().await?;

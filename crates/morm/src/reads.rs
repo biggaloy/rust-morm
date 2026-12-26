@@ -765,7 +765,7 @@ impl<T, V: Fits<T> + ?Sized> Part for Qc<'_, T, V> {
     }
 }
 
-/// `.q(text)` and `.q_with(text, &[&v])`: a fixed fragment, its `$n`
+/// `.q(text, &[&v])`: a fixed fragment, its `$n`
 /// renumbered and each cast to its value's own type (R-0433). Not public
 /// API.
 #[doc(hidden)]
@@ -1246,20 +1246,15 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         }
     }
 
-    /// Appends fixed SQL text to the `WHERE`, such as `" AND "`. It takes only
-    /// `&'static str`, so `format!`-ed input won't compile (R-0432); a value
-    /// goes in [`q_with`](Self::q_with), and text built at run time in
-    /// [`q_unchecked`](Self::q_unchecked).
-    pub fn q(self, text: &'static str) -> Filter<'c, C, M, S, Then<P, Q<'c>>, L> {
-        self.then(Q { text, values: &[] })
-    }
-
-    /// Appends fixed SQL text with values, each `$n` counted from `$1` in the
-    /// fragment and renumbered, each value free: cast to its own Rust type's
-    /// SQL type (R-1222, R-0433): `.q_with(" AND created_at > now() - $1", &[&age])`.
-    /// A value compared with a column belongs in [`qc`](Self::qc), bound
-    /// through the column.
-    pub fn q_with<'v: 'c>(
+    /// Appends fixed SQL text to the `WHERE` with its values, an empty slice
+    /// when it has none: `.q(" AND ", &[])`. It takes only `&'static str`, so
+    /// `format!`-ed input won't compile (R-0432); text built at run time goes
+    /// in [`q_unchecked`](Self::q_unchecked). Each `$n` counts from `$1` in
+    /// the fragment and is renumbered, and each value is free: cast to its
+    /// own Rust type's SQL type (R-1222, R-0433):
+    /// `.q(" AND created_at > now() - $1", &[&age])`. A value compared with a
+    /// column belongs in [`qc`](Self::qc), bound through the column.
+    pub fn q<'v: 'c>(
         self,
         text: &'static str,
         values: &'v [&'v dyn Param],
@@ -1270,7 +1265,7 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
     /// Appends SQL text built at run time: the visible escape hatch, for a
     /// name known only at run time, quoted with [`quote_ident`] (R-0432,
     /// R-0751). Never put a request's value in it; bind values with
-    /// [`qc`](Self::qc) or [`q_with`](Self::q_with). Its text is put together
+    /// [`qc`](Self::qc) or [`q`](Self::q). Its text is put together
     /// on every call.
     pub fn q_unchecked(self, text: String) -> Filter<'c, C, M, S, Then<P, QUnchecked>, L> {
         self.then(QUnchecked(text))

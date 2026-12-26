@@ -198,7 +198,7 @@ async fn every_read_gives_the_same_rows() {
         .select::<Product>()
         .filter()
         .qc(F.vendor_id, "=", &vendor)
-        .q(" AND ")
+        .q(" AND ", &[])
         .qc(F.price, "<", &max)
         .order()
         .limit(50)
@@ -215,7 +215,7 @@ async fn every_read_gives_the_same_rows() {
         db.select::<Product>()
             .filter()
             .qc(F.vendor_id, "=", &vendor)
-            .q(" AND ")
+            .q(" AND ", &[])
             .qc(F.price, "<", &max)
             .order()
     };
@@ -344,11 +344,11 @@ async fn every_read_gives_the_same_rows() {
             .await
             .unwrap()
     );
-    // A free value in `.q_with`, cast to its own type.
+    // A free value in `.q`, cast to its own type.
     let cheap = db
         .select::<Product>()
         .filter()
-        .q_with("price < $1 + $2", &[&100_i32, &60_i32])
+        .q("price < $1 + $2", &[&100_i32, &60_i32])
         .order()
         .all()
         .fetch()

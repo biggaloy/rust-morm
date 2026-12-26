@@ -174,7 +174,7 @@ use morm as _;
 >
 > - **When it's right:** a name known only at run time, such as a column a config file picks, quoted with `morm::quote_ident(name)`.
 > - **What you give up:** the compile-time guarantee: a value pasted into the string is SQL, an injection. Its text is also put together on every call, where a fixed read's is kept.
-> - **How to proceed:** put values in `.qc(column, op, &value)`, bound through the column, or `.q_with(text, &[&value])`, and sort columns a request names through `.order_by_allowed(..)`.
+> - **How to proceed:** put values in `.qc(column, op, &value)`, bound through the column, or `.q(text, &[&value])`, and sort columns a request names through `.order_by_allowed(..)`.
 
 > **`get_by`, `get_where` and `get_q(..).one()` return the first matching row when several match.** They read with `LIMIT 1` and no error for a second match, so on a column that isn't unique the row you get is whichever Postgres finds first.
 >
