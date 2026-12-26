@@ -530,6 +530,71 @@ async fn no_temporary_database_is_left_after_a_cancel_a_panic_or_an_error() {
     assert_eq!(left_by_now(ROLE).await, 0, "a refused default");
 }
 
+// covers: R-0543
+#[tokio::test]
+async fn a_role_that_may_not_end_autovacuum_still_drops_its_database() {
+    // A CREATEDB role, as a scratch server's usually is: not a superuser,
+    // not in pg_signal_backend.
+    const ROLE: &str = "morm_s29_autovacuum";
+    role(ROLE, "LOGIN CREATEDB").await;
+    let scratch = scratch_as(ROLE);
+    let db = scratch.create().await.unwrap();
+    let name = db.name().to_owned();
+    // A table autovacuum takes minutes over: every dead row counts, and its
+    // worker sleeps 100 ms for each page it reads.
+    run(
+        db.session().client(),
+        "CREATE TABLE slow (a int) WITH (autovacuum_vacuum_threshold = 0, \
+         autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_cost_delay = 100, \
+         autovacuum_vacuum_cost_limit = 1); \
+         INSERT INTO slow SELECT generate_series(1, 200000); DELETE FROM slow;",
+    )
+    .await;
+    // The launcher sends a worker to each database once per
+    // autovacuum_naptime, a minute by default; wait for this one's.
+    let admin = common::admin().await;
+    let workers = || async {
+        admin
+            .query_one(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = $1 AND backend_type = 'autovacuum worker'",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while workers().await == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no autovacuum worker reached {name}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    // WITH (FORCE) alone is refused to the role while the worker is there.
+    let forced = db
+        .admin()
+        .client()
+        .batch_execute(&format!("DROP DATABASE \"{name}\" WITH (FORCE)"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        forced.code(),
+        Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE),
+        "{forced:?}"
+    );
+    assert!(workers().await > 0, "the worker is still there");
+    // Its drop still drops it, ending the worker and its own session.
+    db.drop().await.unwrap();
+    let left = admin
+        .query_opt("SELECT 1 FROM pg_database WHERE datname = $1", &[&name])
+        .await
+        .unwrap();
+    assert!(left.is_none(), "{name} is dropped");
+    scratch.finish().await.unwrap();
+}
+
 /// How many temporary databases `owner` has right now.
 async fn left_by_now(owner: &str) -> i64 {
     common::admin()

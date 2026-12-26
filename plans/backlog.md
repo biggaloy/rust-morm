@@ -268,3 +268,40 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S30-33** (README, S30-30's route): when the table is made again under a different owner, the restore gives the old owner its privileges as an ordinary grant and the new owner none on its own sequence; the route should say to revoke the old owner's grant and grant the new owner its own.
 - **S30-34** (README, S30-30's route): with several roles dropped, each refused `migrate` names one; say to repeat until `migrate` runs.
 
+### From step 14's review 2 (`reviews/step-14-review-2.md`, 2026-12-25), nits (fixed in fix round 2 if done)
+
+- **S14-19** (PR #35's body, choice 22): Postgres treats `\v` as whitespace from 17, not 16; the code is unaffected.
+- **S14-20** (`crates/morm/src/stale/loom.rs` notes): over-broad claims that property (1) holds with both orderings weakened (a loom limit, not the memory model) and that loom tries every value a load may read.
+- **S14-21** (PR #35's body): the merged step 41 figure is now 173,469.
+
+### From step 31's review 1 (`reviews/step-31-review-1.md`, 2026-12-26), nits (to be fixed in fix round 1)
+
+- **S31-11** (`morm-admin`): `--help` needs a valid `morm.toml`.
+- **S31-12** (lint): finding subjects name the schema inconsistently.
+- **S31-13** (step 32's R-0594): could name the function and test it removes.
+- **S31-14** (PR #39's body): the CI line leaves out the failing `ci` summary job.
+
+### From step 14's focused check 4 (`reviews/step-14-check-4.md`, 2026-12-26), nits (fixed in fix 4, `af9b155`)
+
+- **S14-26** (`exec.rs`): the old connection's close wait is capped at 60 s even when `wait_timeout` is longer.
+- **S14-27** (`connect.rs`): cancel sockets use the driver's default keepalives.
+- **S14-28** (`connect.rs`): a `target_session_attrs` refusal reads "error communicating with the server".
+
+### From step 31's review 2 (`reviews/step-31-review-2.md`, 2026-12-26), nits (to be fixed in fix round 2)
+
+- **S31-18** (lint sizes): the row estimate ignores fillfactor; over-counts, should be documented.
+- **S31-19** (`morm-admin`): `mgr lint help` is refused.
+- **S31-20** (PR #39's body): earlier sections describe the code before fix round 1.
+
+### From step 31's focused check 3 (`reviews/step-31-check-3.md`, 2026-12-26), nits (to be fixed when main is taken in)
+
+- **S31-21** (lint sizes): `Sizes::read`'s rustdoc says every difference from the planner errs toward reporting; false for narrow typmod columns (a never-analyzed 30,000-row table read as 8,476). Correct the doc or count typmod widths.
+- **S31-22** (README, `contracts.md`): a relative `MORM_MIGRATIONS_DIR` also resolves against the loaded file's folder; say so.
+- **S31-23** (PR #39's body): the member-folder question still listed as open; the owner answered (a).
+
+### From step 14's focused check 5 (`reviews/step-14-check-5.md`, 2026-12-26), nits
+
+- **S14-29** (`connect.rs`), owner chose (c) for the hardening pass: when an earlier address's server answer (53300, no TLS, old PgBouncer) is followed by the last address failing another way, keep the per-address list but still retry on 53300, give the `sslmode` notice and the old-PgBouncer `Error::Config` when any address said so.
+- **S14-30** (`connect.rs`): a host name rustls can't use as a server name reads "error communicating with the server" instead of "error performing TLS handshake".
+- **S14-31** (S14-25's tests, CI): a skip only prints and returns, so CI can't show they ran; make a CI-only variable turn the skip into a failure.
+

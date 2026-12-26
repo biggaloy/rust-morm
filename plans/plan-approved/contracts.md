@@ -42,6 +42,10 @@ pub trait Model: Sized + Send + Sync + 'static {
     // A column whose type changed: reads each field through the decoder the
     // statement chose once, from the column's real type, when it was prepared
     fn from_row_as(row: &tokio_postgres::Row, decoders: &Decoders<Self>) -> Result<Self>;
+    // Each unique constraint's and unique index's name, the primary key's included, with
+    // its fields, none for an expression: #[model] writes it in every build, not only
+    // morm-mgr's, and a write maps a 23505 to Unique's field through it (step 14, Q3)
+    #[doc(hidden)] const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
 }
 // One statement's choice, per field: its column's position and real type, kept with the
 // statement in its cache entry (hidden from_slots; slot(i), slots())
@@ -428,6 +432,10 @@ impl Db {
     pub fn __limits(&self) -> (u32, u32);                   // step 11: min and max as the pool runs them
     #[doc(hidden)]
     pub fn __raise_generation(&self);                       // step 11: what step 14's replace action does
+    #[doc(hidden)]
+    pub fn __runs(&self) -> Vec<u64>;                       // step 14: the connection each run used since the last call
+    #[doc(hidden)]
+    pub fn __opens(&self) -> Vec<(u64, Option<__private::Under>)>; // step 14: each open since, its read at open
 }
 pub struct ConnectOptions { /* private */ }   // fields from steps 10 (min, max) and 11
 impl ConnectOptions {                         // and min, max and the verbs (step 10)

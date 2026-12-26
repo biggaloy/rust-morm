@@ -27,8 +27,7 @@ use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio_postgres::Socket;
-use tokio_postgres::tls::{ChannelBinding, MakeTlsConnect, TlsConnect, TlsStream};
+use tokio_postgres::tls::{ChannelBinding, TlsConnect, TlsStream};
 
 use crate::{Error, Result};
 
@@ -125,9 +124,14 @@ impl Tls {
         })
     }
 
-    /// The connector the driver asks for one connection's handshake.
-    pub(crate) fn maker(&self) -> MakeTls {
-        MakeTls(self.config.clone())
+    /// The handshake for one connection to the TCP host `domain`.
+    pub(crate) fn connect_for(&self, domain: &str) -> io::Result<Connect> {
+        let name = ServerName::try_from(domain.to_owned())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        Ok(Connect {
+            config: self.config.clone(),
+            name,
+        })
     }
 }
 
@@ -228,37 +232,22 @@ impl ServerCertVerifier for ChainOnly {
     }
 }
 
-/// The driver's TLS factory: one connector per connection, for its host.
-pub(crate) struct MakeTls(Arc<ClientConfig>);
-
-impl MakeTlsConnect<Socket> for MakeTls {
-    type Stream = Stream;
-    type TlsConnect = Connect;
-    type Error = io::Error;
-
-    fn make_tls_connect(&mut self, domain: &str) -> io::Result<Connect> {
-        let name = ServerName::try_from(domain.to_owned())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        Ok(Connect {
-            config: self.0.clone(),
-            name,
-        })
-    }
-}
-
-/// One connection's handshake.
+/// One connection's handshake, for its host.
 pub(crate) struct Connect {
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
 }
 
-impl TlsConnect<Socket> for Connect {
-    type Stream = Stream;
+impl<S> TlsConnect<S> for Connect
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = Stream<S>;
     type Error = io::Error;
     // Opening a connection isn't a hot path, so the handshake is boxed.
-    type Future = Pin<Box<dyn Future<Output = io::Result<Stream>> + Send>>;
+    type Future = Pin<Box<dyn Future<Output = io::Result<Stream<S>>> + Send>>;
 
-    fn connect(self, socket: Socket) -> Self::Future {
+    fn connect(self, socket: S) -> Self::Future {
         Box::pin(async move {
             let stream = tokio_rustls::TlsConnector::from(self.config)
                 .connect(self.name, socket)
@@ -268,16 +257,17 @@ impl TlsConnect<Socket> for Connect {
     }
 }
 
-/// A TLS stream to the server.
-pub(crate) struct Stream(tokio_rustls::client::TlsStream<Socket>);
+/// A TLS stream to the server, over the socket morm opened (review 3's
+/// S14-22).
+pub(crate) struct Stream<S>(tokio_rustls::client::TlsStream<S>);
 
-impl fmt::Debug for Stream {
+impl<S> fmt::Debug for Stream<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Stream")
     }
 }
 
-impl AsyncRead for Stream {
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -287,7 +277,7 @@ impl AsyncRead for Stream {
     }
 }
 
-impl AsyncWrite for Stream {
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Stream<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -305,7 +295,7 @@ impl AsyncWrite for Stream {
     }
 }
 
-impl TlsStream for Stream {
+impl<S: AsyncRead + AsyncWrite + Unpin> TlsStream for Stream<S> {
     // No channel binding: SCRAM authenticates without it.
     fn channel_binding(&self) -> ChannelBinding {
         ChannelBinding::none()

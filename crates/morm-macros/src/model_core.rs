@@ -2624,6 +2624,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     };
     let has_pk = (!pk.is_empty()).then(|| quote!(impl ::morm::HasPk for #ident {}));
     let table_quoted = def.qualified();
+    let uniques = crate::schema::uniques(ir, &def);
     // Each read column's position among the result columns.
     let mut positions = vec![None; def.cols.len()];
     let mut n = 0;
@@ -2719,6 +2720,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             type Scoped = #scoped_ty;
             const TABLE: &'static str = #table_quoted;
             const SELECT: &'static str = #ident::SELECT;
+            const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = #uniques;
 
             fn from_row(row: &#row) -> ::morm::Result<Self> {
                 #scope
