@@ -496,7 +496,8 @@ impl Pool {
     /// The pool with its settings checked and no connection open.
     pub(crate) fn build(opened: Opened, config: Arc<Config>, rule: Option<Rule>) -> Result<Pool> {
         let limits = limits(&opened)?;
-        let connector = Connector::new(opened.connection.clone())?;
+        let connector =
+            Connector::new(opened.connection.clone())?.waiting_up_to(opened.pool.wait_timeout);
         let settings = &opened.pool;
         let pooled = opened.connection.pooler == Pooler::Transaction;
         let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
