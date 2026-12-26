@@ -46,12 +46,20 @@ pub trait Model: Sized + Send + Sync + 'static {
     // its fields, none for an expression: #[model] writes it in every build, not only
     // morm-mgr's, and a write maps a 23505 to Unique's field through it (step 14, Q3)
     #[doc(hidden)] const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
+    // Step 15 (R-1309): the statement's choice from its row description, None when every
+    // column has the built type (rows read through from_row); #[model] and #[view] write it
+    #[doc(hidden)] fn __decoders(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
 }
 // One statement's choice, per field: its column's position and real type, kept with the
 // statement in its cache entry (hidden from_slots; slot(i), slots())
 pub struct Decoders<M: Model> { /* private */ }
 pub struct DecodeSlot { pub column: usize, pub ty: tokio_postgres::types::Type }
-pub trait HasPk: Model {}             // absent on models with no primary key
+pub trait HasPk: Model {              // absent on models with no primary key
+    // Step 15, written by #[model] and #[view]: one row by key, each key column ($n::cast) in
+    // key order, and each key column's carrier in that order, which KeyArg::args binds with
+    #[doc(hidden)] const __GET: &'static str;
+    #[doc(hidden)] const __KEY: &'static [&'static tokio_postgres::types::Type];
+}
 // One Param, or a tuple for a composite key: for (), tuples of 2 to 12, and each scalar
 // key type beside its SqlType
 pub trait PkValue: Send + Sync + 'static {}
@@ -370,7 +378,23 @@ pub trait Conn: Send + Sync {
 //     (R-1296); without it the type can't be a key in a write by key or a .set value
 pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
 pub enum Cache { Statement, Shape, None }
-pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
+pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>;
+    // Step 15 (R-1309), defaulted for a sink that reads no model: run calls choose once per
+    // prepare (or an unnamed run's first row) and keeps the Choice in the cache entry, and
+    // chosen before the first row; false (another model's choice) makes run choose again
+    #[doc(hidden)] fn choose(&self, columns: &[tokio_postgres::Column]) -> __private::Choice { .. }
+    #[doc(hidden)] fn chosen(&mut self, choice: &__private::Choice) -> bool { true }
+}
+// Step 15, hidden: KeyArg<K> also has type Args<'s>: Params and args(&self, carriers) -> Args,
+// each value as a convert::Field with its key column's carrier (from HasPk::__KEY), for one
+// value or a tuple. And #[model] and #[view] implement __private::Reads (ORDER_BY; ITEMS, each
+// read column's name, select-list source and read cast; from_row_at(row, at), for F.alias),
+// __private::Borrowed (type Ref<'r>, the ProductRef; ref_from_row, ref_from_row_as) and
+// __private::ColumnRead<T> on each F marker (ITEM; type Ref<'r>; read, read_ref at a position).
+// Steps 16, 18, 20 and 22 may rely on them as written: a by-key statement (update, delete,
+// get_for_update, tx.lock) binds its key through __KEY and KeyArg::args, as get does with
+// __GET; a model read runs through run with __private::ModelRead<M>, so it gets R-1309's
+// choice; a select list is built from Reads::ITEMS, so it keeps EA's read casts
 pub struct Db { /* private */ }                // Conn
 pub struct Tx { /* private */ }                // Conn, tx() is Some(self)
 pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
