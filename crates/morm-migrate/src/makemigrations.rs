@@ -1289,12 +1289,25 @@ async fn decide(
                 ],
             ),
             Rename::Column { table, from, to } => {
-                let old = &before.tables.get(table).map(|t| &t.columns[from]);
+                // On database A the column's table still has its old name,
+                // where a `was` renames it too.
+                let was = renames
+                    .iter()
+                    .find_map(|r| match r {
+                        Rename::Table { from, to }
+                            if from.schema == table.schema && *to == table.name =>
+                        {
+                            Some(from.clone())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| table.clone());
+                let old = &before.tables.get(&was).map(|t| &t.columns[from]);
                 let new = &models.tables[table].columns[to];
                 let types = old.map_or(String::new(), |o| o.type_name.clone());
                 (
                     Object::Column {
-                        table: table.clone(),
+                        table: was.clone(),
                         column: from.clone(),
                     },
                     to.clone(),
@@ -1310,7 +1323,7 @@ async fn decide(
                         ),
                         ev("name similarity", format!("{}%", similarity(from, to))),
                         ev("row presence", NO_ROWS),
-                        ev("dependents", dependents(before, table, Some(from))),
+                        ev("dependents", dependents(before, &was, Some(from))),
                         ev("size", NO_ROWS),
                     ],
                 )

@@ -262,6 +262,7 @@ jobs:
           grep -q "test decision_ids_hold_across_runs_and_change_with_their_source ... ok" migrate.out
           grep -q "test a_refusal_and_an_open_decision_together ... ok" migrate.out
           grep -q "test a_table_rename_carries_the_names_morm_gave_it ... ok" migrate.out
+          grep -q "test a_column_rename_carries_the_names_morm_gave_it ... ok" migrate.out
           cargo test --locked -p morm-migrate --no-default-features --features postgres-tests
       # Step 31's end-to-end check: `mgr lint` replays a migration chain and
       # builds models on this server as its scratch server, and with --url
