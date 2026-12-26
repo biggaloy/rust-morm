@@ -274,3 +274,10 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S14-20** (`crates/morm/src/stale/loom.rs` notes): over-broad claims that property (1) holds with both orderings weakened (a loom limit, not the memory model) and that loom tries every value a load may read.
 - **S14-21** (PR #35's body): the merged step 41 figure is now 173,469.
 
+### From step 31's review 1 (`reviews/step-31-review-1.md`, 2026-12-26), nits (to be fixed in fix round 1)
+
+- **S31-11** (`morm-admin`): `--help` needs a valid `morm.toml`.
+- **S31-12** (lint): finding subjects name the schema inconsistently.
+- **S31-13** (step 32's R-0594): could name the function and test it removes.
+- **S31-14** (PR #39's body): the CI line leaves out the failing `ci` summary job.
+
