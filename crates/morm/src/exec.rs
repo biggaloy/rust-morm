@@ -685,7 +685,7 @@ async fn session<H: Hand, P: Params + ?Sized, S: RowSink>(
 
 /// Row A2's replacement: a new connection, beside the old one as the pool's
 /// momentary extra when the step finds room, otherwise in its slot after
-/// closing it; the call runs there, and the new connection takes the old
+/// closing it and waiting for the server to end it; the call runs there, and the new connection takes the old
 /// one's slot. `None` when it couldn't be opened: the caller gets the
 /// original error.
 async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
@@ -733,10 +733,15 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     let fresh = match fresh {
         Some(slot) => slot,
         None => {
-            // Close the old connection first, then open in its slot.
+            // Close the old connection first, wait for the server to end
+            // it, at most `wait_timeout`, then open in its slot: so the
+            // process never holds a connection over its budget, and a
+            // connection limit never refuses the open for the old one
+            // (review 3's S14-22).
             let slot = h.slot();
             slot.discard = true;
             drop(slot.client.take());
+            core.manager().closed(&mut slot.task).await;
             match manager_open(true).await {
                 Ok(slot) => {
                     machine.replaced(epoch, Replacement::InSlot, Opened::Ok);

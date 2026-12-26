@@ -33,6 +33,11 @@ futures-core = { version = "0.3.34", default-features = false }
 log = { version = "0.4.35", default-features = false }
 morm-core.workspace = true
 morm-macros.workspace = true
+# morm opens each connection's socket itself, with the keepalives and user
+# timeout tokio-postgres's own connect sets, so the socket task can read it
+# to the server's end-of-file after the client drops (review 3's S14-22).
+# Already in Cargo.lock through tokio-postgres, which turns on "all".
+socket2 = { version = "0.6.5", default-features = false, features = ["all"] }
 # Serialize: every model implements it (R-0218, step 04), and tx.emit's event
 # takes it.
 serde = { version = "1.0.230", default-features = false, features = ["std"] }

@@ -59,6 +59,8 @@ pub(crate) struct Slot {
     tls: bool,
     /// Whether it reaches the server over TCP.
     pub(crate) tcp: bool,
+    /// Where its socket reached the server, where its cancel requests go.
+    peer: Arc<crate::connect::Peer>,
     /// The error that closed it, kept by its task (R-0697), and where a
     /// hold's notifications go (R-1303).
     pub(crate) watch: Arc<Watch>,
@@ -201,6 +203,18 @@ impl managed::Manager for Manager {
 }
 
 impl Manager {
+    /// Waits until the server has closed a connection whose client was just
+    /// dropped, by its socket task's end, at most the pool's
+    /// `wait_timeout`: so a connection opened next in its place never
+    /// finds the old server process still counted against the budget,
+    /// `max_connections` or the role's `CONNECTION LIMIT` (review 3's
+    /// S14-22).
+    pub(crate) async fn closed(&self, task: &mut tokio::task::JoinHandle<()>) {
+        if !task.is_finished() {
+            let _ = tokio::time::timeout(self.wait_timeout, task).await;
+        }
+    }
+
     /// Opens a connection. With `retry`, when the server has no slot left
     /// ("too many clients", `53300`) it retries with a short backoff, within
     /// the pool's `wait_timeout` (R-0653); without, as for a replacement
@@ -245,6 +259,7 @@ impl Manager {
             task: link.task,
             tls: link.tls,
             tcp: link.tcp,
+            peer: link.peer,
             watch: link.watch,
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
             stale: self.machine.conn_state(under),
@@ -1618,7 +1633,7 @@ pub(crate) async fn cancel_and_close(
     let connector = &pool.manager().connector;
     let mut pause = FIRST_CANCEL_PAUSE;
     loop {
-        connector.cancel(&token, slot.tls).await;
+        connector.cancel(&token, &slot.peer, slot.tls).await;
         if tokio::time::timeout(pause, &mut slot.task).await.is_ok() {
             break;
         }
