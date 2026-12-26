@@ -465,7 +465,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-116 Decisions; 0 read, 116 in text.
+117 Decisions; 0 read, 117 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -579,6 +579,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14 merged (2026-12-26) (names the step)
 - in text: Step 31's build part 2 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
@@ -833,7 +834,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-30 Decisions; 0 read, 30 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -864,6 +865,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix round 1 (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (IDs here: R-1183)
 - in text: Step 14's fix round 2b (2026-12-26) (names the step)
+- in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 30: Diff and typed ops
@@ -911,7 +913,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 31: `lint`
 
-17 Decisions; 0 read, 17 in text.
+18 Decisions; 0 read, 18 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -930,10 +932,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15 built (2026-12-27) (names the step)
+- in text: Step 32 built (2026-12-27) (IDs here: R-0619)
 
 ## Step 32: Proof pipeline, files and decisions
 
-32 Decisions; 0 read, 32 in text.
+34 Decisions; 0 read, 34 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -967,6 +970,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-0594)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 32 built (2026-12-27) (names the step)
+- in text: Step 32's questions (2026-12-27) (names the step)
 
 ## Step 33: Migration execution and recovery
 
@@ -1095,7 +1100,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-77 Decisions; 0 read, 77 in text.
+78 Decisions; 0 read, 78 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1171,6 +1176,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1195, T-0272)
+- in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
