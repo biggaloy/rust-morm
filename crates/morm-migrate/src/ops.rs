@@ -1029,8 +1029,8 @@ impl Op {
     /// flow as morm's own decisions: `makemigrations` reads its object on
     /// scratch just before the op's step runs, in the direction it's
     /// declared for, builds its ID (R-1095) and asks it, and `meta.json`
-    /// records the answer. One declared for [`Direction::Down`] or
-    /// [`Direction::Both`] goes with the op's inverse too.
+    /// records the answer. One declared for [`Direction::Down`](decision::Direction::Down) or
+    /// [`Direction::Both`](decision::Direction::Both) goes with the op's inverse too.
     pub fn with_decision(mut self, decision: Declared) -> Op {
         self.decisions.push(decision);
         self
