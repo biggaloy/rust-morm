@@ -69,6 +69,15 @@ pub struct Member {
     pub avatar: Vec<u8>,
 }
 
+/// A field whose column has another name, for sorting by field name.
+#[model(table = "renamed")]
+pub struct Renamed {
+    #[col(pk)]
+    pub id: i64,
+    #[col(name = "full_name")]
+    pub label: String,
+}
+
 /// A vendor, for a JOIN with products.
 #[model(table = "vendor")]
 pub struct Vendor {
@@ -107,6 +116,8 @@ const TABLES: &str = "
     CREATE TABLE member (id int8 PRIMARY KEY, name text NOT NULL, token text NOT NULL,
                          bio text, avatar bytea NOT NULL);
     INSERT INTO member VALUES (1, 'ann', 't0ken', 'hi', '\\x0a0b'), (2, 'bo', 's3cret', NULL, '\\x');
+    CREATE TABLE renamed (id int8 PRIMARY KEY, full_name text NOT NULL);
+    INSERT INTO renamed VALUES (1, 'b'), (2, 'c'), (3, 'a');
 ";
 
 async fn setup(name: &str, pool: &str) -> (Scene, Db) {
@@ -1008,4 +1019,168 @@ async fn aliases_read_two_models_from_one_row() {
     // A row without the prefix's columns says what to select.
     let other = Product::F.alias("x");
     assert!(matches!(other.read(&rows[0]), Err(Error::Config { .. })));
+}
+
+// A request names a Rust field, mapped to its column, so a field whose
+// column is renamed sorts by the field's name, and the column's own name
+// isn't on the list (S15-6).
+// covers: R-0392, T-0063
+#[tokio::test]
+async fn order_by_allowed_takes_field_names() {
+    let (_s, db) = setup("order_fields", "").await;
+    const F: __RenamedColumns = Renamed::F;
+    let sorted = |input: &'static str| {
+        db.select::<Renamed>()
+            .filter_cols((F.label,))
+            .order_by_allowed(input, (F.id, F.label))
+            .all()
+            .fetch()
+    };
+    let labels = |v: Vec<(String,)>| v.into_iter().map(|(n,)| n).collect::<Vec<_>>();
+    assert_eq!(labels(sorted("label").await.unwrap()), ["a", "b", "c"]);
+    assert_eq!(labels(sorted("-label").await.unwrap()), ["c", "b", "a"]);
+    assert_eq!(labels(sorted("id").await.unwrap()), ["b", "c", "a"]);
+    db.__runs();
+    assert!(matches!(
+        sorted("full_name").await,
+        Err(Error::InvalidOrder)
+    ));
+    assert!(db.__runs().is_empty(), "nothing was sent");
+}
+
+// A list's limit caps `count` and `exists` too, `limit(0)` included, so they
+// agree with the rows the list reads; `fetch_one` and `fetch_opt` read one
+// row whatever the limit, and none under `limit(0)`; a negative limit is
+// refused before anything is sent (S15-2, S15-9).
+// covers: R-0394, R-0401, T-0033
+#[tokio::test]
+async fn a_limit_caps_every_ending() {
+    let (_s, db) = setup("limits", "").await;
+    const F: __ProductColumns = Product::F;
+    let list = || db.select::<Product>().filter().by(F.vendor_id, &7);
+    assert_eq!(list().count().await.unwrap(), 3);
+    assert!(list().exists().await.unwrap());
+    for n in [0_i64, 1, 2, 3, 5] {
+        let rows = list().order().limit(n).fetch().await.unwrap();
+        assert_eq!(rows.len() as i64, n.min(3), "limit {n}");
+        assert_eq!(list().limit(n).count().await.unwrap() as i64, n.min(3));
+        assert_eq!(list().limit(n).exists().await.unwrap(), n > 0, "limit {n}");
+        let opt = list().order().limit(n).fetch_opt().await.unwrap();
+        assert_eq!(opt.map(|p| p.id), rows.first().map(|p| p.id), "limit {n}");
+        let one = list().order().limit(n).fetch_one().await;
+        assert_eq!(one.is_ok(), n > 0, "limit {n}");
+        let all_by = db.get_all_by(F.vendor_id, &7).limit(n);
+        assert_eq!(all_by.count().await.unwrap() as i64, n.min(3));
+    }
+    // fetch_one and fetch_opt send LIMIT 1, never the list's limit.
+    let tagged = db
+        .select::<Product>()
+        .filter()
+        .tag("r15.one")
+        .limit(3)
+        .fetch_opt()
+        .await
+        .unwrap();
+    assert!(tagged.is_some());
+    let sent = db
+        .select::<Product>()
+        .filter()
+        .tag("r15.one")
+        .limit(3)
+        .fetch_opt()
+        .await
+        .unwrap();
+    assert!(sent.is_some());
+    let found = prepared(&db).await;
+    let mine: Vec<_> = found.iter().filter(|s| s.contains("r15.one")).collect();
+    assert_eq!(mine.len(), 1, "{found:?}");
+    assert!(mine[0].ends_with(" LIMIT 1"), "{mine:?}");
+    // limit(0) reads no row without sending anything; a negative limit is
+    // refused before anything is sent, in every ending.
+    db.__runs();
+    assert!(list().limit(0).fetch_opt().await.unwrap().is_none());
+    assert!(matches!(
+        list().limit(0).fetch_one().await,
+        Err(Error::NotFound)
+    ));
+    let negative = |r: morm::Result<()>| match r {
+        Err(Error::Config { message }) => assert!(message.contains("limit(-1)"), "{message}"),
+        other => panic!("{other:?}"),
+    };
+    negative(list().limit(-1).fetch().await.map(drop));
+    negative(list().limit(-1).count().await.map(drop));
+    negative(list().limit(-1).exists().await.map(drop));
+    negative(list().limit(-1).fetch_opt().await.map(drop));
+    assert!(db.__runs().is_empty(), "nothing was sent");
+}
+
+// `None` as a key value in an equality read is refused before anything is
+// sent, naming the call and the column: `= NULL` would match no row. The
+// rows where it's NULL read through `.q("col IS NULL", &[])` (owner
+// decision, S15-3).
+// covers: R-0335, R-1222
+#[tokio::test]
+async fn a_none_key_is_refused_before_anything_is_sent() {
+    let (_s, db) = setup("nulls", "").await;
+    const F: __ProductColumns = Product::F;
+    let none: Option<String> = None;
+    db.__runs();
+    let refused = |r: morm::Result<()>, call: &str| match r {
+        Err(Error::Config { message }) => {
+            assert!(message.contains(&format!("`{call}`")), "{message}");
+            assert!(message.contains("`note`"), "{message}");
+            assert!(message.contains("IS NULL"), "{message}");
+        }
+        other => panic!("{call}: {other:?}"),
+    };
+    refused(db.get_by(F.note, &none).await.map(drop), "get_by");
+    refused(
+        db.get_all_by(F.note, &none).all().fetch().await.map(drop),
+        "get_all_by",
+    );
+    refused(
+        db.get_all_by(F.note, &none).count().await.map(drop),
+        "get_all_by",
+    );
+    refused(
+        db.get_q::<Product>()
+            .by(F.note, &none)
+            .one()
+            .await
+            .map(drop),
+        "by",
+    );
+    refused(
+        db.select::<Product>()
+            .filter()
+            .by(F.note, &none)
+            .count()
+            .await
+            .map(drop),
+        "by",
+    );
+    refused(
+        db.select::<Product>()
+            .filter()
+            .by(F.note, &&None::<String>)
+            .all()
+            .fetch()
+            .await
+            .map(drop),
+        "by",
+    );
+    assert!(db.__runs().is_empty(), "nothing was sent");
+    // The form the error names finds the NULL rows, and a value still reads.
+    let nulls = db
+        .select::<Product>()
+        .filter()
+        .q("note IS NULL", &[])
+        .count()
+        .await
+        .unwrap();
+    assert_eq!(nulls, 2);
+    let first = db.get_where(F.note, "IS NULL", &[]).await.unwrap();
+    assert!(first.unwrap().note.is_none());
+    let red = db.get_by(F.note, &Some("red".to_owned())).await.unwrap();
+    assert_eq!(red.unwrap().name, "apple");
 }
