@@ -648,6 +648,9 @@ async fn every_op_and_its_inverse_move_a_database_between_both_states() {
                     // Exercised by the tests below: a partition's held key,
                     // and Postgres 18's NOT NULL ... NOT VALID.
                     "change_primary_key" | "validate_not_null" | "invalidate_not_null"
+                    // Never the diff's: a rename decision gives them, and
+                    // makemigrations' tests run them up and down.
+                    | "rename_table" | "rename_column"
                 )
         })
         .collect();

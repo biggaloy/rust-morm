@@ -570,6 +570,18 @@ fn every_kind() -> Vec<Op> {
             from: (false, false),
             to: (true, true),
         },
+        // Step 32's renames, which a rename decision or a `was` gives.
+        OpKind::RenameTable {
+            from: t.clone(),
+            to: "u".into(),
+            restores: false,
+        },
+        OpKind::RenameColumn {
+            table: t.clone(),
+            from: "a".into(),
+            to: "b".into(),
+            restores: false,
+        },
         OpKind::SetComment {
             target: CommentTarget::Table(t),
             from: None,

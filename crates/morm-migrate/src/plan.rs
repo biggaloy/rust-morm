@@ -134,8 +134,22 @@ impl Order {
     }
 }
 
-/// An op's place in the order: lower first.
+/// An op's place in the order: lower first. A rename goes first, a
+/// table's before its columns', since the diff's other ops name what it
+/// renamed by its new name; its inverse, putting the old name back, goes
+/// last in the down, a column's before its table's, since the down's other
+/// ops name them as the up left them.
 fn rank(op: &Op, order: &Order) -> u8 {
+    match op.kind() {
+        OpKind::RenameTable { restores: false, .. } => 0,
+        OpKind::RenameColumn { restores: false, .. } => 1,
+        OpKind::RenameColumn { restores: true, .. } => 30,
+        OpKind::RenameTable { restores: true, .. } => 31,
+        _ => 2 + rank_of(op, order),
+    }
+}
+
+fn rank_of(op: &Op, order: &Order) -> u8 {
     let key = |t: &QualifiedName, c: &String| (t.clone(), c.clone());
     match op.kind() {
         OpKind::DropConstraint { constraint, .. }
@@ -231,6 +245,8 @@ fn object(op: &Op) -> String {
         }
         OpKind::AddPrimaryKey { key, .. } | OpKind::DropPrimaryKey { key, .. } => key.name.clone(),
         OpKind::ChangePrimaryKey { to, .. } => to.name.clone(),
+        OpKind::RenameTable { from, .. } => from.name.clone(),
+        OpKind::RenameColumn { from, .. } => from.clone(),
         OpKind::SetComment { target, .. } => match target {
             CommentTarget::Schema(s) => s.clone(),
             CommentTarget::Table(_) => String::new(),

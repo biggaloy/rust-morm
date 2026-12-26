@@ -19,7 +19,9 @@ use morm_core::json::{self, Value};
 use tokio_postgres::GenericClient;
 
 use crate::error::{Error, Result};
+use crate::decision::{self, Declared};
 use crate::lint::OpFinding;
+use crate::proof::{ProofCheck, RowRule};
 use crate::schema::{
     Column, Constraint, ConstraintKind, Identity, Index, Key, QualifiedName, Sequence,
     SequenceOptions, Table,
@@ -33,6 +35,9 @@ pub struct Op {
     mode: TxMode,
     ends_step: bool,
     findings: Vec<OpFinding>,
+    decisions: Vec<Declared>,
+    rows: Vec<RowRule>,
+    checks: Vec<ProofCheck>,
 }
 
 /// What an op does. Each kind's inverse is another kind, built from the
@@ -369,6 +374,30 @@ pub enum OpKind {
         from: (bool, bool),
         /// `(enabled, forced)` after.
         to: (bool, bool),
+    },
+    /// `ALTER TABLE ... RENAME TO`: a table renamed, as a rename decision
+    /// answers it, or a model's `was` (R-0587).
+    RenameTable {
+        /// The table, by its name before.
+        from: QualifiedName,
+        /// Its name after, in the same schema.
+        to: String,
+        /// `true` on the inverse, which puts the old name back: the down
+        /// runs it after everything else, since its other ops name the
+        /// table as the up left it.
+        restores: bool,
+    },
+    /// `ALTER TABLE ... RENAME COLUMN`: a column renamed, as a rename
+    /// decision answers it, or a field's `was` (R-0587).
+    RenameColumn {
+        /// The table, by the name it has when this runs.
+        table: QualifiedName,
+        /// The column's name before.
+        from: String,
+        /// Its name after.
+        to: String,
+        /// `true` on the inverse, as for [`OpKind::RenameTable`].
+        restores: bool,
     },
     /// `COMMENT ON`.
     SetComment {
@@ -927,6 +956,9 @@ impl Op {
             mode: TxMode::Tx,
             ends_step: false,
             findings: Vec::new(),
+            decisions: Vec::new(),
+            rows: Vec::new(),
+            checks: Vec::new(),
         }
     }
 
@@ -980,7 +1012,57 @@ impl Op {
             mode: self.mode,
             ends_step: self.ends_step,
             findings: Vec::new(),
+            // A decision declared on the down goes with the inverse, which
+            // is the op the down runs; one on the up alone stays here.
+            decisions: self
+                .decisions
+                .iter()
+                .filter(|d| d.direction != decision::Direction::Up)
+                .cloned()
+                .collect(),
+            rows: Vec::new(),
+            checks: Vec::new(),
         }
+    }
+
+    /// This op, declaring `decision` of its own (R-0587), through the same
+    /// flow as morm's own decisions: `makemigrations` reads its object on
+    /// scratch just before the op's step runs, in the direction it's
+    /// declared for, builds its ID (R-1095) and asks it, and `meta.json`
+    /// records the answer. One declared for [`Direction::Down`] or
+    /// [`Direction::Both`] goes with the op's inverse too.
+    pub fn with_decision(mut self, decision: Declared) -> Op {
+        self.decisions.push(decision);
+        self
+    }
+
+    /// The decisions it declared of its own.
+    pub fn decisions(&self) -> &[Declared] {
+        &self.decisions
+    }
+
+    /// This op, saying which values must or must not appear in the
+    /// synthetic rows of a column it touches (R-0593).
+    pub fn with_rows(mut self, rule: RowRule) -> Op {
+        self.rows.push(rule);
+        self
+    }
+
+    /// The row rules it declared.
+    pub fn rows(&self) -> &[RowRule] {
+        &self.rows
+    }
+
+    /// This op, adding a check of its own that the proof runs after the
+    /// up, on the database the rows are in (R-0593).
+    pub fn with_check(mut self, check: ProofCheck) -> Op {
+        self.checks.push(check);
+        self
+    }
+
+    /// The proof checks it declared.
+    pub fn checks(&self) -> &[ProofCheck] {
+        &self.checks
     }
 
     /// This op, declaring `finding` of its own (R-0988), which `lint`
@@ -1063,6 +1145,8 @@ pub const KINDS: &[&str] = &[
     "drop_index",
     "set_table_options",
     "set_row_security",
+    "rename_table",
+    "rename_column",
     "set_comment",
 ];
 
@@ -1419,6 +1503,8 @@ impl OpKind {
             OpKind::DropIndex { .. } => "drop_index",
             OpKind::SetTableOptions { .. } => "set_table_options",
             OpKind::SetRowSecurity { .. } => "set_row_security",
+            OpKind::RenameTable { .. } => "rename_table",
+            OpKind::RenameColumn { .. } => "rename_column",
             OpKind::SetComment { .. } => "set_comment",
         }
     }
@@ -1453,7 +1539,9 @@ impl OpKind {
             | OpKind::CreateIndex { table, .. }
             | OpKind::DropIndex { table, .. }
             | OpKind::SetTableOptions { table, .. }
-            | OpKind::SetRowSecurity { table, .. } => Some(table),
+            | OpKind::SetRowSecurity { table, .. }
+            | OpKind::RenameColumn { table, .. } => Some(table),
+            OpKind::RenameTable { from, .. } => Some(from),
             OpKind::ReplaceDefaultWithIdentity(s) | OpKind::ReplaceIdentityWithDefault(s) => {
                 Some(&s.table)
             }
@@ -1809,6 +1897,17 @@ impl OpKind {
                 }
                 out
             }
+            OpKind::RenameTable { from, to, .. } => {
+                vec![format!("ALTER TABLE {} RENAME TO {}", qualified(from), quote(to))]
+            }
+            OpKind::RenameColumn {
+                table, from, to, ..
+            } => vec![format!(
+                "ALTER TABLE {} RENAME COLUMN {} TO {}",
+                qualified(table),
+                quote(from),
+                quote(to)
+            )],
             OpKind::SetComment { target, to, .. } => vec![comment_sql(target, to.as_deref())],
         }
     }
@@ -2022,6 +2121,22 @@ impl OpKind {
                 from: to,
                 to: from,
             },
+            OpKind::RenameTable { from, to, restores } => OpKind::RenameTable {
+                from: QualifiedName::new(from.schema.clone(), to),
+                to: from.name,
+                restores: !restores,
+            },
+            OpKind::RenameColumn {
+                table,
+                from,
+                to,
+                restores,
+            } => OpKind::RenameColumn {
+                table,
+                from: to,
+                to: from,
+                restores: !restores,
+            },
             OpKind::SetComment { target, from, to } => OpKind::SetComment {
                 target,
                 from: to,
@@ -2189,6 +2304,9 @@ impl OpKind {
             OpKind::DropIndex { table, .. } => plain(on(table, AccessExclusive)),
             OpKind::SetTableOptions { table, .. } => plain(on(table, ShareUpdateExclusive)),
             OpKind::SetRowSecurity { table, .. } => plain(on(table, AccessExclusive)),
+            OpKind::RenameTable { from: table, .. } | OpKind::RenameColumn { table, .. } => {
+                plain(on(table, AccessExclusive))
+            }
             OpKind::SetComment { target, .. } => match target {
                 CommentTarget::Schema(_) => plain(Vec::new()),
                 CommentTarget::Table(t) | CommentTarget::Column(t, _) => {
@@ -2425,6 +2543,18 @@ impl OpKind {
                 to.0,
                 to.1
             )),
+            OpKind::RenameTable { from, to, .. } => format!(
+                "to_regclass({}) IS NULL AND to_regclass({}) IS NOT NULL",
+                literal(&qualified(from)),
+                literal(&qualified(&QualifiedName::new(from.schema.clone(), to.clone())))
+            ),
+            OpKind::RenameColumn {
+                table, from, to, ..
+            } => format!(
+                "NOT {} AND {}",
+                exists(attribute(table, from)),
+                exists(attribute(table, to))
+            ),
             OpKind::SetComment { target, to, .. } => format!(
                 "{} IS NOT DISTINCT FROM {}",
                 comment_expr(target),

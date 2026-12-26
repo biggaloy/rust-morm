@@ -17,7 +17,7 @@ tokio-postgres = { version = "0.7.18", default-features = false, features = ["ru
 # Runs each connection's socket task, and bounds connect_timeout over the
 # whole open, TLS and login included. Already in Cargo.lock through
 # tokio-postgres.
-tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "net", "time"] }
 # TLS, always, with no feature that leaves it out (R-1286): every build of
 # morm-migrate, --no-default-features included, carries rustls, so sslmode's
 # default, require, works for every TCP connection it opens. The connector

@@ -11,12 +11,16 @@
 
 pub mod catalog;
 pub mod connect;
+pub mod decision;
 mod default_text;
 pub mod diff;
 mod error;
+pub mod files;
 pub mod lint;
+pub mod makemigrations;
 pub mod ops;
 pub mod plan;
+pub mod proof;
 pub mod schema;
 pub mod scratch;
 mod tls;
