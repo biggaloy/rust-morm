@@ -1,6 +1,6 @@
 # Brief: step 15, reads
 
-Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If its branch `step-15-reads` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done in part: PR #40, head `8ca69b0`, CI green, four questions, 2026-12-27. Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If its branch `step-15-reads` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

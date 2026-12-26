@@ -22,8 +22,9 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 29:** done. PR #32 merged 2026-12-25 as `c1f1f4d` after three reviews, fix rounds 1 to 4 and focused checks 4 and 5 (INDEX Decisions from "Step 29 built" to "Step 29's focused check 5 and merge").
 - **Step 30:** done. PR #34 merged 2026-12-25 as `16427e4` after three reviews, fix rounds 1 to 7 and focused checks 4 to 6 (INDEX Decisions from "Step 30 built" to "Step 30's focused check 6 and merge").
 - **Step 31:** done, PR #39 merged as `2ddb2dc` on 2026-12-27.
-- **Step 32:** **Running:** build, `briefs/step-32.md` (no new IDs until step 15 merges); then review 1.
-- **Step 15:** **Running:** build, `briefs/step-15.md` (IDs from R-1316, T-0349); then review 1. Then 16 and 17.
+- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). **Running:** part 3, sent to part 2's agent by message (Q5, Q2's rule in step 34's text, step 30's `_pkey` name; no new IDs); then review 1.
+- **Flaky test fix:** **Running:** `briefs/fix-scratch-flake.md` (step 29's autovacuum drop test); then merge, and the open PRs take main in.
+- **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. Part 2 done (head `13d75cc`). Review 1 done (S15-1 to S15-7; owner: refuse None keys, tuple with field names). **Running:** fix round 1, `briefs/step-15-fix-1.md` (IDs from R-1316, T-0349). Then 16 and 17.
 - **Step 56:** done. PR #33 merged 2026-12-24 as `17c9ecf` after three reviews, fix rounds 1 to 4 and focused check 5 (INDEX Decisions from "Step 56 built" to "Step 56's focused check 5 and merge"). New IDs R-1308, T-0343 to T-0346.
 - **Step 14:** done, PR #35 merged as `af4a655` on 2026-12-26.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.

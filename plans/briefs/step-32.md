@@ -1,6 +1,6 @@
 # Brief: step 32, proof pipeline, files and decisions
 
-Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its branch `step-32-proof-files` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done in part: PR #41, head `4d61ef9`, CI green, four questions, 2026-12-27. Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its branch `step-32-proof-files` isn't on origin with an open PR after a restart: in the same session, resume it with `SendMessage`; otherwise check the old worktree under `.claude/worktrees/` and the `autosave/` branches, then start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 

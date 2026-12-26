@@ -112,7 +112,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 05: Type inference and decoding
 
-32 Decisions; 0 read, 32 in text.
+33 Decisions; 0 read, 33 in text.
 
 - in text: Narrowing and type families (IDs here: R-0202, R-0925; spans: 9 here; `--fast` in 13, 41, 50, 59; `database_to_xml` in 41, 50, 59; `schema_to_xml` in 41, 50, 59; 1 explained below)
 - in text: Step 60's families designed (BI to BR) (IDs here: R-1131, T-0237; spans: 4 here; `--fast` in 39, 41, 50, 60; `NOT NULL` in 14, 39, 41, 50, 60; `_morm_new_<name>` in 14, 39, 41, 60; `format_type` in 14, 39, 41, 60; `lossy` in 39, 41, 50, 60; `new IS NOT DISTINCT FROM CAST(old AS <new type>)` in 41, 60)
@@ -145,6 +145,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's focused fix 4 (2026-12-23) (IDs here: R-0201)
 - in text: Step 13's focused check 5 (2026-12-23) (IDs here: R-0201)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-0201)
+- in text: Step 15's review 1 (2026-12-27) (names the step)
 - in text: Step 11's review 3 (2026-12-17) (names the step)
 
 ## Step 06: Bases, indexes and constraint names
@@ -196,7 +197,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 07: Views, input, patch and secret
 
-17 Decisions; 0 read, 17 in text.
+18 Decisions; 0 read, 18 in text.
 
 - in text: Steps 04 and 10, the owner's answers (2026-12-10) (names the step; spans: 9 here)
 - in text: Step 07 built (2026-12-24) (IDs here: R-0243)
@@ -215,6 +216,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 07's focused check 5 and merge (2026-12-24) (names the step)
 - in text: Step 28's focused check 5 (2026-12-24) (names the step)
 - in text: Step 08 built (2026-12-24) (names the step)
+- in text: Step 15's review 1 (2026-12-27) (names the step)
 
 ## Step 08: Group declarations and masks
 
@@ -465,7 +467,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-116 Decisions; 0 read, 116 in text.
+117 Decisions; 0 read, 117 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -579,6 +581,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14 merged (2026-12-26) (names the step)
 - in text: Step 31's build part 2 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
@@ -586,7 +589,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-16 Decisions; 0 read, 16 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -604,10 +607,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14 merged (2026-12-26) (names the step)
 - in text: Step 31's build part 2 (2026-12-26) (IDs here: R-1309, R-1314)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 15 built (2026-12-27) (IDs here: R-1309)
+- in text: Step 15's questions (2026-12-27) (IDs here: R-0387, R-1314, T-0348)
+- in text: Step 15's part 2 (2026-12-27) (IDs here: R-0387, R-1314, T-0348)
+- in text: Step 15's review 1 (2026-12-27) (IDs here: R-0392, T-0304)
+- in text: Step 15's review 1 choices (2026-12-27) (IDs here: R-0392)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
-8 Decisions; 0 read, 8 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
@@ -617,6 +625,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's fix round 6 landed (2026-12-09) (IDs here: T-0331; spans: 1 here)
 - in text: Step 13 built (2026-12-23) (names the step)
 - in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-0412, R-1223)
+- in text: Step 15's review 1 (2026-12-27) (names the step)
 
 ## Step 17: Inserts
 
@@ -784,13 +793,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 26: Groups on queries
 
-5 Decisions; 0 read, 5 in text.
+6 Decisions; 0 read, 6 in text.
 
 - in text: Step 07's fix 1 questions (2026-12-24) (IDs here: R-0259)
 - in text: Step 07's focused fix 2 (2026-12-24) (IDs here: R-0259)
 - in text: Step 08 built (2026-12-24) (names the step)
 - in text: Step 08's review 1 (2026-12-24) (IDs here: R-0281)
 - in text: Step 08's fix round 1 (2026-12-24) (IDs here: R-0281)
+- in text: Step 15's review 1 (2026-12-27) (IDs here: R-0259)
 
 ## Step 27: Transactional outbox
 
@@ -831,7 +841,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 29: Schema IR, catalog and scratch
 
-30 Decisions; 0 read, 30 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: CB to CD, retiring children, inherited objects and the bench install (IDs here: R-1174, T-0259; spans: 7 here; `apt-get` in 41; `drop now` in 33, 38, 39, 41, 50; `purge --now` in 38, 39, 50; 1 explained below)
 - in text: `morm-migrate` always carries TLS; `morm-mgr` turns on `tls` (IDs here: R-1286, T-0327; spans: 9 here)
@@ -862,11 +872,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's fix round 1 (2026-12-25) (names the step)
 - in text: Step 30's fix round 5 (2026-12-25) (IDs here: R-1183)
 - in text: Step 14's fix round 2b (2026-12-26) (names the step)
+- in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 28's focused check 7 and merge (2026-12-24) (names the step)
 
 ## Step 30: Diff and typed ops
 
-38 Decisions; 0 read, 38 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Third review corrections (IDs here: T-0183; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0987; spans: 2 here)
@@ -905,11 +916,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
 - in text: Step 14's review 2 (2026-12-25) (names the step)
 - in text: Step 14's fix round 2 (2026-12-26) (names the step)
+- in text: Step 32's part 2 (2026-12-27) (names the step)
+- in text: Step 32's part 2 question (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 
 ## Step 31: `lint`
 
-16 Decisions; 0 read, 16 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -927,10 +940,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's fix round 2 question (2026-12-26) (names the step)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 15 built (2026-12-27) (names the step)
+- in text: Step 32 built (2026-12-27) (IDs here: R-0619)
+- in text: Step 32's part 2 (2026-12-27) (IDs here: R-0619)
 
 ## Step 32: Proof pipeline, files and decisions
 
-32 Decisions; 0 read, 32 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -964,10 +980,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-0594)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 32 built (2026-12-27) (names the step)
+- in text: Step 32's questions (2026-12-27) (names the step)
+- in text: Step 32's part 2 (2026-12-27) (IDs here: R-0587)
+- in text: Step 32's part 2 question (2026-12-27) (names the step)
 
 ## Step 33: Migration execution and recovery
 
-20 Decisions; 0 read, 20 in text.
+21 Decisions; 0 read, 21 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -989,10 +1009,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-0598, T-0211)
 - in text: Step 31's review 2 (2026-12-26) (names the step)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
+- in text: Step 32's part 2 (2026-12-27) (names the step)
 
 ## Step 34: Rollback and crash recovery
 
-17 Decisions; 0 read, 17 in text.
+19 Decisions; 0 read, 19 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -1011,6 +1032,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (IDs here: R-1098, T-0212)
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1098, T-0212)
+- in text: Step 32's part 2 (2026-12-27) (names the step)
+- in text: Step 32's part 2 question (2026-12-27) (names the step)
 
 ## Step 35: Managed objects: declarations
 
@@ -1092,7 +1115,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 41: Rolling deploys
 
-77 Decisions; 0 read, 77 in text.
+79 Decisions; 0 read, 79 in text.
 
 - in text: Third review corrections (IDs here: R-0997, R-0998, R-1000; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Walk details (IDs here: R-0612; spans: 2 here)
@@ -1168,6 +1191,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 6 (2026-12-25) (names the step)
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1195, T-0272)
+- in text: Step 15's part 2 (2026-12-27) (names the step)
+- in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (names the step)
 - in text: Step 28's fix round 1 (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (names the step)
@@ -1200,12 +1225,15 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 45: `sql!`, `check-sql`, test support and the loop detector
 
-6 Decisions; 0 read, 6 in text.
+9 Decisions; 0 read, 9 in text.
 
 - in text: Step 02's proofs, DA to DE (names the step; spans: 12 here; `db.transaction(f).retry(n)` in 02; `spikes/` in 02)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0431, T-0296; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 55 second review, EF1 to EF9 (IDs here: R-1243, T-0303; spans: 5 here; 3 explained below)
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1243; spans: 5 here; `'...'` in 14, 50, 55, 59; `<run>` in 38, 50, 52; `_morm.history` in 14, 38, 39, 52, 59; `_morm_retired_<migration>_<name>_<run>` in 38, 52; `standard_conforming_strings` in 12, 14, 20, 39, 50, 52, 59; `standard_conforming_strings = on` in 14, 20, 39, 59)
+- in text: Step 15's questions (2026-12-27) (IDs here: T-0295)
+- in text: Step 15's part 2 (2026-12-27) (IDs here: R-1232, T-0295)
+- in text: Step 15's review 1 choices (2026-12-27) (IDs here: R-1232)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0431)
 
