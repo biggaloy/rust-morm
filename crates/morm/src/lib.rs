@@ -28,6 +28,7 @@ mod param;
 mod pg_types;
 mod pool;
 pub mod query;
+mod reads;
 mod rules;
 mod schema_support;
 mod shapes;
@@ -103,6 +104,13 @@ pub use model::{DecodeSlot, Decoders, HasPk, Model, PkValue};
 pub use numeric::{Numeric, ParseNumericError};
 pub use param::{Fits, FitsList, List, Param, Params, Sql, SqlSite, SqlType};
 pub use pool::ConnInfo;
+pub use reads::{
+    Alias, All, ByList, Cols, ColumnSet, Every, Filter, GetBy, Limited, Refs, SortColumns,
+    Unlimited, quote_ident,
+};
+/// A row as Postgres sent it, its columns read on demand: what
+/// `fetch_raw()` returns (R-0397).
+pub use tokio_postgres::Row;
 /// `rust_decimal`'s `Decimal`, for `numeric` columns: up to 28 significant digits,
 /// 16 bytes, no heap, read and written exactly (R-0420, R-0423).
 #[cfg(feature = "decimal")]
@@ -123,6 +131,13 @@ pub mod __private {
     pub use morm_core::meta;
     pub use serde;
     pub use tokio_postgres;
+
+    // Step 15's reads: the traits #[model] and #[view] implement, the
+    // statement's choice of decoders, and the parts a read is built from.
+    pub use crate::reads::{
+        Any_, Args, Borrowed, By, Choice, ColumnOf, ColumnRead, Key, Limit, Listable, ModelRead,
+        Part, Q, QUnchecked, Qc, Reader, Reads, RefShape, Shape, Then, W, counters, decoders_of,
+    };
 
     /// What a connection's read at open found, as `Db::__opens()` reports
     /// it: `<n>`, the comment row's `xmin` and `C`.

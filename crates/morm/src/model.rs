@@ -38,11 +38,33 @@ pub trait Model: Sized + Send + Sync + 'static {
     /// field through it (R-0434). Not public API.
     #[doc(hidden)]
     const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
+    /// The statement's choice of decoders (R-1309), made once from the
+    /// columns a statement's row description gives: `None` when every
+    /// column has the type this binary was built against, so its rows read
+    /// through [`from_row`](Model::from_row), and otherwise one slot per read
+    /// field, for [`from_row_as`](Model::from_row_as). `#[model]` and
+    /// `#[view]` write it; a model written by hand reads through `from_row`.
+    /// Not public API.
+    #[doc(hidden)]
+    fn __decoders(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> {
+        let _ = columns;
+        None
+    }
 }
 
 /// A model with a primary key. Models with none don't implement it, so calls
 /// that need a key don't compile for them.
-pub trait HasPk: Model {}
+pub trait HasPk: Model {
+    /// Reads one row by primary key, each key column bound `($n::cast)` in
+    /// key order: what `get` runs. `#[model]` and `#[view]` write it. Not
+    /// public API.
+    #[doc(hidden)]
+    const __GET: &'static str;
+    /// Each key column's carrier, in key order, as the key's values are
+    /// declared and encoded. Not public API.
+    #[doc(hidden)]
+    const __KEY: &'static [&'static Type];
+}
 
 /// A primary key's value: one parameter type, a tuple of them for a composite
 /// key, or `()` for a model with no primary key. Each scalar type that can be a
