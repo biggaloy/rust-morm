@@ -298,6 +298,25 @@ impl Schema {
     }
 }
 
+impl Schema {
+    /// Its fingerprint (R-0595, R-0592): the SHA-256, as 64 hex digits, of
+    /// its whole IR written out in one fixed form, every map in key order,
+    /// so two databases that read the same give the same fingerprint, and
+    /// any difference the reader sees gives another. `schema_before` and
+    /// `schema_after` in `meta.json` are fingerprints of database A before
+    /// and after a migration's up, built from the reader's IR, as step 33
+    /// builds them on the live database.
+    pub fn fingerprint(&self) -> String {
+        use std::fmt::Write as _;
+        let text = format!("{self:#?}");
+        let mut out = String::with_capacity(64);
+        for b in morm_core::names::sha256(text.as_bytes()) {
+            let _ = write!(out, "{b:02x}");
+        }
+        out
+    }
+}
+
 /// A column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
