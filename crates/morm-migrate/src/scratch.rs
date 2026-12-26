@@ -473,10 +473,12 @@ impl ScratchDb {
 /// the database, and on Postgres 15 to 18 an autovacuum worker is one a
 /// `CREATEDB` role may not signal (its process has no role), so a scratch
 /// role's drop failed whenever autovacuum was working there. Refused, it
-/// ends the sessions on it it may end itself, and drops it without
+/// ends the sessions on it of every role that isn't a superuser and whose
+/// privileges this role has, its own among them, and drops it without
 /// `FORCE`, which ends an autovacuum worker on its own and waits up to 5
-/// seconds for the ended sessions to exit. Another role's session still on
-/// it fails that drop, naming it.
+/// seconds for the ended sessions to exit. A session of any other role
+/// still on it fails that drop with `55006`, which gives only a count of
+/// the sessions left, not which they are (review 3's S14-24).
 async fn drop_database(admin: &Session, name: &str) -> Result<()> {
     let client = admin.client();
     let forced = client
