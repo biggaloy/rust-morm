@@ -465,7 +465,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-115 Decisions; 0 read, 115 in text.
+116 Decisions; 0 read, 116 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -578,6 +578,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's focused check 5 (2026-12-26) (names the step)
 - in text: Step 14 merged (2026-12-26) (names the step)
 - in text: Step 31's build part 2 (2026-12-26) (names the step)
+- in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
 - in text: Cutover defaults and pushing through (IDs here: R-0981, R-0983, T-0152; spans: 3 here; `--terminate-blockers` in 39, 50, 52; `migrate --resume` in 39, 52)
@@ -585,7 +586,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-15 Decisions; 0 read, 15 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -602,6 +603,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's part 3 question (2026-12-25) (IDs here: R-1314, T-0348)
 - in text: Step 14 merged (2026-12-26) (names the step)
 - in text: Step 31's build part 2 (2026-12-26) (IDs here: R-1309, R-1314)
+- in text: Step 31 merged (2026-12-27) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
@@ -907,7 +909,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 31: `lint`
 
-15 Decisions; 0 read, 15 in text.
+16 Decisions; 0 read, 16 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -924,10 +926,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's fix round 2 (2026-12-26) (IDs here: R-0263, R-0619)
 - in text: Step 31's fix round 2 question (2026-12-26) (names the step)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
+- in text: Step 31 merged (2026-12-27) (names the step)
 
 ## Step 32: Proof pipeline, files and decisions
 
-31 Decisions; 0 read, 31 in text.
+32 Decisions; 0 read, 32 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -960,6 +963,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's part 2 question (2026-12-26) (names the step)
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-0594)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
+- in text: Step 31 merged (2026-12-27) (names the step)
 
 ## Step 33: Migration execution and recovery
 
