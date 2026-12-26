@@ -297,14 +297,16 @@ async fn a_changed_model_writes_the_same_files_and_a_failed_proof_none() {
             col("extra", "integer", true),
         ],
     )]);
-    let mut broken = Options::default();
-    broken.extra_ops = Some(Arc::new(|_: &Schema| {
-        vec![Op::new(OpKind::SetComment {
-            target: CommentTarget::Table(QualifiedName::new("public", "item")),
-            from: Some("not what it was".to_owned()),
-            to: None,
-        })]
-    }));
+    let broken = Options {
+        extra_ops: Some(Arc::new(|_: &Schema| {
+            vec![Op::new(OpKind::SetComment {
+                target: CommentTarget::Table(QualifiedName::new("public", "item")),
+                from: Some("not what it was".to_owned()),
+                to: None,
+            })]
+        })),
+        ..Options::default()
+    };
     let failed = mm(&cfg, &dir, &v3, broken).await;
     assert_eq!(failed.status, Status::Refused, "{failed:#?}");
     assert_eq!(failed.exit_code(), 2);
@@ -563,7 +565,7 @@ async fn a_refusal_and_an_open_decision_together() {
     for side in [up, down] {
         let checks = side[0].get("preflight").unwrap().as_array().unwrap();
         assert!(!checks.is_empty(), "{:?}", m.op_data);
-        let text = morm_core::json::parse(&format!("{}", files_value(&checks[0]))).unwrap();
+        let text = morm_core::json::parse(&files_value(&checks[0])).unwrap();
         assert!(text.get("check").is_some());
     }
     std::fs::remove_dir_all(&dir3).unwrap();
@@ -810,9 +812,9 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
             theirs[kind]
         );
         let sig = |i: &str| {
-            i.rsplitn(2, '/')
-                .nth(1)
+            i.rsplit_once('/')
                 .unwrap()
+                .0
                 .split_once('/')
                 .unwrap()
                 .1

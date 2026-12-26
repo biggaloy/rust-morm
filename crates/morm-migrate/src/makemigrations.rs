@@ -412,7 +412,7 @@ fn candidates(before: &Schema, models: &Schema, manifest: &Manifest) -> Vec<(Ren
             if old.schema != new.schema {
                 continue;
             }
-            let hinted = was.iter().any(|w| *w == old.name);
+            let hinted = was.contains(&old.name);
             let same = before.tables[*old]
                 .columns
                 .iter()
@@ -698,11 +698,12 @@ fn op_data(plan: &Plan) -> Result<Value> {
 /// such as a view or a function, is left as it is by the up; the down is
 /// compared with the whole schema before it.
 fn managed(schema: &Schema) -> Schema {
-    let mut out = Schema::default();
-    out.schemas = schema.schemas.clone();
-    out.extensions = schema.extensions.clone();
-    out.tables = schema.tables.clone();
-    out
+    Schema {
+        schemas: schema.schemas.clone(),
+        extensions: schema.extensions.clone(),
+        tables: schema.tables.clone(),
+        ..Schema::default()
+    }
 }
 
 /// Why `got` isn't `want`: the ops that would still move one to the
@@ -1009,7 +1010,7 @@ async fn decide(
             ..resolved
         };
         let mut d = Decision::new(id, "rename", resolved, Direction::Up);
-        d.question = format!("is this a rename, rather than a drop and an add?");
+        d.question = "is this a rename, rather than a drop and an add?".to_owned();
         d.evidence = evidence;
         d.options = vec!["rename".to_owned(), "drop".to_owned()];
         if hinted {
