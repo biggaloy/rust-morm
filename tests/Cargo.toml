@@ -78,6 +78,12 @@ required-features = ["pooler"]
 name = "pooler_stale"
 required-features = ["pooler"]
 
+# Step 15: reads of enums, composites and domains behind PgBouncer with no
+# prepared statements (T-0304, T-0348).
+[[test]]
+name = "pooler_reads"
+required-features = ["pooler"]
+
 [[test]]
 name = "standby"
 required-features = ["standby"]
