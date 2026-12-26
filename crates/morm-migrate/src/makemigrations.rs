@@ -35,7 +35,7 @@ use crate::decision::{Answers, Decision, Declared, Direction, Object, Resolved, 
 use crate::error::{Error, Result};
 use crate::files::{self, Meta, Migration, Recorded};
 use crate::lint::{self, Finding};
-use crate::ops::{DataEffect, Op, OpKind};
+use crate::ops::{DataEffect, Op, OpKind, pg_object_name};
 use crate::plan::{Plan, plan};
 use crate::proof::{self, Fill};
 use crate::schema::{QualifiedName, Schema};
@@ -497,47 +497,114 @@ fn rename_ops(renames: &[Rename]) -> Vec<Op> {
     out
 }
 
-/// The key, constraint, index and sequence names of a table renamed from
-/// `from` to `to` that follow morm's naming from its old name, each as an
-/// op renaming it to the same name from the new one, read on database A
-/// after the rename (R-0587, step 32's question 4). Morm's naming is
-/// `morm_core::names::object_name`'s `__UNQ_`, `__IDX_`, `__FK_` and
-/// `__CHK_` names, and the names Postgres gives that morm relies on: the
-/// key's `{table}_pkey`, an identity or `serial` column's sequence
-/// `{table}_{column}_seq` and, on Postgres 18, a `NOT NULL` column's
-/// `{table}_{column}_not_null`. A name a user wrote by hand doesn't follow
-/// it and is left alone, and so is a name whose new form is already taken.
-/// `columns` are the table's columns before the migration.
+/// A table a rename touches: renamed itself, or holding a renamed column,
+/// or both.
+struct Moved {
+    /// Its name before the migration, in the same schema.
+    old: String,
+    /// Its name after.
+    new: String,
+    /// Each renamed column, by its name before, with its name after.
+    columns: BTreeMap<String, String>,
+    /// Its columns before the migration.
+    before: Vec<String>,
+}
+
+impl Moved {
+    /// A column's name before, from its name now.
+    fn was<'a>(&'a self, now: &'a str) -> &'a str {
+        self.columns
+            .iter()
+            .find(|(_, n)| n.as_str() == now)
+            .map_or(now, |(o, _)| o.as_str())
+    }
+
+    /// A column's name after, from its name before.
+    fn is<'a>(&'a self, old: &'a str) -> &'a str {
+        self.columns.get(old).map_or(old, String::as_str)
+    }
+}
+
+/// The tables `renames` touch, by their names after the migration.
+fn moved(renames: &[Rename], before: &Schema) -> BTreeMap<QualifiedName, Moved> {
+    let mut out: BTreeMap<QualifiedName, Moved> = BTreeMap::new();
+    for r in renames {
+        if let Rename::Table { from, to } = r {
+            out.insert(
+                QualifiedName::new(from.schema.clone(), to.clone()),
+                Moved {
+                    old: from.name.clone(),
+                    new: to.clone(),
+                    columns: BTreeMap::new(),
+                    before: Vec::new(),
+                },
+            );
+        }
+    }
+    for r in renames {
+        if let Rename::Column { table, from, to } = r {
+            out.entry(table.clone())
+                .or_insert_with(|| Moved {
+                    old: table.name.clone(),
+                    new: table.name.clone(),
+                    columns: BTreeMap::new(),
+                    before: Vec::new(),
+                })
+                .columns
+                .insert(from.clone(), to.clone());
+        }
+    }
+    for (table, m) in &mut out {
+        let old = QualifiedName::new(table.schema.clone(), m.old.clone());
+        if let Some(t) = before.tables.get(&old) {
+            m.before = t.columns.keys().cloned().collect();
+        }
+    }
+    out
+}
+
+/// The key, constraint, index and sequence names of a table a rename
+/// touches that follow morm's naming from its old name or a renamed
+/// column's old name, each as an op renaming it to the same name from the
+/// new ones, read on database A after the renames (R-0587, step 32's
+/// questions 4 and 5). Morm's naming is `morm_core::names::object_name`'s
+/// `__UNQ_`, `__IDX_`, `__FK_` and `__CHK_` names, and the names Postgres
+/// gives that morm relies on: the key's `{table}_pkey`, an identity or
+/// `serial` column's sequence `{table}_{column}_seq` and, on Postgres 18, a
+/// `NOT NULL` column's `{table}_{column}_not_null`. A column's rename
+/// carries the names of one column: its sequence, its `NOT NULL` and the
+/// morm names whose part after the table is that column alone. A name a
+/// user wrote by hand doesn't follow it and is left alone, and so is a
+/// name whose new form is already taken.
 async fn carried_names(
     client: &tokio_postgres::Client,
-    from: &QualifiedName,
-    to: &str,
-    columns: &[&str],
+    table: &QualifiedName,
+    moved: &Moved,
     models: &Schema,
 ) -> Result<Vec<Op>> {
     use crate::ops::Renamed;
-    let table = QualifiedName::new(from.schema.clone(), to.to_owned());
     // One row per name: what it is, the name, `contype` or the index's
-    // method, its definition, and its columns joined by `_`.
+    // method, its definition, and its columns in order.
     const SQL: &str = "WITH t AS (SELECT pg_catalog.to_regclass(pg_catalog.format('%I.%I', \
          $1::text, $2::text)) AS oid) \
          SELECT 'c', c.conname::text, c.contype::text, \
          CASE WHEN c.contype = 'n' THEN '' ELSE pg_catalog.pg_get_constraintdef(c.oid) END, \
-         COALESCE((SELECT pg_catalog.string_agg(a.attname::text, '_' ORDER BY k.i) \
+         COALESCE((SELECT pg_catalog.array_agg(a.attname::text ORDER BY k.i) \
          FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY k(n, i) \
-         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n), '') \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n), '{}') \
          FROM pg_catalog.pg_constraint c, t WHERE c.conrelid = t.oid \
          UNION ALL \
          SELECT 'i', i.relname::text, m.amname::text, pg_catalog.pg_get_indexdef(x.indexrelid), \
-         COALESCE((SELECT pg_catalog.string_agg(a.attname::text, '_' ORDER BY k.i) \
+         COALESCE((SELECT pg_catalog.array_agg(a.attname::text ORDER BY k.i) \
          FROM pg_catalog.unnest(x.indkey::pg_catalog.int2[]) WITH ORDINALITY k(n, i) \
-         JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n), '') \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n), '{}') \
          FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid \
          JOIN pg_catalog.pg_am m ON m.oid = i.relam, t WHERE x.indrelid = t.oid \
          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = x.indrelid \
          AND k.conindid = x.indexrelid AND k.contype IN ('p', 'u', 'x')) \
          UNION ALL \
-         SELECT 's', s.relname::text, '', '', a.attname::text FROM pg_catalog.pg_depend d \
+         SELECT 's', s.relname::text, '', '', ARRAY[a.attname::text] \
+         FROM pg_catalog.pg_depend d \
          JOIN pg_catalog.pg_class s ON s.oid = d.objid AND s.relkind = 'S' \
          JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid, t \
          WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
@@ -561,7 +628,7 @@ async fn carried_names(
     // The model's names for the table, with their definitions, for a name
     // whose middle can't be read from it.
     let mut targets: Vec<(String, String)> = Vec::new();
-    if let Some(t) = models.tables.get(&table) {
+    if let Some(t) = models.tables.get(table) {
         if let Some(k) = &t.primary_key {
             targets.push((k.name.clone(), k.definition.clone()));
         }
@@ -578,7 +645,7 @@ async fn carried_names(
         let name: String = row.get(1);
         let kind: String = row.get(2);
         let definition: String = row.get(3);
-        let on: String = row.get(4);
+        let on: Vec<String> = row.get(4);
         let what = match what {
             "c" => Renamed::Constraint,
             "i" => Renamed::Index,
@@ -589,18 +656,15 @@ async fn carried_names(
         } else {
             definition
         };
+        let on: Vec<&str> = on.iter().map(String::as_str).collect();
         let carried = match (what, kind.as_str()) {
-            (Renamed::Constraint, "p") => (name == pg_object_name(&from.name, None, "pkey"))
-                .then(|| pg_object_name(to, None, "pkey")),
-            (Renamed::Sequence, _) => pg_named(&name, &from.name, to, &on, columns, "seq"),
-            (Renamed::Constraint, "n") => pg_named(&name, &from.name, to, &on, columns, "not_null"),
+            (Renamed::Constraint, "p") => (name == pg_object_name(&moved.old, None, "pkey"))
+                .then(|| pg_object_name(&moved.new, None, "pkey")),
+            (Renamed::Sequence, _) => pg_named(&name, moved, on.first().copied(), "seq"),
+            (Renamed::Constraint, "n") => pg_named(&name, moved, on.first().copied(), "not_null"),
             (_, method) => {
-                let part = if what == Renamed::Index {
-                    format!("{on}_{method}")
-                } else {
-                    on.clone()
-                };
-                morm_named(&name, &from.name, to, &part, &definition, &targets)
+                let method = (what == Renamed::Index).then_some(method);
+                morm_named(&name, moved, &on, method, &definition, &targets)
             }
         };
         let Some(new) = carried else { continue };
@@ -626,76 +690,64 @@ fn index_tail(definition: &str) -> &str {
         .map_or(definition, |i| &definition[i..])
 }
 
-/// Postgres's own name for an object it names after `name1` and `name2`
-/// with `label`, as its `makeObjectName` does, and `#[model]` with it:
-/// `{name1}_{name2}_{label}`, with the longer of the two names cut, a byte
-/// at a time and never inside a character, until the whole fits in 63
-/// bytes.
-fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> String {
-    use morm_core::names::MAX_NAME_BYTES;
-    let mut overhead = label.len() + 1;
-    let (mut n1, mut n2) = (name1.len(), name2.map_or(0, str::len));
-    if name2.is_some() {
-        overhead += 1;
-    }
-    let avail = MAX_NAME_BYTES.saturating_sub(overhead);
-    while n1 + n2 > avail {
-        if n1 > n2 {
-            n1 -= 1;
-        } else {
-            n2 -= 1;
-        }
-    }
-    let clip = |s: &str, mut n: usize| {
-        while !s.is_char_boundary(n) {
-            n -= 1;
-        }
-        s[..n].to_owned()
-    };
-    let mut out = clip(name1, n1);
-    if let Some(n) = name2 {
-        out.push('_');
-        out.push_str(&clip(n, n2));
-    }
-    out.push('_');
-    out.push_str(label);
-    out
+/// A `{table}_{column}_{label}` name on the table's old name, as the same
+/// name on its new one, with the column's new name where the column was
+/// renamed. The column is the one the object is on now, by its name before,
+/// or one of the table's columns before the migration.
+fn pg_named(name: &str, moved: &Moved, now: Option<&str>, label: &str) -> Option<String> {
+    now.map(|c| moved.was(c))
+        .into_iter()
+        .chain(moved.before.iter().map(String::as_str))
+        .find(|c| pg_object_name(&moved.old, Some(c), label) == name)
+        .map(|c| pg_object_name(&moved.new, Some(moved.is(c)), label))
 }
 
-/// A `{table}_{column}_{label}` name on the table `old`, as the same name
-/// on `new`, keeping its column: the one the object is on now, or one of
-/// the table's columns before the migration, for a column renamed in it.
-fn pg_named(
-    name: &str,
-    old: &str,
-    new: &str,
-    column: &str,
-    before: &[&str],
-    label: &str,
-) -> Option<String> {
-    std::iter::once(column)
-        .chain(before.iter().copied())
-        .find(|c| pg_object_name(old, Some(c), label) == name)
-        .map(|c| pg_object_name(new, Some(c), label))
-}
-
-/// A `__UNQ_`, `__IDX_`, `__FK_` or `__CHK_` name on the table `old`, as
-/// the same name on `new`. Its middle, the part after the table, is read
-/// from the name itself, from one of the model's names for the table, or
-/// from the object's columns (and an index's method), and the name follows
-/// morm's naming when `object_name` gives it from that middle. A name cut
-/// to 63 bytes on both tables keeps no middle to read, so it carries to the
-/// one model name cut the same way from the new table, on an object with
-/// the same definition.
+/// A `__UNQ_`, `__IDX_`, `__FK_` or `__CHK_` name on the table's old name,
+/// as the same name on its new one. Its part after the table is read from
+/// the name itself, from one of the model's names for the table, or from
+/// the object's columns `on` (and an index's `method`), each by the
+/// columns' names before, and the name follows morm's naming when
+/// `object_name` gives it from that part. A part that is one renamed
+/// column, after an index's method is taken off, takes the column's new
+/// name. A name cut to 63 bytes keeps no part to read, so where the table
+/// was renamed or the object is on a renamed column, it carries to the one
+/// model name cut the same way from the new table, on an object with the
+/// same definition.
 fn morm_named(
     name: &str,
-    old: &str,
-    new: &str,
-    part: &str,
+    moved: &Moved,
+    on: &[&str],
+    method: Option<&str>,
     definition: &str,
     targets: &[(String, String)],
 ) -> Option<String> {
     use morm_core::names::{HASH_HEX, MAX_NAME_BYTES, NameKind, object_name};
+    let (old, new) = (moved.old.as_str(), moved.new.as_str());
+    // A part by the columns' names before, and the same part after.
+    let with_method = |cols: String| match method {
+        Some(m) => format!("{cols}_{m}"),
+        None => cols,
+    };
+    let after = |part: &str| -> String {
+        let column = match method {
+            Some(m) => part.strip_suffix(&format!("_{m}")),
+            None => Some(part),
+        };
+        match column {
+            Some(c) if moved.columns.contains_key(c) => with_method(moved.is(c).to_owned()),
+            _ => part.to_owned(),
+        }
+    };
+    let before = |part: &str| -> String {
+        let column = match method {
+            Some(m) => part.strip_suffix(&format!("_{m}")),
+            None => Some(part),
+        };
+        match column {
+            Some(c) if moved.was(c) != c => with_method(moved.was(c).to_owned()),
+            _ => part.to_owned(),
+        }
+    };
     for kind in [
         NameKind::Unique,
         NameKind::Index,
@@ -709,14 +761,24 @@ fn morm_named(
                 .and_then(|r| r.strip_suffix("__"))
                 .map(str::to_owned)
         };
-        let mut parts: Vec<String> = vec![part.to_owned()];
+        let mut parts: Vec<String> = vec![with_method(
+            on.iter()
+                .map(|c| moved.was(c))
+                .collect::<Vec<_>>()
+                .join("_"),
+        )];
         parts.extend(middle(name, old));
-        parts.extend(targets.iter().filter_map(|(n, _)| middle(n, new)));
+        parts.extend(
+            targets
+                .iter()
+                .filter_map(|(n, _)| middle(n, new))
+                .map(|p| before(&p)),
+        );
         if let Some(p) = parts
             .iter()
             .find(|p| object_name(old, kind, &[p.as_str()]) == name)
         {
-            return Some(object_name(new, kind, &[p.as_str()]));
+            return Some(object_name(new, kind, &[after(p).as_str()]));
         }
         // Cut: `{start}_{8 hex}__`, where the start is the name's first
         // bytes, which begin with the kind's prefix and the table.
@@ -736,7 +798,8 @@ fn morm_named(
                     start[..k] == full.as_bytes()[..k]
                 }
         };
-        if cut(name, old) {
+        let touched = old != new || (on.len() == 1 && moved.was(on[0]) != on[0]);
+        if touched && cut(name, old) {
             let mut found = targets
                 .iter()
                 .filter(|(n, d)| d == definition && cut(n, new));
@@ -1305,19 +1368,12 @@ async fn decide(
                 a.session().client().batch_execute(&sql).await?;
             }
         }
-        // A renamed table's names that follow morm's naming from its old
-        // name follow it to the new one (step 32's question 4).
+        // A renamed table's or column's names that follow morm's naming
+        // from its old name follow it to the new one (step 32's questions 4
+        // and 5).
         let mut carried = Vec::new();
-        for r in &renames {
-            if let Rename::Table { from, to } = r {
-                let columns: Vec<&str> = before.tables[from]
-                    .columns
-                    .keys()
-                    .map(String::as_str)
-                    .collect();
-                carried
-                    .extend(carried_names(a.session().client(), from, to, &columns, models).await?);
-            }
+        for (table, m) in &moved(&renames, before) {
+            carried.extend(carried_names(a.session().client(), table, m, models).await?);
         }
         for op in &carried {
             for sql in op.sql() {
@@ -1936,10 +1992,23 @@ mod tests {
     use morm_core::meta::{ColumnMeta, IndexMeta, ModelMeta};
     use morm_core::names::{NameKind, object_name};
 
-    // Step 32's question 4: the names a table rename carries, as Postgres
-    // 18.6 and 17.11 named them on a 60-byte table (Postgres's own, cut at
-    // 63 bytes, never inside a character), and morm's, cut with a hash;
-    // names written by hand aren't carried.
+    fn moves(old: &str, new: &str, columns: &[(&str, &str)], before: &[&str]) -> Moved {
+        Moved {
+            old: old.to_owned(),
+            new: new.to_owned(),
+            columns: columns
+                .iter()
+                .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                .collect(),
+            before: before.iter().map(|c| (*c).to_owned()).collect(),
+        }
+    }
+
+    // Step 32's questions 4 and 5: the names a table's or a column's rename
+    // carries, as Postgres 18.6 and 17.11 named them on a 60-byte table
+    // (Postgres's own, cut at 63 bytes, never inside a character), and
+    // morm's, cut with a hash; names written by hand aren't carried, and a
+    // column's rename carries only the names of that one column.
     // covers: R-0587
     #[test]
     fn a_renamed_tables_names_follow_morms_naming() {
@@ -1956,42 +2025,80 @@ mod tests {
             pg_object_name(&long, Some(&"ñ".repeat(19)), "not_null"),
             format!("{}_{}_not_null", "a".repeat(27), "ñ".repeat(13))
         );
+        let table = moves("old", "new", &[], &["id"]);
         assert_eq!(
-            pg_named("old_id_seq", "old", "new", "id", &["id"], "seq").as_deref(),
+            pg_named("old_id_seq", &table, Some("id"), "seq").as_deref(),
             Some("new_id_seq")
         );
-        // A column renamed in the same migration keeps its old name's part.
+        // A column's rename: on its own, and with the table's.
+        let column = moves("t", "t", &[("a", "b")], &["a"]);
         assert_eq!(
-            pg_named("old_a_seq", "old", "new", "b", &["a"], "seq").as_deref(),
-            Some("new_a_seq")
+            pg_named("t_a_seq", &column, Some("b"), "seq").as_deref(),
+            Some("t_b_seq")
+        );
+        assert_eq!(
+            pg_named("t_a_not_null", &column, Some("b"), "not_null").as_deref(),
+            Some("t_b_not_null")
+        );
+        let both = moves("old", "new", &[("a", "b")], &["a"]);
+        assert_eq!(
+            pg_named("old_a_seq", &both, Some("b"), "seq").as_deref(),
+            Some("new_b_seq")
         );
         let cut = pg_object_name(&long, Some("id"), "seq");
         assert_eq!(
-            pg_named(&cut, &long, "b", "id", &["id"], "seq").as_deref(),
+            pg_named(&cut, &moves(&long, "b", &[], &["id"]), Some("id"), "seq").as_deref(),
             Some("b_id_seq")
         );
         // Hand-written: no column `custom`.
-        assert_eq!(
-            pg_named("old_custom_seq", "old", "new", "id", &["id"], "seq"),
-            None
-        );
+        assert_eq!(pg_named("old_custom_seq", &table, Some("id"), "seq"), None);
 
         let none: &[(String, String)] = &[];
         assert_eq!(
-            morm_named("__UNQ_old_p__", "old", "new", "p", "UNIQUE (p)", none).as_deref(),
+            morm_named("__UNQ_old_p__", &table, &["p"], None, "UNIQUE (p)", none).as_deref(),
             Some("__UNQ_new_p__")
         );
         assert_eq!(
-            morm_named("__IDX_old_c_btree__", "old", "new", "c_btree", "", none).as_deref(),
+            morm_named(
+                "__IDX_old_c_btree__",
+                &table,
+                &["c"],
+                Some("btree"),
+                "",
+                none
+            )
+            .as_deref(),
             Some("__IDX_new_c_btree__")
         );
         assert_eq!(
-            morm_named("old_h_by_hand", "old", "new", "h", "CHECK (h > 0)", none),
+            morm_named("old_h_by_hand", &table, &["h"], None, "CHECK (h > 0)", none),
             None
         );
         assert_eq!(
-            morm_named("__FK_other_o__", "old", "new", "o", "", none),
+            morm_named("__FK_other_o__", &table, &["o"], None, "", none),
             None
+        );
+        // A column's rename, with the object on its new name in database A.
+        for (name, method, want) in [
+            ("__UNQ_t_a__", None, "__UNQ_t_b__"),
+            ("__IDX_t_a_btree__", Some("btree"), "__IDX_t_b_btree__"),
+            ("__FK_t_a__", None, "__FK_t_b__"),
+            ("__CHK_t_a__", None, "__CHK_t_b__"),
+        ] {
+            assert_eq!(
+                morm_named(name, &column, &["b"], method, "", none).as_deref(),
+                Some(want)
+            );
+        }
+        assert_eq!(
+            morm_named("__UNQ_old_a__", &both, &["b"], None, "", none).as_deref(),
+            Some("__UNQ_new_b__")
+        );
+        // Several columns: the column's rename leaves the name as it is.
+        let two = moves("t", "t", &[("a", "b")], &["a", "c"]);
+        assert_eq!(
+            morm_named("__UNQ_t_a_c__", &two, &["b", "c"], None, "", none).as_deref(),
+            Some("__UNQ_t_a_c__")
         );
         // A check's own `name`, on a long old table: cut there, so its part
         // is read from the model's name on the short new one.
@@ -2002,19 +2109,87 @@ mod tests {
         let short = object_name("t", NameKind::Check, &[part]);
         let def = "CHECK (b > a)".to_owned();
         assert_eq!(
-            morm_named(&from, &old, "t", "", &def, &[(short.clone(), def.clone())]),
+            morm_named(
+                &from,
+                &moves(&old, "t", &[], &[]),
+                &[],
+                None,
+                &def,
+                &[(short.clone(), def.clone())]
+            ),
             Some(short)
         );
         // Cut on both: the one model name cut the same way, with the same
         // definition.
         let to = object_name(&new, NameKind::Check, &[part]);
         let targets = [(to.clone(), def.clone())];
+        let long_moved = moves(&old, &new, &[], &[]);
         assert_eq!(
-            morm_named(&from, &old, &new, "", &def, &targets),
+            morm_named(&from, &long_moved, &[], None, &def, &targets),
             Some(to.clone())
         );
         let other = [(to, "CHECK (b > 0)".to_owned())];
-        assert_eq!(morm_named(&from, &old, &new, "", &def, &other), None);
+        assert_eq!(
+            morm_named(&from, &long_moved, &[], None, &def, &other),
+            None
+        );
+    }
+
+    // Step 30's name check, fixed in step 32: a model's key is named as
+    // Postgres names it, `{table}_pkey` with a long table name cut, not
+    // hashed, so on a 60-byte table an index of that name clashes with it.
+    // covers: R-0547
+    #[test]
+    fn a_long_tables_key_name_is_cut_as_postgres_cuts_it() {
+        let table: &'static str = Box::leak("k".repeat(60).into_boxed_str());
+        let key: &'static str = Box::leak(format!("{}_pkey", "k".repeat(58)).into_boxed_str());
+        let columns: &'static [ColumnMeta] = Box::leak(Box::new([ColumnMeta {
+            name: "id",
+            field: "id",
+            sql_type: "bigint",
+            nullable: false,
+            default: None,
+            identity: false,
+            generated: None,
+            was: &[],
+            comment: None,
+            labels: &[],
+            secret: false,
+            decimal: false,
+        }]));
+        let with_key: &'static ModelMeta = Box::leak(Box::new(ModelMeta {
+            rust_name: "Long",
+            schema: None,
+            table,
+            columns,
+            primary_key: &["id"],
+            indexes: &[],
+            constraints: &[],
+            was: &[],
+            comment: None,
+            extensions: &[],
+            storage: None,
+        }));
+        let indexes: &'static [IndexMeta] = Box::leak(Box::new([IndexMeta {
+            name: key,
+            key: "\"id\"",
+            unique: false,
+            method: "btree",
+            predicate: None,
+            include: None,
+            nulls_not_distinct: false,
+        }]));
+        let with_index: &'static ModelMeta = Box::leak(Box::new(ModelMeta {
+            rust_name: "Other",
+            table: "other",
+            primary_key: &[],
+            indexes,
+            ..*with_key
+        }));
+        let manifest = Manifest::new("/m", &[with_key, with_index], &[]);
+        let message = crate::diff::check_names(&manifest).unwrap_err().to_string();
+        assert!(message.contains(key), "{message}");
+        assert!(message.contains("primary key"), "{message}");
     }
 
     // covers: R-0602

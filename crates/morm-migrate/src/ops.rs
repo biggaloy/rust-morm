@@ -1184,6 +1184,42 @@ pub const KINDS: &[&str] = &[
     "set_comment",
 ];
 
+/// Postgres's own name for an object it names after `name1` and `name2`
+/// with `label`, as its `makeObjectName` does, and `#[model]` with it:
+/// `{name1}_{name2}_{label}`, with the longer of the two names cut, a byte
+/// at a time and never inside a character, until the whole fits in 63
+/// bytes.
+pub(crate) fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> String {
+    use morm_core::names::MAX_NAME_BYTES;
+    let mut overhead = label.len() + 1;
+    let (mut n1, mut n2) = (name1.len(), name2.map_or(0, str::len));
+    if name2.is_some() {
+        overhead += 1;
+    }
+    let avail = MAX_NAME_BYTES.saturating_sub(overhead);
+    while n1 + n2 > avail {
+        if n1 > n2 {
+            n1 -= 1;
+        } else {
+            n2 -= 1;
+        }
+    }
+    let clip = |s: &str, mut n: usize| {
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        s[..n].to_owned()
+    };
+    let mut out = clip(name1, n1);
+    if let Some(n) = name2 {
+        out.push('_');
+        out.push_str(&clip(n, n2));
+    }
+    out.push('_');
+    out.push_str(label);
+    out
+}
+
 /// A name quoted as generated SQL always quotes it.
 pub(crate) fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -1737,10 +1773,7 @@ impl OpKind {
                 format!(
                     "{} ADD CONSTRAINT {} NOT NULL {} NOT VALID",
                     alter(table),
-                    quote(&morm_core::names::fit_name(&format!(
-                        "{}_{column}_not_null",
-                        table.name
-                    ))),
+                    quote(&pg_object_name(&table.name, Some(column), "not_null")),
                     quote(column)
                 ),
             ],

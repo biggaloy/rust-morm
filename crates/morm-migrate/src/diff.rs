@@ -885,7 +885,7 @@ pub fn check_names(manifest: &Manifest) -> Result<()> {
         )];
         if !model.primary_key.is_empty() {
             names.push((
-                morm_core::names::fit_name(&format!("{}_pkey", model.table)).into_owned(),
+                crate::ops::pg_object_name(&model.table, None, "pkey"),
                 Relation {
                     model,
                     what: "primary key",
