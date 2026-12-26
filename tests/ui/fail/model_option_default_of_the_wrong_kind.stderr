@@ -1,3 +1,29 @@
+error[E0277]: the trait bound `OrDefault<i32>: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/model_option_default_of_the_wrong_kind.rs:12:1
+   |
+12 | #[model]
+   | ^^^^^^^^ the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `OrDefault<i32>`
+   |
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             &'a [u8]
+             &'a str
+             Box<T>
+             Box<[T]>
+             Box<str>
+             Cow<'a, str>
+             HashMap<String, Option<String>, S>
+             IpAddr
+           and $N others
+note: required by a bound in `morm::__private::ReadFromSql::read`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ---- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0080]: evaluation panicked: `default = "true"` on `a` is `true` or `false`, and its column isn't `boolean`, so Postgres would refuse the table or read the default by rules of its own. Write a default of the column's kind: a bare number on a numeric column, `true` or `false` on a `boolean` one, and quoted text on any other
   --> ui/fail/model_option_default_of_the_wrong_kind.rs:16:21
    |
@@ -62,14 +88,14 @@ error[E0277]: the trait bound `OrDefault<i32>: morm::__private::tokio_postgres::
              HashMap<String, Option<String>, S>
              IpAddr
            and $N others
-note: required by a bound in `morm::__private::ReadFromSql::read`
+note: required by a bound in `morm::__private::ReadFromSql::read_as`
   --> $WORKSPACE/crates/morm/src/decode.rs
    |
-   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
-   |        ---- required by a bound in this associated function
+   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ------- required by a bound in this associated function
 ...
    |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `OrDefault<i32>: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
@@ -88,14 +114,14 @@ error[E0277]: the trait bound `OrDefault<i32>: morm::__private::tokio_postgres::
              HashMap<String, Option<String>, S>
              IpAddr
            and $N others
-note: required by a bound in `morm::__private::ReadFromSql::read_as`
+note: required by a bound in `morm::__private::ReadFromSql::accepts`
   --> $WORKSPACE/crates/morm/src/decode.rs
    |
-   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |     fn accepts<'r, const C: u32>(ty: &Type) -> bool
    |        ------- required by a bound in this associated function
-...
+   |     where
    |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::accepts`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `OrDefault<i32>: serde::Serialize` is not satisfied
