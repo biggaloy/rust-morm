@@ -581,7 +581,8 @@ impl Pool {
             check_strings(&server.strings, &self.opened)?;
             let (min, max) = self.limits;
             let (min, max, share) =
-                fit(self.opened.name.as_deref(), &server, &self.opened, min, max)?;
+                fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max)
+                    .await?;
             self.share = Some(Arc::new(share));
             (min, max)
         };
@@ -1222,6 +1223,9 @@ fn refusal(server: &str, code: &str, [role, text, text_bool]: [Option<String>; 3
 /// one server share its budget (R-0650).
 static SHARES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static NEXT_SHARE: AtomicU64 = AtomicU64::new(0);
+/// Woken whenever a momentary extra is given back or a pool's share goes,
+/// for a pool whose start waits for open extras (review 3's S14-23).
+static EXTRAS_BACK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 struct Entry {
     server: ServerId,
@@ -1284,6 +1288,7 @@ fn give_extra(id: u64) {
     if let Some(me) = shares.iter_mut().find(|e| e.id == id) {
         me.extras = me.extras.saturating_sub(1);
     }
+    EXTRAS_BACK.notify_waiters();
 }
 
 /// What this process's pools on `server` use of its budget: every pool's
@@ -1314,6 +1319,7 @@ impl Drop for Share {
     fn drop(&mut self) {
         let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
         shares.retain(|e| e.id != self.id);
+        EXTRAS_BACK.notify_waiters();
     }
 }
 
@@ -1324,6 +1330,37 @@ impl Drop for Share {
 /// With nothing left, a pool keeps 1 connection over the budget, with a
 /// warning that says so; at most one pool per server may, and a further one
 /// is refused with `Error::Config` (owner decision, step 11's question 1).
+///
+/// A pool that would find nothing left only because of momentary extras
+/// open now waits for them to be given back, at most one connection open
+/// and never past its `wait_timeout`, then is sized as any other: so no
+/// pool is marked over the budget for an extra's moment (review 3's S14-23,
+/// the owner's choice (b)). Past `wait_timeout` it's sized with the extras
+/// still open counted.
+async fn fit_waiting(
+    name: Option<&str>,
+    server: &Server,
+    opened: &Opened,
+    min: u32,
+    max: u32,
+) -> Result<(u32, u32, Share)> {
+    let deadline = tokio::time::Instant::now() + opened.pool.wait_timeout;
+    loop {
+        // Registered before the look at the table, so an extra given back
+        // between the two still wakes it.
+        let back = EXTRAS_BACK.notified();
+        let mut back = std::pin::pin!(back);
+        back.as_mut().enable();
+        let may_wait = tokio::time::Instant::now() < deadline;
+        if let Some(fitted) = fit_or_wait(name, server, opened, min, max, may_wait)? {
+            return Ok(fitted);
+        }
+        let _ = tokio::time::timeout_at(deadline, back).await;
+    }
+}
+
+/// [`fit_waiting`] without the wait, for the unit tests.
+#[cfg(test)]
 fn fit(
     name: Option<&str>,
     server: &Server,
@@ -1331,6 +1368,20 @@ fn fit(
     min: u32,
     max: u32,
 ) -> Result<(u32, u32, Share)> {
+    Ok(fit_or_wait(name, server, opened, min, max, false)?.expect("never waits"))
+}
+
+/// One look at the budget table: the pool's `min`, `max` and share, or,
+/// with `may_wait`, `None` when it would find nothing left only because of
+/// momentary extras open now.
+fn fit_or_wait(
+    name: Option<&str>,
+    server: &Server,
+    opened: &Opened,
+    min: u32,
+    max: u32,
+    may_wait: bool,
+) -> Result<Option<(u32, u32, Share)>> {
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
         server.reserved,
@@ -1346,6 +1397,9 @@ fn fit(
         .filter(|e| e.server == server.id)
         .fold(0_u32, |sum, e| sum.saturating_add(e.extras));
     let left = budget.per_process.saturating_sub(used);
+    if may_wait && left == 0 && extras > 0 && budget.per_process > used.saturating_sub(extras) {
+        return Ok(None);
+    }
     // Every pool needs a connection, so one with nothing left keeps 1.
     let new_max = max.min(left).max(1);
     let new_min = min.min(new_max);
@@ -1415,7 +1469,7 @@ fn fit(
             None => "a pool with no name".to_owned(),
         }),
     });
-    Ok((new_min, new_max, Share { id }))
+    Ok(Some((new_min, new_max, Share { id })))
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -1803,6 +1857,77 @@ mod tests {
         drop(b);
         let (_, max, _c) = fit(Some("c"), &one, &opened, 1, 3).unwrap();
         assert_eq!(max, 2);
+    }
+
+    // covers: R-0981, R-0650, R-0652
+    #[tokio::test]
+    async fn a_pool_that_finds_the_budget_used_up_only_by_open_extras_waits_for_them() {
+        // Review 3's S14-23, the owner's choice (b): a budget of 3, pool A at
+        // max 2 with its extra open. B, asking for 1, would find nothing
+        // left only because of that extra: it waits until it's given back,
+        // then gets 1 with no mark over the budget. C, which then finds the
+        // pools' max values filling the budget, keeps 1 over it with the
+        // warning, and isn't refused.
+        let opened = opened("");
+        let one = server(0x7e57_0006, false, 11);
+        let (_, max, a) = fit(Some("a"), &one, &opened, 1, 2).unwrap();
+        assert_eq!(max, 2);
+        let extra = a.extra().expect("room for A's extra");
+        assert!(
+            fit_or_wait(Some("b"), &one, &opened, 1, 1, true)
+                .unwrap()
+                .is_none(),
+            "B waits"
+        );
+        let capture = morm_core::warn::Capture::start();
+        let b = fit_waiting(Some("b"), &one, &opened, 1, 1);
+        let mut b = std::pin::pin!(b);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), b.as_mut())
+                .await
+                .is_err(),
+            "still waiting while A's extra is open"
+        );
+        drop(extra);
+        let (_, max, b) = tokio::time::timeout(Duration::from_secs(5), b)
+            .await
+            .expect("woken when A's extra is given back")
+            .unwrap();
+        assert_eq!(max, 1);
+        assert_eq!(capture.finish(), Vec::<String>::new(), "no mark, no warning");
+        let capture = morm_core::warn::Capture::start();
+        let (_, max, c) = fit_waiting(Some("c"), &one, &opened, 1, 1).await.unwrap();
+        assert_eq!(max, 1);
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("pool `c` keeps 1 connection over the connection budget"),
+            "{warnings:?}"
+        );
+        assert!(!warnings[0].contains("momentary extra"), "{warnings:?}");
+        drop((a, b, c));
+        // A pool whose wait_timeout runs out while the extra is still open
+        // is sized with it counted, as before the wait.
+        let short = super::tests::opened("[pool]\nwait_timeout = \"50ms\"\n");
+        let two = server(0x7e57_0007, false, 11);
+        let (_, _, a) = fit(Some("a"), &two, &short, 1, 2).unwrap();
+        let extra = a.extra().expect("room for A's extra");
+        let capture = morm_core::warn::Capture::start();
+        let (_, max, b) = tokio::time::timeout(
+            Duration::from_secs(5),
+            fit_waiting(Some("b"), &two, &short, 1, 1),
+        )
+        .await
+        .expect("bounded by wait_timeout")
+        .unwrap();
+        assert_eq!(max, 1);
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("1 of them a replacement's momentary extra open now"),
+            "{warnings:?}"
+        );
+        drop((extra, a, b));
     }
 
     // covers: R-0650, R-0652

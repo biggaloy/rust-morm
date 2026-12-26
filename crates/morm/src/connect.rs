@@ -509,6 +509,7 @@ impl AsyncWrite for Tracked {
 #[derive(Debug)]
 pub(crate) struct Peer {
     addr: PeerAddr,
+    #[cfg_attr(not(feature = "tls"), allow(dead_code))]
     name: Option<String>,
     connect_timeout: Duration,
 }
