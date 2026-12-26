@@ -484,6 +484,11 @@ pub struct Routine {
     pub definition: String,
     /// Its comment.
     pub comment: Option<String>,
+    /// Whether it's `SECURITY DEFINER`, from `pg_proc.prosecdef`.
+    pub security_definer: bool,
+    /// Its own settings, `SET name = value`, from `pg_proc.proconfig`,
+    /// each as `name=value`, such as `search_path=pg_catalog, pg_temp`.
+    pub config: Vec<String>,
 }
 
 /// A trigger.

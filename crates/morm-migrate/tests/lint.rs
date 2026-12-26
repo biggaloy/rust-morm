@@ -64,6 +64,16 @@ const SCHEMA: &str = "
     CREATE FUNCTION good_invoker() RETURNS text LANGUAGE sql
         AS $$SELECT ' SECURITY DEFINER'$$;
     CREATE PROCEDURE bad_procedure() LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+    CREATE FUNCTION bad_stable() RETURNS int LANGUAGE sql STABLE SECURITY DEFINER
+        AS 'SELECT 1';
+    CREATE FUNCTION bad_strict(n int) RETURNS int LANGUAGE sql STRICT SECURITY DEFINER
+        AS 'SELECT n';
+    CREATE FUNCTION bad_full(n int) RETURNS int LANGUAGE sql IMMUTABLE PARALLEL SAFE
+        STRICT SECURITY DEFINER LEAKPROOF COST 5 AS 'SELECT n';
+    CREATE FUNCTION bad_other_setting() RETURNS int LANGUAGE sql STABLE SECURITY DEFINER
+        SET work_mem = '64MB' AS 'SELECT 1';
+    CREATE FUNCTION good_stable() RETURNS int LANGUAGE sql STABLE STRICT SECURITY DEFINER
+        LEAKPROOF COST 5 SET search_path = pg_catalog, pg_temp AS 'SELECT 1';
 ";
 
 // covers: R-0318, R-0110, R-0619
@@ -83,7 +93,11 @@ async fn each_schema_rule_fires_on_its_fixture_and_stays_quiet_on_the_others() {
             "redundant-index:public.bad.bad_x",
             "redundant-index:public.bad.bad_z_hash",
             "security-definer-search-path:public.bad_definer(n integer)",
+            "security-definer-search-path:public.bad_full(n integer)",
+            "security-definer-search-path:public.bad_other_setting()",
             "security-definer-search-path:public.bad_procedure()",
+            "security-definer-search-path:public.bad_stable()",
+            "security-definer-search-path:public.bad_strict(n integer)",
         ],
         "{findings:#?}"
     );
@@ -137,9 +151,9 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
 
     let big = QualifiedName::new("public", "big");
     let small = QualifiedName::new("public", "small");
-    assert_eq!(sizes.get(&big).unwrap().rows, Some(20_000), "{sizes:?}");
-    assert!(!sizes.matters(&small, threshold()));
-    assert!(sizes.matters(&big, threshold()));
+    assert_eq!(sizes.get(&big).unwrap().rows, 20_000, "{sizes:?}");
+    assert_eq!(sizes.matters(&small, threshold()), Some(false));
+    assert_eq!(sizes.matters(&big, threshold()), Some(true));
 
     // One op declares a finding of its own, as a later op kind would.
     let mut ops = diff(&before, &after);
@@ -157,15 +171,15 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     let all = keys(&findings);
     for table in ["big", "small"] {
         for key in [
-            format!("table-rewrite:set_type public.{table}"),
-            format!("table-scan:set_not_null public.{table}"),
-            format!("data-loss:drop_column public.{table}"),
+            format!("table-rewrite:set_type public.{table}.n"),
+            format!("table-scan:set_not_null public.{table}.m"),
+            format!("data-loss:drop_column public.{table}.t"),
         ] {
             assert!(all.contains(&key), "{key} in {all:#?}");
         }
     }
     assert!(
-        all.contains(&"test-declared:add_column public.big".to_owned()),
+        all.contains(&"test-declared:add_column public.big.extra".to_owned()),
         "{all:#?}"
     );
     // Adding a nullable column with no default is a catalog change only.
@@ -177,7 +191,7 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     );
     let rewrite = findings
         .iter()
-        .find(|f| f.key() == "table-rewrite:set_type public.big")
+        .find(|f| f.key() == "table-rewrite:set_type public.big.n")
         .unwrap();
     assert!(
         rewrite.message.contains("ACCESS EXCLUSIVE"),
@@ -185,21 +199,27 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         rewrite.message
     );
 
-    // --url: only the big table's findings stay, the declared one with them.
-    let kept = lint::by_size(findings.clone(), &sizes, threshold());
+    // --url: of the sized findings only the big table's stay, the declared
+    // one with them; data lost is kept on every table.
+    let kept = lint::by_size(findings.clone(), &sizes, threshold(), &before);
+    assert!(kept.missing.is_empty());
+    let kept = kept.findings;
     assert!(!kept.is_empty());
     assert!(
-        kept.iter().all(|f| f.sized_by.as_ref() == Some(&big)),
+        kept.iter()
+            .all(|f| f.sized_by.as_ref().is_none_or(|t| *t == big)),
         "{kept:#?}"
     );
     assert_eq!(
         kept.len(),
         findings
             .iter()
-            .filter(|f| f.sized_by.as_ref() == Some(&big))
+            .filter(|f| f.sized_by.as_ref().is_none_or(|t| *t == big))
             .count()
     );
     assert!(kept.iter().any(|f| f.rule == Rule::Op("test-declared")));
+    let small_loss = "data-loss:drop_column public.small.t";
+    assert!(kept.iter().any(|f| f.key() == small_loss), "{kept:#?}");
     let declared_small = lint::statements(
         [
             &morm_migrate::Op::new(morm_migrate::ops::OpKind::SetNotNull {
@@ -215,19 +235,88 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         ]
         .into_iter(),
     );
-    assert!(lint::by_size(declared_small, &sizes, threshold()).is_empty());
-    // A table the database doesn't have, or one under both bounds, is quiet;
-    // one past either bound matters.
+    assert!(
+        lint::by_size(declared_small, &sizes, threshold(), &before)
+            .findings
+            .is_empty()
+    );
+    // One past either bound matters. A table the database doesn't have
+    // and the chain does is kept and named, since the database isn't at
+    // the chain's state; one the chain doesn't have either is new, and
+    // quiet.
     let mut by_bytes = Sizes::default();
     by_bytes.insert(
         small.clone(),
         TableSize {
-            rows: None,
+            rows: 0,
             bytes: threshold().bytes,
         },
     );
-    assert!(by_bytes.matters(&small, threshold()));
-    assert!(!by_bytes.matters(&big, threshold()));
+    assert_eq!(by_bytes.matters(&small, threshold()), Some(true));
+    assert_eq!(by_bytes.matters(&big, threshold()), None);
+    let kept = lint::by_size(findings.clone(), &by_bytes, threshold(), &before);
+    assert_eq!(kept.missing, [big.clone()]);
+    assert!(
+        kept.findings
+            .iter()
+            .any(|f| f.key() == "table-rewrite:set_type public.big.n")
+    );
+    let kept = lint::by_size(
+        findings,
+        &by_bytes,
+        threshold(),
+        &morm_migrate::Schema::default(),
+    );
+    assert!(kept.missing.is_empty());
+    assert!(
+        kept.findings
+            .iter()
+            .all(|f| f.sized_by.as_ref() != Some(&big)),
+        "{:#?}",
+        kept.findings
+    );
+}
+
+// A table never vacuumed or analyzed is judged by its pages, not left at
+// no rows, and a partitioned table counts every partition, analyzed or not.
+// covers: R-0619
+#[tokio::test]
+async fn sizes_estimate_an_unanalyzed_table_from_its_pages() {
+    let db = database(
+        "CREATE TABLE fresh (id bigint PRIMARY KEY, n int) WITH (autovacuum_enabled = off);
+         INSERT INTO fresh SELECT g, g FROM generate_series(1, 50000) g;
+         CREATE TABLE p (id bigint, k int) PARTITION BY RANGE (k);
+         CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (100)
+             WITH (autovacuum_enabled = off);
+         CREATE TABLE p2 PARTITION OF p FOR VALUES FROM (100) TO (200)
+             WITH (autovacuum_enabled = off);
+         INSERT INTO p SELECT g, g % 200 FROM generate_series(1, 30000) g;
+         ANALYZE p1;",
+    )
+    .await;
+    let reltuples: Vec<f32> = db
+        .session()
+        .client()
+        .query(
+            "SELECT reltuples FROM pg_class WHERE relname IN ('fresh', 'p2') ORDER BY relname",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    let sizes = Sizes::read(db.session().client()).await.unwrap();
+    db.drop().await.unwrap();
+    // Neither has statistics yet.
+    assert_eq!(reltuples, [-1.0, -1.0]);
+    let fresh = QualifiedName::new("public", "fresh");
+    let size = sizes.get(&fresh).unwrap();
+    assert!(size.bytes < threshold().bytes, "{size:?}");
+    assert!((45_000..=65_000).contains(&size.rows), "{size:?}");
+    assert_eq!(sizes.matters(&fresh, threshold()), Some(true));
+    let p = sizes.get(&QualifiedName::new("public", "p")).unwrap();
+    assert!((27_000..=35_000).contains(&p.rows), "{p:?}");
 }
 
 // covers: R-0619
@@ -245,7 +334,7 @@ async fn sizes_count_a_partitioned_table_by_its_partitions() {
     let sizes = Sizes::read(db.session().client()).await.unwrap();
     db.drop().await.unwrap();
     let p = sizes.get(&QualifiedName::new("public", "p")).unwrap();
-    assert_eq!(p.rows, Some(30_000));
+    assert_eq!(p.rows, 30_000);
     assert!(p.bytes > 0);
     // Partitions are counted in their table, not on their own.
     assert!(sizes.get(&QualifiedName::new("public", "p1")).is_none());

@@ -3,23 +3,51 @@
 
 use super::*;
 
+// The catalog's flag and settings decide, not the printed text, whose
+// header puts SECURITY DEFINER on one line with other attributes.
 // covers: R-0110
 #[test]
 fn a_security_definer_function_needs_its_own_search_path() {
-    let bare = "CREATE OR REPLACE FUNCTION public.f()\n RETURNS integer\n LANGUAGE sql\n \
-                SECURITY DEFINER\nAS $function$SELECT 1$function$\n";
-    assert!(security_definer_without_path(bare));
-    let set = "CREATE OR REPLACE FUNCTION public.f()\n RETURNS integer\n LANGUAGE sql\n \
-               SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'pg_temp'\nAS \
-               $function$SELECT 1$function$\n";
-    assert!(!security_definer_without_path(set));
-    let invoker = "CREATE OR REPLACE FUNCTION public.f()\n RETURNS integer\n LANGUAGE sql\nAS \
-                   $function$SELECT 1$function$\n";
-    assert!(!security_definer_without_path(invoker));
-    // The words in the body don't count.
-    let body = "CREATE OR REPLACE FUNCTION public.f()\n RETURNS text\n LANGUAGE sql\nAS \
-                $function$\n SECURITY DEFINER\n$function$\n";
-    assert!(!security_definer_without_path(body));
+    let routine = |security_definer: bool, config: &[&str]| crate::schema::Routine {
+        kind: crate::schema::RoutineKind::Function,
+        definition: "CREATE OR REPLACE FUNCTION public.f()\n RETURNS integer\n LANGUAGE sql\n \
+                     STABLE SECURITY DEFINER\nAS $function$SELECT 1$function$\n"
+            .to_owned(),
+        comment: None,
+        security_definer,
+        config: config.iter().map(|c| (*c).to_owned()).collect(),
+    };
+    assert!(security_definer_without_path(&routine(true, &[])));
+    assert!(security_definer_without_path(&routine(true, &["work_mem=64MB"])));
+    assert!(!security_definer_without_path(&routine(
+        true,
+        &["search_path=pg_catalog, pg_temp"]
+    )));
+    assert!(!security_definer_without_path(&routine(false, &[])));
+}
+
+// covers: R-0263
+#[test]
+fn a_column_name_splits_into_words() {
+    for (name, words) in [
+        ("api_key", &["api", "key"][..]),
+        ("apiKey", &["api", "key"]),
+        ("APIKey", &["api", "key"]),
+        ("ApiKey", &["api", "key"]),
+        ("apikey", &["apikey"]),
+        ("Password_Hash", &["password", "hash"]),
+        ("ResetToken", &["reset", "token"]),
+        ("max_tokens", &["max", "tokens"]),
+        ("secretary-id", &["secretary", "id"]),
+        ("oauth2Token", &["oauth2", "token"]),
+        ("__x", &["x"]),
+    ] {
+        assert_eq!(name_words(name), words, "{name}");
+    }
+    assert_eq!(secret_word("stripe_api_key"), Some("apikey"));
+    assert_eq!(secret_word("apiKeyId"), Some("apikey"));
+    assert_eq!(secret_word("api_version"), None);
+    assert_eq!(secret_word("keyApi"), None);
 }
 
 // covers: R-0318
@@ -65,6 +93,116 @@ fn accepted_findings_are_left_out_and_unused_ones_named() {
     assert_eq!(unused, ["redundant-index:public.t.gone"]);
 }
 
+// Data loss is kept on a small table; a table the chain has and the
+// database lacks is kept and named; one the pending migration creates is
+// quiet.
+// covers: R-0619, R-0988
+#[test]
+fn by_size_keeps_data_loss_and_tables_the_database_lacks() {
+    let t = |name: &str| QualifiedName::new("public", name);
+    let threshold = Threshold {
+        rows: 10_000,
+        bytes: 10 << 20,
+    };
+    let finding = |rule: Rule, table: &str, sized: bool| Finding {
+        rule,
+        subject: format!("op public.{table}"),
+        message: "".into(),
+        sized_by: sized.then(|| t(table)),
+    };
+    let mut sizes = Sizes::default();
+    sizes.insert(
+        t("small"),
+        TableSize {
+            rows: 9_999,
+            bytes: (10 << 20) - 1,
+        },
+    );
+    sizes.insert(
+        t("rows"),
+        TableSize {
+            rows: 10_000,
+            bytes: 0,
+        },
+    );
+    sizes.insert(
+        t("bytes"),
+        TableSize {
+            rows: 0,
+            bytes: 10 << 20,
+        },
+    );
+    let mut chain = Schema::default();
+    for name in ["small", "rows", "bytes", "elsewhere"] {
+        chain.tables.insert(t(name), Table::default());
+    }
+    let findings = vec![
+        finding(Rule::TableRewrite, "small", true),
+        finding(Rule::DataLoss, "small", false),
+        finding(Rule::TableRewrite, "rows", true),
+        finding(Rule::TableScan, "bytes", true),
+        finding(Rule::TableRewrite, "elsewhere", true),
+        finding(Rule::Op("declared"), "elsewhere", true),
+        finding(Rule::TableRewrite, "created", true),
+    ];
+    let kept = by_size(findings, &sizes, threshold, &chain);
+    let keys: Vec<String> = kept.findings.iter().map(Finding::key).collect();
+    assert_eq!(
+        keys,
+        [
+            "data-loss:op public.small",
+            "table-rewrite:op public.rows",
+            "table-scan:op public.bytes",
+            "table-rewrite:op public.elsewhere",
+            "declared:op public.elsewhere",
+        ]
+    );
+    assert_eq!(kept.missing, [t("elsewhere")]);
+}
+
+// A finding's subject names the column, constraint or index its op names,
+// so two ops of one kind on one table have two keys.
+// covers: R-1315
+#[test]
+fn a_statement_subject_names_the_column() {
+    use crate::ops::{ColumnType, OpKind};
+    let orders = QualifiedName::new("public", "orders");
+    let customers = QualifiedName::new("public", "customers");
+    let ty = |name: &str| ColumnType {
+        type_name: name.to_owned(),
+        collation: None,
+    };
+    let set_type = |column: &str| {
+        Op::new(OpKind::SetType {
+            table: orders.clone(),
+            column: column.to_owned(),
+            from: ty("integer"),
+            to: ty("bigint"),
+            generated: Vec::new(),
+            linked: vec![customers.clone()],
+        })
+    };
+    let (a, b) = (set_type("a"), set_type("b"));
+    let found = statements([&a, &b]);
+    let keys: Vec<String> = found.iter().map(Finding::key).collect();
+    assert!(
+        keys.contains(&"table-rewrite:set_type public.orders.a".to_owned()),
+        "{keys:#?}"
+    );
+    assert!(
+        keys.contains(&"table-rewrite:set_type public.orders.b".to_owned()),
+        "{keys:#?}"
+    );
+    assert!(
+        keys.contains(&"table-rewrite:set_type public.orders.a on public.customers".to_owned()),
+        "{keys:#?}"
+    );
+    let mut unique = keys.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "{keys:#?}");
+}
+
 fn column(name: &str, sql_type: &str, secret: bool, decimal: bool) -> morm_core::manifest::Column {
     morm_core::manifest::Column {
         name: name.to_owned(),
@@ -97,8 +235,18 @@ fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
             column("client_secret", "text", false, false),
             column("stripe_api_key", "text", false, false),
             column("password_hash", "text", true, false),
-            column("apikey", "text", false, false),
+            column("apiKey", "text", false, false),
+            column("auth_token", "jsonb", false, false),
+            column("recovery_token", "varchar(64)[]", false, false),
             column("name", "text", false, false),
+            // Quiet: no word is a secret's, or the type holds no text.
+            column("secretary_id", "text", false, false),
+            column("max_tokens", "text", false, false),
+            column("tokenizer", "text", false, false),
+            column("token_count", "integer", false, false),
+            column("password_changed_at", "timestamptz", false, false),
+            column("token_expires_at", "timestamp with time zone", false, false),
+            column("api_version", "text", false, false),
         ],
         primary_key: Vec::new(),
         indexes: Vec::new(),
@@ -130,10 +278,13 @@ fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
             "secret-name:app.account.ResetToken",
             "secret-name:app.account.client_secret",
             "secret-name:app.account.stripe_api_key",
-            "unbounded-decimal:prices.a",
-            "unbounded-decimal:prices.b",
-            "unbounded-decimal:prices.c",
-            "unbounded-decimal:prices.d",
+            "secret-name:app.account.apiKey",
+            "secret-name:app.account.auth_token",
+            "secret-name:app.account.recovery_token",
+            "unbounded-decimal:public.prices.a",
+            "unbounded-decimal:public.prices.b",
+            "unbounded-decimal:public.prices.c",
+            "unbounded-decimal:public.prices.d",
         ]
     );
     assert!(found.iter().all(|f| f.sized_by.is_none()));
@@ -143,8 +294,8 @@ fn model_rules_fire_on_secret_names_and_unbounded_decimals() {
         found[0].message
     );
     assert!(
-        found[4].message.contains("morm::Numeric"),
+        found[7].message.contains("morm::Numeric"),
         "{}",
-        found[4].message
+        found[7].message
     );
 }

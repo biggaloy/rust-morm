@@ -7,14 +7,15 @@
 //! that isn't `secret` (R-0263) and a `Decimal` on an unbounded `numeric`
 //! (R-0427).
 //!
-//! A statement finding names the table it's on, so [`by_size`] can keep
-//! only those on tables big enough to matter, from the sizes [`Sizes::read`]
-//! reads on a real database (`--url`). A schema finding is about the
-//! schema's design and is never filtered by size.
+//! A lock or rewrite finding names the table it's on, so [`by_size`] can
+//! keep only those on tables big enough to matter, from the sizes
+//! [`Sizes::read`] reads on a real database (`--url`). Data lost is lost
+//! whatever the table's size, and a schema finding is about the schema's
+//! design, so neither is ever filtered by size.
 //!
 //! Each finding has a [`Finding::key`], its rule's code and its subject,
 //! which stays the same from run to run, so a finding the project has
-//! accepted is left out by [`accept`].
+//! accepted is left out by [`accept`], which runs before [`by_size`].
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ use morm_core::manifest::Model;
 use tokio_postgres::GenericClient;
 
 use crate::error::Result;
-use crate::ops::{DataEffect, LockLevel, Op};
+use crate::ops::{DataEffect, LockLevel, Op, OpKind};
 use crate::schema::{ConstraintKind, QualifiedName, RoutineName, Schema, Table};
 
 /// What a finding is about: one of `lint`'s own rules, or a rule an op
@@ -78,12 +79,13 @@ pub struct Finding {
     /// Its rule.
     pub rule: Rule,
     /// What it names, the same on every run, such as `set_type
-    /// public.orders` or `public.orders(customer_id)`.
+    /// public.orders.total` or `public.orders(customer_id)`.
     pub subject: String,
     /// What's wrong and what to do.
     pub message: Cow<'static, str>,
-    /// The table whose size decides whether it matters, for a statement
-    /// finding on a table; `None` for one [`by_size`] always keeps.
+    /// The table whose size decides whether it matters, for a lock,
+    /// rewrite or op-declared finding on a table; `None` for one
+    /// [`by_size`] always keeps, such as data lost.
     pub sized_by: Option<QualifiedName>,
 }
 
@@ -118,18 +120,60 @@ pub struct OpFinding {
     pub message: Cow<'static, str>,
 }
 
+/// The column, constraint or index an op names on its table, if any, for
+/// its findings' subjects, so two ops of one kind on one table have two
+/// keys.
+fn object(op: &Op) -> Option<&str> {
+    match op.kind() {
+        OpKind::AddColumn { name, .. }
+        | OpKind::DropColumn { name, .. }
+        | OpKind::DropExpression { name, .. }
+        | OpKind::SetExpression { name, .. }
+        | OpKind::AddConstraint { name, .. }
+        | OpKind::DropConstraint { name, .. }
+        | OpKind::ValidateConstraint { name, .. }
+        | OpKind::InvalidateConstraint { name, .. }
+        | OpKind::CreateIndex { name, .. }
+        | OpKind::DropIndex { name, .. } => Some(name),
+        OpKind::SetType { column, .. }
+        | OpKind::SetNotNull { column, .. }
+        | OpKind::ValidateNotNull { column, .. }
+        | OpKind::InvalidateNotNull { column, .. }
+        | OpKind::SetDefault { column, .. }
+        | OpKind::AddIdentity { column, .. }
+        | OpKind::DropIdentity { column, .. }
+        | OpKind::SetIdentity { column, .. } => Some(column),
+        OpKind::ReplaceDefaultWithIdentity(swap) | OpKind::ReplaceIdentityWithDefault(swap) => {
+            Some(&swap.column)
+        }
+        _ => None,
+    }
+}
+
+/// The subject of `op`'s finding on `table`: `<op> <table>`, with the
+/// column, constraint or index it names on its own table as `<op>
+/// <table>.<name>`, and on another table it locks, such as one a foreign
+/// key links, `<op> <own table>.<name> on <table>`.
+fn statement_subject(op: &Op, table: Option<&QualifiedName>) -> String {
+    match (table, op.table(), object(op)) {
+        (None, _, _) => op.name().to_owned(),
+        (Some(t), Some(own), Some(name)) if t == own => format!("{} {t}.{name}", op.name()),
+        (Some(t), Some(own), Some(name)) => format!("{} {own}.{name} on {t}", op.name()),
+        (Some(t), Some(own), None) if t != own => format!("{} {own} on {t}", op.name()),
+        (Some(t), _, _) => format!("{} {t}", op.name()),
+    }
+}
+
 /// The statement findings of `ops`, in order: for each op, a rewrite or a
 /// scan under a lock that stops writes, on each table it locks; data it
 /// drops, or changes for good; then each finding it declares (R-0619,
-/// R-0988).
+/// R-0988). The first and the last are sized by their table; data lost is
+/// reported whatever the table's size.
 pub fn statements<'o>(ops: impl IntoIterator<Item = &'o Op>) -> Vec<Finding> {
     let mut out = Vec::new();
     for op in ops {
         let locks = op.locks();
-        let subject = |table: Option<&QualifiedName>| match table {
-            Some(t) => format!("{} {t}", op.name()),
-            None => op.name().to_owned(),
-        };
+        let subject = |table: Option<&QualifiedName>| statement_subject(op, table);
         for (table, level) in &locks.tables {
             let (rule, what) = if locks.rewrite {
                 (
@@ -173,7 +217,7 @@ pub fn statements<'o>(ops: impl IntoIterator<Item = &'o Op>) -> Vec<Finding> {
                 rule: Rule::DataLoss,
                 subject: subject(table),
                 message: format!("{} {lost}. Back up what it touches first.", op.name()).into(),
-                sized_by: table.cloned(),
+                sized_by: None,
             });
         }
         for declared in op.findings() {
@@ -199,7 +243,7 @@ pub fn schema(schema: &Schema) -> Vec<Finding> {
         redundant(name, &candidates, &mut out);
     }
     for (name, routine) in &schema.routines {
-        if security_definer_without_path(&routine.definition) {
+        if security_definer_without_path(routine) {
             out.push(Finding {
                 rule: Rule::SecurityDefinerSearchPath,
                 subject: routine_subject(name),
@@ -216,25 +260,84 @@ pub fn schema(schema: &Schema) -> Vec<Finding> {
     out
 }
 
-/// The words a column's name holds, in any case, for it to be named like a
-/// secret (R-0263).
-pub const SECRET_NAMES: &[&str] = &["password", "token", "secret", "api_key"];
+/// The words, in lowercase, that make a column named like a secret when
+/// one of its name's words ([`name_words`]) is one of them (R-0263); a
+/// word `api` followed by `key` counts as `apikey`.
+pub const SECRET_NAMES: &[&str] = &["password", "token", "secret", "apikey"];
+
+/// The type keys ([`morm_core::cast::type_key`]) of the column types that
+/// can hold a secret's text, alone or as a list: a `secret-name` finding
+/// needs one.
+pub const SECRET_TYPES: &[&str] = &[
+    "text", "varchar", "bpchar", "citext", "bytea", "json", "jsonb",
+];
+
+/// The words of a column's name, in lowercase: split at each character
+/// that isn't a letter or a digit, such as `_` and `-`, before an upper
+/// case letter that follows a lower case one or a digit, and before an
+/// upper case letter that follows another and comes before a lower case
+/// one, so `api_key`, `apiKey` and `APIKey` are each `api`, `key`.
+pub fn name_words(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_alphanumeric() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        if c.is_uppercase() && !word.is_empty() {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            if prev.is_lowercase() || prev.is_numeric() || (prev.is_uppercase() && next_lower) {
+                words.push(std::mem::take(&mut word));
+            }
+        }
+        word.extend(c.to_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// The word of [`SECRET_NAMES`] a column named `name` is named like, if any.
+fn secret_word(name: &str) -> Option<&'static str> {
+    let words = name_words(name);
+    words.iter().enumerate().find_map(|(i, w)| {
+        let w = if w == "api" && words.get(i + 1).is_some_and(|k| k == "key") {
+            "apikey"
+        } else {
+            w.as_str()
+        };
+        SECRET_NAMES.iter().copied().find(|s| *s == w)
+    })
+}
+
+/// Whether a column of `sql_type` can hold a secret's text: one of
+/// [`SECRET_TYPES`], or a list of one.
+fn holds_text(sql_type: &str) -> bool {
+    let key = morm_core::cast::type_key(&morm_core::cast::cast_name(sql_type)).into_owned();
+    SECRET_TYPES.contains(&key.trim_end_matches("[]"))
+}
 
 /// The model findings of `models`, as the manifest gives them: each column
-/// named like a secret, its name holding one of [`SECRET_NAMES`] in any
-/// case, that isn't `#[col(secret)]` (R-0263), and each `Decimal` field on
-/// a `numeric` with no precision, or a list of one (R-0427).
+/// of a type that can hold text ([`SECRET_TYPES`]) one of whose name's
+/// words is one of [`SECRET_NAMES`], that isn't `#[col(secret)]` (R-0263),
+/// and each `Decimal` field on a `numeric` with no precision, or a list of
+/// one (R-0427). A subject names the model's schema, `public` when the
+/// model names none, as the diff resolves it.
 pub fn models(models: &[Model]) -> Vec<Finding> {
     let mut out = Vec::new();
     for model in models {
+        let schema = model.schema.as_deref().unwrap_or("public");
         for column in &model.columns {
-            let subject = match &model.schema {
-                Some(schema) => format!("{schema}.{}.{}", model.table, column.name),
-                None => format!("{}.{}", model.table, column.name),
-            };
-            let lower = column.name.to_lowercase();
+            let subject = format!("{schema}.{}.{}", model.table, column.name);
             if !column.secret
-                && let Some(word) = SECRET_NAMES.iter().find(|w| lower.contains(*w))
+                && holds_text(&column.sql_type)
+                && let Some(word) = secret_word(&column.name)
             {
                 out.push(Finding {
                     rule: Rule::SecretName,
@@ -280,23 +383,11 @@ fn routine_subject(name: &RoutineName) -> String {
     format!("{}.{}({})", name.schema, name.name, name.arguments)
 }
 
-/// Whether `definition`, as `pg_get_functiondef` prints it, is a
-/// `SECURITY DEFINER` function with no `SET search_path` of its own: its
-/// header lines, before the body, each start with a space.
-fn security_definer_without_path(definition: &str) -> bool {
-    let mut definer = false;
-    let mut path = false;
-    for line in definition.lines().skip(1) {
-        let Some(clause) = line.strip_prefix(' ') else {
-            break;
-        };
-        if clause == "SECURITY DEFINER" {
-            definer = true;
-        } else if clause.starts_with("SET search_path ") {
-            path = true;
-        }
-    }
-    definer && !path
+/// Whether `routine` is `SECURITY DEFINER` with no `SET search_path` of
+/// its own, read from the catalog's `prosecdef` and `proconfig`, not from
+/// the printed definition, where the attribute shares a line with others.
+fn security_definer_without_path(routine: &crate::schema::Routine) -> bool {
+    routine.security_definer && !routine.config.iter().any(|c| c.starts_with("search_path="))
 }
 
 /// One element of an index's key: a column, with whatever follows it
@@ -576,9 +667,12 @@ impl From<&morm_core::config::Lint> for Threshold {
 /// A table's size on a real database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableSize {
-    /// Its rows, as the planner's estimate holds them; `None` for a table
-    /// never vacuumed or analyzed.
-    pub rows: Option<u64>,
+    /// Its rows, as the planner estimates them: its pages now, times the
+    /// rows per page its last vacuum or analyze counted, or, for a table
+    /// never vacuumed or analyzed or that had no pages then, the rows a
+    /// page holds by its columns' widths. A partitioned table's is the sum
+    /// of its partitions', analyzed or not.
+    pub rows: u64,
     /// Its bytes, its indexes and TOAST included.
     pub bytes: u64,
 }
@@ -591,16 +685,41 @@ pub struct Sizes {
 
 impl Sizes {
     /// Reads every table's size on `client`: plain tables, materialized
-    /// views, and partitioned tables as the sum of their partitions.
+    /// views, and partitioned tables as the sum of their partitions. Rows
+    /// are estimated as Postgres's planner does (`estimate_rel_size`): the
+    /// main fork's pages now times a density, `reltuples / relpages` when
+    /// a vacuum or analyze counted both, and otherwise the whole rows that
+    /// fit in a page less its 24-byte header, a row's width being its
+    /// fixed-width columns' lengths, 32 for each other column, and 28
+    /// bytes of header and pointer.
     pub async fn read(client: &impl GenericClient) -> Result<Sizes> {
         let rows = client
             .query(
-                "SELECT n.nspname::text, c.relname::text, \
+                "WITH est AS ( \
+                   SELECT c.oid, \
+                          pg_catalog.ceil(pg_catalog.pg_relation_size(c.oid) \
+                            / pg_catalog.current_setting('block_size')::pg_catalog.float8) \
+                          * CASE WHEN c.reltuples >= 0 AND c.relpages > 0 \
+                            THEN c.reltuples::pg_catalog.float8 / c.relpages \
+                            ELSE pg_catalog.floor( \
+                              (pg_catalog.current_setting('block_size')::pg_catalog.float8 - 24) \
+                              / (w.width + 28)) END AS rows \
+                     FROM pg_catalog.pg_class c, \
+                          LATERAL (SELECT COALESCE(pg_catalog.sum( \
+                                     CASE WHEN a.attlen > 0 THEN a.attlen ELSE 32 END), 0) \
+                                     ::pg_catalog.float8 AS width \
+                                     FROM pg_catalog.pg_attribute a \
+                                    WHERE a.attrelid = c.oid AND a.attnum > 0 \
+                                      AND NOT a.attisdropped) w \
+                    WHERE c.relkind IN ('r', 'm') \
+                 ) \
+                 SELECT n.nspname::text, c.relname::text, \
                         CASE WHEN c.relkind = 'p' THEN \
-                          (SELECT pg_catalog.sum(NULLIF(l.reltuples, -1)) \
+                          (SELECT pg_catalog.sum(e.rows) \
                              FROM pg_catalog.pg_partition_tree(c.oid) t \
-                             JOIN pg_catalog.pg_class l ON l.oid = t.relid WHERE t.isleaf) \
-                        ELSE NULLIF(c.reltuples, -1) END::pg_catalog.float8, \
+                             JOIN est e ON e.oid = t.relid WHERE t.isleaf) \
+                        ELSE (SELECT e.rows FROM est e WHERE e.oid = c.oid) \
+                        END::pg_catalog.float8, \
                         CASE WHEN c.relkind = 'p' THEN \
                           (SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(t.relid)) \
                              FROM pg_catalog.pg_partition_tree(c.oid) t WHERE t.isleaf) \
@@ -625,7 +744,7 @@ impl Sizes {
                         clippy::cast_sign_loss,
                         reason = "an estimate, checked non-negative"
                     )]
-                    rows: rows.filter(|r| *r >= 0.0).map(|r| r as u64),
+                    rows: rows.filter(|r| *r >= 0.0).map_or(0, |r| r.round() as u64),
                     bytes: bytes.and_then(|b| u64::try_from(b).ok()).unwrap_or(0),
                 },
             );
@@ -643,28 +762,59 @@ impl Sizes {
         self.tables.get(table).copied()
     }
 
-    /// Whether `table` is big enough for a finding on it to matter: it's
-    /// there, and at or past either of `threshold`'s bounds, or its rows
-    /// were never counted and its bytes are.
-    pub fn matters(&self, table: &QualifiedName, threshold: Threshold) -> bool {
-        self.get(table).is_some_and(|s| {
-            s.bytes >= threshold.bytes || s.rows.is_some_and(|r| r >= threshold.rows)
-        })
+    /// Whether `table` is big enough for a finding on it to matter, at or
+    /// past either of `threshold`'s bounds; `None` when the database has
+    /// no such table.
+    pub fn matters(&self, table: &QualifiedName, threshold: Threshold) -> Option<bool> {
+        self.get(table)
+            .map(|s| s.bytes >= threshold.bytes || s.rows >= threshold.rows)
     }
 }
 
-/// `findings` with each statement finding on a table too small to matter
-/// left out (R-0619, R-0988): only those [`Finding::sized_by`] names, and
-/// only when `sizes` says the table is under both bounds or isn't there.
-pub fn by_size(findings: Vec<Finding>, sizes: &Sizes, threshold: Threshold) -> Vec<Finding> {
-    findings
+/// What [`by_size`] kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BySize {
+    /// The findings kept.
+    pub findings: Vec<Finding>,
+    /// The tables the migration chain has and the database doesn't, whose
+    /// findings were kept, in the order first found: the database isn't
+    /// at the chain's state, so their size there says nothing.
+    pub missing: Vec<QualifiedName>,
+}
+
+/// `findings` with each lock or rewrite finding on a table too small to
+/// matter left out (R-0619, R-0988): only those [`Finding::sized_by`]
+/// names, and only when `sizes` says the table is under both bounds, or
+/// the database doesn't have it and neither does `chain`, the schema the
+/// migration chain builds, so it's a table the pending migration creates.
+/// One `chain` has and the database doesn't is kept, as big, and named in
+/// [`BySize::missing`].
+pub fn by_size(
+    findings: Vec<Finding>,
+    sizes: &Sizes,
+    threshold: Threshold,
+    chain: &Schema,
+) -> BySize {
+    let mut missing = Vec::new();
+    let findings = findings
         .into_iter()
         .filter(|f| {
-            f.sized_by
-                .as_ref()
-                .is_none_or(|t| sizes.matters(t, threshold))
+            let Some(t) = &f.sized_by else {
+                return true;
+            };
+            match sizes.matters(t, threshold) {
+                Some(m) => m,
+                None if chain.tables.contains_key(t) => {
+                    if !missing.contains(t) {
+                        missing.push(t.clone());
+                    }
+                    true
+                }
+                None => false,
+            }
         })
-        .collect()
+        .collect();
+    BySize { findings, missing }
 }
 
 /// `findings` without those whose [`Finding::key`] is among `accepted`,
