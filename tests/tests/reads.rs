@@ -1184,3 +1184,37 @@ async fn a_none_key_is_refused_before_anything_is_sent() {
     let red = db.get_by(F.note, &Some("red".to_owned())).await.unwrap();
     assert_eq!(red.unwrap().name, "apple");
 }
+
+// Past the read-text map's cap the most recently used texts stay: 12,288
+// shapes seen once, between uses of a hot set of 32, never rebuild the hot
+// set's texts (each comes back as the same `Arc`), and its reads stay right
+// (S15-4).
+// covers: R-0338, R-0391
+#[tokio::test]
+async fn more_shapes_than_the_cap_keep_the_hot_set() {
+    let (_s, db) = setup("text_cap", "").await;
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let hot: Vec<_> = (0..32)
+        .map(|i| Product::F.alias(leak(format!("hot{i}"))))
+        .collect();
+    let first: Vec<_> = hot.iter().map(|a| a.table()).collect();
+    for batch in 0..96 {
+        for i in 0..128 {
+            let _ = Product::F.alias(leak(format!("cold{batch}_{i}"))).table();
+        }
+        for (a, kept) in hot.iter().zip(&first) {
+            assert!(
+                std::sync::Arc::ptr_eq(&a.table(), kept),
+                "batch {batch}: a hot text was built again"
+            );
+        }
+        let n = db
+            .select::<Product>()
+            .filter()
+            .tag("r15.hot")
+            .count()
+            .await
+            .unwrap();
+        assert_eq!(n, 4);
+    }
+}
