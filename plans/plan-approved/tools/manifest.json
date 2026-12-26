@@ -3134,8 +3134,8 @@
 "kind": "code",
 "step": "reads",
 "line": 834,
-"text": "- **Sort columns from a request** can't be parameters, and `.q()` won't accept them. `.order_by_allowed(&input, &[F.name, F.age])` takes `\"name\"` or `\"-age\"`, and returns `InvalidOrder` for anything not on the list. `morm::quote_ident()` is only for names known at runtime in `q_unchecked` and `sql_unchecked`: it wraps a name in double quotes and doubles any quote inside it, so it can't break out. `F` columns are already quoted.",
-"block": "- **R-0392** **Sort columns from a request** can't be parameters, and `.q()` won't accept them. `.order_by_allowed(&input, &[F.name, F.age])` takes `\"name\"` or `\"-age\"`, and returns `InvalidOrder` for anything not on the list. `morm::quote_ident()` is only for names known at runtime in `q_unchecked` and `sql_unchecked`: it wraps a name in double quotes and doubles any quote inside it, so it can't break out. `F` columns are already quoted."
+"text": "- **Sort columns from a request** can't be parameters, and `.q()` won't accept them. `.order_by_allowed(&input, (F.name, F.age))`, a tuple since each column is its own type, takes `\"name\"` or `\"-age\"`, and returns `InvalidOrder` for anything not on the list. A request names Rust field names, each mapped to its column, so a field whose column is renamed sorts by the field name. `morm::quote_ident()` is only for names known at runtime in `q_unchecked` and `sql_unchecked`: it wraps a name in double quotes and doubles any quote inside it, so it can't break out. `F` columns are already quoted.",
+"block": "- **R-0392** **Sort columns from a request** can't be parameters, and `.q()` won't accept them. `.order_by_allowed(&input, (F.name, F.age))`, a tuple since each column is its own type, takes `\"name\"` or `\"-age\"`, and returns `InvalidOrder` for anything not on the list. A request names Rust field names, each mapped to its column, so a field whose column is renamed sorts by the field name. `morm::quote_ident()` is only for names known at runtime in `q_unchecked` and `sql_unchecked`: it wraps a name in double quotes and doubles any quote inside it, so it can't break out. `F` columns are already quoted."
 },
 {
 "id": "R-0393",
@@ -9854,8 +9854,8 @@
 "kind": "code",
 "step": "query-tooling",
 "line": 0,
-"block": "- **R-1232** **`#[morm::test]` checks the SQL a test runs.** The first time a test process sees a runtime-built shape or a `sql!` query, `#[morm::test]` runs R-1231's typing pass on it, on one extra connection to the test database, and fails the test on any finding, with the same output. So a free `String` in `.q(\"email = $1\")` against a `citext` column fails the test that runs it, and a query only compiled under `cfg(test)` is checked too. Owner decision DH2, choice H.",
-"text": "- **`#[morm::test]` checks the SQL a test runs.** The first time a test process sees a runtime-built shape or a `sql!` query, `#[morm::test]` runs R-1231's typing pass on it, on one extra connection to the test database, and fails the test on any finding, with the same output. So a free `String` in `.q(\"email = $1\")` against a `citext` column fails the test that runs it, and a query only compiled under `cfg(test)` is checked too. Owner decision DH2, choice H."
+"block": "- **R-1232** **`#[morm::test]` checks the SQL a test runs.** The first time a test process sees a runtime-built shape or a `sql!` query, `#[morm::test]` runs R-1231's typing pass on it, on one extra connection to the test database, and fails the test on any finding, with the same output. So a free `String` in `.q(\"email = $1\", &[&email])` against a `citext` column fails the test that runs it, and a query only compiled under `cfg(test)` is checked too. Owner decision DH2, choice H.",
+"text": "- **`#[morm::test]` checks the SQL a test runs.** The first time a test process sees a runtime-built shape or a `sql!` query, `#[morm::test]` runs R-1231's typing pass on it, on one extra connection to the test database, and fails the test on any finding, with the same output. So a free `String` in `.q(\"email = $1\", &[&email])` against a `citext` column fails the test that runs it, and a query only compiled under `cfg(test)` is checked too. Owner decision DH2, choice H."
 },
 {
 "id": "R-1233",
