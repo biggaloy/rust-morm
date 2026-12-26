@@ -497,6 +497,254 @@ fn rename_ops(renames: &[Rename]) -> Vec<Op> {
     out
 }
 
+/// The key, constraint, index and sequence names of a table renamed from
+/// `from` to `to` that follow morm's naming from its old name, each as an
+/// op renaming it to the same name from the new one, read on database A
+/// after the rename (R-0587, step 32's question 4). Morm's naming is
+/// `morm_core::names::object_name`'s `__UNQ_`, `__IDX_`, `__FK_` and
+/// `__CHK_` names, and the names Postgres gives that morm relies on: the
+/// key's `{table}_pkey`, an identity or `serial` column's sequence
+/// `{table}_{column}_seq` and, on Postgres 18, a `NOT NULL` column's
+/// `{table}_{column}_not_null`. A name a user wrote by hand doesn't follow
+/// it and is left alone, and so is a name whose new form is already taken.
+async fn carried_names(
+    client: &tokio_postgres::Client,
+    from: &QualifiedName,
+    to: &str,
+    models: &Schema,
+) -> Result<Vec<Op>> {
+    use crate::ops::Renamed;
+    let table = QualifiedName::new(from.schema.clone(), to.to_owned());
+    // One row per name: what it is, the name, `contype` or the index's
+    // method, its definition, and its columns joined by `_`.
+    const SQL: &str = "WITH t AS (SELECT pg_catalog.to_regclass(pg_catalog.format('%I.%I', \
+         $1::text, $2::text)) AS oid) \
+         SELECT 'c', c.conname::text, c.contype::text, \
+         CASE WHEN c.contype = 'n' THEN '' ELSE pg_catalog.pg_get_constraintdef(c.oid) END, \
+         COALESCE((SELECT pg_catalog.string_agg(a.attname::text, '_' ORDER BY k.i) \
+         FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY k(n, i) \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n), '') \
+         FROM pg_catalog.pg_constraint c, t WHERE c.conrelid = t.oid \
+         UNION ALL \
+         SELECT 'i', i.relname::text, m.amname::text, pg_catalog.pg_get_indexdef(x.indexrelid), \
+         COALESCE((SELECT pg_catalog.string_agg(a.attname::text, '_' ORDER BY k.i) \
+         FROM pg_catalog.unnest(x.indkey::pg_catalog.int2[]) WITH ORDINALITY k(n, i) \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n), '') \
+         FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid \
+         JOIN pg_catalog.pg_am m ON m.oid = i.relam, t WHERE x.indrelid = t.oid \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = x.indrelid \
+         AND k.conindid = x.indexrelid AND k.contype IN ('p', 'u', 'x')) \
+         UNION ALL \
+         SELECT 's', s.relname::text, '', '', a.attname::text FROM pg_catalog.pg_depend d \
+         JOIN pg_catalog.pg_class s ON s.oid = d.objid AND s.relkind = 'S' \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid, t \
+         WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+         AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+         AND d.refobjid = t.oid AND d.deptype IN ('a', 'i') \
+         AND s.relnamespace = (SELECT relnamespace FROM pg_catalog.pg_class WHERE oid = t.oid) \
+         ORDER BY 1, 2";
+    // The names a new one mustn't take: the schema's relations and the
+    // table's constraints.
+    const TAKEN: &str = "SELECT c.relname::text FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1::text \
+         UNION SELECT k.conname::text FROM pg_catalog.pg_constraint k \
+         WHERE k.conrelid = pg_catalog.to_regclass(pg_catalog.format('%I.%I', $1::text, $2::text))";
+    let rows = client.query(SQL, &[&table.schema, &table.name]).await?;
+    let mut taken: BTreeSet<String> = client
+        .query(TAKEN, &[&table.schema, &table.name])
+        .await?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    // The model's names for the table, with their definitions, for a name
+    // whose middle can't be read from it.
+    let mut targets: Vec<(String, String)> = Vec::new();
+    if let Some(t) = models.tables.get(&table) {
+        if let Some(k) = &t.primary_key {
+            targets.push((k.name.clone(), k.definition.clone()));
+        }
+        for (n, c) in &t.constraints {
+            targets.push((n.clone(), c.definition.clone()));
+        }
+        for (n, i) in &t.indexes {
+            targets.push((n.clone(), index_tail(&i.definition).to_owned()));
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows {
+        let what: &str = row.get(0);
+        let name: String = row.get(1);
+        let kind: String = row.get(2);
+        let definition: String = row.get(3);
+        let columns: String = row.get(4);
+        let what = match what {
+            "c" => Renamed::Constraint,
+            "i" => Renamed::Index,
+            _ => Renamed::Sequence,
+        };
+        let definition = if what == Renamed::Index {
+            index_tail(&definition).to_owned()
+        } else {
+            definition
+        };
+        let carried = match (what, kind.as_str()) {
+            (Renamed::Constraint, "p") => (name == pg_object_name(&from.name, None, "pkey"))
+                .then(|| pg_object_name(to, None, "pkey")),
+            (Renamed::Sequence, _) => pg_named(&name, &from.name, to, &columns, "seq"),
+            (Renamed::Constraint, "n") => pg_named(&name, &from.name, to, &columns, "not_null"),
+            (_, method) => {
+                let part = if what == Renamed::Index {
+                    format!("{columns}_{method}")
+                } else {
+                    columns.clone()
+                };
+                morm_named(&name, &from.name, to, &part, &definition, &targets)
+            }
+        };
+        let Some(new) = carried else { continue };
+        if new == name || taken.contains(&new) {
+            continue;
+        }
+        taken.insert(new.clone());
+        out.push(Op::new(OpKind::RenameObject {
+            table: table.clone(),
+            what,
+            from: name,
+            to: new,
+            restores: false,
+        }));
+    }
+    Ok(out)
+}
+
+/// An index's definition from its `ON`, which leaves its name out.
+fn index_tail(definition: &str) -> &str {
+    definition
+        .find(" ON ")
+        .map_or(definition, |i| &definition[i..])
+}
+
+/// Postgres's own name for an object it names after `name1` and `name2`
+/// with `label`, as its `makeObjectName` does, and `#[model]` with it:
+/// `{name1}_{name2}_{label}`, with the longer of the two names cut, a byte
+/// at a time and never inside a character, until the whole fits in 63
+/// bytes.
+fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> String {
+    use morm_core::names::MAX_NAME_BYTES;
+    let mut overhead = label.len() + 1;
+    let (mut n1, mut n2) = (name1.len(), name2.map_or(0, str::len));
+    if name2.is_some() {
+        overhead += 1;
+    }
+    let avail = MAX_NAME_BYTES.saturating_sub(overhead);
+    while n1 + n2 > avail {
+        if n1 > n2 {
+            n1 -= 1;
+        } else {
+            n2 -= 1;
+        }
+    }
+    let clip = |s: &str, mut n: usize| {
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        s[..n].to_owned()
+    };
+    let mut out = clip(name1, n1);
+    if let Some(n) = name2 {
+        out.push('_');
+        out.push_str(&clip(n, n2));
+    }
+    out.push('_');
+    out.push_str(label);
+    out
+}
+
+/// A `{table}_{column}_{label}` name on the table `old`, as the same name
+/// on `new`: the column is the one the object is on now, or the middle of
+/// the name, for a column renamed in the same migration.
+fn pg_named(name: &str, old: &str, new: &str, column: &str, label: &str) -> Option<String> {
+    let middle = name
+        .strip_prefix(old)
+        .and_then(|r| r.strip_prefix('_'))
+        .and_then(|r| r.strip_suffix(label))
+        .and_then(|r| r.strip_suffix('_'));
+    [Some(column), middle]
+        .into_iter()
+        .flatten()
+        .find(|c| pg_object_name(old, Some(c), label) == name)
+        .map(|c| pg_object_name(new, Some(c), label))
+}
+
+/// A `__UNQ_`, `__IDX_`, `__FK_` or `__CHK_` name on the table `old`, as
+/// the same name on `new`. Its middle, the part after the table, is read
+/// from the name itself, from one of the model's names for the table, or
+/// from the object's columns (and an index's method), and the name follows
+/// morm's naming when `object_name` gives it from that middle. A name cut
+/// to 63 bytes on both tables keeps no middle to read, so it carries to the
+/// one model name cut the same way from the new table, on an object with
+/// the same definition.
+fn morm_named(
+    name: &str,
+    old: &str,
+    new: &str,
+    part: &str,
+    definition: &str,
+    targets: &[(String, String)],
+) -> Option<String> {
+    use morm_core::names::{HASH_HEX, MAX_NAME_BYTES, NameKind, object_name};
+    for kind in [
+        NameKind::Unique,
+        NameKind::Index,
+        NameKind::ForeignKey,
+        NameKind::Check,
+    ] {
+        let middle = |n: &str, table: &str| -> Option<String> {
+            n.strip_prefix(kind.prefix())
+                .and_then(|r| r.strip_prefix(table))
+                .and_then(|r| r.strip_prefix('_'))
+                .and_then(|r| r.strip_suffix("__"))
+                .map(str::to_owned)
+        };
+        let mut parts: Vec<String> = vec![part.to_owned()];
+        parts.extend(middle(name, old));
+        parts.extend(targets.iter().filter_map(|(n, _)| middle(n, new)));
+        if let Some(p) = parts
+            .iter()
+            .find(|p| object_name(old, kind, &[p.as_str()]) == name)
+        {
+            return Some(object_name(new, kind, &[p.as_str()]));
+        }
+        // Cut: `{start}_{8 hex}__`, where the start is the name's first
+        // bytes, which begin with the kind's prefix and the table.
+        let cut = |n: &str, table: &str| -> bool {
+            let full = format!("{}{table}_", kind.prefix());
+            let tail = HASH_HEX + 3;
+            n.len() == MAX_NAME_BYTES
+                && n.is_char_boundary(n.len() - tail)
+                && n[n.len() - tail..].starts_with('_')
+                && n.ends_with("__")
+                && n[n.len() - tail + 1..n.len() - 2]
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit())
+                && {
+                    let start = &n.as_bytes()[..n.len() - tail];
+                    let k = start.len().min(full.len());
+                    start[..k] == full.as_bytes()[..k]
+                }
+        };
+        if cut(name, old) {
+            let mut found = targets
+                .iter()
+                .filter(|(n, d)| d == definition && cut(n, new));
+            if let (Some((n, _)), None) = (found.next(), found.next()) {
+                return Some(n.clone());
+            }
+        }
+    }
+    None
+}
+
 /// The object a lossy op is about, with what it loses.
 fn lossy_object(op: &Op) -> Option<(Object, &'static str)> {
     match op.kind() {
@@ -1045,17 +1293,31 @@ async fn decide(
             }
         }
     }
+    let mut ops = rename_ops(&renames);
     let renamed = if renames.is_empty() {
         before.clone()
     } else {
-        for op in rename_ops(&renames) {
+        for op in &ops {
             for sql in op.sql() {
                 a.session().client().batch_execute(&sql).await?;
             }
         }
+        // A renamed table's names that follow morm's naming from its old
+        // name follow it to the new one (step 32's question 4).
+        let mut carried = Vec::new();
+        for r in &renames {
+            if let Rename::Table { from, to } = r {
+                carried.extend(carried_names(a.session().client(), from, to, models).await?);
+            }
+        }
+        for op in &carried {
+            for sql in op.sql() {
+                a.session().client().batch_execute(&sql).await?;
+            }
+        }
+        ops.extend(carried);
         a.read().await?
     };
-    let mut ops = rename_ops(&renames);
     let diffed = crate::diff(&renamed, models);
     let mut backfill = Vec::new();
     for op in &diffed {

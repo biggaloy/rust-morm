@@ -135,6 +135,7 @@ fn object(op: &Op) -> Option<&str> {
         | OpKind::InvalidateConstraint { name, .. }
         | OpKind::CreateIndex { name, .. }
         | OpKind::DropIndex { name, .. } => Some(name),
+        OpKind::RenameObject { from, .. } | OpKind::RenameColumn { from, .. } => Some(from),
         OpKind::SetType { column, .. }
         | OpKind::SetNotNull { column, .. }
         | OpKind::ValidateNotNull { column, .. }

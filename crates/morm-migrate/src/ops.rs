@@ -387,6 +387,23 @@ pub enum OpKind {
         /// table as the up left it.
         restores: bool,
     },
+    /// A name a table's rename carries over: one of the table's key,
+    /// constraint, index or sequence names that follows morm's naming from
+    /// the table's old name, renamed to the same name from its new one
+    /// (R-0587, step 32's question 4).
+    RenameObject {
+        /// The table, by its name after the rename.
+        table: QualifiedName,
+        /// What's renamed.
+        what: Renamed,
+        /// Its name before, in the table's schema.
+        from: String,
+        /// Its name after.
+        to: String,
+        /// `true` on the inverse, as for [`OpKind::RenameTable`]: the down
+        /// runs it before the table gets its old name back.
+        restores: bool,
+    },
     /// `ALTER TABLE ... RENAME COLUMN`: a column renamed, as a rename
     /// decision answers it, or a field's `was` (R-0587).
     RenameColumn {
@@ -444,6 +461,20 @@ pub struct IdentitySwap {
     /// `stored` form carries none. `false` from the diff, and on the other
     /// inverse.
     pub restores: bool,
+}
+
+/// What an [`OpKind::RenameObject`] renames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Renamed {
+    /// A constraint of the table, its key among them, by `ALTER TABLE ...
+    /// RENAME CONSTRAINT`, which renames the index behind it too.
+    Constraint,
+    /// An index no constraint is behind, by `ALTER INDEX ... RENAME TO`.
+    Index,
+    /// A sequence one of the table's columns owns, `serial` or identity,
+    /// by `ALTER SEQUENCE ... RENAME TO`.
+    Sequence,
 }
 
 /// What a [`OpKind::SetComment`] is on.
@@ -1146,6 +1177,9 @@ pub const KINDS: &[&str] = &[
     "set_table_options",
     "set_row_security",
     "rename_table",
+    "rename_constraint",
+    "rename_index",
+    "rename_sequence",
     "rename_column",
     "set_comment",
 ];
@@ -1504,6 +1538,11 @@ impl OpKind {
             OpKind::SetTableOptions { .. } => "set_table_options",
             OpKind::SetRowSecurity { .. } => "set_row_security",
             OpKind::RenameTable { .. } => "rename_table",
+            OpKind::RenameObject { what, .. } => match what {
+                Renamed::Constraint => "rename_constraint",
+                Renamed::Index => "rename_index",
+                Renamed::Sequence => "rename_sequence",
+            },
             OpKind::RenameColumn { .. } => "rename_column",
             OpKind::SetComment { .. } => "set_comment",
         }
@@ -1540,6 +1579,7 @@ impl OpKind {
             | OpKind::DropIndex { table, .. }
             | OpKind::SetTableOptions { table, .. }
             | OpKind::SetRowSecurity { table, .. }
+            | OpKind::RenameObject { table, .. }
             | OpKind::RenameColumn { table, .. } => Some(table),
             OpKind::RenameTable { from, .. } => Some(from),
             OpKind::ReplaceDefaultWithIdentity(s) | OpKind::ReplaceIdentityWithDefault(s) => {
@@ -1904,6 +1944,30 @@ impl OpKind {
                     quote(to)
                 )]
             }
+            OpKind::RenameObject {
+                table,
+                what,
+                from,
+                to,
+                ..
+            } => vec![match what {
+                Renamed::Constraint => format!(
+                    "ALTER TABLE {} RENAME CONSTRAINT {} TO {}",
+                    qualified(table),
+                    quote(from),
+                    quote(to)
+                ),
+                Renamed::Index | Renamed::Sequence => format!(
+                    "ALTER {} {} RENAME TO {}",
+                    if *what == Renamed::Index {
+                        "INDEX"
+                    } else {
+                        "SEQUENCE"
+                    },
+                    qualified(&QualifiedName::new(table.schema.clone(), from.clone())),
+                    quote(to)
+                ),
+            }],
             OpKind::RenameColumn {
                 table, from, to, ..
             } => vec![format!(
@@ -2130,6 +2194,19 @@ impl OpKind {
                 to: from.name,
                 restores: !restores,
             },
+            OpKind::RenameObject {
+                table,
+                what,
+                from,
+                to,
+                restores,
+            } => OpKind::RenameObject {
+                table,
+                what,
+                from: to,
+                to: from,
+                restores: !restores,
+            },
             OpKind::RenameColumn {
                 table,
                 from,
@@ -2311,6 +2388,11 @@ impl OpKind {
             OpKind::RenameTable { from: table, .. } | OpKind::RenameColumn { table, .. } => {
                 plain(on(table, AccessExclusive))
             }
+            // Renaming an index or a sequence locks it, not its table.
+            OpKind::RenameObject { table, what, .. } => match what {
+                Renamed::Constraint => plain(on(table, AccessExclusive)),
+                Renamed::Index | Renamed::Sequence => plain(Vec::new()),
+            },
             OpKind::SetComment { target, .. } => match target {
                 CommentTarget::Schema(_) => plain(Vec::new()),
                 CommentTarget::Table(t) | CommentTarget::Column(t, _) => {
@@ -2555,6 +2637,30 @@ impl OpKind {
                     to.clone()
                 )))
             ),
+            OpKind::RenameObject {
+                table,
+                what,
+                from,
+                to,
+                ..
+            } => match what {
+                Renamed::Constraint => format!(
+                    "NOT {} AND {}",
+                    exists(constraint_row(table, from)),
+                    exists(constraint_row(table, to))
+                ),
+                Renamed::Index | Renamed::Sequence => format!(
+                    "to_regclass({}) IS NULL AND to_regclass({}) IS NOT NULL",
+                    literal(&qualified(&QualifiedName::new(
+                        table.schema.clone(),
+                        from.clone()
+                    ))),
+                    literal(&qualified(&QualifiedName::new(
+                        table.schema.clone(),
+                        to.clone()
+                    )))
+                ),
+            },
             OpKind::RenameColumn {
                 table, from, to, ..
             } => format!(
