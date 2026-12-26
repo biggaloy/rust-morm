@@ -336,7 +336,82 @@ async fn sizes_count_a_partitioned_table_by_its_partitions() {
     let p = sizes.get(&QualifiedName::new("public", "p")).unwrap();
     assert_eq!(p.rows, 30_000);
     assert!(p.bytes > 0);
-    // Partitions are counted in their table, not on their own.
-    assert!(sizes.get(&QualifiedName::new("public", "p1")).is_none());
+    // Each partition has its own size too, as the diff names it.
+    let p1 = sizes.get(&QualifiedName::new("public", "p1")).unwrap();
+    let p2 = sizes.get(&QualifiedName::new("public", "p2")).unwrap();
+    assert_eq!(p1.rows + p2.rows, 30_000);
+    assert_eq!(p1.bytes + p2.bytes, p.bytes);
     assert!(sizes.get(&QualifiedName::new("public", "mv")).is_some());
+}
+
+/// The chain's partitioned table: a small partition and a big one, the
+/// big one's under a sub-partitioned partition.
+const PARTITIONS: &str = "
+    CREATE TABLE p (id bigint, k int) PARTITION BY RANGE (k);
+    CREATE TABLE p_small PARTITION OF p FOR VALUES FROM (0) TO (100);
+    CREATE TABLE p_mid PARTITION OF p FOR VALUES FROM (100) TO (300)
+        PARTITION BY RANGE (k);
+    CREATE TABLE p_big PARTITION OF p_mid FOR VALUES FROM (100) TO (300);
+";
+
+// With --url naming the chain's own database, a finding on a small
+// partition is left out and one on a big partition kept, each by its own
+// size, and no partition is named as missing.
+// covers: R-0619
+#[tokio::test]
+async fn url_sizes_each_partition_by_its_own_size() {
+    let mut before_db = database(&format!(
+        "{PARTITIONS}
+         INSERT INTO p SELECT g, 0 FROM generate_series(1, 50) g;
+         INSERT INTO p SELECT g, 100 + g % 200 FROM generate_series(1, 20000) g;
+         ANALYZE;"
+    ))
+    .await;
+    let before = before_db.read().await.unwrap();
+    let sizes = Sizes::read(before_db.session().client()).await.unwrap();
+    before_db.drop().await.unwrap();
+    let mut after_db = database(&format!(
+        "{PARTITIONS}
+         CREATE INDEX p_small_k ON p_small (k);
+         CREATE INDEX p_big_k ON p_big (k);"
+    ))
+    .await;
+    let after = after_db.read().await.unwrap();
+    after_db.drop().await.unwrap();
+
+    let name = |t: &str| QualifiedName::new("public", t);
+    assert_eq!(sizes.get(&name("p_small")).unwrap().rows, 50, "{sizes:?}");
+    assert_eq!(sizes.get(&name("p_big")).unwrap().rows, 20_000);
+    assert_eq!(sizes.get(&name("p_mid")).unwrap().rows, 20_000);
+    assert_eq!(sizes.get(&name("p")).unwrap().rows, 20_050);
+    assert_eq!(sizes.matters(&name("p_small"), threshold()), Some(false));
+    assert_eq!(sizes.matters(&name("p_big"), threshold()), Some(true));
+
+    let plan = plan(diff(&before, &after));
+    let findings = lint::statements(plan.ops());
+    let all = keys(&findings);
+    for table in ["p_small", "p_big"] {
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.sized_by.as_ref() == Some(&name(table))),
+            "{table} in {all:#?}"
+        );
+    }
+    let kept = lint::by_size(findings, &sizes, threshold(), &before);
+    assert!(kept.missing.is_empty(), "{:?}", kept.missing);
+    assert!(
+        kept.findings
+            .iter()
+            .any(|f| f.sized_by.as_ref() == Some(&name("p_big"))),
+        "{:#?}",
+        kept.findings
+    );
+    assert!(
+        kept.findings
+            .iter()
+            .all(|f| f.sized_by.as_ref() != Some(&name("p_small"))),
+        "{:#?}",
+        kept.findings
+    );
 }

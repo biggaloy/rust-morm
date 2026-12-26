@@ -681,7 +681,7 @@ pub struct TableSize {
     /// rows per page its last vacuum or analyze counted, or, for a table
     /// never vacuumed or analyzed or that had no pages then, the rows a
     /// page holds by its columns' widths. A partitioned table's is the sum
-    /// of its partitions', analyzed or not.
+    /// of its leaf partitions', analyzed or not.
     pub rows: u64,
     /// Its bytes, its indexes and TOAST included.
     pub bytes: u64,
@@ -695,13 +695,22 @@ pub struct Sizes {
 
 impl Sizes {
     /// Reads every table's size on `client`: plain tables, materialized
-    /// views, and partitioned tables as the sum of their partitions. Rows
-    /// are estimated as Postgres's planner does (`estimate_rel_size`): the
-    /// main fork's pages now times a density, `reltuples / relpages` when
-    /// a vacuum or analyze counted both, and otherwise the whole rows that
-    /// fit in a page less its 24-byte header, a row's width being its
-    /// fixed-width columns' lengths, 32 for each other column, and 28
-    /// bytes of header and pointer.
+    /// views, partitioned tables as the sum of their leaf partitions, and
+    /// each partition by its own size, a sub-partitioned one as the sum of
+    /// its leaves, since the catalog reader and the diff name partitions
+    /// as tables of their own. Rows are estimated as Postgres's planner
+    /// does (`estimate_rel_size`): the main fork's pages now times a
+    /// density, `reltuples / relpages` when a vacuum or analyze counted
+    /// both, and otherwise the whole rows that fit in a page less its
+    /// 24-byte header, a row's width being its fixed-width columns'
+    /// lengths, 32 for each other column, and 28 bytes of header and
+    /// pointer. It differs from the planner in three ways: a column with a
+    /// typmod, such as `varchar(255)`, counts 32 bytes rather than its
+    /// typmod's width; a table under 10 pages isn't raised to 10; and the
+    /// table's `fillfactor` is ignored, so a table with a fillfactor under
+    /// 100 that was never analyzed is over-counted (by 2 at 50). Each errs
+    /// toward reporting, apart from the 10-page floor, which only touches
+    /// tables far under any bound.
     pub async fn read(client: &impl GenericClient) -> Result<Sizes> {
         let rows = client
             .query(
@@ -736,7 +745,7 @@ impl Sizes {
                         ELSE pg_catalog.pg_total_relation_size(c.oid) END::pg_catalog.int8 \
                    FROM pg_catalog.pg_class c \
                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                  WHERE c.relkind IN ('r', 'p', 'm') AND NOT c.relispartition \
+                  WHERE c.relkind IN ('r', 'p', 'm') \
                     AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'",
                 &[],
             )

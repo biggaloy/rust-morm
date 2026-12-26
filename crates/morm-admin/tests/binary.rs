@@ -129,6 +129,7 @@ fn help_works_beside_a_broken_morm_toml() {
         &["mgr", "-h"],
         &["mgr", "help"],
         &["mgr", "lint", "--help"],
+        &["mgr", "lint", "help"],
     ] {
         let (code, out, err) = admin_in(&broken, None, args);
         assert_eq!(code, Some(0), "{args:?}: {err}");
@@ -145,40 +146,96 @@ fn help_works_beside_a_broken_morm_toml() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-// `[migrations] dir` is the workspace root's, so a member's folder and a
-// morm.toml named by MORM_CONFIG elsewhere both find the chain, and Q6's
-// refusal of a chain it can't read holds; an empty chain is said on stderr.
+fn empty_chain_at(dir: &std::path::Path) -> String {
+    format!(
+        "the migration chain is empty: [migrations] dir is {}, which doesn't exist",
+        dir.display()
+    )
+}
+
+// A relative `[migrations] dir` is the loaded morm.toml's folder's, never
+// cargo's: the workspace root's morm.toml, found in the current directory
+// or named by MORM_CONFIG from a member's folder and a nested one, a
+// member's own morm.toml, and MORM_CONFIG's file elsewhere; with none
+// loaded, the current directory's. Q6's refusal of a chain it can't read
+// holds wherever that folder has one; an empty chain is said on stderr
+// with the absolute folder.
 // covers: R-0619
 #[test]
 fn the_migration_chain_is_found_from_a_member_and_with_morm_config() {
     let root = workspace("chain");
     let canonical = root.canonicalize().unwrap();
     let migrations = canonical.join("morm-migrations");
+    std::fs::write(root.join("morm.toml"), "").unwrap();
+    std::fs::write(
+        root.join("app/morm.toml"),
+        "[migrations]\ndir = \"../morm-migrations\"\n",
+    )
+    .unwrap();
     // No chain yet: said, with the folder, before the models are built
     // (this workspace has no morm-mgr, so that fails after).
-    let (code, _, err) = admin_in(&root.join("app"), None, &["mgr", "lint"]);
+    let (code, _, err) = admin_in(&root, None, &["mgr", "lint"]);
     assert_eq!(code, Some(1), "{err}");
-    assert!(
-        err.contains(&format!(
-            "the migration chain is empty: [migrations] dir is {}, which doesn't exist",
-            migrations.display()
-        )),
-        "{err}"
-    );
+    assert!(err.contains(&empty_chain_at(&migrations)), "{err}");
     std::fs::create_dir_all(migrations.join("0001_init")).unwrap();
-    let elsewhere = root.join("elsewhere/morm.toml");
-    for (dir, config) in [
-        (root.join("app"), None),
-        (root.clone(), Some(elsewhere.as_path())),
-        (root.join("app/src"), Some(elsewhere.as_path())),
+    let at_root = root.join("morm.toml");
+    let from_app = std::path::Path::new("../morm.toml");
+    for (dir, config, read) in [
+        (root.clone(), None, migrations.clone()),
+        (
+            root.join("app"),
+            Some(at_root.as_path()),
+            migrations.clone(),
+        ),
+        (
+            root.join("app/src"),
+            Some(at_root.as_path()),
+            migrations.clone(),
+        ),
+        (root.join("app"), Some(from_app), migrations.clone()),
+        (
+            root.join("app"),
+            None,
+            canonical.join("app/../morm-migrations"),
+        ),
     ] {
         let (code, _, err) = admin_in(&dir, config, &["mgr", "lint"]);
         assert_eq!(code, Some(1), "{}: {err}", dir.display());
         assert!(
-            err.contains(&format!("{} holds migrations", migrations.display())),
-            "{}: {err}",
+            err.contains(&format!("{} holds migrations", read.display())),
+            "{} {config:?}: {err}",
             dir.display()
         );
     }
+    // MORM_CONFIG's file elsewhere: its folder, which has no chain.
+    let elsewhere = root.join("elsewhere/morm.toml");
+    let (code, _, err) = admin_in(&root, Some(&elsewhere), &["mgr", "lint"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains(&empty_chain_at(
+            &canonical.join("elsewhere/morm-migrations")
+        )),
+        "{err}"
+    );
+    // No morm.toml loaded: the current directory's.
+    let (code, _, err) = admin_in(&root.join("app/src"), None, &["mgr", "lint"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains(&empty_chain_at(&canonical.join("app/src/morm-migrations"))),
+        "{err}"
+    );
+    // Never through cargo: with no cargo to start, it's still read.
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_morm-admin"));
+    cmd.args(["mgr", "lint"])
+        .current_dir(&root)
+        .env_remove("MORM_CONFIG")
+        .env("CARGO", root.join("no-cargo"))
+        .env("PATH", root.join("no-bin"));
+    let out = cmd.output().expect("morm-admin should start");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        err.contains(&format!("{} holds migrations", migrations.display())),
+        "{err}"
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }

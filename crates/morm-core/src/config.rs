@@ -729,7 +729,8 @@ impl Config {
     }
 
     /// The path of the file loaded, or `morm.toml` when there was none, for
-    /// messages.
+    /// messages; `morm-admin` resolves a relative `[migrations] dir`
+    /// against its folder.
     pub fn path(&self) -> &str {
         &self.path
     }

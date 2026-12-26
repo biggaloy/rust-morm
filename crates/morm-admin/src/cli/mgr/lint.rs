@@ -24,11 +24,11 @@
 //! any, `0` when there's none. An accepted key that matched nothing is
 //! named on stderr, so it can be dropped.
 //!
-//! A relative `[migrations] dir` is resolved against the Cargo workspace's
-//! root, the same from any member's folder and whichever `morm.toml` was
-//! loaded, and an empty chain is said on stderr, with the folder it read.
+//! A relative `[migrations] dir` is resolved against the folder of the
+//! `morm.toml` that was loaded ([`crate::cli::migrations_dir`]), and an
+//! empty chain is said on stderr, with the absolute folder it read.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use morm_core::config::{Config, Connection};
@@ -67,7 +67,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let value = match arg.as_str() {
-            "--help" | "-h" => return Ok(Args::Help),
+            a if crate::cli::is_help(a) => return Ok(Args::Help),
             "--url" => rest
                 .next()
                 .cloned()
@@ -103,11 +103,7 @@ fn run(context: &Context, args: &[String]) -> ExitCode {
         Ok(p) => p,
         Err(e) => return fail(format!("morm-admin mgr lint: the current directory: {e}")),
     };
-    let root = match crate::mgr::workspace_root(&project) {
-        Ok(r) => r,
-        Err(e) => return fail(format!("morm-admin mgr lint: {e}")),
-    };
-    let dir = migrations_dir(&root, config);
+    let dir = crate::cli::migrations_dir(config, &project);
     let chain = match chain(&dir) {
         Ok(c) => c,
         Err(e) => return fail(format!("morm-admin mgr lint: {e}")),
@@ -133,13 +129,6 @@ fn run(context: &Context, args: &[String]) -> ExitCode {
             ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(1))
         }
     }
-}
-
-/// `[migrations] dir`, resolved against the workspace's `root` when it's
-/// relative, so it's the same folder from any member's folder and with
-/// `MORM_CONFIG` naming a `morm.toml` anywhere.
-fn migrations_dir(root: &Path, config: &Config) -> PathBuf {
-    root.join(&config.migrations.dir)
 }
 
 /// What stderr says when the chain in `dir` is empty.
@@ -296,19 +285,44 @@ mod tests {
         assert!(e.contains("holds migrations"), "{e}");
     }
 
-    // A relative [migrations] dir is the workspace root's, an absolute one
-    // stays, and an empty chain is said with the folder read.
+    // A relative [migrations] dir is the loaded morm.toml's folder's, or
+    // the current directory's when none was loaded; an absolute one stays.
     // covers: R-0619
     #[test]
-    fn the_migrations_dir_is_the_workspace_roots() {
-        let mut config = Config::default();
-        let root = Path::new("/work/space");
+    fn the_migrations_dir_is_the_loaded_morm_tomls_folders() {
+        let cwd = Path::new("/no/such/work");
+        let loaded = |path: &str, text: &str| {
+            morm_migrate::load_config_from(Some(morm_core::config::File { path, text }), &|_| None)
+                .unwrap()
+        };
+        let none = Config::default();
         assert_eq!(
-            migrations_dir(root, &config),
-            Path::new("/work/space/morm-migrations")
+            crate::cli::migrations_dir(&none, cwd),
+            Path::new("/no/such/work/morm-migrations")
         );
-        config.migrations.dir = "/elsewhere/m".into();
-        assert_eq!(migrations_dir(root, &config), Path::new("/elsewhere/m"));
+        let here = loaded("morm.toml", "");
+        assert_eq!(
+            crate::cli::migrations_dir(&here, cwd),
+            Path::new("/no/such/work/morm-migrations")
+        );
+        let named = loaded("/no/such/conf/morm.toml", "");
+        assert_eq!(
+            crate::cli::migrations_dir(&named, cwd),
+            Path::new("/no/such/conf/morm-migrations")
+        );
+        let relative = loaded("deploy/morm.toml", "[migrations]\ndir = \"m\"\n");
+        assert_eq!(
+            crate::cli::migrations_dir(&relative, cwd),
+            Path::new("/no/such/work/deploy/m")
+        );
+        let absolute = loaded("/no/such/conf/morm.toml", "[migrations]\ndir = \"/m\"\n");
+        assert_eq!(crate::cli::migrations_dir(&absolute, cwd), Path::new("/m"));
+    }
+
+    // An empty chain is said with the absolute folder read.
+    // covers: R-0619
+    #[test]
+    fn an_empty_chain_is_said_with_its_folder() {
         let said = empty_chain(Path::new("/work/space/morm-migrations"));
         assert!(
             said.contains("/work/space/morm-migrations, which doesn't exist"),
@@ -333,6 +347,8 @@ mod tests {
             Ok(Args::Lint { url })
         );
         assert_eq!(parse(&strings(&["-h"])), Ok(Args::Help));
+        assert_eq!(parse(&strings(&["help"])), Ok(Args::Help));
+        assert_eq!(parse(&strings(&["--url", "x", "help"])), Ok(Args::Help));
         assert!(
             parse(&strings(&["--url"]))
                 .unwrap_err()

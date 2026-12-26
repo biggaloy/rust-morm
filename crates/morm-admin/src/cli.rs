@@ -7,10 +7,13 @@
 //! the same message (R-1275); so does `morm-admin`, or `morm-admin mgr`,
 //! with no more arguments. An explicit help request (`--help`, `-h` or
 //! `help`, at any level), `--version` and an unknown command need no
-//! config, so they work in a folder whose `morm.toml` is broken.
+//! config, so they work in a folder whose `morm.toml` is broken. A
+//! relative `[migrations] dir` is the loaded `morm.toml`'s folder's
+//! ([`migrations_dir`]).
 
 use std::cell::OnceCell;
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use morm_core::config::Config;
@@ -109,6 +112,18 @@ pub fn find<'c>(prefix: &str, commands: &'c [Command], name: &str) -> Result<&'c
             names.join(", ")
         )
     })
+}
+
+/// `config`'s `[migrations] dir`, for every command that reads it: a
+/// relative one resolved against the folder of the `morm.toml` that was
+/// loaded, the file `MORM_CONFIG` names or the one in `cwd`, the current
+/// directory, and against `cwd` when none was. It never asks cargo, so it
+/// works on a host with no Rust toolchain. The folder is made absolute,
+/// and canonical when it exists, so messages name it in full.
+pub fn migrations_dir(config: &Config, cwd: &Path) -> PathBuf {
+    let base = cwd.join(Path::new(config.path()).parent().unwrap_or(Path::new("")));
+    let base = std::fs::canonicalize(&base).unwrap_or(base);
+    base.join(&config.migrations.dir)
 }
 
 /// Prints `message` to stderr and gives exit code `1`.
