@@ -182,6 +182,12 @@ use morm as _;
 > - **What you give up:** being told the column wasn't unique.
 > - **How to proceed:** use them on unique columns; for several rows use `get_all_by(..)` or `select()` with `.limit(n)`, and `.exists()` or `.count()` to test for rows.
 
+To read the rows where a column is NULL, write `.q("col IS NULL", &[])` in a `select()`, or `get_where(F.col, "IS NULL", &[])` for one row. `.by`, `get_by` and `get_all_by` compare with `=`, which never matches NULL, so they refuse `None` with an error naming the call and the column, before anything is sent.
+
+A list's `.limit(n)` caps `.count()` and `.exists()` too, so they agree with the rows `.fetch()` reads. `.fetch_one()` and `.fetch_opt()` always read with `LIMIT 1`, and under `.limit(0)` find no row without sending anything. A negative limit is refused before anything is sent.
+
+`.order_by_allowed(&input, (F.name, F.age))` takes a tuple of columns, and the request names their Rust field names (`"name"`, `"-age"`), each mapped to its column, so a field whose column is renamed is sorted by the field's name.
+
 > **Behind a pooler with morm's caches off, a column of your own extension type with no text form can fail every read.** With `pooler = "transaction"` and both `statement_cache` and `shape_cache` at `0`, as behind a PgBouncer that keeps no prepared statements, such as 1.20.1, every statement runs unnamed. morm reads each enum, composite and domain over one, and a `String` field on a type it doesn't know, as `::text`, so the driver never looks a type up. A type of your own whose `impl morm::SqlType` is for an extension's type read in binary, such as PostGIS's `geometry`, has `READ_AS = ""`, so morm adds no cast and its column comes back as that type. tokio-postgres then looks the type up through a named statement of its own, prepared once per client, which another server session doesn't have, and the read can fail with `26000` (prepared statement does not exist), at random, depending on which server session answers.
 >
 > - **When it's right:** never behind such a pooler. With the caches on behind a PgBouncer that keeps prepared statements (1.21 or later, `max_prepared_statements` above `0`), or straight to Postgres, the lookup's statement stays on its session and the read works.
