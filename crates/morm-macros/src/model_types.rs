@@ -846,7 +846,7 @@ fn is_plain(ty: &Type, name: &str) -> bool {
 /// `Option` of either for `Option` of either, or `None` to keep the type
 /// (proof 6). A `Vec<u8>` on an integer array stays owned: its elements are
 /// numbers, not the row's bytes (question 4's note).
-fn borrowed(ty: &Type, bytes: bool) -> Option<TokenStream> {
+pub(crate) fn borrowed(ty: &Type, bytes: bool) -> Option<TokenStream> {
     if is_plain(ty, "String") {
         return Some(quote!(&'r str));
     }
@@ -939,8 +939,11 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 let f = &c.field;
                 let (field_vis, docs) = declared(f);
                 fields.push(quote!(#docs #field_vis #f: #ty));
-                debug.push(f.clone());
-                if !c.deprecated {
+                // A secret prints as `***` and is never serialized, as in
+                // the model's own `Debug` and `Serialize` (R-0260, R-0262).
+                let secret = crate::views::secret(c);
+                debug.push((f.clone(), secret));
+                if !c.deprecated && !secret {
                     serialized.push(f.clone());
                 }
             }
@@ -949,7 +952,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 let (f, path) = (&flat.field, &flat.path);
                 let (field_vis, docs) = declared(f);
                 fields.push(quote!(#docs #field_vis #f: #path));
-                debug.push(f.clone());
+                debug.push((f.clone(), false));
                 serialized.push(f.clone());
             }
         }
@@ -993,9 +996,13 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
     );
     let by_decoder = reads(&|at, _| quote!(decoders.slot(#at).column), true);
     let scope = read_scope();
-    let debug_fields = debug.iter().map(|f| {
+    let debug_fields = debug.iter().map(|(f, secret)| {
         let name = bare(f);
-        quote!(.field(#name, &self.#f))
+        if *secret {
+            quote!(.field(#name, &::morm::__private::Redacted))
+        } else {
+            quote!(.field(#name, &self.#f))
+        }
     });
     let rust_name = ref_ident.to_string();
     let n_serialized = serialized.len();

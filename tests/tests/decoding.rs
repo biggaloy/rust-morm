@@ -6,6 +6,7 @@ use morm::{Conn, model};
 use morm_tests::scene::scene;
 
 #[model(table = "d")]
+#[view(pub DOut, fields = "id, n")]
 pub struct D {
     #[col(pk)]
     pub id: i64,
@@ -107,4 +108,20 @@ async fn decoding_follows_the_columns_real_type() {
     let rows = list().await.unwrap();
     assert_eq!(rows[0].n, 1);
     assert_eq!(since(c), (1, 0, 1));
+    // A view's borrowed form reads through its statement's choice too: its
+    // i32 field from the bigint column, which from_row couldn't read, with
+    // one choice for the 10,000 rows.
+    let c = morm::__private::counters();
+    let refs = db
+        .select::<DOut>()
+        .filter()
+        .order()
+        .all()
+        .fetch_ref()
+        .await
+        .unwrap();
+    assert_eq!(refs.len(), 10_000);
+    let last: DOutRef<'_> = refs.get(9_999).unwrap().unwrap();
+    assert_eq!((last.id, last.n), (10_000, 10_000));
+    assert_eq!(since(c).0, 1);
 }

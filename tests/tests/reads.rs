@@ -5,7 +5,7 @@
 //! Each test makes a database of its own through `morm_tests::scene`, which
 //! holds one lock for its run, as each writes `morm.toml`.
 
-use morm::{Conn, Db, Error, List, Model, model};
+use morm::{Conn, Db, Error, List, Model, Patch, model};
 use morm_tests::scene::{Scene, scene};
 use morm_tests::session;
 
@@ -53,6 +53,22 @@ pub struct StockItem {
     pub count: i32,
 }
 
+/// A member with a secret, and views that read it, hide it, write it only
+/// and patch it, for their borrowed forms.
+#[model(table = "member")]
+#[view(pub MemberOut, read_hide = "token")]
+#[view(pub MemberAll, fields = "id, name, token, bio, avatar")]
+#[view(pub MemberPatch, patch = "name, bio, token")]
+pub struct Member {
+    #[col(pk)]
+    pub id: i64,
+    pub name: String,
+    #[col(secret)]
+    pub token: String,
+    pub bio: Option<String>,
+    pub avatar: Vec<u8>,
+}
+
 /// A vendor, for a JOIN with products.
 #[model(table = "vendor")]
 pub struct Vendor {
@@ -88,6 +104,9 @@ const TABLES: &str = "
     INSERT INTO stock.item VALUES (1, 42);
     CREATE TABLE vendor (id int8 PRIMARY KEY, name text NOT NULL);
     INSERT INTO vendor VALUES (7, 'orchard'), (8, 'grove');
+    CREATE TABLE member (id int8 PRIMARY KEY, name text NOT NULL, token text NOT NULL,
+                         bio text, avatar bytea NOT NULL);
+    INSERT INTO member VALUES (1, 'ann', 't0ken', 'hi', '\\x0a0b'), (2, 'bo', 's3cret', NULL, '\\x');
 ";
 
 async fn setup(name: &str, pool: &str) -> (Scene, Db) {
@@ -485,6 +504,126 @@ async fn views_read_through_every_read() {
             .name,
         "pear"
     );
+}
+
+// A view's borrowed form, `<View>Ref<'r>`, through `fetch_ref`, as a
+// model's: its strings and bytes borrowed from the rows, the same values as
+// `fetch`; a field the view hides or only writes isn't in it; a secret it
+// reads prints as `***` and isn't serialized, in the model's own `Ref` too.
+// covers: T-0035, R-0398, R-0390
+#[tokio::test]
+async fn views_read_borrowed_through_fetch_ref() {
+    let (_s, db) = setup("view_refs", "").await;
+    const V: __ProductOutColumns = ProductOut::F;
+    let list = || {
+        db.select::<ProductOut>()
+            .filter()
+            .by(V.vendor_id, &7)
+            .order()
+    };
+    let owned = list().limit(10).fetch().await.unwrap();
+    let refs = list().limit(10).fetch_ref().await.unwrap();
+    assert_eq!(refs.len(), 3);
+    for (r, o) in refs.iter().zip(&owned) {
+        let r: ProductOutRef<'_> = r.unwrap();
+        let (name, email, note, data): (&str, &str, Option<&str>, &[u8]) =
+            (r.name, r.email, r.note, r.data);
+        assert_eq!(
+            (r.id, r.vendor_id, name, r.price, email, note, data),
+            (
+                o.id,
+                o.vendor_id,
+                o.name.as_str(),
+                o.price,
+                o.email.as_str(),
+                o.note.as_deref(),
+                o.data.as_slice()
+            )
+        );
+    }
+    let json = serde_json::to_value(refs.get(0).unwrap().unwrap()).unwrap();
+    assert!(json.get("secret").is_none(), "{json}");
+    assert_eq!(json["name"], "apple");
+
+    // A view that hides the secret (write-only in it): not in its Ref.
+    let out = db
+        .select::<MemberOut>()
+        .filter()
+        .order()
+        .all()
+        .fetch_ref()
+        .await
+        .unwrap();
+    let r = out.get(0).unwrap().unwrap();
+    let (name, bio, avatar): (&str, Option<&str>, &[u8]) = (r.name, r.bio, r.avatar);
+    assert_eq!(
+        (r.id, name, bio, avatar),
+        (1, "ann", Some("hi"), &[10, 11][..])
+    );
+    let debug = format!("{r:?}");
+    assert!(
+        !debug.contains("token") && !debug.contains("t0ken"),
+        "{debug}"
+    );
+    let json = serde_json::to_value(&r).unwrap();
+    assert!(json.get("token").is_none(), "{json}");
+    assert_eq!(json["name"], "ann");
+
+    // A view that reads the secret: the value is there for code, `***` in
+    // Debug, left out of Serialize.
+    let all = db
+        .select::<MemberAll>()
+        .filter()
+        .order()
+        .all()
+        .fetch_ref()
+        .await
+        .unwrap();
+    let r = all.get(0).unwrap().unwrap();
+    let token: &str = r.token;
+    assert_eq!(token, "t0ken");
+    let debug = format!("{r:?}");
+    assert!(
+        debug.contains("token: ***") && !debug.contains("t0ken"),
+        "{debug}"
+    );
+    let json = serde_json::to_value(&r).unwrap();
+    assert!(json.get("token").is_none(), "{json}");
+    // The model's own Ref the same way.
+    let m = db
+        .select::<Member>()
+        .filter()
+        .order()
+        .all()
+        .fetch_ref()
+        .await
+        .unwrap();
+    let r = m.get(1).unwrap().unwrap();
+    assert_eq!(r.token, "s3cret");
+    let debug = format!("{r:?}");
+    assert!(
+        debug.contains("token: ***") && !debug.contains("s3cret"),
+        "{debug}"
+    );
+    let json = serde_json::to_value(&r).unwrap();
+    assert!(json.get("token").is_none(), "{json}");
+    assert_eq!(json["bio"], serde_json::Value::Null);
+
+    // A patch view: its fields Set, held as the view holds them; the
+    // secret, write-only there, isn't in it.
+    let p = db
+        .select::<MemberPatch>()
+        .filter()
+        .order()
+        .all()
+        .fetch_ref()
+        .await
+        .unwrap();
+    let r = p.get(1).unwrap().unwrap();
+    assert_eq!(r.name, Patch::Set("bo".to_owned()));
+    assert_eq!(r.bio, Patch::Set(None));
+    let debug = format!("{r:?}");
+    assert!(!debug.contains("token"), "{debug}");
 }
 
 // Sort columns from a request: only those on the list, ascending or with a

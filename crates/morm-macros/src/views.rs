@@ -26,6 +26,7 @@ use crate::model_core::{
     ColDef, Errors, ItemDef, ModelDef, Sql, Wrapper, bare, column_list, column_value,
     default_value, flag, parse, text,
 };
+use crate::sql_type::is_bytea;
 
 /// The feature's entry in [`crate::expand::FEATURES`].
 pub(crate) const FEATURE: Feature = Feature {
@@ -622,7 +623,12 @@ fn outs<'a>(def: &'a ModelDef, fields: &[ViewField]) -> Vec<Out<'a>> {
 /// `Debug` (R-0260, R-0230) and `Serialize` (R-0175, R-0229, R-0758) for
 /// `ident`.
 fn debug_and_serialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
-    let rust_name = ident.to_string();
+    debug_and_serialize_as(&ident.to_token_stream(), &ident.to_string(), fields)
+}
+
+/// The same for the type `ty`, named `rust_name`: a view's or a model's, or
+/// a view's borrowed form.
+fn debug_and_serialize_as(ty: &TokenStream, rust_name: &str, fields: &[Out<'_>]) -> TokenStream {
     let debug_fields = fields.iter().map(|o| {
         let (f, name) = (o.ident, bare(o.ident));
         let value = match o.slot {
@@ -656,7 +662,7 @@ fn debug_and_serialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
         }
     });
     quote!(
-        impl ::core::fmt::Debug for #ident {
+        impl ::core::fmt::Debug for #ty {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 f.debug_struct(#rust_name)
                     #(#debug_fields)*
@@ -664,7 +670,7 @@ fn debug_and_serialize(ident: &Ident, fields: &[Out<'_>]) -> TokenStream {
             }
         }
 
-        impl ::morm::__private::serde::Serialize for #ident {
+        impl ::morm::__private::serde::Serialize for #ty {
             fn serialize<S: ::morm::__private::serde::Serializer>(
                 &self,
                 serializer: S,
@@ -1087,45 +1093,86 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
 
     // The readers: each read field through the model's reader; a write-only
     // one unread, a patch one `Set`.
-    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| {
-        let read = |i: usize| {
+    let read_as =
+        |i: usize, ty: &TokenStream, how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| {
             let c = &def.cols[i];
             match position(i) {
                 Some(at) => {
                     let at = how(at, c);
-                    crate::expand::read(c, &c.emit_ty.to_token_stream(), &at, family)
+                    crate::expand::read(c, ty, &at, family)
                 }
                 None => default_value(c),
             }
         };
+    let value_of = |f: &ViewField, how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| {
+        let read = |i: usize| read_as(i, &def.cols[i].emit_ty.to_token_stream(), how, family);
+        match (f.slot, f.item) {
+            (Slot::WriteOnly, _) => quote!(::morm::WriteOnly::__unread()),
+            (Slot::PatchWriteOnly, _) => quote!(::morm::Patch::Missing),
+            (Slot::Plain, ItemDef::Col(i)) => read(i),
+            // A NOT NULL column always holds a value: `Set(v)`.
+            (Slot::Patch, ItemDef::Col(i)) if strips(def, f) => {
+                let r = read(i);
+                quote!(::morm::__private::NotNullOption::into_patch(#r))
+            }
+            (Slot::Patch, ItemDef::Col(i)) => {
+                let r = read(i);
+                quote!(::morm::Patch::Set(#r))
+            }
+            (slot, ItemDef::Flat(j)) => {
+                let flat = &def.flats[j];
+                let path = &flat.path;
+                let values = flat.cols.clone().map(read);
+                let set = quote!(<#path>::__morm_new(#(#values),*));
+                if slot == Slot::Patch {
+                    quote!(::morm::Patch::Set(#set))
+                } else {
+                    set
+                }
+            }
+        }
+    };
+    let reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| {
         v.fields
             .iter()
             .map(|f| {
                 let name = item_ident(def, f.item);
+                let value = value_of(f, how, family);
+                quote!(#name: #value)
+            })
+            .collect::<Vec<_>>()
+    };
+    // Step 15 (R-0398): the view's borrowed form, `<View>Ref<'r>`, as a
+    // model's: each field the view reads, a read `String` column as
+    // `&'r str` and a `bytea` `Vec<u8>` as `&'r [u8]` (or `Option` of
+    // either); a patch field and a flattened set owned, as in the view. A
+    // write-only field has no reader, so it isn't there.
+    let ref_fields: Vec<&ViewField> = v.fields.iter().filter(|f| f.slot.read()).collect();
+    let ref_ty = |f: &ViewField| -> TokenStream {
+        if let (Slot::Plain, ItemDef::Col(i)) = (f.slot, f.item) {
+            let c = &def.cols[i];
+            if position(i).is_some()
+                && c.flat.is_none()
+                && let Some(b) =
+                    crate::model_types::borrowed(&c.ty, c.sql.as_deref().is_none_or(is_bytea))
+            {
+                return b;
+            }
+        }
+        let ty = inner_ty(def, f);
+        match f.slot {
+            Slot::Patch => quote!(::morm::Patch<#ty>),
+            _ => ty,
+        }
+    };
+    let ref_reads = |how: &dyn Fn(usize, &ColDef) -> TokenStream, family: bool| {
+        ref_fields
+            .iter()
+            .map(|&f| {
+                let name = item_ident(def, f.item);
                 let value = match (f.slot, f.item) {
-                    (Slot::WriteOnly, _) => quote!(::morm::WriteOnly::__unread()),
-                    (Slot::PatchWriteOnly, _) => quote!(::morm::Patch::Missing),
-                    (Slot::Plain, ItemDef::Col(i)) => read(i),
-                    // A NOT NULL column always holds a value: `Set(v)`.
-                    (Slot::Patch, ItemDef::Col(i)) if strips(def, f) => {
-                        let r = read(i);
-                        quote!(::morm::__private::NotNullOption::into_patch(#r))
-                    }
-                    (Slot::Patch, ItemDef::Col(i)) => {
-                        let r = read(i);
-                        quote!(::morm::Patch::Set(#r))
-                    }
-                    (slot, ItemDef::Flat(j)) => {
-                        let flat = &def.flats[j];
-                        let path = &flat.path;
-                        let values = flat.cols.clone().map(read);
-                        let set = quote!(<#path>::__morm_new(#(#values),*));
-                        if slot == Slot::Patch {
-                            quote!(::morm::Patch::Set(#set))
-                        } else {
-                            set
-                        }
-                    }
+                    (Slot::Plain, ItemDef::Col(i)) => read_as(i, &ref_ty(f), how, family),
+                    _ => value_of(f, how, family),
                 };
                 quote!(#name: #value)
             })
@@ -1143,6 +1190,33 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     let by_decoder = reads(&|i, _| quote!(decoders.slot(#i).column), true);
     let at_offset = reads(&|i, _| quote!(at + #i), false);
     let row = quote!(::morm::__private::tokio_postgres::Row);
+    let ref_ident = format_ident!("{}Ref", ident);
+    let ref_decls = ref_fields.iter().map(|&f| {
+        let field = field_of(f.item);
+        let (fvis, fid) = (&field.vis, &field.ident);
+        let docs = field.attrs.iter().filter(|a| a.path().is_ident("doc"));
+        let ty = ref_ty(f);
+        quote!(#(#docs)* #fvis #fid: #ty)
+    });
+    let ref_by_position = ref_reads(&|i, _| quote!(#i), false);
+    let ref_by_name = ref_reads(
+        &|_, c| {
+            let n = &c.name;
+            quote!(#n)
+        },
+        false,
+    );
+    let ref_by_decoder = ref_reads(&|i, _| quote!(decoders.slot(#i).column), true);
+    let ref_doc = format!(
+        "`{ident}` borrowed from a row: each `String` field read as `&'r str` and each \
+         `Vec<u8>` on `bytea` as `&'r [u8]`, and `Option` of either as `Option` of the borrowed \
+         form, so decoding it allocates nothing of its own; a write-only field isn't in it. \
+         Read `{ident}` to keep a row past the row it came from."
+    );
+    let ref_owned: Vec<ViewField> = ref_fields.iter().map(|&&f| f).collect();
+    let ref_outs = outs(def, &ref_owned);
+    let ref_debug_serialize =
+        debug_and_serialize_as(&quote!(#ref_ident<'_>), &ref_ident.to_string(), &ref_outs);
 
     let pk: Vec<&ColDef> = def.cols.iter().filter(|c| c.pk).collect();
     let pk_ty = match pk.as_slice() {
@@ -1302,6 +1376,65 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
             }
         }
 
+        #[doc = #ref_doc]
+        #vis struct #ref_ident<'r> {
+            #(#ref_decls,)*
+            /// Ties the struct to the row it borrows from. Not public API.
+            #[doc(hidden)]
+            pub __morm_row: ::core::marker::PhantomData<&'r ()>,
+        }
+
+        impl<'r> #ref_ident<'r> {
+            /// Reads a row whose columns are in `SELECT`'s order, by position.
+            pub fn from_row(row: &'r #row) -> ::morm::Result<Self> {
+                #scope
+                ::core::result::Result::Ok(#ref_ident {
+                    #(#ref_by_position,)*
+                    __morm_row: ::core::marker::PhantomData,
+                })
+            }
+
+            /// Reads a row by column name, whatever the columns' order, as
+            /// a raw query's rows are read.
+            pub fn from_row_named(row: &'r #row) -> ::morm::Result<Self> {
+                #scope
+                ::core::result::Result::Ok(#ref_ident {
+                    #(#ref_by_name,)*
+                    __morm_row: ::core::marker::PhantomData,
+                })
+            }
+
+            /// Reads a row through the decoders a statement chose, once,
+            /// when it was prepared.
+            pub fn from_row_as(
+                row: &'r #row,
+                decoders: &::morm::Decoders<#ident>,
+            ) -> ::morm::Result<Self> {
+                #scope
+                ::core::result::Result::Ok(#ref_ident {
+                    #(#ref_by_decoder,)*
+                    __morm_row: ::core::marker::PhantomData,
+                })
+            }
+        }
+
+        impl ::morm::__private::Borrowed for #ident {
+            type Ref<'r> = #ref_ident<'r>;
+
+            fn ref_from_row<'r>(row: &'r #row) -> ::morm::Result<#ref_ident<'r>> {
+                #ref_ident::from_row(row)
+            }
+
+            fn ref_from_row_as<'r>(
+                row: &'r #row,
+                decoders: &::morm::Decoders<#ident>,
+            ) -> ::morm::Result<#ref_ident<'r>> {
+                #ref_ident::from_row_as(row, decoders)
+            }
+        }
+
+        #ref_debug_serialize
+
         #has_pk
 
         #group_items
@@ -1337,6 +1470,23 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             continue;
         }
         views.push(v);
+    }
+    // Each struct's borrowed form is `<name>Ref` (R-0398), so no view may
+    // take that name for itself.
+    let names: Vec<String> = std::iter::once(ir.ident.to_string())
+        .chain(views.iter().map(|v| v.ir.ident.to_string()))
+        .collect();
+    for v in &views {
+        let name = v.ir.ident.to_string();
+        if let Some(of) = names.iter().find(|n| format!("{n}Ref") == name) {
+            errors.push(syn::Error::new_spanned(
+                &v.ir.ident,
+                format!(
+                    "a view can't be named `{name}`: that's `{of}`'s borrowed form, which \
+                     `fetch_ref` reads"
+                ),
+            ));
+        }
     }
     errors.finish()?;
     for v in &views {
