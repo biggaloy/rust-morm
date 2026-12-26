@@ -170,6 +170,18 @@ use morm as _;
 > - **What you give up:** the default privileges and no comment on the new identity's sequence, and a `migrate` that runs while a role the old record names is dropped.
 > - **How to proceed:** make such a drop and re-create through the models, so the diff's ops end the record. If it has already happened, the record stays in the ledger until a newer one replaces it: a later `drop_identity` on that column, or an op that drops or makes the table or column. So go through `migrate`: if a role the error names was dropped, create it again; run `migrate`; then revoke the grants you don't want on the new sequence, set its comment to `NULL` (`COMMENT ON SEQUENCE ... IS NULL`), and drop the role again.
 
+> **`q_unchecked` turns off the check that a read's SQL text is fixed at compile time.** `.q()` takes only `&'static str`, so text built with `format!` doesn't compile and a request's value can't become SQL. `.q_unchecked(String)` takes any string, as it is, into the read's `WHERE`.
+>
+> - **When it's right:** a name known only at run time, such as a column a config file picks, quoted with `morm::quote_ident(name)`.
+> - **What you give up:** the compile-time guarantee: a value pasted into the string is SQL, an injection. Its text is also put together on every call, where a fixed read's is kept.
+> - **How to proceed:** put values in `.qc(column, op, &value)`, bound through the column, or `.q_with(text, &[&value])`, and sort columns a request names through `.order_by_allowed(..)`.
+
+> **`get_by`, `get_where` and `get_q(..).one()` return the first matching row when several match.** They read with `LIMIT 1` and no error for a second match, so on a column that isn't unique the row you get is whichever Postgres finds first.
+>
+> - **When it's right:** a lookup by a unique column, or a check that any row matches.
+> - **What you give up:** being told the column wasn't unique.
+> - **How to proceed:** use them on unique columns; for several rows use `get_all_by(..)` or `select()` with `.limit(n)`, and `.exists()` or `.count()` to test for rows.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
