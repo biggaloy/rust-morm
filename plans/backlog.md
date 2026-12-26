@@ -293,3 +293,9 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S31-19** (`morm-admin`): `mgr lint help` is refused.
 - **S31-20** (PR #39's body): earlier sections describe the code before fix round 1.
 
+### From step 31's focused check 3 (`reviews/step-31-check-3.md`, 2026-12-26), nits (to be fixed when main is taken in)
+
+- **S31-21** (lint sizes): `Sizes::read`'s rustdoc says every difference from the planner errs toward reporting; false for narrow typmod columns (a never-analyzed 30,000-row table read as 8,476). Correct the doc or count typmod widths.
+- **S31-22** (README, `contracts.md`): a relative `MORM_MIGRATIONS_DIR` also resolves against the loaded file's folder; say so.
+- **S31-23** (PR #39's body): the member-folder question still listed as open; the owner answered (a).
+

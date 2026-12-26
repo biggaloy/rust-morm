@@ -1,6 +1,6 @@
 # Brief: step 31, focused check 3 (fix round 2)
 
-Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-31-check-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-31-check-3.md` at `6bcd3b5`, nothing blocks, three nits, 2026-12-26. Started 2026-12-26 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-31-check-3.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh checker with the brief below. Use the attribution lines the session then gives.
 
 ---
 

@@ -269,7 +269,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 10: Config, TLS and connecting
 
-48 Decisions; 0 read, 48 in text.
+49 Decisions; 0 read, 49 in text.
 
 - in text: Rollback loss and the startup check (IDs here: R-0060; spans: 7 here; `Error::SchemaMismatch` in 13, 33, 34, 41, 50; `lossy` in 13, 33, 34, 41, 50; `rollback --decide` in 13, 33, 34, 41, 50)
 - in text: Step 02, DG1 to DG4 (IDs here: R-0060, R-1205, R-1206; spans: 11 here; 2 explained below)
@@ -318,6 +318,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 10 merged (2026-12-16) (names the step; spans: 1 here)
 - in text: Step 31's review 1 (2026-12-26) (IDs here: R-1273)
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-1273)
+- in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1205)
 
 ## Step 11: `morm::Pool`
@@ -901,7 +902,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 31: `lint`
 
-13 Decisions; 0 read, 13 in text.
+14 Decisions; 0 read, 14 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -916,10 +917,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's review 2 choices (2026-12-26) (names the step)
 - in text: Step 31's fix round 2 (2026-12-26) (IDs here: R-0263, R-0619)
 - in text: Step 31's fix round 2 question (2026-12-26) (names the step)
+- in text: Step 31's focused check 3 (2026-12-26) (names the step)
 
 ## Step 32: Proof pipeline, files and decisions
 
-30 Decisions; 0 read, 30 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -951,10 +953,11 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's build part 2 (2026-12-26) (IDs here: R-0594)
 - in text: Step 31's part 2 question (2026-12-26) (names the step)
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-0594)
+- in text: Step 31's focused check 3 (2026-12-26) (names the step)
 
 ## Step 33: Migration execution and recovery
 
-19 Decisions; 0 read, 19 in text.
+20 Decisions; 0 read, 20 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -975,6 +978,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-0598, T-0211)
 - in text: Step 31's review 2 (2026-12-26) (names the step)
+- in text: Step 31's focused check 3 (2026-12-26) (names the step)
 
 ## Step 34: Rollback and crash recovery
 
