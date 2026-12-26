@@ -253,6 +253,14 @@ pub trait Fits<T>: Sync {
         false
     }
 
+    /// Whether this value is `NULL`: `true` only for an `Option` that's
+    /// `None`, so an equality read by key can refuse it (S15-3). Not public
+    /// API.
+    #[doc(hidden)]
+    fn is_null(&self) -> bool {
+        false
+    }
+
     /// A list of these values as `bytea`'s bytes in one copy: `Some` only
     /// for `u8` (S13-8). Not public API.
     #[doc(hidden)]
@@ -280,6 +288,10 @@ impl<T, V: Fits<T> + ?Sized> Fits<T> for &V {
 
     fn is_list(&self) -> bool {
         (**self).is_list()
+    }
+
+    fn is_null(&self) -> bool {
+        (**self).is_null()
     }
 }
 

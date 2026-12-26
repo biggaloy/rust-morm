@@ -164,20 +164,62 @@ impl<M: Model> Reader for ModelRead<M> {
     }
 }
 
-/// Reads rows into a tuple of columns' values (R-0389).
+/// The choice a [`ColsRead`] keeps when some column's type changed: its rows
+/// read through each column's family decoder.
+struct ColsAs;
+
+/// Reads rows into a tuple of columns' values (R-0389), and chooses as
+/// [`ModelRead`] does (R-1309): each column through its own decoder when the
+/// statement's columns have the types the binary was built against, else
+/// through its family's, decided once before the first row.
 #[doc(hidden)]
-pub struct ColsRead<M, S>(PhantomData<fn() -> (M, S)>);
+pub struct ColsRead<M, S> {
+    family: bool,
+    counted: bool,
+    shape: PhantomData<fn() -> (M, S)>,
+}
 
 impl<M: Model, S: ColumnSet<M>> Reader for ColsRead<M, S> {
     type Out = S::Row;
 
     fn new() -> Self {
-        ColsRead(PhantomData)
+        ColsRead {
+            family: false,
+            counted: false,
+            shape: PhantomData,
+        }
+    }
+
+    fn choose(columns: &[tokio_postgres::Column]) -> Choice {
+        CHOICES.fetch_add(1, Ordering::Relaxed);
+        Choice {
+            model: Some(TypeId::of::<Self>()),
+            decoders: (!S::accepts(columns))
+                .then(|| Arc::new(ColsAs) as Arc<dyn Any + Send + Sync>),
+        }
+    }
+
+    fn chosen(&mut self, choice: &Choice) -> bool {
+        if choice.model != Some(TypeId::of::<Self>()) {
+            return false;
+        }
+        self.family = choice.decoders.is_some();
+        self.counted = false;
+        true
     }
 
     #[inline]
     fn read(&mut self, row: &Row) -> Result<S::Row> {
-        S::read(row)
+        if !self.counted {
+            self.counted = true;
+            let runs = if self.family { &AS_RUNS } else { &NATIVE_RUNS };
+            runs.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.family {
+            S::read_as(row)
+        } else {
+            S::read(row)
+        }
     }
 }
 
@@ -216,13 +258,23 @@ pub trait Borrowed: Model {
 pub trait ColumnRead<T> {
     /// The column in a select list, with its read cast.
     const ITEM: &'static str;
+    /// The Rust field's name, `shipping.city` for a flattened one: what a
+    /// request names in `order_by_allowed` (R-0392).
+    const FIELD: &'static str;
     /// Its borrowed type: `&'r str` for a `String`, `&'r [u8]` for a `bytea`
     /// `Vec<u8>`, else the field's type.
     type Ref<'r>;
+    /// Whether a result column of type `ty` is the one the field was built
+    /// against, so `read` reads it (R-1309).
+    fn accepts(ty: &Type) -> bool;
     /// Reads it at `at`.
     fn read(row: &Row, at: usize) -> Result<T>;
     /// Reads it borrowed at `at`.
     fn read_ref<'r>(row: &'r Row, at: usize) -> Result<Self::Ref<'r>>;
+    /// Reads it at `at` from any column type in its family (R-1103).
+    fn read_as(row: &Row, at: usize) -> Result<T>;
+    /// Reads it borrowed at `at` from any column type in its family.
+    fn read_ref_as<'r>(row: &'r Row, at: usize) -> Result<Self::Ref<'r>>;
 }
 
 /// The columns `filter_cols` reads: a tuple of 1 to 12 of `M`'s columns,
@@ -248,6 +300,17 @@ pub trait ColumnSet<M>: Send + Sync + 'static {
     /// Reads a row borrowed.
     #[doc(hidden)]
     fn read_ref<'r>(row: &'r Row) -> Result<Self::Ref<'r>>;
+    /// Whether each of a statement's result columns has the type its field
+    /// was built against (R-1309).
+    #[doc(hidden)]
+    fn accepts(columns: &[tokio_postgres::Column]) -> bool;
+    /// Reads a row whose column types changed, each column through its
+    /// family's decoder (R-1309, R-1103).
+    #[doc(hidden)]
+    fn read_as(row: &Row) -> Result<Self::Row>;
+    /// Reads a row borrowed, the same way.
+    #[doc(hidden)]
+    fn read_ref_as<'r>(row: &'r Row) -> Result<Self::Ref<'r>>;
 }
 
 /// One column of a tuple, as a trait, so the items slice is a constant of
@@ -257,19 +320,31 @@ pub trait ColumnOf<M> {
     type Value: Send;
     type Ref<'r>;
     const ITEM: &'static str;
+    fn accepts(ty: &Type) -> bool;
     fn read(row: &Row, at: usize) -> Result<Self::Value>;
     fn read_ref<'r>(row: &'r Row, at: usize) -> Result<Self::Ref<'r>>;
+    fn read_as(row: &Row, at: usize) -> Result<Self::Value>;
+    fn read_ref_as<'r>(row: &'r Row, at: usize) -> Result<Self::Ref<'r>>;
 }
 
 impl<M, T: Send, C: ColumnRead<T>> ColumnOf<M> for Column<M, T, C> {
     type Value = T;
     type Ref<'r> = C::Ref<'r>;
     const ITEM: &'static str = C::ITEM;
+    fn accepts(ty: &Type) -> bool {
+        C::accepts(ty)
+    }
     fn read(row: &Row, at: usize) -> Result<T> {
         C::read(row, at)
     }
     fn read_ref<'r>(row: &'r Row, at: usize) -> Result<C::Ref<'r>> {
         C::read_ref(row, at)
+    }
+    fn read_as(row: &Row, at: usize) -> Result<T> {
+        C::read_as(row, at)
+    }
+    fn read_ref_as<'r>(row: &'r Row, at: usize) -> Result<C::Ref<'r>> {
+        C::read_ref_as(row, at)
     }
 }
 
@@ -293,6 +368,16 @@ macro_rules! column_sets {
             }
             fn read_ref<'r>(row: &'r Row) -> Result<Self::Ref<'r>> {
                 Ok(($($c::read_ref(row, $i)?,)+))
+            }
+            fn accepts(columns: &[tokio_postgres::Column]) -> bool {
+                columns.len() == Items::<(M, $($c,)+)>::ITEMS.len()
+                    $(&& $c::accepts(columns[$i].type_()))+
+            }
+            fn read_as(row: &Row) -> Result<Self::Row> {
+                Ok(($($c::read_as(row, $i)?,)+))
+            }
+            fn read_ref_as<'r>(row: &'r Row) -> Result<Self::Ref<'r>> {
+                Ok(($($c::read_ref_as(row, $i)?,)+))
             }
         }
     };
@@ -319,16 +404,17 @@ column_sets!(A 0 B 1 C 2 D 3 E 4 F 5 G 6 H 7 I 8 J 9 K 10 L 11);
     label = "write a tuple, such as `(F.name, F.age)` or `(F.name,)`"
 )]
 pub trait SortColumns<M>: Send + Sync {
-    /// The column named `name`, if it's one of these.
+    /// The column of the Rust field named `field`, if it's one of these
+    /// (R-0392).
     #[doc(hidden)]
-    fn find(&self, name: &str) -> Option<&'static str>;
+    fn find(&self, field: &str) -> Option<&'static str>;
 }
 
 macro_rules! sort_columns {
     ($($t:ident $c:ident $i:tt)+) => {
-        impl<M, $($t, $c),+> SortColumns<M> for ($(Column<M, $t, $c>,)+) {
-            fn find(&self, name: &str) -> Option<&'static str> {
-                $(if self.$i.name() == name {
+        impl<M, $($t, $c: ColumnRead<$t>),+> SortColumns<M> for ($(Column<M, $t, $c>,)+) {
+            fn find(&self, field: &str) -> Option<&'static str> {
+                $(if $c::FIELD == field {
                     return Some(self.$i.name());
                 })+
                 None
@@ -445,35 +531,61 @@ impl<T> fmt::Debug for dyn Fits<T> + '_ {
 // ---------------------------------------------------------------------------
 // The key a shape's text is kept under.
 
+/// How many of a key's words are kept on the stack.
 const KEY_WORDS: usize = 64;
 
-/// What decides a read's text, as words on the stack: `&'static str`s by
-/// address and length, kinds and flags as numbers. Equal keys always mean
-/// equal text. A key that would need more words isn't kept: its text is
-/// built each time.
-#[doc(hidden)]
-pub struct Key {
-    words: [usize; KEY_WORDS],
-    len: usize,
-    keep: bool,
+/// What a [`Key`] does with each word.
+enum Mode<'k> {
+    /// Keeps the first [`KEY_WORDS`] words on the stack, and hashes all.
+    Stack,
+    /// Keeps every word, for a long key's entry: only when its text is built.
+    All(&'k mut Vec<usize>),
+    /// Compares each word with a kept long key's, in order.
+    Compare(&'k [usize]),
 }
 
-impl Key {
-    fn new() -> Self {
+/// What decides a read's text, as words: `&'static str`s by address and
+/// length, kinds and flags as numbers. Equal keys always mean equal text. A
+/// key of up to [`KEY_WORDS`] words is kept on the stack; a longer one is
+/// hashed in full and compared with a kept key's words by making it again,
+/// so a repeat of a long shape allocates nothing either (S15-4). Not public
+/// API.
+#[doc(hidden)]
+pub struct Key<'k> {
+    words: [usize; KEY_WORDS],
+    len: usize,
+    hash: u64,
+    keep: bool,
+    same: bool,
+    mode: Mode<'k>,
+}
+
+impl<'k> Key<'k> {
+    fn with(mode: Mode<'k>) -> Self {
         Key {
             words: [0; KEY_WORDS],
             len: 0,
+            // FNV-1a over the words: the map compares the words too.
+            hash: 0xcbf2_9ce4_8422_2325,
             keep: true,
+            same: true,
+            mode,
         }
     }
 
     fn word(&mut self, w: usize) {
-        if self.len < KEY_WORDS {
-            self.words[self.len] = w;
-            self.len += 1;
-        } else {
-            self.keep = false;
+        self.hash ^= w as u64;
+        self.hash = self.hash.wrapping_mul(0x0100_0000_01b3);
+        match &mut self.mode {
+            Mode::Stack => {
+                if self.len < KEY_WORDS {
+                    self.words[self.len] = w;
+                }
+            }
+            Mode::All(all) => all.push(w),
+            Mode::Compare(kept) => self.same &= kept.get(self.len) == Some(&w),
         }
+        self.len += 1;
     }
 
     fn str(&mut self, s: &'static str) {
@@ -487,26 +599,52 @@ impl Key {
         self.keep = false;
     }
 
-    fn words(&self) -> &[usize] {
-        &self.words[..self.len]
-    }
-
-    fn hash(&self) -> u64 {
-        // FNV-1a over the words: the map compares the words too.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for w in self.words() {
-            h ^= *w as u64;
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        h
+    /// Whether every word is on the stack.
+    fn short(&self) -> bool {
+        self.len <= KEY_WORDS
     }
 }
 
-/// How many texts [`TEXTS`] keeps; past it, the map starts over.
-pub(crate) const TEXTS_MAX: usize = 1024;
+/// How many texts [`TEXTS`] keeps. A key is made only of `&'static str`
+/// addresses and fixed kinds, so the number of shapes is bounded by the
+/// program's code; past this many, the least recently used eighth is
+/// dropped, so a working set of shapes larger than the cap still keeps its
+/// most used ones (S15-4).
+pub(crate) const TEXTS_MAX: usize = 4096;
 
-/// Each key's hash, to the keys with it and their texts.
-type TextMap = HashMap<u64, Vec<(Box<[usize]>, Arc<str>)>>;
+/// One kept text: its key's words, and when it was last used.
+struct Entry {
+    words: Box<[usize]>,
+    text: Arc<str>,
+    used: u64,
+}
+
+/// Each key's hash, to the entries with it.
+#[derive(Default)]
+struct TextMap {
+    by_hash: HashMap<u64, Vec<Entry>>,
+    len: usize,
+    clock: u64,
+}
+
+impl TextMap {
+    /// Drops the least recently used eighth of the entries.
+    fn evict(&mut self) {
+        let mut used: Vec<u64> = self
+            .by_hash
+            .values()
+            .flat_map(|v| v.iter().map(|e| e.used))
+            .collect();
+        let drop = (used.len() / 8).max(1);
+        let (_, cut, _) = used.select_nth_unstable(drop - 1);
+        let cut = *cut;
+        self.by_hash.retain(|_, v| {
+            v.retain(|e| e.used > cut);
+            !v.is_empty()
+        });
+        self.len = self.by_hash.values().map(Vec::len).sum();
+    }
+}
 
 /// Built read texts, by key (R-0338, R-0391): one short lock and an `Arc`
 /// clone for a shape seen before.
@@ -522,7 +660,13 @@ static TEXTS: Texts = Texts {
 pub(crate) static BUILT: AtomicU64 = AtomicU64::new(0);
 
 impl Texts {
-    fn get(&self, key: &Key, build: impl FnOnce(&mut String) -> Result<()>) -> Result<Arc<str>> {
+    /// The text for the key `fill` makes, built by `build` the first time.
+    /// `fill` must make the same words each time it's called.
+    fn get(
+        &self,
+        fill: impl Fn(&mut Key<'_>),
+        build: impl FnOnce(&mut String) -> Result<()>,
+    ) -> Result<Arc<str>> {
         let make = |build: &mut dyn FnMut(&mut String) -> Result<()>| -> Result<Arc<str>> {
             BUILT.fetch_add(1, Ordering::Relaxed);
             let mut text = String::new();
@@ -531,29 +675,65 @@ impl Texts {
         };
         let mut build = Some(build);
         let mut call = |out: &mut String| (build.take().expect("built once"))(out);
+        let mut key = Key::with(Mode::Stack);
+        fill(&mut key);
         if !key.keep {
             return make(&mut call);
         }
-        let hash = key.hash();
+        // Whether a kept key's words are this key's.
+        let matches = |kept: &[usize]| {
+            if kept.len() != key.len {
+                false
+            } else if key.short() {
+                *kept == key.words[..key.len]
+            } else {
+                let mut again = Key::with(Mode::Compare(kept));
+                fill(&mut again);
+                again.same && again.len == kept.len()
+            }
+        };
         {
-            let guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(found) = guard
-                .as_ref()
-                .and_then(|m| m.get(&hash))
-                .and_then(|v| v.iter().find(|(k, _)| &**k == key.words()))
-            {
-                return Ok(Arc::clone(&found.1));
+            let mut guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(map) = guard.as_mut() {
+                map.clock += 1;
+                let now = map.clock;
+                if let Some(found) = map
+                    .by_hash
+                    .get_mut(&key.hash)
+                    .and_then(|v| v.iter_mut().find(|e| matches(&e.words)))
+                {
+                    found.used = now;
+                    return Ok(Arc::clone(&found.text));
+                }
             }
         }
         let text = make(&mut call)?;
+        let words: Box<[usize]> = if key.short() {
+            key.words[..key.len].into()
+        } else {
+            let mut all = Vec::with_capacity(key.len);
+            fill(&mut Key::with(Mode::All(&mut all)));
+            all.into()
+        };
         let mut guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
-        let map = guard.get_or_insert_with(HashMap::new);
-        if map.len() >= TEXTS_MAX {
-            map.clear();
+        let map = guard.get_or_insert_with(TextMap::default);
+        map.clock += 1;
+        let now = map.clock;
+        let entries = map.by_hash.entry(key.hash).or_default();
+        // Another task may have built it meanwhile.
+        if let Some(found) = entries.iter_mut().find(|e| e.words == words) {
+            found.used = now;
+            return Ok(Arc::clone(&found.text));
         }
-        map.entry(hash)
-            .or_default()
-            .push((key.words().into(), Arc::clone(&text)));
+        entries.push(Entry {
+            words,
+            text: Arc::clone(&text),
+            used: now,
+        });
+        map.len += 1;
+        if map.len > TEXTS_MAX {
+            map.evict();
+        }
         Ok(text)
     }
 }
@@ -624,7 +804,7 @@ pub trait Part: Send + Sync {
     /// Whether the chain holds no part, so the read has no `WHERE`.
     const EMPTY: bool = false;
     /// What decides its text.
-    fn key(&self, k: &mut Key);
+    fn key(&self, k: &mut Key<'_>);
     /// Writes its text.
     fn sql(&self, w: &mut W<'_>) -> Result<()>;
     /// Borrows its values.
@@ -638,7 +818,7 @@ pub trait Part: Send + Sync {
 
 impl Part for () {
     const EMPTY: bool = true;
-    fn key(&self, _: &mut Key) {}
+    fn key(&self, _: &mut Key<'_>) {}
     fn sql(&self, _: &mut W<'_>) -> Result<()> {
         Ok(())
     }
@@ -650,7 +830,7 @@ impl Part for () {
 pub struct Then<A, B>(A, B);
 
 impl<A: Part, B: Part> Part for Then<A, B> {
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         self.0.key(k);
         self.1.key(k);
     }
@@ -679,7 +859,7 @@ pub struct By<'a, T, V: ?Sized> {
 }
 
 impl<T, V: Fits<T> + ?Sized> Part for By<'_, T, V> {
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         k.word(1);
         k.str(self.name);
         k.str(self.cast);
@@ -698,8 +878,26 @@ impl<T, V: Fits<T> + ?Sized> Part for By<'_, T, V> {
         a.push(self.value.arg());
     }
     fn check(&self) -> Result<()> {
-        one_value(self.call, Arg::is_list(&self.value))
+        one_value(self.call, Arg::is_list(&self.value))?;
+        not_null(self.call, self.name, self.value.is_null())
     }
+}
+
+/// Refuses `None` given to `.by`, `get_by` or `get_all_by` before anything
+/// is sent: `"col" = NULL` matches no row, so it would read nothing, silently
+/// (owner decision, S15-3).
+fn not_null(call: &'static str, column: &'static str, is_null: bool) -> Result<()> {
+    if !is_null {
+        return Ok(());
+    }
+    Err(Error::Config {
+        message: format!(
+            "`{call}` on column `{column}` was given `None`, and `= NULL` matches no row: \
+             read the rows where it's NULL with `select().filter().q(\"{column} IS NULL\", &[])`, \
+             or one of them with `get_where(column, \"IS NULL\", &[])`"
+        )
+        .into(),
+    })
 }
 
 /// `.any(column, &values)`: `"column" = ANY(($n::cast[]))`. Not public API.
@@ -711,7 +909,7 @@ pub struct Any_<'a, T, V: ?Sized> {
 }
 
 impl<T, V: FitsList<T> + ?Sized> Part for Any_<'_, T, V> {
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         k.word(2);
         k.str(self.name);
         k.str(self.cast);
@@ -742,7 +940,7 @@ pub struct Qc<'a, T, V: ?Sized> {
 }
 
 impl<T, V: Fits<T> + ?Sized> Part for Qc<'_, T, V> {
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         k.word(3);
         k.str(self.name);
         k.str(self.op);
@@ -775,7 +973,7 @@ pub struct Q<'a> {
 }
 
 impl Part for Q<'_> {
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         k.word(4);
         k.str(self.text);
         k.word(self.values.len());
@@ -810,7 +1008,7 @@ impl Part for Q<'_> {
 pub struct QUnchecked(String);
 
 impl Part for QUnchecked {
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         k.unkept();
     }
     fn sql(&self, w: &mut W<'_>) -> Result<()> {
@@ -830,7 +1028,7 @@ pub trait Shape<M: Model>: Send + Sync {
     /// Reads one row.
     type Reader: Reader;
     /// What decides the select list's text.
-    fn key(&self, k: &mut Key);
+    fn key(&self, k: &mut Key<'_>);
     /// Writes the select list.
     fn list(&self, out: &mut String);
 }
@@ -841,7 +1039,7 @@ pub struct All;
 
 impl<M: Model> Shape<M> for All {
     type Reader = ModelRead<M>;
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         k.str(M::SELECT);
     }
     fn list(&self, out: &mut String) {
@@ -855,7 +1053,7 @@ pub struct Cols<S>(S);
 
 impl<M: Model, S: ColumnSet<M>> Shape<M> for Cols<S> {
     type Reader = ColsRead<M, S>;
-    fn key(&self, k: &mut Key) {
+    fn key(&self, k: &mut Key<'_>) {
         let items = self.0.items();
         k.word(items.as_ptr() as usize);
         k.word(items.len());
@@ -876,32 +1074,41 @@ impl<M: Model, S: ColumnSet<M>> Shape<M> for Cols<S> {
 pub trait RefShape<M: Model>: Shape<M> {
     /// The borrowed row.
     type Ref<'r>;
-    /// Reads a row borrowed, through the statement's choice when there is one.
-    fn read_ref<'r>(row: &'r Row, decoders: Option<&Decoders<M>>) -> Result<Self::Ref<'r>>;
+    /// The statement's choice, kept with the rows.
+    type Kept: Send + Sync;
+    /// Reads a row borrowed, through the statement's choice.
+    fn read_ref<'r>(row: &'r Row, kept: &Self::Kept) -> Result<Self::Ref<'r>>;
     /// The statement's choice its reader took.
-    fn decoders(reader: Self::Reader) -> Option<Arc<Decoders<M>>>;
+    fn kept(reader: Self::Reader) -> Self::Kept;
 }
 
 impl<M: Borrowed> RefShape<M> for All {
     type Ref<'r> = M::Ref<'r>;
-    fn read_ref<'r>(row: &'r Row, decoders: Option<&Decoders<M>>) -> Result<M::Ref<'r>> {
-        match decoders {
+    type Kept = Option<Arc<Decoders<M>>>;
+    fn read_ref<'r>(row: &'r Row, kept: &Self::Kept) -> Result<M::Ref<'r>> {
+        match kept {
             None => M::ref_from_row(row),
             Some(d) => M::ref_from_row_as(row, d),
         }
     }
-    fn decoders(reader: ModelRead<M>) -> Option<Arc<Decoders<M>>> {
+    fn kept(reader: ModelRead<M>) -> Self::Kept {
         reader.decoders
     }
 }
 
 impl<M: Model, S: ColumnSet<M>> RefShape<M> for Cols<S> {
     type Ref<'r> = S::Ref<'r>;
-    fn read_ref<'r>(row: &'r Row, _: Option<&Decoders<M>>) -> Result<S::Ref<'r>> {
-        S::read_ref(row)
+    // Whether the rows read through each column's family decoder.
+    type Kept = bool;
+    fn read_ref<'r>(row: &'r Row, family: &bool) -> Result<S::Ref<'r>> {
+        if *family {
+            S::read_ref_as(row)
+        } else {
+            S::read_ref(row)
+        }
     }
-    fn decoders(_: ColsRead<M, S>) -> Option<Arc<Decoders<M>>> {
-        None
+    fn kept(reader: ColsRead<M, S>) -> bool {
+        reader.family
     }
 }
 
@@ -1030,9 +1237,9 @@ impl<F: FnMut(&[u8]) -> Result<()> + Send> RowSink for Json<F> {
 /// Rows read borrowed: `fetch_ref`'s result (R-0398). Each row decodes as
 /// it's read, borrowing its strings and bytes from the row's buffer, so
 /// reading allocates nothing per field.
-pub struct Refs<M: Model, S> {
+pub struct Refs<M: Model, S: RefShape<M>> {
     rows: Vec<Row>,
-    decoders: Option<Arc<Decoders<M>>>,
+    kept: S::Kept,
     shape: PhantomData<fn() -> S>,
 }
 
@@ -1050,18 +1257,16 @@ impl<M: Model, S: RefShape<M>> Refs<M, S> {
     /// Row `i`, borrowed.
     pub fn get(&self, i: usize) -> Option<Result<S::Ref<'_>>> {
         let row = self.rows.get(i)?;
-        Some(S::read_ref(row, self.decoders.as_deref()))
+        Some(S::read_ref(row, &self.kept))
     }
 
     /// Each row, borrowed, in order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<S::Ref<'_>>> + '_ {
-        self.rows
-            .iter()
-            .map(|row| S::read_ref(row, self.decoders.as_deref()))
+        self.rows.iter().map(|row| S::read_ref(row, &self.kept))
     }
 }
 
-impl<M: Model, S> fmt::Debug for Refs<M, S> {
+impl<M: Model, S: RefShape<M>> fmt::Debug for Refs<M, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Refs")
             .field("rows", &self.rows.len())
@@ -1377,12 +1582,11 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         self
     }
 
-    fn key(&self, ending: Ending) -> Key {
-        let mut k = Key::new();
+    fn key(&self, ending: Ending, k: &mut Key<'_>) {
         k.word(ending as usize);
         k.str(M::TABLE);
-        self.shape.key(&mut k);
-        self.parts.key(&mut k);
+        self.shape.key(k);
+        self.parts.key(k);
         k.word(self.limit.word());
         match self.order {
             Order::None | Order::Refused => k.word(0),
@@ -1400,7 +1604,6 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         } else {
             k.word(0);
         }
-        k
     }
 
     fn write(&self, ending: Ending, out: &mut String) -> Result<()>
@@ -1410,7 +1613,11 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         if let Some(tag) = self.opts.tag {
             crate::shapes::push_tag(out, tag);
         }
+        // A count under a limit counts the rows the list would read, at
+        // most `n` (S15-2).
+        let limited = self.limit.limit().is_some();
         match ending {
+            Ending::Count if limited => out.push_str("SELECT count(*) FROM (SELECT 1 FROM "),
             Ending::Count => out.push_str("SELECT count(*) FROM "),
             Ending::Exists => out.push_str("SELECT EXISTS (SELECT 1 FROM "),
             Ending::Json => out.push_str("SELECT coalesce(json_agg(t), '[]')::text FROM (SELECT "),
@@ -1449,20 +1656,29 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
                 }
                 Order::None | Order::Refused => {}
             }
-            if self.limit.limit().is_some() {
-                out.push_str(" LIMIT ($");
-                out.push_str(&next.to_string());
-                out.push_str("::int8)");
-            } else if ending == Ending::One {
-                out.push_str(" LIMIT 1");
-            }
+        }
+        // One row reads `LIMIT 1` whatever the list's limit; a list's
+        // limit is a parameter, under a count and an `EXISTS` too (S15-2).
+        if ending == Ending::One {
+            out.push_str(" LIMIT 1");
+        } else if limited {
+            out.push_str(" LIMIT ($");
+            out.push_str(&next.to_string());
+            out.push_str("::int8)");
         }
         match ending {
             Ending::Exists => out.push(')'),
+            Ending::Count if limited => out.push_str(") t"),
             Ending::Json | Ending::JsonRows => out.push_str(") t"),
             _ => {}
         }
         Ok(())
+    }
+
+    /// Whether the list's limit is `0`, so `fetch_one` and `fetch_opt` find
+    /// no row without sending anything.
+    fn limit_zero(&self) -> bool {
+        self.limit.limit() == Some(&0)
     }
 }
 
@@ -1474,8 +1690,14 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         if matches!(self.order, Order::Refused) {
             return Err(Error::InvalidOrder);
         }
-        let key = self.key(ending);
-        let text = TEXTS.get(&key, |out| self.write(ending, out))?;
+        if let Some(&n) = self.limit.limit()
+            && n < 0
+        {
+            return Err(Error::Config {
+                message: format!("`.limit({n})`: a limit can't be negative").into(),
+            });
+        }
+        let text = TEXTS.get(|k| self.key(ending, k), |out| self.write(ending, out))?;
         let cache = if self.opts.custom {
             Cache::None
         } else {
@@ -1487,7 +1709,7 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
     fn args(&self, ending: Ending) -> Args<'_> {
         let mut a = Args::new();
         self.parts.args(&mut a);
-        if !matches!(ending, Ending::Count | Ending::Exists)
+        if ending != Ending::One
             && let Some(n) = self.limit.limit()
         {
             a.push((n as &(dyn ToSql + Sync), Type::INT8));
@@ -1497,6 +1719,9 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
 
     async fn run_with<K: RowSink>(&self, ending: Ending, sink: K) -> Result<K::Output> {
         let (text, cache) = self.prepare(ending)?;
+        if ending == Ending::One && self.limit_zero() {
+            return sink.finish(0);
+        }
         let args = self.args(ending);
         run(self.conn, &text, &args, cache, sink).await
     }
@@ -1668,7 +1893,7 @@ impl<M: Model, S: RefShape<M>> RowSink for KeptRows<M, S> {
     fn finish(self, _: u64) -> Result<Refs<M, S>> {
         Ok(Refs {
             rows: self.rows,
-            decoders: S::decoders(self.reader),
+            kept: S::kept(self.reader),
             shape: PhantomData,
         })
     }
@@ -1906,13 +2131,15 @@ pub(crate) async fn get_by<C: Conn + ?Sized, M: Model, T, Cap, V: Fits<T> + ?Siz
     value: &V,
 ) -> Result<Option<M>> {
     one_value("get_by", value.is_list())?;
-    let mut k = Key::new();
-    k.word(10);
-    k.str(M::TABLE);
-    k.str(M::SELECT);
-    k.str(column.name());
-    k.str(column.cast());
-    let text = TEXTS.get(&k, |out| {
+    not_null("get_by", column.name(), value.is_null())?;
+    let fill = |k: &mut Key<'_>| {
+        k.word(10);
+        k.str(M::TABLE);
+        k.str(M::SELECT);
+        k.str(column.name());
+        k.str(column.cast());
+    };
+    let text = TEXTS.get(fill, |out| {
         out.push_str("SELECT ");
         out.push_str(M::SELECT);
         out.push_str(" FROM ");
@@ -1951,18 +2178,19 @@ pub(crate) async fn get_where<C: Conn + ?Sized, M: Model, T, Cap>(
     comp: &'static str,
     values: &[&dyn Fits<T>],
 ) -> Result<Option<M>> {
-    let mut k = Key::new();
-    k.word(11);
-    k.str(M::TABLE);
-    k.str(M::SELECT);
-    k.str(column.name());
-    k.str(column.cast());
-    k.str(comp);
-    k.word(values.len());
-    for v in values {
-        k.word(usize::from(v.is_list()));
-    }
-    let text = TEXTS.get(&k, |out| {
+    let fill = |k: &mut Key<'_>| {
+        k.word(11);
+        k.str(M::TABLE);
+        k.str(M::SELECT);
+        k.str(column.name());
+        k.str(column.cast());
+        k.str(comp);
+        k.word(values.len());
+        for v in values {
+            k.word(usize::from(v.is_list()));
+        }
+    };
+    let text = TEXTS.get(fill, |out| {
         out.push_str("SELECT ");
         out.push_str(M::SELECT);
         out.push_str(" FROM ");
@@ -2064,12 +2292,13 @@ impl<M: Reads> Alias<M> {
     /// The table under the alias, for `FROM` or `JOIN`:
     /// `"public"."products" AS "p"`.
     pub fn table(&self) -> Arc<str> {
-        let mut k = Key::new();
-        k.word(20);
-        k.str(M::TABLE);
-        k.str(self.prefix);
+        let fill = |k: &mut Key<'_>| {
+            k.word(20);
+            k.str(M::TABLE);
+            k.str(self.prefix);
+        };
         TEXTS
-            .get(&k, |out| {
+            .get(fill, |out| {
                 out.push_str(M::TABLE);
                 out.push_str(" AS ");
                 push_ident(out, self.prefix);
@@ -2082,13 +2311,14 @@ impl<M: Reads> Alias<M> {
     /// `"p"."id" AS "p.id", "p"."name" AS "p.name"`. A computed column's
     /// expression is written as the model writes it.
     pub fn columns(&self) -> Arc<str> {
-        let mut k = Key::new();
-        k.word(21);
-        k.str(M::TABLE);
-        k.word(M::ITEMS.as_ptr() as usize);
-        k.str(self.prefix);
+        let fill = |k: &mut Key<'_>| {
+            k.word(21);
+            k.str(M::TABLE);
+            k.word(M::ITEMS.as_ptr() as usize);
+            k.str(self.prefix);
+        };
         TEXTS
-            .get(&k, |out| {
+            .get(fill, |out| {
                 for (i, (name, source, cast)) in M::ITEMS.iter().enumerate() {
                     if i > 0 {
                         out.push_str(", ");
@@ -2171,30 +2401,90 @@ mod tests {
         );
     }
 
+    /// The text for a key of `words`, and whether it was built.
+    fn text_of(words: &[usize]) -> (Arc<str>, bool) {
+        let mut built = false;
+        let text = TEXTS
+            .get(
+                |k| {
+                    for w in words {
+                        k.word(*w);
+                    }
+                },
+                |o| {
+                    built = true;
+                    o.push('t');
+                    Ok(())
+                },
+            )
+            .unwrap();
+        (text, built)
+    }
+
     // covers: R-0338, R-0391
     #[test]
     fn a_shape_seen_before_reuses_its_text() {
-        let mut k = Key::new();
-        k.str("SELECT 1 /* reads test */");
-        let built = BUILT.load(Ordering::Relaxed);
-        let a = TEXTS.get(&k, |o| {
-            o.push_str("one");
-            Ok(())
-        });
-        let b = TEXTS.get(&k, |_| panic!("built again"));
-        assert!(Arc::ptr_eq(&a.unwrap(), &b.unwrap()));
-        assert!(BUILT.load(Ordering::Relaxed) > built);
+        let (a, built) = text_of(&[0x5eed_0001, 7]);
+        assert!(built);
+        let (b, built) = text_of(&[0x5eed_0001, 7]);
+        assert!(!built);
+        assert!(Arc::ptr_eq(&a, &b));
         // A key that isn't kept is built each time.
-        let mut u = Key::new();
-        u.unkept();
-        let x = TEXTS.get(&u, |o| {
-            o.push('x');
-            Ok(())
-        });
-        let y = TEXTS.get(&u, |o| {
-            o.push('x');
-            Ok(())
-        });
-        assert!(!Arc::ptr_eq(&x.unwrap(), &y.unwrap()));
+        let unkept = || {
+            TEXTS
+                .get(
+                    |k| k.unkept(),
+                    |o| {
+                        o.push('x');
+                        Ok(())
+                    },
+                )
+                .unwrap()
+        };
+        assert!(!Arc::ptr_eq(&unkept(), &unkept()));
+    }
+
+    // A key longer than the stack's words is kept too, hashed in full and
+    // compared word by word, so a key that differs only past the stack's
+    // words is another shape (S15-4).
+    // covers: R-0338, R-0391
+    #[test]
+    fn a_long_key_is_kept() {
+        let long: Vec<usize> = (0..KEY_WORDS * 3).map(|i| 0x10_0000 + i).collect();
+        let (a, built) = text_of(&long);
+        assert!(built);
+        let (b, built) = text_of(&long);
+        assert!(!built, "a repeat of a long key built its text again");
+        assert!(Arc::ptr_eq(&a, &b));
+        let mut other = long.clone();
+        *other.last_mut().unwrap() += 1;
+        let (c, built) = text_of(&other);
+        assert!(built);
+        assert!(!Arc::ptr_eq(&a, &c));
+        let (_, built) = text_of(&long[..KEY_WORDS + 1]);
+        assert!(built, "a shorter key is another shape");
+    }
+
+    // More shapes than the cap keep the most recently used ones: a hot set
+    // used between batches of shapes seen once is never built again (S15-4).
+    // covers: R-0338, R-0391
+    #[test]
+    fn past_the_cap_the_most_used_shapes_stay() {
+        let hot: Vec<[usize; 2]> = (0..64).map(|i| [0x40_7000, i]).collect();
+        for h in &hot {
+            text_of(h);
+        }
+        let mut cold = 0x50_0000_usize;
+        for _ in 0..(3 * TEXTS_MAX / 128) {
+            for _ in 0..128 {
+                cold += 1;
+                assert!(text_of(&[cold]).1);
+            }
+            for h in &hot {
+                assert!(!text_of(h).1, "a hot shape was built again past the cap");
+            }
+        }
+        let kept = TEXTS.map.lock().unwrap().as_ref().map_or(0, |m| m.len);
+        assert!(kept <= TEXTS_MAX, "{kept} texts kept");
     }
 }

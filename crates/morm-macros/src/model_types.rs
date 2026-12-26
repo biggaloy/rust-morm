@@ -1111,12 +1111,34 @@ pub(crate) fn column_read(marker: &TokenStream, c: &ColDef) -> TokenStream {
     let at = quote!(at);
     let owned = read(c, &ty, &at, false);
     let by_ref = read(c, &ref_ty, &at, false);
+    let owned_as = read(c, &ty, &at, true);
+    let by_ref_as = read(c, &ref_ty, &at, true);
+    let code = read_code(c);
+    let field = &c.path;
     let scope = read_scope();
     let row = quote!(::morm::__private::tokio_postgres::Row);
     quote!(
         impl ::morm::__private::ColumnRead<#ty> for #marker {
             const ITEM: &'static str = #item;
+            const FIELD: &'static str = #field;
             type Ref<'r> = #ref_ty;
+
+            fn accepts(ty: &::morm::__private::tokio_postgres::types::Type) -> bool {
+                #scope
+                ::morm::__private::Probe::<#ty>::accepts::<{ #code }>(ty)
+            }
+
+            fn read_as(row: &#row, at: usize) -> ::morm::Result<#ty> {
+                #scope
+                let value = #owned_as;
+                ::core::result::Result::Ok(value)
+            }
+
+            fn read_ref_as<'r>(row: &'r #row, at: usize) -> ::morm::Result<#ref_ty> {
+                #scope
+                let value = #by_ref_as;
+                ::core::result::Result::Ok(value)
+            }
 
             fn read(row: &#row, at: usize) -> ::morm::Result<#ty> {
                 #scope
