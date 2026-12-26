@@ -47,8 +47,12 @@ pub trait Model: Sized + Send + Sync + 'static {
     // morm-mgr's, and a write maps a 23505 to Unique's field through it (step 14, Q3)
     #[doc(hidden)] const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
     // Step 15 (R-1309): the statement's choice from its row description, None when every
-    // column has the built type (rows read through from_row); #[model] and #[view] write it
+    // column has the built type (rows read through from_row); #[model] and #[view] write it.
+    // __decoders serves rows in SELECT's order only; __decoders_named finds each field's
+    // column by name (any order, extra columns), None when each has the built type or one is
+    // missing (rows read through from_row_named, which names it)
     #[doc(hidden)] fn __decoders(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
+    #[doc(hidden)] fn __decoders_named(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
 }
 // One statement's choice, per field: its column's position and real type, kept with the
 // statement in its cache entry (hidden from_slots; slot(i), slots())
@@ -390,11 +394,14 @@ pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Resu
 // value or a tuple. And #[model] and #[view] implement __private::Reads (ORDER_BY; ITEMS, each
 // read column's name, select-list source and read cast; from_row_at(row, at), for F.alias),
 // __private::Borrowed (type Ref<'r>, the ProductRef; ref_from_row, ref_from_row_as) and
-// __private::ColumnRead<T> on each F marker (ITEM; type Ref<'r>; read, read_ref at a position).
+// __private::ColumnRead<T> on each F marker (ITEM; FIELD, the Rust field's name; type Ref<'r>;
+// accepts; read, read_ref, read_as, read_ref_as at a position).
 // Steps 16, 18, 20 and 22 may rely on them as written: a by-key statement (update, delete,
 // get_for_update, tx.lock) binds its key through __KEY and KeyArg::args, as get does with
-// __GET; a model read runs through run with __private::ModelRead<M>, so it gets R-1309's
-// choice; a select list is built from Reads::ITEMS, so it keeps EA's read casts
+// __GET; a read of rows in M::SELECT's order (step 15's, a RETURNING of the same list) runs
+// through run with __private::ModelRead<M>, and a read by name (step 16's raw::<M>, sql) with
+// __private::ModelReadNamed<M>, so each gets R-1309's choice; a select list is built from
+// Reads::ITEMS, so it keeps EA's read casts
 pub struct Db { /* private */ }                // Conn
 pub struct Tx { /* private */ }                // Conn, tx() is Some(self)
 pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
