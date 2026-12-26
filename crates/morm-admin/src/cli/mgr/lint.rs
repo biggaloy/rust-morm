@@ -12,26 +12,34 @@
 //!   with no `SET search_path` of their own (R-0110);
 //! - the statement findings of the pending migration, the ops from the
 //!   chain to the models, each op's own declared ones included (R-0988).
-//!   With `--url`, only those on tables big enough to matter, by the sizes
-//!   it reads there and `[lint]`'s bounds; `--url` gives sizes and nothing
-//!   else.
+//!   With `--url`, of the lock, rewrite and declared findings only those on
+//!   tables big enough to matter, by the sizes it reads there and
+//!   `[lint]`'s bounds, and those on tables the chain has and that
+//!   database doesn't, which it names on stderr; data lost is reported on
+//!   every table. `--url` gives sizes and nothing else.
 //!
-//! The findings whose keys `[lint] accept` lists are left out (R-1315).
-//! Each other one prints as `<rule>: <subject>: <message>` on stdout, and it
-//! exits `1` when there's any, `0` when there's none. An accepted key that
-//! matched nothing is named on stderr, so it can be dropped.
+//! The findings whose keys `[lint] accept` lists are left out (R-1315),
+//! matched before `--url`'s size filter. Each other one prints as
+//! `<rule>: <subject>: <message>` on stdout, and it exits `1` when there's
+//! any, `0` when there's none. An accepted key that matched nothing is
+//! named on stderr, so it can be dropped.
+//!
+//! A relative `[migrations] dir` is resolved against the Cargo workspace's
+//! root, the same from any member's folder and whichever `morm.toml` was
+//! loaded, and an empty chain is said on stderr, with the folder it read.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use morm_core::config::{Config, Connection};
 use morm_core::manifest::Manifest;
 use morm_migrate::connect::Connector;
 use morm_migrate::lint::{self, Finding, Sizes, Threshold};
+use morm_migrate::schema::QualifiedName;
 use morm_migrate::scratch::{ChainMigration, Scratch};
 use morm_migrate::{diff, plan};
 
-use crate::cli::{Command, fail};
+use crate::cli::{Command, Context, fail};
 
 /// `lint`, in `mgr`'s table.
 pub const COMMAND: Command = Command {
@@ -78,7 +86,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(Args::Lint { url })
 }
 
-fn run(config: &Config, args: &[String]) -> ExitCode {
+fn run(context: &Context, args: &[String]) -> ExitCode {
     let url = match parse(args) {
         Ok(Args::Help) => {
             print!("{USAGE}");
@@ -87,14 +95,26 @@ fn run(config: &Config, args: &[String]) -> ExitCode {
         Ok(Args::Lint { url }) => url,
         Err(e) => return fail(e),
     };
+    let config = match context.config() {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
     let project = match std::env::current_dir() {
         Ok(p) => p,
         Err(e) => return fail(format!("morm-admin mgr lint: the current directory: {e}")),
     };
-    let chain = match chain(&project.join(&config.migrations.dir)) {
+    let root = match crate::mgr::workspace_root(&project) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("morm-admin mgr lint: {e}")),
+    };
+    let dir = migrations_dir(&root, config);
+    let chain = match chain(&dir) {
         Ok(c) => c,
         Err(e) => return fail(format!("morm-admin mgr lint: {e}")),
     };
+    if chain.is_empty() {
+        eprintln!("morm-admin mgr lint: {}", empty_chain(&dir));
+    }
     let manifest = match crate::mgr::manifest(&project) {
         Ok(m) => m,
         Err(e) => return fail(format!("morm-admin mgr lint: {e}")),
@@ -107,12 +127,33 @@ fn run(config: &Config, args: &[String]) -> ExitCode {
         Err(e) => return fail(format!("morm-admin mgr lint: {e}")),
     };
     match runtime.block_on(lint(config, &manifest, &chain, url.as_deref())) {
-        Ok((findings, unused)) => report(&findings, &unused),
+        Ok(linted) => report(&linted),
         Err(e) => {
             eprintln!("morm-admin mgr lint: {e}");
             ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(1))
         }
     }
+}
+
+/// `[migrations] dir`, resolved against the workspace's `root` when it's
+/// relative, so it's the same folder from any member's folder and with
+/// `MORM_CONFIG` naming a `morm.toml` anywhere.
+fn migrations_dir(root: &Path, config: &Config) -> PathBuf {
+    root.join(&config.migrations.dir)
+}
+
+/// What stderr says when the chain in `dir` is empty.
+fn empty_chain(dir: &Path) -> String {
+    let what = if dir.exists() {
+        "holds no migration"
+    } else {
+        "doesn't exist"
+    };
+    format!(
+        "the migration chain is empty: [migrations] dir is {}, which {what}, so lint takes every \
+         model's table as new and reports no risky statement",
+        dir.display()
+    )
 }
 
 /// The migration chain in `dir`, `[migrations] dir`: empty when it holds
@@ -139,15 +180,35 @@ fn chain(dir: &Path) -> Result<Vec<ChainMigration>, String> {
     Ok(Vec::new())
 }
 
-/// Prints each finding and each accepted key that matched none, and gives
-/// exit code `1` when there's any finding.
-fn report(findings: &[Finding], unused: &[String]) -> ExitCode {
+/// What [`lint`] found.
+#[derive(Debug)]
+pub(crate) struct Linted {
+    /// The findings to report.
+    pub findings: Vec<Finding>,
+    /// The `[lint] accept` keys that matched no finding.
+    pub unused: Vec<String>,
+    /// With `--url`, the tables the chain has and that database doesn't,
+    /// whose findings were kept.
+    pub missing: Vec<QualifiedName>,
+}
+
+/// Prints each finding, each accepted key that matched none, and each
+/// table `--url`'s database lacks, and gives exit code `1` when there's
+/// any finding.
+fn report(linted: &Linted) -> ExitCode {
+    let findings = &linted.findings;
     for f in findings {
         println!("{f}");
     }
-    for key in unused {
+    for key in &linted.unused {
         eprintln!(
             "morm-admin mgr lint: [lint] accept lists `{key}`, which matched no finding; drop it"
+        );
+    }
+    for table in &linted.missing {
+        eprintln!(
+            "morm-admin mgr lint: --url's database has no table {table}, which the migration \
+             chain has, so it isn't at the chain's state; that table's findings are kept"
         );
     }
     if findings.is_empty() {
@@ -165,14 +226,16 @@ fn report(findings: &[Finding], unused: &[String]) -> ExitCode {
 /// The findings for `manifest`'s models, less those `[lint] accept` lists,
 /// and the accepted keys that matched none: the model findings, the schema
 /// findings of what the models build on scratch, and the statement findings
-/// of the ops from `chain`, replayed on scratch, to the models; with `url`,
-/// only those on tables big enough to matter by the sizes read there.
+/// of the ops from `chain`, replayed on scratch, to the models. Accepted
+/// keys are matched first; then with `url` the lock, rewrite and declared
+/// findings are kept only on tables big enough to matter by the sizes read
+/// there, or that the chain has and that database lacks.
 pub(crate) async fn lint(
     config: &Config,
     manifest: &Manifest,
     chain: &[ChainMigration],
     url: Option<&str>,
-) -> morm_migrate::Result<(Vec<Finding>, Vec<String>)> {
+) -> morm_migrate::Result<Linted> {
     let scratch = Scratch::from_config(config)?;
     let built = async {
         let before = scratch.chain_schema(chain).await?;
@@ -185,24 +248,27 @@ pub(crate) async fn lint(
     let mut findings = lint::models(&manifest.models);
     findings.extend(lint::schema(&models));
     let plan = plan(diff(&before, &models));
-    let statements = lint::statements(plan.ops());
-    match url {
-        None => findings.extend(statements),
+    findings.extend(lint::statements(plan.ops()));
+    // Accepted keys first, so one for a table `--url` finds small is
+    // still used, not named as matching nothing.
+    let (kept, unused) = lint::accept(findings, &config.lint.accept);
+    let unused = unused.into_iter().map(str::to_owned).collect();
+    let (findings, missing) = match url {
+        None => (kept, Vec::new()),
         Some(url) => {
             let connection = Connection::from_url(url, "--url")?;
             let session = Connector::new(connection)?.open().await?;
             let sizes = Sizes::read(session.client()).await;
             session.close().await;
-            findings.extend(lint::by_size(
-                statements,
-                &sizes?,
-                Threshold::from(&config.lint),
-            ));
+            let sized = lint::by_size(kept, &sizes?, Threshold::from(&config.lint), &before);
+            (sized.findings, sized.missing)
         }
-    }
-    let (kept, unused) = lint::accept(findings, &config.lint.accept);
-    let unused = unused.into_iter().map(str::to_owned).collect();
-    Ok((kept, unused))
+    };
+    Ok(Linted {
+        findings,
+        unused,
+        missing,
+    })
 }
 
 #[cfg(test)]
@@ -228,6 +294,29 @@ mod tests {
         let e = chain(&dir).unwrap_err();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(e.contains("holds migrations"), "{e}");
+    }
+
+    // A relative [migrations] dir is the workspace root's, an absolute one
+    // stays, and an empty chain is said with the folder read.
+    // covers: R-0619
+    #[test]
+    fn the_migrations_dir_is_the_workspace_roots() {
+        let mut config = Config::default();
+        let root = Path::new("/work/space");
+        assert_eq!(
+            migrations_dir(root, &config),
+            Path::new("/work/space/morm-migrations")
+        );
+        config.migrations.dir = "/elsewhere/m".into();
+        assert_eq!(migrations_dir(root, &config), Path::new("/elsewhere/m"));
+        let said = empty_chain(Path::new("/work/space/morm-migrations"));
+        assert!(
+            said.contains("/work/space/morm-migrations, which doesn't exist"),
+            "{said}"
+        );
+        assert!(said.contains("no risky statement"), "{said}");
+        let here = std::env::current_dir().unwrap();
+        assert!(empty_chain(&here).contains("which holds no migration"));
     }
 
     // covers: R-0619

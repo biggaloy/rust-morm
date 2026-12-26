@@ -1386,6 +1386,24 @@ pub fn run(exe: &Path, mgr_dir: &Path, env: &Env) -> Result<Manifest, RunError> 
     Ok(manifest)
 }
 
+/// The root folder of the Cargo workspace `project` is in, with
+/// morm-admin's own environment: the folder of the `Cargo.toml` `cargo
+/// locate-project --workspace` names, the same from any member's folder
+/// and the `workspace_root` [`manifest`] builds in.
+pub fn workspace_root(project: &Path) -> Result<PathBuf, MgrError> {
+    let mut cmd = Env::default().cargo();
+    cmd.args(["locate-project", "--workspace", "--message-format", "plain"])
+        .current_dir(project);
+    let out = stdout_of(cmd, "cargo locate-project --workspace")?;
+    let manifest = PathBuf::from(out.trim_end_matches(['\n', '\r']));
+    manifest.parent().map(Path::to_path_buf).ok_or_else(|| {
+        err(format!(
+            "cargo locate-project --workspace named {}, which has no folder",
+            manifest.display()
+        ))
+    })
+}
+
 /// The manifest of `project`'s models, with morm-admin's own environment.
 pub fn manifest(project: &Path) -> Result<Manifest, MgrError> {
     manifest_with(project, &Env::default())

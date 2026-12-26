@@ -3,9 +3,7 @@
 
 use std::process::ExitCode;
 
-use morm_core::config::Config;
-
-use super::{Command, fail, find, usage};
+use super::{Command, Context, dispatch};
 
 pub mod lint;
 
@@ -19,15 +17,6 @@ pub const COMMAND: Command = Command {
 /// The `mgr` commands.
 pub const COMMANDS: &[Command] = &[lint::COMMAND];
 
-fn run(config: &Config, args: &[String]) -> ExitCode {
-    match args.first().map(String::as_str) {
-        None | Some("--help" | "-h" | "help") => {
-            print!("{}", usage("morm-admin mgr", COMMANDS));
-            ExitCode::SUCCESS
-        }
-        Some(name) => match find("morm-admin mgr", COMMANDS, name) {
-            Ok(command) => (command.run)(config, &args[1..]),
-            Err(e) => fail(e),
-        },
-    }
+fn run(context: &Context, args: &[String]) -> ExitCode {
+    dispatch("morm-admin mgr", COMMANDS, context, args)
 }

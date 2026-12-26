@@ -255,7 +255,7 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     assert_eq!(by_bytes.matters(&small, threshold()), Some(true));
     assert_eq!(by_bytes.matters(&big, threshold()), None);
     let kept = lint::by_size(findings.clone(), &by_bytes, threshold(), &before);
-    assert_eq!(kept.missing, [big.clone()]);
+    assert_eq!(kept.missing, std::slice::from_ref(&big));
     assert!(
         kept.findings
             .iter()

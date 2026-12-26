@@ -102,7 +102,7 @@ fn chain() -> Vec<ChainMigration> {
             StepKind::Tx,
             "CREATE TABLE big (id bigint PRIMARY KEY, n integer);
              CREATE INDEX big_n ON big (n); CREATE INDEX big_n_id ON big (n, id);
-             CREATE TABLE small (id bigint PRIMARY KEY, n integer);",
+             CREATE TABLE small (id bigint PRIMARY KEY, n integer, gone text);",
         )],
     }]
 }
@@ -140,27 +140,31 @@ fn keys(found: &[Finding]) -> Vec<String> {
 async fn lint_reports_the_pending_migration_and_with_url_only_big_tables() {
     let manifest = Manifest::new("mgr", &[&BIG, &SMALL, &ACCOUNT], &[]);
     let model_findings = [
-        "secret-name:account.Password_Hash",
-        "unbounded-decimal:account.balance",
-        "unbounded-decimal:account.history",
+        "secret-name:public.account.Password_Hash",
+        "unbounded-decimal:public.account.balance",
+        "unbounded-decimal:public.account.history",
     ];
 
     // With no --url: every finding, the pending migration's statements on
     // both tables included.
-    let (found, unused) = lint(&config(""), &manifest, &chain(), None).await.unwrap();
-    assert!(unused.is_empty());
+    let linted = lint(&config(""), &manifest, &chain(), None).await.unwrap();
+    assert!(linted.unused.is_empty() && linted.missing.is_empty());
     let mut expected: Vec<String> = model_findings.iter().map(|k| (*k).to_owned()).collect();
     expected.extend([
+        "data-loss:drop_column public.small.gone".to_owned(),
         "redundant-index:public.big.big_n".to_owned(),
-        "table-rewrite:set_type public.big".to_owned(),
-        "table-rewrite:set_type public.small".to_owned(),
+        "table-rewrite:set_type public.big.n".to_owned(),
+        "table-rewrite:set_type public.small.n".to_owned(),
     ]);
     expected.sort();
-    assert_eq!(keys(&found), expected, "{found:#?}");
+    assert_eq!(keys(&linted.findings), expected, "{linted:#?}");
 
     // With an empty chain the models are all new: creating a table rewrites
     // nothing.
-    let (found, _) = lint(&config(""), &manifest, &[], None).await.unwrap();
+    let found = lint(&config(""), &manifest, &[], None)
+        .await
+        .unwrap()
+        .findings;
     assert!(
         !found.iter().any(|f| f.rule == lint::Rule::TableRewrite),
         "{found:#?}"
@@ -186,38 +190,79 @@ async fn lint_reports_the_pending_migration_and_with_url_only_big_tables() {
     // [lint]'s bounds, lowered so the small table matters too; and an
     // accepted finding with a key that matches none.
     let settings = "big_table_rows = 1\naccept = [\"redundant-index:public.big.big_n\", \
-                    \"data-loss:drop_column public.gone\"]";
+                    \"data-loss:drop_column public.gone.x\"]";
     let set = lint(&config(settings), &manifest, &chain(), Some(&url)).await;
+    // The default bounds, and an accepted key for the small table's
+    // rewrite: matched before the size filter, so it's used.
+    let small_rewrite = "table-rewrite:set_type public.small.n";
+    let settings = format!("accept = [\"{small_rewrite}\"]");
+    let accepted_small = lint(&config(&settings), &manifest, &chain(), Some(&url)).await;
+    // A database that isn't at the chain's state: it has neither table.
+    let empty = scratch.create().await.unwrap();
+    let empty_url = socket_url(empty.name());
+    let not_there = lint(&config(""), &manifest, &chain(), Some(&empty_url)).await;
+    empty.drop().await.unwrap();
     live.drop().await.unwrap();
     scratch.finish().await.unwrap();
 
-    let (found, _) = default.unwrap();
-    let keys_default = keys(&found);
+    let linted = default.unwrap();
+    assert!(linted.missing.is_empty());
+    let keys_default = keys(&linted.findings);
     assert!(
-        keys_default.contains(&"table-rewrite:set_type public.big".to_owned()),
+        keys_default.contains(&"table-rewrite:set_type public.big.n".to_owned()),
         "{keys_default:#?}"
     );
     assert!(
-        !keys_default.iter().any(|k| k.contains("public.small")),
-        "a small table's statement findings are left out: {keys_default:#?}"
+        !keys_default.contains(&small_rewrite.to_owned()),
+        "a small table's rewrite is left out: {keys_default:#?}"
+    );
+    // Data lost is reported whatever the table's size.
+    assert!(
+        keys_default.contains(&"data-loss:drop_column public.small.gone".to_owned()),
+        "{keys_default:#?}"
     );
     for k in model_findings {
         assert!(keys_default.contains(&k.to_owned()), "{k}");
     }
     assert!(keys_default.contains(&"redundant-index:public.big.big_n".to_owned()));
 
-    let (found, unused) = set.unwrap();
-    let keys_set = keys(&found);
+    let linted = set.unwrap();
+    let keys_set = keys(&linted.findings);
     assert!(
-        keys_set.contains(&"table-rewrite:set_type public.small".to_owned()),
+        keys_set.contains(&small_rewrite.to_owned()),
         "{keys_set:#?}"
     );
     assert!(
         !keys_set.contains(&"redundant-index:public.big.big_n".to_owned()),
         "{keys_set:#?}"
     );
-    assert_eq!(unused, ["data-loss:drop_column public.gone"]);
+    assert_eq!(linted.unused, ["data-loss:drop_column public.gone.x"]);
+    assert_eq!(report(&linted), ExitCode::from(1));
 
-    assert_eq!(report(&found, &unused), ExitCode::from(1));
-    assert_eq!(report(&[], &unused), ExitCode::SUCCESS);
+    let linted = accepted_small.unwrap();
+    assert!(linted.unused.is_empty(), "{linted:#?}");
+    assert!(!keys(&linted.findings).contains(&small_rewrite.to_owned()));
+
+    // Every table the chain has is missing there, so their findings are
+    // kept, and named.
+    let linted = not_there.unwrap();
+    let big = QualifiedName::new("public", "big");
+    let small = QualifiedName::new("public", "small");
+    let mut missing = linted.missing.clone();
+    missing.sort();
+    assert_eq!(missing, [big, small], "{linted:#?}");
+    let keys_missing = keys(&linted.findings);
+    for k in ["table-rewrite:set_type public.big.n", small_rewrite] {
+        assert!(
+            keys_missing.contains(&k.to_owned()),
+            "{k} in {keys_missing:#?}"
+        );
+    }
+
+    let quiet = Linted {
+        findings: Vec::new(),
+        unused: vec!["x:y".to_owned()],
+        missing: Vec::new(),
+    };
+    assert_eq!(report(&quiet), ExitCode::SUCCESS);
 }

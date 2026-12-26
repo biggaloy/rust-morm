@@ -18,7 +18,10 @@ fn a_security_definer_function_needs_its_own_search_path() {
         config: config.iter().map(|c| (*c).to_owned()).collect(),
     };
     assert!(security_definer_without_path(&routine(true, &[])));
-    assert!(security_definer_without_path(&routine(true, &["work_mem=64MB"])));
+    assert!(security_definer_without_path(&routine(
+        true,
+        &["work_mem=64MB"]
+    )));
     assert!(!security_definer_without_path(&routine(
         true,
         &["search_path=pg_catalog, pg_temp"]
