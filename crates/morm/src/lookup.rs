@@ -238,6 +238,9 @@ impl Types {
         route: Route,
         prefix: Option<&str>,
     ) -> Result<(), Failed> {
+        if !preparable(text) {
+            return Ok(());
+        }
         let before = match route {
             Route::Direct => HashMap::new(),
             Route::Pooled => {
@@ -303,6 +306,14 @@ impl Types {
         before: &HashMap<String, String>,
         ours: &mut Vec<String>,
     ) -> Result<(), Failed> {
+        // Only a statement `PREPARE` takes is described: anything else, a
+        // utility such as `LOCK`, `SET` or `ROLLBACK`, whose result if any
+        // is built in, runs as it is, so a describe never fails where the
+        // run itself wouldn't, as inside a transaction, where its error
+        // would end the transaction.
+        if !preparable(text) {
+            return Err(Failed::Unpreparable);
+        }
         let name = format!(
             "_morm_describe_{}",
             DESCRIBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -325,7 +336,10 @@ impl Types {
         // built in, and the run itself reports a real syntax error.
         if let Err(e) = client.query_typed(&sql, &[]).await {
             return Err(match e.code() {
-                Some(&tokio_postgres::error::SqlState::SYNTAX_ERROR) => Failed::Unpreparable,
+                Some(
+                    &tokio_postgres::error::SqlState::SYNTAX_ERROR
+                    | &tokio_postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION,
+                ) => Failed::Unpreparable,
                 _ => Failed::Pg(e),
             });
         }
@@ -410,6 +424,57 @@ impl Types {
             client.simple_query(&put).await?;
         }
         Ok(())
+    }
+}
+
+/// Whether `text` is a statement `PREPARE` takes: its first word, after
+/// white space, comments and opening parentheses, is `SELECT`, `WITH`,
+/// `VALUES`, `TABLE`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`.
+fn preparable(text: &str) -> bool {
+    let mut rest = text;
+    loop {
+        let t = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+        if let Some(after) = t.strip_prefix("--") {
+            rest = after.split_once('\n').map_or("", |(_, r)| r);
+        } else if let Some(after) = t.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, r)| r);
+        } else {
+            rest = t;
+            break;
+        }
+    }
+    let word: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    ["SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE"]
+        .iter()
+        .any(|k| word.eq_ignore_ascii_case(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preparable;
+
+    // covers: R-0716
+    #[test]
+    fn only_a_statement_prepare_takes_is_described() {
+        for text in [
+            "SELECT 1",
+            "  /* t */ -- x\n (select 1)",
+            "WITH a AS (SELECT 1) SELECT * FROM a",
+            "values (1)",
+            "INSERT INTO t VALUES (1) RETURNING *",
+            "update t set a = 1",
+            "DELETE FROM t",
+            "MERGE INTO t USING s ON true WHEN MATCHED THEN DO NOTHING",
+            "TABLE t",
+        ] {
+            assert!(preparable(text), "{text}");
+        }
+        for text in ["BEGIN", "ROLLBACK", "LOCK TABLE r", "SET x = 1", "EXPLAIN SELECT 1", "SHOW x", "", "/* open"] {
+            assert!(!preparable(text), "{text}");
+        }
     }
 }
 
