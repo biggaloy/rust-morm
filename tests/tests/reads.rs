@@ -1283,7 +1283,12 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns() {
     let db = s.db("max = 1\n").await;
     let one = tokio::time::timeout(
         bound,
-        db.select::<Big>().filter().custom_plan().order().all().fetch(),
+        db.select::<Big>()
+            .filter()
+            .custom_plan()
+            .order()
+            .all()
+            .fetch(),
     )
     .await
     .expect("the unnamed run hung")
@@ -1310,7 +1315,10 @@ async fn a_none_key_is_refused_before_anything_is_sent() {
             // The fragment it suggests names the column quoted, as a Rust
             // string literal, so a name in upper case or a reserved word
             // reads right too (S15-18).
-            assert!(message.contains(r#"q("\"note\" IS NULL", &[])"#), "{message}");
+            assert!(
+                message.contains(r#"q("\"note\" IS NULL", &[])"#),
+                "{message}"
+            );
         }
         other => panic!("{want}: {other:?}"),
     };

@@ -502,7 +502,13 @@ async fn before_unnamed<P: Params + ?Sized>(
             let prefix = machine.marker_text();
             let described = slot
                 .types
-                .describe(client, q.text, &carriers(q.params), route, prefix.as_deref())
+                .describe(
+                    client,
+                    q.text,
+                    &carriers(q.params),
+                    route,
+                    prefix.as_deref(),
+                )
                 .await;
             match described {
                 Ok(()) | Err(crate::lookup::Failed::Unpreparable) => Ok(()),

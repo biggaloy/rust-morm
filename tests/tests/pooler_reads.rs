@@ -476,8 +476,14 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
     let db = pool(&host, &port, false, 1).await;
     let mut pids = BTreeSet::new();
     for (sql, ty) in [
-        ("SELECT id, never, pg_backend_pid() FROM big ORDER BY id", "never"),
-        ("SELECT id, mood, pg_backend_pid() FROM big ORDER BY id", "mood"),
+        (
+            "SELECT id, never, pg_backend_pid() FROM big ORDER BY id",
+            "never",
+        ),
+        (
+            "SELECT id, mood, pg_backend_pid() FROM big ORDER BY id",
+            "mood",
+        ),
     ] {
         for _ in 0..4 {
             let rows = raw_rows(&db, sql, which).await;
