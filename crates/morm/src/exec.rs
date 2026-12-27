@@ -479,7 +479,6 @@ async fn before_unnamed<P: Params + ?Sized>(
         (true, true) => Route::Pooled,
         (true, false) => Route::Pinned,
     };
-    let prefix = machine.marker_text();
     let pg = |error| Fail::Pg {
         error,
         cached: false,
@@ -489,12 +488,18 @@ async fn before_unnamed<P: Params + ?Sized>(
     match lookups {
         // Behind a pooler with the caches off such a model was refused.
         Some(_) if route == Route::Pinned => Ok(()),
-        Some(list) => slot
-            .types
-            .known(client, list, prefix.as_deref())
-            .await
-            .map_err(pg),
+        // The common case, a model whose types this connection has looked
+        // up, costs one set lookup and allocates nothing.
+        Some(list) if slot.types.handled(list) => Ok(()),
+        Some(list) => {
+            let prefix = machine.marker_text();
+            slot.types
+                .known(client, list, prefix.as_deref())
+                .await
+                .map_err(pg)
+        }
         None => {
+            let prefix = machine.marker_text();
             let described = slot
                 .types
                 .describe(client, q.text, &carriers(q.params), route, prefix.as_deref())

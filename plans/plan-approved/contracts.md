@@ -53,6 +53,9 @@ pub trait Model: Sized + Send + Sync + 'static {
     // missing (rows read through from_row_named, which names it)
     #[doc(hidden)] fn __decoders(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
     #[doc(hidden)] fn __decoders_named(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
+    // S15-14: each read column's type, by __private::lookup_type, when it has no read cast,
+    // that the driver must know before an unnamed run; #[model] and #[view] write Some
+    #[doc(hidden)] const __LOOKUPS: Option<&'static [&'static str]> = None;
 }
 // One statement's choice, per field: its column's position and real type, kept with the
 // statement in its cache entry (hidden from_slots; slot(i), slots())
@@ -388,6 +391,8 @@ pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Resu
     // chosen before the first row; false (another model's choice) makes run choose again
     #[doc(hidden)] fn choose(&self, columns: &[tokio_postgres::Column]) -> __private::Choice { .. }
     #[doc(hidden)] fn chosen(&mut self, choice: &__private::Choice) -> bool { true }
+    // S15-14: a model's __LOOKUPS; None (raw SQL) makes an unnamed run describe it first
+    #[doc(hidden)] fn lookups(&self) -> Option<&'static [&'static str]> { None }
 }
 // Step 15, hidden: KeyArg<K> also has type Args<'s>: Params and args(&self, carriers) -> Args,
 // each value as a convert::Field with its key column's carrier (from HasPk::__KEY), for one

@@ -1244,7 +1244,7 @@ async fn a_capped_count_keeps_the_uncapped_counts_plan() {
 // and a model's `.custom_plan()` read of a hand-written type read in binary
 // (`READ_AS = ""`), whose type the connection looks up first. Before S15-14
 // tokio-postgres looked each up mid-result and never returned.
-// covers: R-1220, R-0393, R-1314
+// covers: T-0349, R-0716, R-0393, R-1314
 #[tokio::test]
 async fn an_unnamed_run_of_a_type_never_looked_up_returns() {
     let (s, _) = setup("lookups", "").await;
@@ -1307,7 +1307,10 @@ async fn a_none_key_is_refused_before_anything_is_sent() {
         Err(Error::InvalidQuery { call, message }) => {
             assert_eq!(call, want, "{message}");
             assert!(message.contains("`note`"), "{message}");
-            assert!(message.contains("IS NULL"), "{message}");
+            // The fragment it suggests names the column quoted, as a Rust
+            // string literal, so a name in upper case or a reserved word
+            // reads right too (S15-18).
+            assert!(message.contains(r#"q("\"note\" IS NULL", &[])"#), "{message}");
         }
         other => panic!("{want}: {other:?}"),
     };

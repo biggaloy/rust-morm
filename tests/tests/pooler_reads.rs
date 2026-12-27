@@ -1,6 +1,6 @@
 //! Step 15 behind PgBouncer, in the `pooler` job: reads of columns whose
 //! types aren't built in, with no prepared statements (T-0304, T-0348,
-//! R-1314), and unnamed runs of types never looked up (R-1220). Changes run
+//! R-1314), and unnamed runs of types never looked up (T-0349, R-0716). Changes run
 //! straight on Postgres, by `MORM_TEST_DIRECT_DSN`.
 //!
 //! Which PgBouncer: with `MORM_TEST_PGBOUNCER_CACHES=off`, 1.20.1, which
@@ -461,7 +461,7 @@ async fn raw_rows(db: &Db, sql: &str, which: &str) -> Vec<tokio_postgres::Row> {
 // caches on (1.26.1), both the raw read and the model's `.custom_plan()`
 // read return. Before S15-14 tokio-postgres looked each type up mid-result
 // and never returned.
-// covers: R-1220, R-1314
+// covers: T-0349, R-0716, R-1314
 #[tokio::test]
 async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
     let _serial = SERIAL.lock().await;

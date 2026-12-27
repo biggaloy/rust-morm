@@ -957,11 +957,15 @@ fn not_null(call: &'static str, column: &'static str, is_null: bool) -> Result<(
     if !is_null {
         return Ok(());
     }
+    // The column as the fragment must name it, quoted as Postgres reads a
+    // name in upper case or a reserved word, written as a Rust string
+    // literal (S15-18).
+    let quoted = quote_ident(column).replace('"', "\\\"");
     Err(Error::InvalidQuery {
         call,
         message: format!(
             "column `{column}` was given `None`, and `= NULL` matches no row: \
-             read the rows where it's NULL with `select().filter().q(\"{column} IS NULL\", &[])`, \
+             read the rows where it's NULL with `select().filter().q(\"{quoted} IS NULL\", &[])`, \
              or one of them with `get_where(column, \"IS NULL\", &[])`"
         )
         .into(),

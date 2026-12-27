@@ -1,4 +1,4 @@
-//! Result types looked up before an unnamed run reads rows (S15-14, R-1220).
+//! Result types looked up before an unnamed run reads rows (S15-14, R-0716).
 //!
 //! tokio-postgres's `query_typed` looks a result column's type it doesn't
 //! know up when the row description arrives, through statements of its own
@@ -174,6 +174,12 @@ const RESULT_TYPES: &str = "WITH RECURSIVE d(t) AS ( \
      JOIN pg_catalog.pg_namespace n ON n.oid = y.typnamespace WHERE y.typtype <> 'd'";
 
 impl Types {
+    /// Whether the driver knows every type in a model's `list` on this
+    /// connection.
+    pub(crate) fn handled(&self, list: &'static [&'static str]) -> bool {
+        self.handled.contains(&key(list))
+    }
+
     /// Makes sure the driver knows every type in a model's `list` before an
     /// unnamed run on `client` reads rows: once per list per connection.
     pub(crate) async fn known(

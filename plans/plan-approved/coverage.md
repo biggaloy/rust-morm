@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1315 requirements, 348 test obligations.
+Totals: 1315 requirements, 349 test obligations.
 
 ## Requirements
 
@@ -1678,3 +1678,4 @@ Totals: 1315 requirements, 348 test obligations.
 | T-0346 | trybuild | 56 | `#[pg_composite(sql = "..")]` is checked against its field's type: an instant on `date` or… |
 | T-0347 | integration | 15 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |
 | T-0348 | integration | 15 | **Columns of a type that isn't built in behind a caches-off pooler, in the `pooler` job:**… |
+| T-0349 | integration | 14 | **An unnamed run of a type never looked up returns, on Postgres 15–18 and in the `pooler` … |
