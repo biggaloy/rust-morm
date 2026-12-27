@@ -1160,6 +1160,7 @@ fn backfill_object(op: &Op, before: &Schema) -> Option<(QualifiedName, Object)> 
             table,
             name,
             column,
+            ..
         } if before.tables.contains_key(table)
             && column.not_null
             && column.default.is_none()

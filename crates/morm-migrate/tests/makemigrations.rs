@@ -1673,7 +1673,271 @@ async fn a_column_rename_carries_the_names_morm_gave_it() {
         );
     }
     std::fs::remove_dir_all(dir).unwrap();
+
+    // S32-1: a check whose own name merely matches a renamed column keeps
+    // it: one on another column, and one on that column the model still
+    // names as it was. The migration is the column's rename alone.
+    for check in ["amount > 0", "price > 0"] {
+        let dir = temp("rename-own-check");
+        hand(
+            &dir,
+            "0001_init",
+            "s0",
+            None,
+            &format!(
+                "CREATE TABLE t (id bigint PRIMARY KEY, price integer, amount integer, \
+                 CONSTRAINT \"__CHK_t_price__\" CHECK ({check}));"
+            ),
+            "DROP TABLE t;",
+        );
+        let renamed = check.replace("price", "cost");
+        let t = model(
+            "t",
+            vec![
+                id_col(),
+                was(col("cost", "integer", true), "price"),
+                col("amount", "integer", true),
+            ],
+        )
+        .check("__CHK_t_price__", leak(format!("CHECK ({renamed})")));
+        let out = mm(&config(""), &dir, &manifest(vec![t]), plan(Options::default())).await;
+        assert_eq!(out.exit_code(), 0, "{check}: {out:#?}");
+        assert!(
+            out.up.contains("RENAME COLUMN \"price\" TO \"cost\""),
+            "{}",
+            out.up
+        );
+        assert_eq!(out.up.matches(" RENAME ").count(), 1, "{check}: {}", out.up);
+        for word in ["CONSTRAINT", "DROP ", "ADD "] {
+            assert!(!out.up.contains(word), "{check}: {}", out.up);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
+// S32-2: "up reaches the models exactly" compares every object the models
+// build, not only tables: `serial` becoming `bigserial` widens the column's
+// sequence too, to `bigint` and its maximum, and its down narrows it back;
+// an enum's added label, which no op of this step makes, is refused, naming
+// the type, never written or reported as nothing to do.
+// covers: R-0590, R-0589
+#[tokio::test]
+async fn up_reaches_every_object_the_models_declare() {
+    let cfg = config(
+        "[lint]\naccept = [\"table-rewrite:set_type public.t.n\", \
+         \"table-rewrite:add_column public.t.o\"]\n",
+    );
+    let dir = temp("reach");
+    hand(
+        &dir,
+        "0001_init",
+        "r0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, n serial);",
+        "DROP TABLE t;",
+    );
+    let wide = manifest(vec![model(
+        "t",
+        vec![id_col(), col("n", "bigserial", false)],
+    )]);
+    let out = mm(&cfg, &dir, &wide, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.up
+            .contains("ALTER SEQUENCE \"public\".\"t_n_seq\" AS bigint"),
+        "{}",
+        out.up
+    );
+    assert!(
+        out.down
+            .contains("ALTER SEQUENCE \"public\".\"t_n_seq\" AS integer"),
+        "{}",
+        out.down
+    );
+    let db = common::database("").await;
+    let client = db.session().client();
+    for (up, _, _) in read(&dir) {
+        client.batch_execute(&files_sql(&up)).await.unwrap();
+    }
+    let row = client
+        .query_one(
+            "SELECT format_type(seqtypid, NULL), seqmax FROM pg_sequence \
+             WHERE seqrelid = 'public.t_n_seq'::regclass",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "bigint");
+    assert_eq!(row.get::<_, i64>(1), i64::MAX);
+    // Rows go in past 2^31.
+    client
+        .batch_execute(
+            "SELECT setval('public.t_n_seq', 2147483647); INSERT INTO t (id) VALUES (1)",
+        )
+        .await
+        .unwrap();
+    // A new table with a `serial` column, and a `serial` column added to
+    // one: each sequence is made before its column and owned by it, and
+    // goes with it in the down.
+    let more = manifest(vec![
+        model(
+            "t",
+            vec![
+                id_col(),
+                col("n", "bigserial", false),
+                col("o", "serial", false),
+            ],
+        ),
+        model("s", vec![id_col(), col("k", "serial", false)]),
+    ]);
+    let out = mm(&cfg, &dir, &more, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    for made in [
+        "CREATE SEQUENCE \"public\".\"s_k_seq\" AS integer",
+        "ALTER SEQUENCE \"public\".\"s_k_seq\" OWNED BY \"public\".\"s\".\"k\"",
+        "CREATE SEQUENCE \"public\".\"t_o_seq\" AS integer",
+        "ALTER SEQUENCE \"public\".\"t_o_seq\" OWNED BY \"public\".\"t\".\"o\"",
+    ] {
+        assert!(out.up.contains(made), "no {made:?} in {}", out.up);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // An enum's added label: refused, naming the type and the managed
+    // enums' steps, and nothing is written.
+    let dir = temp("reach-enum");
+    hand(
+        &dir,
+        "0001_init",
+        "e0",
+        None,
+        "CREATE TYPE mood AS ENUM ('sad', 'ok');
+         CREATE TABLE t (id bigint PRIMARY KEY, m mood);",
+        "DROP TABLE t; DROP TYPE mood;",
+    );
+    let more = manifest(vec![model(
+        "t",
+        vec![
+            id_col(),
+            labels(col("m", "public.mood", true), &["sad", "ok", "happy"]),
+        ],
+    )]);
+    let out = mm(&cfg, &dir, &more, Options::default()).await;
+    assert_eq!(out.status, Status::Refused, "{out:#?}");
+    assert_eq!(out.exit_code(), 2);
+    assert!(
+        out.refusals
+            .iter()
+            .any(|r| r.contains("enum public.mood differs") && r.contains("steps 51 and 57")),
+        "{out:#?}"
+    );
+    assert_eq!(files::read_chain(&dir).unwrap().len(), 1, "nothing written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// S32-3 (owner: the down restores them): a dropped table's triggers, their
+// comment and state, its policies, rules, extended statistics, grants (an
+// owner's revoke among them), its sequence's grants, a column's settings,
+// its replica identity and its publication, and a dropped column's grant,
+// are made again by the down from what the catalog held, so the proof
+// passes and the migration is written; what the down can't make again, a
+// partition's place under its parent, is refused, naming it and how to go
+// on.
+// covers: R-0591, R-0589
+#[tokio::test]
+async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
+    common::role("morm_mm_reader", "NOLOGIN").await;
+    let cfg = config("");
+    let dir = temp("attached");
+    hand(
+        &dir,
+        "0001_init",
+        "a0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, b text);
+         GRANT SELECT (b) ON t TO morm_mm_reader;
+         CREATE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS
+         $f$ BEGIN RETURN NEW; END $f$;
+         CREATE TABLE u (id bigint PRIMARY KEY, n serial, v integer, w integer);
+         CREATE TRIGGER u_stamp BEFORE UPDATE ON u FOR EACH ROW EXECUTE FUNCTION stamp();
+         CREATE TRIGGER u_off AFTER INSERT ON u FOR EACH ROW EXECUTE FUNCTION stamp();
+         ALTER TABLE u DISABLE TRIGGER u_off;
+         COMMENT ON TRIGGER u_stamp ON u IS 'stamps';
+         GRANT SELECT, INSERT ON u TO morm_mm_reader;
+         GRANT USAGE ON SEQUENCE u_n_seq TO morm_mm_reader;
+         REVOKE TRUNCATE ON u FROM CURRENT_USER;
+         CREATE POLICY u_p ON u FOR SELECT TO morm_mm_reader USING (v > 0);
+         CREATE RULE u_r AS ON DELETE TO u DO ALSO NOTIFY u_gone;
+         CREATE STATISTICS u_s (dependencies) ON v, w FROM u;
+         ALTER TABLE u ALTER COLUMN v SET STATISTICS 500;
+         ALTER TABLE u REPLICA IDENTITY FULL;
+         CREATE PUBLICATION morm_mm_pub FOR TABLE u;",
+        "DROP PUBLICATION morm_mm_pub; DROP TABLE u; DROP FUNCTION stamp(); DROP TABLE t;",
+    );
+    let models = manifest(vec![model("t", vec![id_col()])]);
+    let first = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    assert_eq!(first.exit_code(), 3, "{first:#?}");
+    let mut answers = Vec::new();
+    for d in first.open() {
+        assert_eq!(d.kind, "lossy", "{d:?}");
+        answers.push(format!("{}=accept", d.id));
+    }
+    let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, &models, answered(&refs)).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    for made in [
+        "CREATE TRIGGER u_stamp BEFORE UPDATE ON public.u",
+        "CREATE TRIGGER u_off AFTER INSERT ON public.u",
+        "ALTER TABLE \"public\".\"u\" DISABLE TRIGGER \"u_off\"",
+        "COMMENT ON TRIGGER \"u_stamp\" ON \"public\".\"u\" IS 'stamps'",
+        "CREATE POLICY \"u_p\" ON \"public\".\"u\" AS PERMISSIVE FOR SELECT TO morm_mm_reader",
+        "CREATE RULE u_r AS",
+        "CREATE STATISTICS public.u_s (dependencies) ON v, w FROM public.u",
+        "ALTER TABLE \"public\".\"u\" ALTER COLUMN \"v\" SET STATISTICS 500",
+        "ALTER TABLE \"public\".\"u\" REPLICA IDENTITY FULL",
+        "ALTER PUBLICATION \"morm_mm_pub\" ADD TABLE \"public\".\"u\"",
+        "REVOKE ALL ON TABLE \"public\".\"u\" FROM CURRENT_USER",
+        "GRANT SELECT ON TABLE \"public\".\"u\" TO morm_mm_reader",
+        "GRANT USAGE ON SEQUENCE public.u_n_seq TO morm_mm_reader",
+        "GRANT SELECT (\"b\") ON TABLE \"public\".\"t\" TO morm_mm_reader",
+    ] {
+        assert!(out.down.contains(made), "no {made:?} in\n{}", out.down);
+    }
+    assert!(
+        out.up.contains("DROP TRIGGER \"u_stamp\" ON \"public\".\"u\""),
+        "{}",
+        out.up
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // A partition the models drop: the down would make it again as a plain
+    // table, so it's refused, naming it.
+    let dir = temp("attached-partition");
+    hand(
+        &dir,
+        "0001_init",
+        "a1",
+        None,
+        "CREATE TABLE pp (id bigint NOT NULL) PARTITION BY RANGE (id);
+         CREATE TABLE pp1 PARTITION OF pp FOR VALUES FROM (0) TO (10);",
+        "DROP TABLE pp;",
+    );
+    let mut pp = model("pp", vec![id_col()]);
+    pp.meta.primary_key = &[];
+    let models = manifest(vec![pp]);
+    let first = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    let answers: Vec<String> = first.open().map(|d| format!("{}=accept", d.id)).collect();
+    let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, &models, plan(answered(&refs))).await;
+    assert_eq!(out.exit_code(), 2, "{out:#?}");
+    assert!(
+        out.refusals
+            .iter()
+            .any(|r| r.contains("\"public\".\"pp1\" is a partition or inheritance child")
+                && r.contains("makemigrations --empty")),
+        "{out:#?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // Step 32's question 6: `meta.json` records the down's effect on data
 // beside the up's, under the checksum, so `rollback` knows a lossy down
 // with the files gone: a widening's down narrows, and loses what doesn't

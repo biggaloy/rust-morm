@@ -478,11 +478,13 @@ fn every_kind() -> Vec<Op> {
         OpKind::CreateTable {
             name: t.clone(),
             table: table(&[("a", c.clone())]),
+            sequences: Vec::new(),
         },
         OpKind::AddColumn {
             table: t.clone(),
             name: "a".into(),
             column: c.clone(),
+            sequences: Vec::new(),
         },
         OpKind::SetType {
             table: t.clone(),
@@ -778,6 +780,7 @@ fn each_op_declares_its_data_effect() {
             table: t.clone(),
             name: "a".into(),
             column: c,
+            sequences: Vec::new(),
         })
     };
     assert_eq!(drop(col("integer")).data_effect(), DataEffect::Lossy);
@@ -887,10 +890,12 @@ fn a_step_locks_each_table_once_at_its_strongest_mode() {
         table: q("a"),
         name: "y".into(),
         column: col("integer"),
+        sequences: Vec::new(),
     });
     let create = Op::new(OpKind::CreateTable {
         name: q("c"),
         table: table(&[]),
+        sequences: Vec::new(),
     });
     let p = plan(vec![comment, fk, drop, create]);
     assert_eq!(

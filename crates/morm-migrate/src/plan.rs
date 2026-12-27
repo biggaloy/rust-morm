@@ -123,6 +123,7 @@ impl Order {
                 table: t,
                 name,
                 column,
+                ..
             } = op.kind()
                 && t == table
                 && column.generated.is_none()

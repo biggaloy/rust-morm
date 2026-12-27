@@ -25,7 +25,8 @@ use morm_core::meta::ConstraintKind as MetaKind;
 
 use crate::error::{Error, Result};
 use crate::ops::{
-    ColumnType, CommentTarget, IdentitySwap, Op, OpKind, identifier, integer_rank, references,
+    ColumnType, CommentTarget, IdentitySwap, Op, OpKind, OwnedSequence, identifier, integer_rank,
+    references,
 };
 use crate::schema::{
     Column, Constraint, ConstraintKind, Identity, Key, QualifiedName, Schema, Sequence, Table,
@@ -94,6 +95,7 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
                 push(OpKind::CreateTable {
                     name: name.clone(),
                     table: plain,
+                    sequences: OwnedSequence::of(after, name, None),
                 });
                 for (c, constraint) in keys {
                     push(OpKind::AddConstraint {
@@ -153,6 +155,7 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
             push(OpKind::DropTable {
                 name: name.clone(),
                 table: plain,
+                sequences: OwnedSequence::of(before, name, None),
             });
         }
     }
@@ -334,6 +337,7 @@ fn table_ops(
                 table: name.clone(),
                 name: c.clone(),
                 column: col.clone(),
+                sequences: OwnedSequence::of(after, name, Some(c)),
             });
             continue;
         };
@@ -390,6 +394,7 @@ fn table_ops(
                 table: name.clone(),
                 name: c.clone(),
                 column: col.clone(),
+                sequences: OwnedSequence::of(before, name, Some(c)),
             });
         }
     }

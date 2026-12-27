@@ -91,6 +91,9 @@ pub enum OpKind {
         name: QualifiedName,
         /// Its definition, with no foreign keys.
         table: Table,
+        /// The sequences its columns own, `serial`'s, made before it and
+        /// owned by their columns after (S32-2).
+        sequences: Vec<OwnedSequence>,
     },
     /// `DROP TABLE`, never with `CASCADE`. Its foreign keys, and those that
     /// reference it, are dropped first, by ops of their own.
@@ -99,6 +102,9 @@ pub enum OpKind {
         name: QualifiedName,
         /// Its definition, with no foreign keys, which the inverse builds.
         table: Table,
+        /// The sequences its columns own, which the drop takes with it and
+        /// the inverse makes again.
+        sequences: Vec<OwnedSequence>,
     },
     /// `ADD COLUMN`.
     AddColumn {
@@ -108,6 +114,9 @@ pub enum OpKind {
         name: String,
         /// Its definition.
         column: Column,
+        /// The sequence it owns, `serial`'s, made before it and owned by it
+        /// after (S32-2).
+        sequences: Vec<OwnedSequence>,
     },
     /// `DROP COLUMN`.
     DropColumn {
@@ -117,6 +126,9 @@ pub enum OpKind {
         name: String,
         /// Its definition, which the inverse adds back.
         column: Column,
+        /// The sequence it owns, which the drop takes with it and the
+        /// inverse makes again.
+        sequences: Vec<OwnedSequence>,
     },
     /// `ALTER COLUMN ... DROP EXPRESSION`: a generated column becomes a
     /// plain one and keeps its values. Postgres 18 has no `DROP EXPRESSION`
@@ -462,6 +474,71 @@ pub enum OpKind {
         /// `true` on the inverse, which makes them again.
         restores: bool,
     },
+}
+
+/// A sequence a column owns, `OWNED BY`, as `serial` makes one: made with
+/// its table or column, before it, since the column's default names it, and
+/// owned by the column after (S32-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedSequence {
+    /// The sequence.
+    pub name: QualifiedName,
+    /// The column that owns it.
+    pub column: String,
+    /// Its options.
+    pub options: SequenceOptions,
+    /// Its comment.
+    pub comment: Option<String>,
+}
+
+impl OwnedSequence {
+    /// The sequences in `schema` that `table`'s columns own, or `column`
+    /// alone's.
+    pub(crate) fn of(
+        schema: &crate::schema::Schema,
+        table: &QualifiedName,
+        column: Option<&str>,
+    ) -> Vec<OwnedSequence> {
+        schema
+            .sequences
+            .iter()
+            .filter_map(|(n, s)| {
+                let (t, c) = s.owned_by.as_ref()?;
+                (t == table && column.is_none_or(|x| x == c)).then(|| OwnedSequence {
+                    name: n.clone(),
+                    column: c.clone(),
+                    options: s.options.clone(),
+                    comment: s.comment.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn create(&self) -> String {
+        format!(
+            "CREATE SEQUENCE {} AS {} {}",
+            qualified(&self.name),
+            self.options.type_name,
+            sequence_options(&self.options)
+        )
+    }
+
+    fn own(&self, table: &QualifiedName) -> Vec<String> {
+        let mut out = vec![format!(
+            "ALTER SEQUENCE {} OWNED BY {}.{}",
+            qualified(&self.name),
+            qualified(table),
+            quote(&self.column)
+        )];
+        if let Some(c) = &self.comment {
+            out.push(format!(
+                "COMMENT ON SEQUENCE {} IS {}",
+                qualified(&self.name),
+                literal(c)
+            ));
+        }
+        out
+    }
 }
 
 /// One thing an [`OpKind::Attached`] holds.
@@ -1005,7 +1082,7 @@ impl Op {
             setting: stored_setting(table, column),
         };
         match &self.kind {
-            OpKind::CreateTable { name, table } | OpKind::DropTable { name, table } => {
+            OpKind::CreateTable { name, table, .. } | OpKind::DropTable { name, table, .. } => {
                 table.columns.keys().map(|c| of(name, c)).collect()
             }
             OpKind::AddColumn { table, name, .. } | OpKind::DropColumn { table, name, .. } => {
@@ -1717,7 +1794,11 @@ impl OpKind {
                 quote(name),
                 quote(to)
             )],
-            OpKind::CreateTable { name, table } => {
+            OpKind::CreateTable {
+                name,
+                table,
+                sequences,
+            } => {
                 let mut items: Vec<String> = table
                     .columns
                     .iter()
@@ -1738,12 +1819,16 @@ impl OpKind {
                 } else {
                     format!(" WITH ({})", table.options.join(", "))
                 };
-                let mut out = vec![format!(
+                let mut out: Vec<String> = sequences.iter().map(OwnedSequence::create).collect();
+                out.push(format!(
                     "CREATE TABLE {} ({}){with}",
                     qualified(name),
                     items.join(", ")
-                )];
+                ));
                 table_extras(name, table, &mut out);
+                for s in sequences {
+                    out.extend(s.own(name));
+                }
                 out
             }
             OpKind::DropTable { name, .. } => vec![format!("DROP TABLE {}", qualified(name))],
@@ -1751,12 +1836,17 @@ impl OpKind {
                 table,
                 name,
                 column,
+                sequences,
             } => {
-                let mut out = vec![format!(
+                let mut out: Vec<String> = sequences.iter().map(OwnedSequence::create).collect();
+                out.push(format!(
                     "{} ADD COLUMN {}",
                     alter(table),
                     column_sql(name, column)
-                )];
+                ));
+                for s in sequences {
+                    out.extend(s.own(table));
+                }
                 if column.comment.is_some() {
                     out.push(comment_sql(
                         &CommentTarget::Column(table.clone(), name.clone()),
@@ -2098,25 +2188,45 @@ impl OpKind {
                 from: to,
                 to: from,
             },
-            OpKind::CreateTable { name, table } => OpKind::DropTable { name, table },
-            OpKind::DropTable { name, table } => OpKind::CreateTable { name, table },
+            OpKind::CreateTable {
+                name,
+                table,
+                sequences,
+            } => OpKind::DropTable {
+                name,
+                table,
+                sequences,
+            },
+            OpKind::DropTable {
+                name,
+                table,
+                sequences,
+            } => OpKind::CreateTable {
+                name,
+                table,
+                sequences,
+            },
             OpKind::AddColumn {
                 table,
                 name,
                 column,
+                sequences,
             } => OpKind::DropColumn {
                 table,
                 name,
                 column,
+                sequences,
             },
             OpKind::DropColumn {
                 table,
                 name,
                 column,
+                sequences,
             } => OpKind::AddColumn {
                 table,
                 name,
                 column,
+                sequences,
             },
             OpKind::DropExpression {
                 table,
