@@ -1953,6 +1953,7 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
          CREATE RULE u_r AS ON DELETE TO u DO ALSO NOTIFY u_gone;
          CREATE STATISTICS u_s (dependencies) ON v, w FROM u;
          ALTER TABLE u ALTER COLUMN v SET STATISTICS 500;
+         ALTER TABLE u ALTER COLUMN w SET (n_distinct = 5);
          ALTER TABLE u REPLICA IDENTITY FULL;
          CREATE PUBLICATION morm_mm_pub FOR TABLE u;",
         "DROP PUBLICATION morm_mm_pub; DROP TABLE u; DROP FUNCTION stamp(); DROP TABLE t;",
@@ -1977,6 +1978,7 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
         "CREATE RULE u_r AS",
         "CREATE STATISTICS public.u_s (dependencies) ON v, w FROM public.u",
         "ALTER TABLE \"public\".\"u\" ALTER COLUMN \"v\" SET STATISTICS 500",
+        "ALTER TABLE \"public\".\"u\" ALTER COLUMN \"w\" SET (n_distinct=5)",
         "ALTER TABLE \"public\".\"u\" REPLICA IDENTITY FULL",
         "ALTER PUBLICATION \"morm_mm_pub\" ADD TABLE \"public\".\"u\"",
         "REVOKE ALL ON TABLE \"public\".\"u\" FROM CURRENT_USER",

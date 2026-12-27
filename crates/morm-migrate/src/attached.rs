@@ -365,13 +365,17 @@ async fn read_in(client: &Client, table: &QualifiedName, column: Option<&str>) -
         }
     }
     // Each column's grants, settings and security labels: every column's
-    // for a table, the one column's for a column.
+    // for a table, the one column's for a column. Of its options, only
+    // Postgres's own, `n_distinct` and `n_distinct_inherited`: one a module
+    // or event trigger of the server's keeps there is its own to set again.
     for r in client
         .query(
             &format!(
                 "SELECT a.attname::text, a.attnum, a.attacl IS NOT NULL, \
                  COALESCE(a.attstattarget::int, -1), \
-                 COALESCE(pg_catalog.array_to_string(a.attoptions, ', '), ''), \
+                 pg_catalog.array_to_string(ARRAY(SELECT o FROM pg_catalog.unnest(a.attoptions) o \
+                 WHERE pg_catalog.split_part(o, '=', 1) IN ('n_distinct', 'n_distinct_inherited') \
+                 ORDER BY o), ', '), \
                  CASE WHEN a.attstorage <> ty.typstorage THEN a.attstorage::text END, \
                  NULLIF(a.attcompression::text, '') \
                  FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid \
