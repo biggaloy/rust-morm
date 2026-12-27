@@ -589,7 +589,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -614,6 +614,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's review 1 choices (2026-12-27) (IDs here: R-0392)
 - in text: Step 15's fix round 1 (2026-12-27) (IDs here: R-0392, T-0304)
 - in text: Step 15's fix round 1 question (2026-12-27) (names the step)
+- in text: Step 15's S15-11 built (2026-12-27) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
