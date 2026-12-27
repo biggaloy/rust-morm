@@ -2,7 +2,7 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-27: steps 01–14, 28–31, 55 and 56 done; steps 15 and 32 being built side by side.
+**Last updated:** 2026-12-28: steps 01–14, 28–31, 55 and 56 done; step 15 in focused check 3 (head `ffb7e93`); step 32 in fix round 1.
 
 ## Where things stand
 
@@ -22,7 +22,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 29:** done. PR #32 merged 2026-12-25 as `c1f1f4d` after three reviews, fix rounds 1 to 4 and focused checks 4 and 5 (INDEX Decisions from "Step 29 built" to "Step 29's focused check 5 and merge").
 - **Step 30:** done. PR #34 merged 2026-12-25 as `16427e4` after three reviews, fix rounds 1 to 7 and focused checks 4 to 6 (INDEX Decisions from "Step 30 built" to "Step 30's focused check 6 and merge").
 - **Step 31:** done, PR #39 merged as `2ddb2dc` on 2026-12-27.
-- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). Part 3 done (head `29418df`); owner chose Q6 (a). Part 4 (Q6 (a)) done (head `16f6ecd`). Review 1 found S32-1 to S32-11 (owner answered S32-3, 4, 8, 10). **Running:** fix round 1, `briefs/step-32-fix-1.md` (no new IDs).
+- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). Part 3 done (head `29418df`); owner chose Q6 (a). Part 4 (Q6 (a)) done (head `16f6ecd`). Review 1 found S32-1 to S32-11 (owner answered S32-3, 4, 8, 10). **Running:** fix round 1, `briefs/step-32-fix-1.md` (no new IDs; last pushed head `7e08324` on 2026-12-28; after a restart, resume from that branch, not from scratch).
 - **Flaky test fix:** done, PR #42 merged 2026-12-27 (a race in the test).
 - **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. Part 2 done (head `13d75cc`). Review 1 done (S15-1 to S15-7; owner: refuse None keys, tuple with field names). Fix round 1 done (head `907a53a`); owner chose S15-11 (b). S15-11 (b) built (head `c9d7256`). Review 2 found S15-13, S15-14 (owner: least(); look up types at connect). Fix 2 done (head `ffb7e93`, new T-0349); owner chose (a) on its question. **Running:** focused check 3, `briefs/step-15-check-3.md`; then merge. Then 16 and 17.
 - **Step 56:** done. PR #33 merged 2026-12-24 as `17c9ecf` after three reviews, fix rounds 1 to 4 and focused check 5 (INDEX Decisions from "Step 56 built" to "Step 56's focused check 5 and merge"). New IDs R-1308, T-0343 to T-0346.
@@ -52,7 +52,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 ## What comes next
 
-1. Steps 04 and 10 (running), each: review 1 (deep), a fix, review 2, review 3 only if needed; the coordinator merges.
+1. Steps 15 and 32 (in review, see above): finish the review cap; the coordinator merges. Then steps 16 and 17 (after 15) and 33 (after 32), one step at a time adding IDs.
 2. Then follow the order in `INDEX.md`; heavy steps get a design-only review first.
 3. After the whole build (after step 50): the backlog in `plans/backlog.md` as a next-version hardening pass.
 
