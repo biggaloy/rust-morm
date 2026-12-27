@@ -313,3 +313,22 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S15-11** (reads): a bad `.q()` fragment or alias returns `Error::Config`.
 - **S15-12** (T-0283's test): uses a `str` where the obligation's example is an interval.
 
+### From step 15's review 2 (`reviews/step-15-review-2.md`, 2026-12-27), nits (to be fixed in focused fix 2)
+
+- **S15-15** (PR #40's body): CI line says "queued"; budget given as 174,769.
+- **S15-16** (`pooler_reads.rs`): a doc comment above the wrong item.
+- **S15-17** (README, R-0392): a flattened field sorts by its path; not said.
+- **S15-18** (reads): the None-key message suggests an unquoted column name.
+
+### From step 32's review 1 (`reviews/step-32-review-1.md`, 2026-12-27), nits (the cheap ones to be fixed in fix round 1)
+
+- **S32-12** (T-0209's test): returns before finding any decision, so "both" is never shown.
+- **S32-13** (`lint_refusals`): matches a lossy decision to its op by table-name substring.
+- **S32-14** (`resolve`): its own BEGIN … COMMIT would end a caller's transaction.
+- **S32-15** (meta.json): data-effect values aren't validated.
+- **S32-16** (files): no fsync when writing.
+- **S32-17** (tests): one test leaves its temp folder.
+- **S32-18** (CLI): Ctrl-C at a prompt may wait for Enter; SIGTERM not handled.
+- **S32-19** (decisions): a list's lines recorded with any answer.
+- **S32-20** (PR #41's body): stale lines; choice numbers differ from the brief's.
+
