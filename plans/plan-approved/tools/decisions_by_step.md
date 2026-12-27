@@ -952,7 +952,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-39 Decisions; 0 read, 39 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -993,6 +993,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's part 2 question (2026-12-27) (names the step)
 - in text: Step 32's part 3 (2026-12-27) (IDs here: R-0587)
 - in text: Step 32's part 3 question (2026-12-27) (IDs here: R-0595)
+- in text: Step 32's part 4 (2026-12-27) (IDs here: R-0595)
 
 ## Step 33: Migration execution and recovery
 
@@ -1022,7 +1023,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 34: Rollback and crash recovery
 
-21 Decisions; 0 read, 21 in text.
+22 Decisions; 0 read, 22 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -1045,6 +1046,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's part 2 question (2026-12-27) (names the step)
 - in text: Step 32's part 3 (2026-12-27) (IDs here: R-0951)
 - in text: Step 32's part 3 question (2026-12-27) (names the step)
+- in text: Step 32's part 4 (2026-12-27) (IDs here: R-0951)
 
 ## Step 35: Managed objects: declarations
 
