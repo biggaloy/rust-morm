@@ -1681,11 +1681,16 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         if let Some(tag) = self.opts.tag {
             crate::shapes::push_tag(out, tag);
         }
-        // A count under a limit counts the rows the list would read, at
-        // most `n` (S15-2).
+        // A count under a limit is the rows the list would read, at most
+        // `n` (S15-2), written `least(count(*), $n)` over the plain filtered
+        // read so it keeps the uncapped count's plan: a `LIMIT` in a subquery
+        // makes the generic plan guess a tenth of the rows and scan the table
+        // (S15-13). The limit's parameter number is known once the filter is
+        // written, so the head goes in after.
         let limited = self.limit.limit().is_some();
+        let head = out.len();
         match ending {
-            Ending::Count if limited => out.push_str("SELECT count(*) FROM (SELECT 1 FROM "),
+            Ending::Count if limited => out.push_str(" FROM "),
             Ending::Count => out.push_str("SELECT count(*) FROM "),
             Ending::Exists => out.push_str("SELECT EXISTS (SELECT 1 FROM "),
             Ending::Json => out.push_str("SELECT coalesce(json_agg(t), '[]')::text FROM (SELECT "),
@@ -1707,6 +1712,11 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
             self.parts.sql(&mut w)?;
         }
         let next = w.next;
+        if ending == Ending::Count && limited {
+            let cap = format!("SELECT least(count(*), (${next}::int8))");
+            out.insert_str(head, &cap);
+            return Ok(());
+        }
         if !matches!(ending, Ending::Count | Ending::Exists) {
             match self.order {
                 Order::Default(by) => {
@@ -1736,7 +1746,6 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         }
         match ending {
             Ending::Exists => out.push(')'),
-            Ending::Count if limited => out.push_str(") t"),
             Ending::Json | Ending::JsonRows => out.push_str(") t"),
             _ => {}
         }
