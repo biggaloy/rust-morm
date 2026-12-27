@@ -832,11 +832,12 @@ impl W<'_> {
         push_ident(self.out, name);
     }
 
-    fn scan(&mut self, fragment: &str, casts: &[&str]) -> Result<()> {
+    fn scan(&mut self, call: &'static str, fragment: &str, casts: &[&str]) -> Result<()> {
         self.next =
             morm_core::scan::scan_fragment(fragment, self.next, casts, self.out).map_err(|e| {
-                Error::Config {
-                    message: format!("a `.q()` fragment can't be read: {e}").into(),
+                Error::InvalidQuery {
+                    call,
+                    message: format!("the fragment can't be read: {e}").into(),
                 }
             })?;
         Ok(())
@@ -956,9 +957,10 @@ fn not_null(call: &'static str, column: &'static str, is_null: bool) -> Result<(
     if !is_null {
         return Ok(());
     }
-    Err(Error::Config {
+    Err(Error::InvalidQuery {
+        call,
         message: format!(
-            "`{call}` on column `{column}` was given `None`, and `= NULL` matches no row: \
+            "column `{column}` was given `None`, and `= NULL` matches no row: \
              read the rows where it's NULL with `select().filter().q(\"{column} IS NULL\", &[])`, \
              or one of them with `get_where(column, \"IS NULL\", &[])`"
         )
@@ -1054,10 +1056,10 @@ impl Part for Q<'_> {
             for (c, v) in casts.iter_mut().zip(self.values) {
                 *c = v.cast();
             }
-            w.scan(self.text, &casts[..self.values.len()])
+            w.scan("q", self.text, &casts[..self.values.len()])
         } else {
             let casts: Vec<&str> = self.values.iter().map(|v| v.cast()).collect();
-            w.scan(self.text, &casts)
+            w.scan("q", self.text, &casts)
         }
     }
     fn args<'s>(&'s self, a: &mut Args<'s>) {
@@ -1079,7 +1081,7 @@ impl Part for QUnchecked {
     }
     fn sql(&self, w: &mut W<'_>) -> Result<()> {
         w.first = false;
-        w.scan(&self.0, &[])
+        w.scan("q_unchecked", &self.0, &[])
     }
     fn args<'s>(&'s self, _: &mut Args<'s>) {}
 }
@@ -1759,7 +1761,8 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         if let Some(&n) = self.limit.limit()
             && n < 0
         {
-            return Err(Error::Config {
+            return Err(Error::InvalidQuery {
+                call: "limit",
                 message: format!("`.limit({n})`: a limit can't be negative").into(),
             });
         }
@@ -2279,7 +2282,7 @@ pub(crate) async fn get_where<C: Conn + ?Sized, M: Model, T, Cap>(
             next: 1,
             first: false,
         };
-        w.scan(comp, &casts)?;
+        w.scan("get_where", comp, &casts)?;
         out.push_str(" LIMIT 1");
         Ok(())
     })?;
@@ -2412,7 +2415,7 @@ impl<M: Reads> Alias<M> {
 
     /// Reads the model from `row`, from the first column named
     /// `<prefix>.<first column>` on, as [`columns`](Alias::columns) names
-    /// them. A row without that column is `Error::Config` naming it.
+    /// them. A row without that column is `Error::InvalidQuery` naming it.
     pub fn read(&self, row: &Row) -> Result<M> {
         let Some((first, _, _)) = M::ITEMS.first() else {
             return M::from_row_at(row, 0);
@@ -2425,7 +2428,8 @@ impl<M: Reads> Alias<M> {
         });
         match at {
             Some(at) => M::from_row_at(row, at),
-            None => Err(Error::Config {
+            None => Err(Error::InvalidQuery {
+                call: "alias.read",
                 message: format!(
                     "the row has no column `{}.{first}`: select `{}`'s `alias(\"{}\").columns()`",
                     self.prefix,

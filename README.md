@@ -182,9 +182,9 @@ use morm as _;
 > - **What you give up:** being told the column wasn't unique.
 > - **How to proceed:** use them on unique columns; for several rows use `get_all_by(..)` or `select()` with `.limit(n)`, and `.exists()` or `.count()` to test for rows.
 
-To read the rows where a column is NULL, write `.q("col IS NULL", &[])` in a `select()`, or `get_where(F.col, "IS NULL", &[])` for one row. `.by`, `get_by` and `get_all_by` compare with `=`, which never matches NULL, so they refuse `None` with an error naming the call and the column, before anything is sent.
+To read the rows where a column is NULL, write `.q("col IS NULL", &[])` in a `select()`, or `get_where(F.col, "IS NULL", &[])` for one row. `.by`, `get_by` and `get_all_by` compare with `=`, which never matches NULL, so they refuse `None` with `Error::InvalidQuery` naming the call and the column, before anything is sent.
 
-A list's `.limit(n)` caps `.count()` and `.exists()` too, so they agree with the rows `.fetch()` reads. `.fetch_one()` and `.fetch_opt()` always read with `LIMIT 1`, and under `.limit(0)` find no row without sending anything. A negative limit is refused before anything is sent.
+A list's `.limit(n)` caps `.count()` and `.exists()` too, so they agree with the rows `.fetch()` reads. `.fetch_one()` and `.fetch_opt()` always read with `LIMIT 1`, and under `.limit(0)` find no row without sending anything. A negative limit is refused with `Error::InvalidQuery` before anything is sent, as are a `.q()` fragment that can't be read and `Alias::read` on a row without the prefix's columns.
 
 `.order_by_allowed(&input, (F.name, F.age))` takes a tuple of columns, and the request names their Rust field names (`"name"`, `"-age"`), each mapped to its column, so a field whose column is renamed is sorted by the field's name.
 

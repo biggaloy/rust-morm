@@ -1018,7 +1018,13 @@ async fn aliases_read_two_models_from_one_row() {
     assert_eq!(product.data, [1, 2]);
     // A row without the prefix's columns says what to select.
     let other = Product::F.alias("x");
-    assert!(matches!(other.read(&rows[0]), Err(Error::Config { .. })));
+    assert!(matches!(
+        other.read(&rows[0]),
+        Err(Error::InvalidQuery {
+            call: "alias.read",
+            ..
+        })
+    ));
 }
 
 // A request names a Rust field, mapped to its column, so a field whose
@@ -1104,7 +1110,12 @@ async fn a_limit_caps_every_ending() {
         Err(Error::NotFound)
     ));
     let negative = |r: morm::Result<()>| match r {
-        Err(Error::Config { message }) => assert!(message.contains("limit(-1)"), "{message}"),
+        Err(Error::InvalidQuery {
+            call: "limit",
+            message,
+        }) => {
+            assert!(message.contains("limit(-1)"), "{message}")
+        }
         other => panic!("{other:?}"),
     };
     negative(list().limit(-1).fetch().await.map(drop));
@@ -1118,20 +1129,20 @@ async fn a_limit_caps_every_ending() {
 // sent, naming the call and the column: `= NULL` would match no row. The
 // rows where it's NULL read through `.q("col IS NULL", &[])` (owner
 // decision, S15-3).
-// covers: R-0335, R-1222
+// covers: R-0335, R-1222, R-0433
 #[tokio::test]
 async fn a_none_key_is_refused_before_anything_is_sent() {
     let (_s, db) = setup("nulls", "").await;
     const F: __ProductColumns = Product::F;
     let none: Option<String> = None;
     db.__runs();
-    let refused = |r: morm::Result<()>, call: &str| match r {
-        Err(Error::Config { message }) => {
-            assert!(message.contains(&format!("`{call}`")), "{message}");
+    let refused = |r: morm::Result<()>, want: &str| match r {
+        Err(Error::InvalidQuery { call, message }) => {
+            assert_eq!(call, want, "{message}");
             assert!(message.contains("`note`"), "{message}");
             assert!(message.contains("IS NULL"), "{message}");
         }
-        other => panic!("{call}: {other:?}"),
+        other => panic!("{want}: {other:?}"),
     };
     refused(db.get_by(F.note, &none).await.map(drop), "get_by");
     refused(
@@ -1168,6 +1179,29 @@ async fn a_none_key_is_refused_before_anything_is_sent() {
             .await
             .map(drop),
         "by",
+    );
+    // A fragment that can't be read is the same kind of error, naming its
+    // call (owner decision, "Step 15's fix round 1 question").
+    let unread = db
+        .select::<Product>()
+        .filter()
+        .q("price > $2", &[])
+        .count()
+        .await;
+    assert!(
+        matches!(unread, Err(Error::InvalidQuery { call: "q", .. })),
+        "{unread:?}"
+    );
+    let unread = db.get_where(F.price, "> $2", &[]).await;
+    assert!(
+        matches!(
+            unread,
+            Err(Error::InvalidQuery {
+                call: "get_where",
+                ..
+            })
+        ),
+        "{unread:?}"
     );
     assert!(db.__runs().is_empty(), "nothing was sent");
     // The form the error names finds the NULL rows, and a value still reads.

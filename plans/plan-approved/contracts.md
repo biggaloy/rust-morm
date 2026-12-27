@@ -602,6 +602,8 @@ pub enum Error {
     OutOfRange { field: Option<&'static str> },
     InvalidText { field: Option<&'static str> },
     ListOutsideComp { call: &'static str },    // a List where one value is bound, before anything is sent
+    InvalidQuery { call: &'static str, message: Cow<'static, str> },  // a call written wrong, before anything is sent: an unreadable
+                                               // .q() fragment, Alias::read without the prefix's columns, a None key, a negative limit (step 15)
     InvalidOrder, InvalidCursor,
     Decimal { field: Option<&'static str> },
     SchemaChanged,                             // a stale statement or session inside a transaction or on a held connection, after a type swap
