@@ -86,6 +86,14 @@ pub struct Reading {
     pub n: i32,
 }
 
+/// A row of a type read in binary with no text form, for S15-14.
+#[model(table = "big")]
+pub struct Big {
+    #[col(pk)]
+    pub id: i64,
+    pub mood: morm_tests::binary::Mood,
+}
+
 /// A vendor, for a JOIN with products.
 #[model(table = "vendor")]
 pub struct Vendor {
@@ -1228,6 +1236,60 @@ async fn a_capped_count_keeps_the_uncapped_counts_plan() {
         .replace("r15.uncapped", "r15.capped")
         .replace("SELECT count(*)", "SELECT least(count(*), ($2::int8))");
     assert_eq!(capped, want);
+}
+
+// An unnamed run whose result has a type the connection never looked up
+// returns, straight to Postgres, on a fresh connection, over 20,000 rows:
+// raw SQL with a column of an enum no model reads, described before it runs,
+// and a model's `.custom_plan()` read of a hand-written type read in binary
+// (`READ_AS = ""`), whose type the connection looks up first. Before S15-14
+// tokio-postgres looked each up mid-result and never returned.
+// covers: R-1220, R-0393, R-1314
+#[tokio::test]
+async fn an_unnamed_run_of_a_type_never_looked_up_returns() {
+    let (s, _) = setup("lookups", "").await;
+    s.sql(&morm_tests::binary::big_table(20_000)).await;
+    let bound = morm_tests::binary::BOUND;
+    // Raw SQL through the unnamed path, its sink knowing no types.
+    let db = s.db("max = 1\n").await;
+    let rows = tokio::time::timeout(
+        bound,
+        session::rows(&db, "SELECT id, never FROM big ORDER BY id"),
+    )
+    .await
+    .expect("the unnamed run hung")
+    .unwrap();
+    assert_eq!(rows.len(), 20_000);
+    assert_eq!(rows[0].columns()[1].type_().name(), "never");
+    db.close().await;
+    // A model read, unnamed by `.custom_plan()`, on a fresh pool.
+    let db = s.db("max = 1\n").await;
+    let read = db
+        .select::<Big>()
+        .filter()
+        .custom_plan()
+        .order()
+        .all()
+        .fetch();
+    let big = tokio::time::timeout(bound, read)
+        .await
+        .expect("the unnamed run hung")
+        .unwrap();
+    assert_eq!(big.len(), 20_000);
+    assert_eq!(big[0].mood.0, "glad");
+    db.close().await;
+    // A pool opened after the model was met, whose connection looks its
+    // types up when it opens, reads it too.
+    let db = s.db("max = 1\n").await;
+    let one = tokio::time::timeout(
+        bound,
+        db.select::<Big>().filter().custom_plan().order().all().fetch(),
+    )
+    .await
+    .expect("the unnamed run hung")
+    .unwrap();
+    assert_eq!(one.len(), 20_000);
+    db.close().await;
 }
 
 // `None` as a key value in an equality read is refused before anything is
