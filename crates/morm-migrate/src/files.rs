@@ -1006,6 +1006,81 @@ mod tests {
         assert!(Meta::from_json(&newer).unwrap_err().contains("upgrade"));
         let extra = text.replacen("{\n", "{\n  \"x\": 1,\n", 1);
         assert!(Meta::from_json(&extra).unwrap_err().contains("keys"));
+        // S32-15: a data effect rollback wouldn't know is refused.
+        let odd = text.replacen("\"data_effect\": \"lossy\"", "\"data_effect\": \"loosy\"", 1);
+        let e = Meta::from_json(&odd).unwrap_err();
+        assert!(e.contains("`data_effect` is \"loosy\""), "{e}");
+        let odd = text.replacen(
+            "\"down_data_effect\": \"none\"",
+            "\"down_data_effect\": \"some\"",
+            1,
+        );
+        assert!(Meta::from_json(&odd).unwrap_err().contains("down_data_effect"));
+    }
+
+    // S32-7: a staging folder a stopped run left is never read as a
+    // migration, whole or not, and the next write removes it.
+    // covers: R-0595
+    #[test]
+    fn a_stopped_writes_staging_folder_is_skipped_and_cleaned() {
+        let dir = temp("staging");
+        put(&dir, "0001_first", "aa", None);
+        let half = dir.join(".0002_x.writing");
+        std::fs::create_dir(&half).unwrap();
+        std::fs::write(half.join("up.sql"), "-- morm:step tx\n").unwrap();
+        let whole = dir.join(".0002_y.writing");
+        copy(&dir.join("0001_first"), &whole);
+        assert_eq!(read_chain(&dir).unwrap().len(), 1);
+        assert_eq!(stale_staging(&dir), [half.clone(), whole.clone()]);
+        put(&dir, "0002_second", "bb", Some("aa"));
+        assert!(!half.exists() && !whole.exists());
+        assert_eq!(read_chain(&dir).unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for f in ["up.sql", "down.sql", "meta.json"] {
+            std::fs::copy(from.join(f), to.join(f)).unwrap();
+        }
+    }
+
+    // S32-6: a rebase writes every new folder before it moves any, so one
+    // stopped after that is named, and finished by the next run, from
+    // wherever it stopped; one stopped before leaves the chain as it was.
+    // covers: R-0596
+    #[test]
+    fn a_rebase_stopped_part_way_is_named_and_finished() {
+        let dir = temp("rebase-stop");
+        put(&dir, "0001_a", "aa", None);
+        put(&dir, "0002_b", "bb", Some("aa"));
+        put(&dir, "0002_c", "cc", Some("aa"));
+        // Staged but not ready: removed, nothing else changes.
+        let staging = dir.join(REBASE);
+        std::fs::create_dir(&staging).unwrap();
+        finish_rebase(&dir).unwrap();
+        assert!(!staging.exists());
+        // Ready, stopped after the old folder went and before the new one
+        // came in.
+        let mut m = read_one(&dir.join("0002_c")).unwrap();
+        m.meta.parent = Some("bb".to_owned());
+        m.meta.checksum = checksum(&m.up, &m.down, &m.meta);
+        std::fs::create_dir(&staging).unwrap();
+        write_files(&staging.join("0003_c"), &m.up, &m.down, &m.meta).unwrap();
+        std::fs::write(staging.join("remove"), "").unwrap();
+        std::fs::write(staging.join(READY), "").unwrap();
+        std::fs::remove_dir_all(dir.join("0002_c")).unwrap();
+        let e = read_chain(&dir).unwrap_err().to_string();
+        assert!(e.contains("rebase-chain stopped part way"), "{e}");
+        finish_rebase(&dir).unwrap();
+        let ids: Vec<String> = read_chain(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.meta.id)
+            .collect();
+        assert_eq!(ids, ["aa", "bb", "cc"]);
+        assert!(dir.join("0003_c").exists() && !staging.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // covers: R-0596

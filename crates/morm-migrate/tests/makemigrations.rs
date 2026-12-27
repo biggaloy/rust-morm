@@ -1938,6 +1938,333 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// S32-4 (a): a migration `--empty` wrote, given SQL by hand, is proven by
+// the next makemigrations, up, down and up again with rows, and its
+// fingerprints, data effects and checksum are written again: a data fix
+// is lossy, a comment none; a hand-written down that doesn't return is
+// refused, writing nothing; an edit after a later migration is refused.
+// covers: R-0949, R-0589, R-0595
+#[tokio::test]
+async fn a_hand_written_migration_is_proven_and_sealed() {
+    let cfg = config("");
+    let dir = temp("hand-written");
+    let models = manifest(vec![model("item", vec![id_col(), col("name", "text", true)])]);
+    assert_eq!(mm(&cfg, &dir, &models, Options::default()).await.exit_code(), 0);
+    let empty = mm(
+        &cfg,
+        &dir,
+        &models,
+        Options {
+            empty: true,
+            name: Some("fix".to_owned()),
+            ..Options::default()
+        },
+    )
+    .await;
+    let Status::Written(folder) = &empty.status else {
+        panic!("{empty:#?}");
+    };
+    let meta = files::read_chain(&dir).unwrap()[1].meta.clone();
+    assert!(meta.hand_written);
+    // Before an edit it reads as proven: nothing to prove, nothing to do.
+    let again = mm(&cfg, &dir, &models, Options::default()).await;
+    assert_eq!(again.status, Status::NoChanges, "{again:#?}");
+    assert_eq!(again.sealed, None);
+    let edit = |up: &str, down: &str| {
+        std::fs::write(folder.join("up.sql"), format!("-- morm:step tx\n{up}\n")).unwrap();
+        std::fs::write(folder.join("down.sql"), format!("-- morm:step tx\n{down}\n")).unwrap();
+    };
+    // Every other command refuses the edited files, naming makemigrations.
+    edit("COMMENT ON TABLE item IS 'x';", "COMMENT ON TABLE item IS NULL;");
+    let e = files::read_chain(&dir).unwrap_err().to_string();
+    assert!(e.contains("run `morm-admin mgr makemigrations`"), "{e}");
+    // --plan proves it and writes nothing.
+    let planned = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    assert_eq!(planned.sealed.as_ref(), Some(folder), "{planned:#?}");
+    assert!(files::read_chain(&dir).is_err(), "not written with --plan");
+    // Proven and sealed; the models have no comment, so the same run writes
+    // the next migration, which takes it off.
+    let sealed = mm(&cfg, &dir, &models, Options::default()).await;
+    assert_eq!(sealed.exit_code(), 0, "{sealed:#?}");
+    assert_eq!(sealed.sealed.as_ref(), Some(folder));
+    assert!(
+        sealed.up.contains("COMMENT ON TABLE \"public\".\"item\" IS NULL"),
+        "{sealed:#?}"
+    );
+    let chain = files::read_chain(&dir).unwrap();
+    let m = &chain[1].meta;
+    assert_eq!(m.id, meta.id, "its id stays");
+    assert_eq!(m.schema_before, chain[0].meta.schema_after);
+    assert_ne!(m.schema_after, m.schema_before, "the comment is in it");
+    assert_eq!(chain[2].meta.schema_before, m.schema_after);
+    assert_eq!(
+        (m.data_effect.as_str(), m.down_data_effect.as_str()),
+        ("none", "none")
+    );
+    assert!(
+        m.objects.iter().any(|o| o == "table \"public\" \"item\""),
+        "{:?}",
+        m.objects
+    );
+
+    // A data fix: the up changes rows, so both ways are marked lossy.
+    let dir2 = temp("hand-written-fix");
+    assert_eq!(mm(&cfg, &dir2, &models, Options::default()).await.exit_code(), 0);
+    let empty = mm(
+        &cfg,
+        &dir2,
+        &models,
+        Options {
+            empty: true,
+            ..Options::default()
+        },
+    )
+    .await;
+    let Status::Written(folder2) = &empty.status else {
+        panic!("{empty:#?}");
+    };
+    std::fs::write(
+        folder2.join("up.sql"),
+        "-- morm:step tx\nUPDATE item SET name = upper(name);\n",
+    )
+    .unwrap();
+    let out = mm(&cfg, &dir2, &models, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let m = &files::read_chain(&dir2).unwrap()[1].meta;
+    assert_eq!(m.data_effect, "lossy");
+    assert_eq!(m.down_data_effect, "none");
+    // A down that doesn't return is refused, and nothing is written.
+    std::fs::write(
+        folder2.join("down.sql"),
+        "-- morm:step tx\nALTER TABLE item ADD COLUMN extra integer;\n",
+    )
+    .unwrap();
+    let refused = mm(&cfg, &dir2, &models, Options::default()).await;
+    assert_eq!(refused.exit_code(), 2, "{refused:#?}");
+    assert!(
+        refused
+            .refusals
+            .iter()
+            .any(|r| r.contains("the down doesn't return") && r.contains("table public.item")),
+        "{refused:#?}"
+    );
+    assert!(files::read_chain(&dir2).is_err(), "still unproven");
+
+    // Edited once a later migration follows it: refused, as any edit is.
+    std::fs::write(
+        folder.join("down.sql"),
+        "-- morm:step tx\nCOMMENT ON TABLE item IS NULL; SELECT 1;\n",
+    )
+    .unwrap();
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let e = makemigrations(&scratch, &cfg, &models, &dir, Options::default())
+        .await
+        .unwrap_err()
+        .to_string();
+    scratch.finish().await.unwrap();
+    assert!(e.contains("a migration follows it"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+// S32-10 (owner: the fuller table): each function and syntax min_postgres
+// knows runs on the server from the version its entry names and is
+// refused on an older one; CI runs this on Postgres 15 to 18, so each
+// entry is proven both ways.
+// covers: R-0602
+#[tokio::test]
+async fn every_feature_runs_from_its_version_and_not_before() {
+    use morm_migrate::makemigrations::FEATURES;
+    let major = common::major(&common::admin().await).await;
+    let db = common::database("").await;
+    let client = db.session().client();
+    for f in FEATURES {
+        let ran = client
+            .batch_execute(&format!("BEGIN; {}; ROLLBACK", f.probe))
+            .await;
+        if ran.is_err() {
+            client.batch_execute("ROLLBACK").await.unwrap();
+        }
+        assert_eq!(
+            ran.is_ok(),
+            major >= i32::try_from(f.needs).unwrap(),
+            "{} (needs {}) on Postgres {major}: {ran:?}",
+            f.name,
+            f.needs
+        );
+    }
+}
+
+/// Every folder in `dir` and its `meta.json`, to see nothing changed.
+fn snapshot(dir: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            let meta = std::fs::read_to_string(e.path().join("meta.json")).unwrap_or_default();
+            (e.file_name().to_string_lossy().into_owned(), meta)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+// S32-5: the same change made on two branches is one migration in two
+// folders, found as diverged with the way on; when their files match,
+// rebase-chain keeps one, and when they don't (one answered rename, the
+// other drop), it refuses, saying to keep one. S32-6: default folder names
+// renumber without colliding, and a refusal leaves the chain unchanged.
+// covers: R-0596, R-0949
+#[tokio::test]
+async fn the_same_change_on_two_branches_and_default_names_rebase() {
+    use morm_migrate::makemigrations::{Rebased, rebase_chain};
+    let cfg = config("");
+    let base = manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])]);
+    let main = temp("twins-main");
+    assert_eq!(mm(&cfg, &main, &base, Options::default()).await.exit_code(), 0);
+    let side = temp("twins-side");
+    copy_dir(&main, &side);
+    let named = |n: &str| Options {
+        name: Some(n.to_owned()),
+        ..Options::default()
+    };
+    let wider = manifest(vec![model(
+        "t",
+        vec![id_col(), col("a", "integer", true), col("b", "text", true)],
+    )]);
+    assert_eq!(mm(&cfg, &main, &wider, named("a")).await.exit_code(), 0);
+    assert_eq!(mm(&cfg, &side, &wider, named("b")).await.exit_code(), 0);
+    let merged = temp("twins-merged");
+    copy_dir(&main, &merged);
+    copy_dir(&side, &merged);
+    let e = files::read_chain(&merged).unwrap_err().to_string();
+    assert!(
+        e.contains("diverged") && e.contains("same migration") && e.contains("rebase-chain"),
+        "{e}"
+    );
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let rebased = rebase_chain(&scratch, &merged).await.unwrap();
+    scratch.finish().await.unwrap();
+    let Rebased::Moved { moved, removed } = &rebased else {
+        panic!("{rebased:?}");
+    };
+    assert!(moved.is_empty(), "{rebased:?}");
+    assert!(
+        removed.len() == 1 && removed[0].0.ends_with("0002_b") && removed[0].1.ends_with("0002_a"),
+        "{rebased:?}"
+    );
+    assert_eq!(files::read_chain(&merged).unwrap().len(), 2);
+
+    // The same change made two ways: a rename on one branch, a drop and an
+    // add on the other. One id, other files: refused, nothing changed.
+    let renamed = manifest(vec![model("t", vec![id_col(), col("c", "integer", true)])]);
+    let one = temp("twins-one");
+    let two = temp("twins-two");
+    copy_dir(&main, &one);
+    std::fs::remove_dir_all(one.join("0002_a")).unwrap();
+    copy_dir(&one, &two);
+    let first = mm(&cfg, &one, &renamed, plan(Options::default())).await;
+    let rename = open_of(&first, "rename");
+    assert_eq!(
+        mm(&cfg, &one, &renamed, answered(&[&format!("{rename}=rename")]))
+            .await
+            .exit_code(),
+        0
+    );
+    let dropped = mm(&cfg, &two, &renamed, answered(&[&format!("{rename}=drop")])).await;
+    let lossy = open_of(&dropped, "lossy");
+    let mut answers = answered(&[&format!("{rename}=drop"), &format!("{lossy}=accept")]);
+    answers.name = Some("other".to_owned());
+    assert_eq!(mm(&cfg, &two, &renamed, answers).await.exit_code(), 0);
+    let clash = temp("twins-clash");
+    copy_dir(&one, &clash);
+    copy_dir(&two, &clash);
+    let e = files::read_chain(&clash).unwrap_err().to_string();
+    assert!(e.contains("made it differently") && e.contains("keep one"), "{e}");
+    let before = snapshot(&clash);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let refused = rebase_chain(&scratch, &clash).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(
+        matches!(&refused, Rebased::Refused(why) if why.contains("keep one")),
+        "{refused:?}"
+    );
+    assert_eq!(snapshot(&clash), before, "nothing changed");
+
+    // S32-6: default names on the moved branch, 0002_migration and
+    // 0003_migration, after a kept 0002_add_a: renumbered to 0003 and 0004.
+    let kept = temp("names-kept");
+    let moving = temp("names-moving");
+    copy_dir(&main, &kept);
+    std::fs::remove_dir_all(kept.join("0002_a")).unwrap();
+    copy_dir(&kept, &moving);
+    let add_a = manifest(vec![model(
+        "t",
+        vec![id_col(), col("a", "integer", true), col("x", "integer", true)],
+    )]);
+    assert_eq!(mm(&cfg, &kept, &add_a, named("add_a")).await.exit_code(), 0);
+    let y = |cols: &[&str]| {
+        let mut c = vec![id_col(), col("a", "integer", true)];
+        c.extend(cols.iter().map(|n| col(n, "integer", true)));
+        manifest(vec![model("t", c)])
+    };
+    assert_eq!(mm(&cfg, &moving, &y(&["y"]), Options::default()).await.exit_code(), 0);
+    assert_eq!(mm(&cfg, &moving, &y(&["y", "z"]), Options::default()).await.exit_code(), 0);
+    let both = temp("names-both");
+    copy_dir(&kept, &both);
+    copy_dir(&moving, &both);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let rebased = rebase_chain(&scratch, &both).await.unwrap();
+    scratch.finish().await.unwrap();
+    let Rebased::Moved { moved, .. } = &rebased else {
+        panic!("{rebased:?}");
+    };
+    let names: Vec<(String, String)> = moved
+        .iter()
+        .map(|(a, b)| {
+            (
+                a.file_name().unwrap().to_string_lossy().into_owned(),
+                b.file_name().unwrap().to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("0002_migration".to_owned(), "0003_migration".to_owned()),
+            ("0003_migration".to_owned(), "0004_migration".to_owned()),
+        ]
+    );
+    let chain = files::read_chain(&both).unwrap();
+    assert_eq!(chain.len(), 4);
+    for w in chain.windows(2) {
+        assert_eq!(w[1].meta.schema_before, w[0].meta.schema_after);
+    }
+    assert!(!both.join(files::REBASE).exists());
+
+    // A target another folder already is: refused before anything is
+    // written, the chain as it was.
+    let blocked = temp("names-blocked");
+    copy_dir(&kept, &blocked);
+    copy_dir(&moving, &blocked);
+    // The kept branch's folder is 0003_m, and the moved branch's first,
+    // 0005_m, would be renumbered to it.
+    std::fs::rename(blocked.join("0002_add_a"), blocked.join("0003_m")).unwrap();
+    std::fs::rename(blocked.join("0002_migration"), blocked.join("0005_m")).unwrap();
+    let before = snapshot(&blocked);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let refused = rebase_chain(&scratch, &blocked).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(
+        matches!(&refused, Rebased::Refused(why) if why.contains("already is")),
+        "{refused:?}"
+    );
+    assert_eq!(snapshot(&blocked), before, "nothing changed");
+    for d in [main, side, merged, one, two, clash, kept, moving, both, blocked] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
 // Step 32's question 6: `meta.json` records the down's effect on data
 // beside the up's, under the checksum, so `rollback` knows a lossy down
 // with the files gone: a widening's down narrows, and loses what doesn't
