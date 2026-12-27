@@ -122,6 +122,16 @@ pub enum Object {
         /// The constraint.
         name: String,
     },
+    /// A rule on a table or view: identity, `pg_get_ruledef`.
+    Rule {
+        /// The table or view.
+        table: QualifiedName,
+        /// The rule.
+        name: String,
+    },
+    /// An extended statistics object, by its schema and name: identity,
+    /// `pg_get_statisticsobjdef`.
+    Statistics(QualifiedName),
     /// Several objects: the signature `list`, and a hash over the sorted
     /// lines `<signature> <hash>`, one per object.
     List(Vec<Object>),
@@ -267,6 +277,11 @@ pub fn hash16(text: &str) -> String {
 /// set to `pg_catalog` for the read alone, in a transaction of its own, and
 /// gives its signature and hash (R-1095). An object that isn't there is
 /// [`Error::Decision`].
+///
+/// It runs `BEGIN READ ONLY` and `COMMIT` on `client`, so it must not be
+/// called inside a transaction the caller holds open there, which the
+/// `COMMIT` would end: inside one, as `migrate`'s preflight may be, use
+/// [`resolve_in_transaction`] (S32-14).
 pub async fn resolve(client: &Client, object: &Object) -> Result<Resolved> {
     client
         .batch_execute("BEGIN READ ONLY; SET LOCAL search_path = pg_catalog")
@@ -274,6 +289,36 @@ pub async fn resolve(client: &Client, object: &Object) -> Result<Resolved> {
     let read = resolve_in(client, object).await;
     let end = client.batch_execute("COMMIT").await;
     let resolved = read?;
+    end?;
+    Ok(resolved)
+}
+
+/// [`resolve`] inside a transaction the caller holds open on `client`: it
+/// sets `search_path` to `pg_catalog` for the read through a savepoint,
+/// released after, so the caller's own `search_path` is back when it
+/// returns and its transaction stays open.
+pub async fn resolve_in_transaction(client: &Client, object: &Object) -> Result<Resolved> {
+    let before: String = client
+        .query_one("SELECT pg_catalog.current_setting('search_path')", &[])
+        .await?
+        .get(0);
+    client
+        .batch_execute("SAVEPOINT morm_resolve; SET LOCAL search_path = pg_catalog")
+        .await?;
+    let read = resolve_in(client, object).await;
+    let undo = match &read {
+        Ok(_) => client
+            .execute(
+                "SELECT pg_catalog.set_config('search_path', $1, true)",
+                &[&before],
+            )
+            .await
+            .map(|_| ()),
+        Err(_) => client.batch_execute("ROLLBACK TO SAVEPOINT morm_resolve").await,
+    };
+    let end = client.batch_execute("RELEASE SAVEPOINT morm_resolve").await;
+    let resolved = read?;
+    undo?;
     end?;
     Ok(resolved)
 }
@@ -394,6 +439,24 @@ async fn resolve_in(client: &Client, object: &Object) -> Result<Resolved> {
                  WHERE c.conrelid = {REL} AND c.conname = $3::text"
             ),
             vec![&table.schema, &table.name, name],
+        ),
+        Object::Rule { table, name } => (
+            format!(
+                "SELECT (pg_catalog.pg_identify_object(\
+                 'pg_catalog.pg_rewrite'::pg_catalog.regclass, r.oid, 0)).identity, \
+                 pg_catalog.pg_get_ruledef(r.oid) FROM pg_catalog.pg_rewrite r \
+                 WHERE r.ev_class = {REL} AND r.rulename = $3::text"
+            ),
+            vec![&table.schema, &table.name, name],
+        ),
+        Object::Statistics(s) => (
+            "SELECT (pg_catalog.pg_identify_object(\
+             'pg_catalog.pg_statistic_ext'::pg_catalog.regclass, x.oid, 0)).identity, \
+             pg_catalog.pg_get_statisticsobjdef(x.oid) FROM pg_catalog.pg_statistic_ext x \
+             JOIN pg_catalog.pg_namespace n ON n.oid = x.stxnamespace \
+             WHERE n.nspname = $1::text AND x.stxname = $2::text"
+                .to_owned(),
+            vec![&s.schema, &s.name],
         ),
         Object::List(_) => unreachable!("handled above"),
     };

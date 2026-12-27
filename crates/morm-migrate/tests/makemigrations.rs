@@ -930,6 +930,215 @@ async fn decision_ids_hold_across_runs_and_change_with_their_source() {
     let _ = ids_of(&out);
 }
 
+/// The chain the other kinds' decisions read, with `parts` for the
+/// constraint's columns, the index's, the trigger's condition, the rule's
+/// action, the statistics' kind and the partition method.
+fn kinds_chain(dir: &Path, parts: [&str; 6]) {
+    let [con, idx, trg, rule, stx, part] = parts;
+    let _ = std::fs::remove_dir_all(dir);
+    hand(
+        dir,
+        "0001_init",
+        "k0",
+        None,
+        &format!(
+            "CREATE SCHEMA k;
+             CREATE TABLE k.q (id bigint PRIMARY KEY, a integer, b integer,
+               CONSTRAINT q_u UNIQUE ({con}));
+             CREATE INDEX q_i ON k.q ({idx});
+             CREATE FUNCTION k.tf() RETURNS trigger LANGUAGE plpgsql AS
+             $f$ BEGIN RETURN NEW; END $f$;
+             CREATE TRIGGER q_t BEFORE INSERT ON k.q FOR EACH ROW WHEN ({trg})
+               EXECUTE FUNCTION k.tf();
+             CREATE RULE q_r AS ON DELETE TO k.q DO ALSO NOTIFY {rule};
+             CREATE STATISTICS k.q_s ({stx}) ON a, b FROM k.q;
+             CREATE TABLE k.p (id bigint NOT NULL) PARTITION BY {part} (id);"
+        ),
+        "DROP SCHEMA k CASCADE;",
+    );
+}
+
+/// The models for [`kinds_chain`] with the constraint on `con` and the
+/// index on `idx`, as the chain has them, so the diff has nothing to do.
+fn kinds_models(con: &str, idx: &str) -> Manifest {
+    let mut q = model(
+        "q",
+        vec![
+            id_col(),
+            col("a", "integer", true),
+            col("b", "integer", true),
+        ],
+    )
+    .schema("k")
+    .index(IndexMeta {
+        name: "q_i",
+        key: leak(idx),
+        unique: false,
+        method: "btree",
+        predicate: None,
+        include: None,
+        nulls_not_distinct: false,
+    });
+    q.meta.constraints = Box::leak(Box::new([ConstraintMeta {
+        name: "q_u",
+        kind: ConstraintKind::Unique,
+        definition: leak(format!("UNIQUE ({con})")),
+    }]));
+    let mut p = model("p", vec![id_col()]).schema("k");
+    p.meta.primary_key = &[];
+    manifest(vec![q, p])
+}
+
+/// The decisions of the other kinds, about [`kinds_chain`]'s objects, and
+/// one open in both directions.
+fn kinds_declared() -> Vec<Declared> {
+    let d = |kind: &'static str, object: Object, direction: Direction| Declared {
+        kind: kind.into(),
+        object,
+        direction,
+        question: "accept it?".into(),
+        evidence: Vec::new(),
+        options: vec!["accept".into(), "other".into()],
+        refusing: Vec::new(),
+    };
+    let q = QualifiedName::new("k", "q");
+    vec![
+        d(
+            "trigger",
+            Object::Trigger {
+                table: q.clone(),
+                name: "q_t".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d("index", Object::Index(QualifiedName::new("k", "q_i")), Direction::Up),
+        d(
+            "constraint",
+            Object::Constraint {
+                table: q.clone(),
+                name: "q_u".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "rule",
+            Object::Rule {
+                table: q.clone(),
+                name: "q_r".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "statistics",
+            Object::Statistics(QualifiedName::new("k", "q_s")),
+            Direction::Up,
+        ),
+        d("partkey", Object::Table(QualifiedName::new("k", "p")), Direction::Up),
+        d("both", Object::Table(q), Direction::Both),
+    ]
+}
+
+/// Each declared decision's ID, by kind and direction, from a `--plan` run.
+async fn kinds_ids(
+    cfg: &Config,
+    dir: &Path,
+    models: &Manifest,
+    options: Options,
+) -> (Outcome, std::collections::BTreeMap<(String, String), String>) {
+    let mut o = options;
+    o.extra_ops = Some(Arc::new(|_: &Schema| {
+        let mut op = Op::new(OpKind::SetComment {
+            target: CommentTarget::Schema("k".to_owned()),
+            from: None,
+            to: None,
+        });
+        for d in kinds_declared() {
+            op = op.with_decision(d);
+        }
+        vec![op]
+    }));
+    let out = mm(cfg, dir, models, o).await;
+    let ids = out
+        .decisions
+        .iter()
+        .map(|(d, _)| ((d.kind.clone(), d.direction.as_str().to_owned()), d.id.clone()))
+        .collect();
+    (out, ids)
+}
+
+// R-1095's other kinds: a trigger, an index, a constraint, a rule, an
+// extended statistics object and a table's partition key each take
+// `pg_identify_object`'s identity as their signature and their definition
+// as their source, so each ID changes with its own source alone; a
+// decision open in both directions is asked and recorded in each (S32-11).
+// covers: R-1095, T-0210
+#[tokio::test]
+async fn decisions_of_every_kind_and_both_directions() {
+    let cfg = config("");
+    let dir = temp("kinds");
+    let base = ["a", "b", "NEW.a > 0", "q", "ndistinct", "RANGE"];
+    kinds_chain(&dir, base);
+    let (out, first) = kinds_ids(&cfg, &dir, &kinds_models("a", "b"), plan(Options::default())).await;
+    assert_eq!(out.exit_code(), 3, "{out:#?}");
+    let up = |k: &str| first[&(k.to_owned(), "up".to_owned())].clone();
+    assert!(up("trigger").contains("/trigger/q_t on k.q/"), "{first:?}");
+    assert!(up("index").contains("/index/k.q_i/"), "{first:?}");
+    assert!(up("constraint").contains("/constraint/q_u on k.q/"), "{first:?}");
+    assert!(up("rule").contains("/rule/q_r on k.q/"), "{first:?}");
+    assert!(up("statistics").contains("/statistics/k.q_s/"), "{first:?}");
+    assert!(up("partkey").contains("/partkey/k.p/"), "{first:?}");
+    // Both directions: one decision for each, the same ID.
+    let both_down = &first[&("both".to_owned(), "down".to_owned())];
+    assert_eq!(&up("both"), both_down);
+    // Each edit changes its own kind's ID alone.
+    let kinds = ["constraint", "index", "trigger", "rule", "statistics", "partkey"];
+    let edits = ["a, b", "b, a", "NEW.a > 1", "r", "dependencies", "LIST"];
+    for (i, (kind, edit)) in kinds.iter().zip(edits).enumerate() {
+        let mut parts = base;
+        parts[i] = edit;
+        kinds_chain(&dir, parts);
+        let models = kinds_models(parts[0], parts[1]);
+        let (out, now) = kinds_ids(&cfg, &dir, &models, plan(Options::default())).await;
+        assert_eq!(out.exit_code(), 3, "{kind}: {out:#?}");
+        for k in kinds {
+            let key = (k.to_owned(), "up".to_owned());
+            assert_eq!(
+                hash(&now[&key]) != hash(&first[&key]),
+                k == *kind,
+                "editing the {kind}: {k} is {} and was {}",
+                now[&key],
+                first[&key]
+            );
+        }
+    }
+    // Answered, the decision open both ways is recorded for both.
+    kinds_chain(&dir, base);
+    let mut answers = Answers::new();
+    for id in first.values() {
+        answers.add(&format!("{id}=accept")).unwrap();
+    }
+    let (out, _) = kinds_ids(
+        &cfg,
+        &dir,
+        &kinds_models("a", "b"),
+        Options {
+            answers,
+            ..Options::default()
+        },
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let meta = &files::read_chain(&dir).unwrap()[1].meta;
+    let both: Vec<&str> = meta
+        .decisions
+        .iter()
+        .filter(|d| d.kind == "both")
+        .map(|d| d.direction.as_str())
+        .collect();
+    assert_eq!(both, ["down", "up"], "{:#?}", meta.decisions);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // R-0587: a rename is a decision with evidence, a `was` answers it, and is
 // ignored once the old name is gone; a missing backfill is one too.
 // covers: R-0587
