@@ -395,6 +395,18 @@ fn ci_runs_every_check_the_plan_names() {
                  migrate.out",
                 "grep -q \"test a_column_rename_carries_the_names_morm_gave_it ... ok\" \
                  migrate.out",
+                // Step 32's review 1: min_postgres's table of features on
+                // each version, and the fixes' own tests.
+                "grep -q \"test every_feature_runs_from_its_version_and_not_before ... ok\" \
+                 migrate.out",
+                "grep -q \"test up_reaches_every_object_the_models_declare ... ok\" migrate.out",
+                "grep -q \"test a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down \
+                 ... ok\" migrate.out",
+                "grep -q \"test a_hand_written_migration_is_proven_and_sealed ... ok\" \
+                 migrate.out",
+                "grep -q \"test decisions_of_every_kind_and_both_directions ... ok\" migrate.out",
+                "grep -q \"test the_same_change_on_two_branches_and_default_names_rebase ... ok\" \
+                 migrate.out",
                 "cargo test --locked -p morm-migrate --no-default-features --features \
                  postgres-tests",
                 // Step 31: `mgr lint` end to end, which the grep proves ran.
@@ -403,6 +415,8 @@ fn ci_runs_every_check_the_plan_names() {
                 "grep -q \"test cli::mgr::lint::pg_tests::\
                  lint_reports_the_pending_migration_and_with_url_only_big_tables ... ok\" \
                  lint.out",
+                "grep -q \"test cli::mgr::lint::pg_tests::lint_plans_the_renames_was_answers ... \
+                 ok\" lint.out",
                 "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \
                  migrate-tree.out",
                 "grep -q \"rustls v\" migrate-tree.out",

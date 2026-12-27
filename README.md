@@ -206,6 +206,24 @@ use morm as _;
 > - **What you give up:** a check of values the table leaves out, and of tables that get no rows.
 > - **How to proceed:** read each decision's evidence, and run a risky migration on a copy of production before production.
 
+> **A hand-written migration is proven, not read.** `makemigrations --empty` writes a migration with no SQL, marked `hand_written` in its `meta.json`. Once you write its `up.sql` and `down.sql`, every command but `makemigrations` refuses the chain until `makemigrations` proves it: on scratch, with the chain before it replayed and synthetic rows in it, its up runs, its down returns to the schema before exactly, and its up again gives the same fingerprint; then it writes the migration's fingerprints, `objects`, `pg_major`, data effects and checksum into its `meta.json` (with `--plan`, it proves and writes nothing). Its data effects are worked out, not read from ops: each way's is the worst of what the diff's ops between its two schemas would do, and `lossy` when its SQL holds any statement other than DDL, grants, comments, settings and maintenance (an `UPDATE`, a `DO` block, a `CALL`, a `SELECT` of a function), or when its up changed the rows of a column it kept, so `rollback` asks for `--accept-data-loss` before such a down. `lint` doesn't read hand-written SQL, and the rows prove only what they hold. It can be edited and proven again only while it's the chain's last migration.
+>
+> - **When it's right:** when no op does what you need, such as a data fix, or a change the next sections say `makemigrations` refuses.
+> - **What you give up:** `lint`'s checks of its statements, a decision for each lossy change in it, and any check of rows the synthetic ones don't hold; and `makemigrations` can't tell whether a database already applied it, so an edit after one did leaves that database behind.
+> - **How to proceed:** write it, run `makemigrations` (with `--plan` first to see the proof), and edit it again only before any database runs it; once a migration follows it, an edit is refused like any other.
+
+> **`makemigrations` refuses what no op of this `morm-admin` does yet, naming it.** Its proof compares the up's result with every object the models build, their sequences and enum types among them, not only their tables, and refuses with exit code `2`, writing nothing, when one still differs: an enum type's labels added, removed or reordered (the managed enums' work, steps 51 and 57), for one. And a dropped table's down makes it again with its triggers, policies, rules, extended statistics, grants, sequences, publications, security labels, replica identity, owner and column settings, from what the catalog held; what it can't make again, such as a partition's or an inheritance child's place under its parent, is refused the same way.
+>
+> - **When it's right:** always: a migration whose up doesn't reach the models, or whose down can't come back, would be written as proven when it isn't.
+> - **What you give up:** those changes through `makemigrations` alone, until the steps that make them land.
+> - **How to proceed:** keep the model as the chain has it, or make the change in a hand-written migration (`makemigrations --empty`, above), its down undoing it, and run `makemigrations` again; for a partition, detach and drop it in one, whose down makes it and attaches it again.
+
+> **`min_postgres` knows a table of functions and syntax, not all of them.** `makemigrations` refuses, with exit code `2`, a model whose default, generated column, index or constraint uses a function or syntax that Postgres 16, 17 or 18 added (`makemigrations::FEATURES`, such as `any_value()` and `IS JSON` from 16, `json_value()` and `AT LOCAL` from 17, `uuidv7()`, `casefold()` and `NOT ENFORCED` from 18) when `[migrations] min_postgres` is older, found outside strings, quoted names and comments. What can't be told from older forms by its text isn't in it: `json_object()` (its array form is older), `json()` (a cast to `json` is older), `'infinity'::interval` (17) and `bytea` to integer casts (18).
+>
+> - **When it's right:** when the scratch server is newer than `min_postgres`, which then accepts what production refuses.
+> - **What you give up:** a check of the forms the table leaves out.
+> - **How to proceed:** run the scratch server on `min_postgres`'s major version, since scratch must match production; then nothing that version refuses is proven.
+
 ## Views and secrets
 
 - **Return a view from public endpoints, never a full model.** Declare the full model private (`pub(in crate::auth) struct UserAdmin`), and a public view of it for each endpoint: `#[view(pub UserOut, fields = "id, name, email")]` for a response body, `#[view(pub UserIn, input = "name, email, password")]` for a request body and `#[view(pub UserPatch, patch = "name, email, bio")]` for a partial update. The compiler then proves no other module reads a password.
@@ -283,11 +301,11 @@ Use this when:
 ## Migrations
 
 - `morm-admin mgr makemigrations` reads `morm-migrations/`, replays its chain into one temporary database and builds the models in another on the scratch server, and plans the ops between them. It writes the next migration, `NNNN_<name>/` with `up.sql`, `down.sql` and `meta.json`, only once its proof passes on scratch: the up reaches the models exactly, the down returns to the schema before it exactly, the up again gives the same fingerprint, the rows it wrote before the up are the same after up and down, rows written after the up (and then rolled back) go in, each op's own checks pass, and `lint` passes or each finding is accepted.
-- It refuses, with exit code `2`, a model whose `extensions` the scratch server doesn't have, naming the model and the extension, since a proof on a scratch that differs from production proves nothing, and a model calling a function `[migrations] min_postgres` (default 15) can't run, such as `uuidv7()` before 18. Postgres itself checks every index's filter and expression when the models are built, and a bad one stops the run with exit code `1`, naming the statement.
-- The same models write the same bytes on a rerun: every list is sorted, and nothing depends on the order macros registered models. `id` is permanent and `parent` forms the chain; the folder number is cosmetic. A chain where two migrations follow the same one, as when two branches each added one and were merged, is `diverged`: `makemigrations` refuses it, and `mgr rebase-chain` puts the branch whose first folder sorts last after the other, once its ups and downs replay after it on scratch, renumbering its folders and writing its fingerprints and checksum again. `checksum` covers all three files, so an edited migration is refused.
-- `meta.json` records each answer with its direction, `up` or `down`, and under `op_data`, for the up's ops and the down's, each op's preflight checks and the settings an identity change leaves or reads its value in, so `migrate` and `rollback` need no models. `phase` is `null` until rolling deploys split migrations.
+- It refuses, with exit code `2`, a model whose `extensions` the scratch server doesn't have, naming the model and the extension, since a proof on a scratch that differs from production proves nothing, and a model using a function or syntax `[migrations] min_postgres` (default 15) can't run, from a table of what Postgres 16 to 18 added, such as `uuidv7()` before 18 (see the notice above). Postgres itself checks every index's filter and expression when the models are built, and a bad one stops the run with exit code `1`, naming the statement.
+- The same models write the same bytes on a rerun: every list is sorted, and nothing depends on the order macros registered models. `id` is permanent and `parent` forms the chain; the folder number is cosmetic. A chain where two migrations follow the same one, as when two branches each added one and were merged, is `diverged`: `makemigrations` refuses it, and `mgr rebase-chain` puts the branch whose first folder sorts last after the other, once its ups and downs replay after it on scratch, renumbering its folders and writing its fingerprints and checksum again, all or none: every new folder is written before any old one goes, and a stop part way is named and finished by the next `rebase-chain`. The same change made on two branches is one migration in two folders, with one id: when their files match, `rebase-chain` keeps the folder that sorts first; when they don't, it says to keep one. `checksum` covers all three files, so an edited migration is refused, but for a hand-written one still last in the chain (see the notice above). A run stopped while writing leaves only a hidden `.<folder>.writing` folder, which nothing reads and the next write removes.
+- `meta.json` records each answer with its direction, `up` or `down`, and under `op_data`, for the up's ops and the down's, each op's preflight checks and the settings an identity change leaves or reads its value in, so `migrate` and `rollback` need no models. `schema_before` and `schema_after` are `v1:` and the SHA-256 of a canonical form of the schema that `morm_migrate::fingerprint` defines and versions, so a later `morm-admin` reads them the same, and `objects` names every object the chain manages after the up, which `migrate`'s gate fingerprints alone on a live database. `phase` is `null` until rolling deploys split migrations.
 - Exit codes: `0` ok, `1` error or drift, `2` refused by a guard, `3` open decisions; a refusal beside an open decision is `2`.
-- `mgr lint` reads the same chain, so its risky statements are the pending migration's.
+- `mgr lint` reads the same chain, and plans the pending migration as `makemigrations` does, with the renames a `was` answers, so its risky statements are that migration's; a rename no `was` answers plans as a drop and an add.
 
 Use this when:
 
@@ -297,13 +315,15 @@ Use this when:
 - `makemigrations -n <name>`: you want the folder named for what the migration does, not `migration`.
 - `makemigrations --decide '<ID>'=<option>`: you answer a decision it printed, in a script or a rerun.
 - `makemigrations --decisions <file>`: you keep a migration's answers in a file, one `ID=OPT` per line, beside it.
-- `makemigrations --empty`: you write a migration's SQL by hand, such as a data fix.
+- `makemigrations --empty`: no op does what you need, such as a data fix: write its `up.sql` and `down.sql` by hand, then run `makemigrations`, which proves them and writes its `meta.json` (see the notice above).
 - `makemigrations --fast`: you want the one-transaction form where a form for live tables exists; every op so far has only that form, so it changes nothing yet.
-- `morm-admin mgr rebase-chain`: two branches each added a migration, and the merged chain is diverged.
+- `morm-admin mgr rebase-chain`: two branches each added a migration, or made the same one, and the merged chain is diverged.
 - `#[col(was = "..")]` or `#[model(was = "..")]`: you renamed a column or a table, and want the rename answered in the code.
 - `Op::with_decision(..)`: your op kind needs an answer before it runs, about an object it reads on scratch.
 - `Op::with_rows(..)`: your op kind needs values in, or out of, the proof's synthetic rows of a column.
 - `Op::with_check(..)`: your op kind has a check of its own to run after the proof's up, on the database the rows are in.
+- `decision::resolve_in_transaction(..)`: you build a decision's ID inside a transaction you hold open, which `decision::resolve`'s own `COMMIT` would end.
+- `Schema::restrict(&meta.objects)`: you fingerprint a live database's objects the chain manages, leaving out what it doesn't.
 
 ## Lint
 
