@@ -755,7 +755,7 @@ mod tests {
         let fp = s.fingerprint();
         assert_eq!(
             fp,
-            "v1:6e1d2d0e3f5c1d1f7d6f4f6b2d1d0c5c8a3c2a8a1f8a1d0c4b5e6f7a8b9c0d1e"
+            "v1:12aee0cdfb1f647c5639312218e7b91b13607f4793c57c9fc26e7d6a2a65aa28"
         );
         let mut other = s.clone();
         other.tables.get_mut(&QualifiedName::new("app", "t")).unwrap().comment = Some("c".into());

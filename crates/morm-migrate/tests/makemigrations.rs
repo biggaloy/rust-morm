@@ -181,10 +181,12 @@ fn hand(dir: &Path, folder: &str, id: &str, parent: Option<&str>, up: &str, down
         pg_major: 15,
         schema_before: String::new(),
         schema_after: String::new(),
+        objects: Vec::new(),
         checksum: String::new(),
         decisions: Vec::new(),
         data_effect: "none".to_owned(),
         down_data_effect: "none".to_owned(),
+        hand_written: false,
         op_data: morm_core::json::parse("{\"up\": [], \"down\": []}").unwrap(),
     };
     let up = format!("-- morm:step tx\n{up}\n");
@@ -1754,10 +1756,11 @@ async fn a_diverged_chain_is_found_and_rebased() {
     assert!(e.to_string().contains("diverged"), "{e}");
     let rebased = rebase_chain(&scratch, &merged).await.unwrap();
     scratch.finish().await.unwrap();
-    let Rebased::Moved(moved) = rebased else {
+    let Rebased::Moved { moved, removed } = rebased else {
         panic!("{rebased:?}");
     };
     assert_eq!(moved.len(), 1);
+    assert!(removed.is_empty());
     assert!(
         moved[0].0.ends_with("0002_right") && moved[0].1.ends_with("0003_right"),
         "{moved:?}"
@@ -1776,8 +1779,6 @@ async fn a_diverged_chain_is_found_and_rebased() {
     let side2 = temp("rebase-side2");
     copy_dir(&side, &side2);
     std::fs::remove_dir_all(side2.join("0002_right")).unwrap();
-    // (The very same change on both would have the same id, which the
-    // chain refuses on its own.)
     let wider = manifest(vec![model("t", vec![id_col(), col("a", "bigint", true)])]);
     assert_eq!(mm(&cfg, &side2, &wider, named("same")).await.exit_code(), 0);
     let clash = temp("rebase-clash");

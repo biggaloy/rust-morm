@@ -2442,10 +2442,17 @@ async fn declare(
 pub enum Rebased {
     /// The chain doesn't fork: nothing to do.
     NotDiverged,
-    /// The later branch now follows the other: each moved migration's
-    /// folder before and after.
-    Moved(Vec<(PathBuf, PathBuf)>),
-    /// The later branch can't follow the other, and nothing changed: why.
+    /// The chain no longer forks.
+    Moved {
+        /// The later branch now follows the other: each moved migration's
+        /// folder before and after.
+        moved: Vec<(PathBuf, PathBuf)>,
+        /// Each folder removed as a second copy of one migration, the same
+        /// change made on two branches, with the folder kept (S32-5).
+        removed: Vec<(PathBuf, PathBuf)>,
+    },
+    /// The chain can't be fixed this way, and nothing changed: why, and how
+    /// to go on.
     Refused(String),
 }
 
@@ -2488,15 +2495,70 @@ fn branch(found: &[Migration], first: &Path) -> Result<Vec<usize>> {
 /// replayed, each moved migration's up and then, in reverse, its down, so
 /// `schema_before` and `schema_after` are the fingerprints its up now
 /// moves between, and its checksum is written again. Its `id` and its
-/// decisions stay. When a moved migration's up or down fails after the
-/// other branch, nothing is changed, and it's refused: then delete that
-/// branch's migrations and run `makemigrations` again.
+/// decisions stay.
+///
+/// The same change made on two branches is one migration in two folders,
+/// with one id (S32-5): when their files match, the folder that sorts last
+/// is removed, and when they don't, it's refused, saying to keep one.
+///
+/// Every target is worked out and checked first, and the new folders are
+/// written through [`files::rebase`], all or none, so a refusal or an
+/// error changes nothing, and a stop part way is finished by the next run,
+/// which [`files::finish_rebase`] does first (S32-6). When a moved
+/// migration's up or down fails after the other branch, nothing is
+/// changed, and it's refused: then delete that branch's migrations and run
+/// `makemigrations` again.
 pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
-    let found = files::read_all(dir)?;
+    files::finish_rebase(dir)?;
+    let all = files::read_all(dir)?;
+    if let Some(m) = all.iter().find(|m| m.edited) {
+        return Ok(Rebased::Refused(format!(
+            "{} was written by makemigrations --empty and edited since, so it isn't proven, and \
+             rebasing would write its checksum again; nothing was changed: put its files back \
+             as they were, rebase, then edit it again and run makemigrations",
+            m.dir.display()
+        )));
+    }
+    let twins = files::twins(&all);
+    if let Some(t) = twins.iter().find(|t| !t.same) {
+        return Ok(Rebased::Refused(format!(
+            "{}; nothing was changed",
+            t.message()
+        )));
+    }
+    let removed: Vec<(PathBuf, PathBuf)> = twins
+        .iter()
+        .map(|t| (t.other.clone(), t.kept.clone()))
+        .collect();
+    let found: Vec<Migration> = all
+        .into_iter()
+        .filter(|m| !removed.iter().any(|(r, _)| *r == m.dir))
+        .collect();
+    let remove_moves = |removed: &[(PathBuf, PathBuf)]| -> Vec<files::Moving> {
+        removed
+            .iter()
+            .map(|(r, _)| files::Moving {
+                from: r.clone(),
+                to: r.clone(),
+                up: String::new(),
+                down: String::new(),
+                meta: found[0].meta.clone(),
+                remove: true,
+            })
+            .collect()
+    };
     let Some(fork) = files::fork(&found)? else {
-        // Read it whole, so a broken chain is still named.
+        if removed.is_empty() {
+            // Read it whole, so a broken chain is still named.
+            files::read_chain(dir)?;
+            return Ok(Rebased::NotDiverged);
+        }
+        files::rebase(dir, &remove_moves(&removed))?;
         files::read_chain(dir)?;
-        return Ok(Rebased::NotDiverged);
+        return Ok(Rebased::Moved {
+            moved: Vec::new(),
+            removed,
+        });
     };
     if fork.branches.len() > 2 {
         return Err(Error::Chain {
@@ -2530,6 +2592,29 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
         .collect();
     let first_moved = base.len() + keep.len();
     order[first_moved].meta.parent = Some(order[first_moved - 1].meta.id.clone());
+    // Where each moved migration goes: checked before anything is written,
+    // against every folder that stays where it is.
+    let moving: Vec<&Path> = order[first_moved..].iter().map(|m| m.dir.as_path()).collect();
+    let mut targets = Vec::new();
+    for (n, m) in order[first_moved..].iter().enumerate() {
+        let name = m
+            .dir
+            .file_name()
+            .and_then(|f| f.to_str())
+            .and_then(|f| f.split_once('_'))
+            .map_or("migration", |(_, rest)| rest)
+            .to_owned();
+        let target = dir.join(files::folder_name(first_moved + n + 1, &name));
+        if target.exists() && !moving.contains(&target.as_path()) {
+            return Ok(Rebased::Refused(format!(
+                "{} would move to {}, which another migration's folder already is; nothing was \
+                 changed: rename that folder (the number is cosmetic) and run rebase-chain again",
+                m.dir.display(),
+                target.display()
+            )));
+        }
+        targets.push(target);
+    }
     // Replay it: the fingerprints each moved migration moves between.
     let mut db = scratch.create().await?;
     let replayed = async {
@@ -2547,12 +2632,13 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
                 )));
             }
             if i >= first_moved {
-                let after = db.read().await?.fingerprint();
-                prints.push((std::mem::replace(&mut before, after.clone()), after));
+                let after = db.read().await?;
+                let fp = after.fingerprint();
+                prints.push((std::mem::replace(&mut before, fp.clone()), fp, after.objects()));
             }
         }
         // Each moved down, last first, returns to its schema_before.
-        for (m, (before, _)) in order[first_moved..].iter().zip(&prints).rev() {
+        for (m, (before, _, _)) in order[first_moved..].iter().zip(&prints).rev() {
             let down = ChainMigration {
                 id: m.meta.id.clone(),
                 steps: files::split(&m.down).map_err(|e| Error::Chain {
@@ -2587,36 +2673,30 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
         }
     };
     dropped?;
+    let mut moves = remove_moves(&removed);
     let mut out = Vec::new();
-    for (n, (m, (before, after))) in order[first_moved..].iter_mut().zip(prints).enumerate() {
+    for ((m, (before, after, objects)), target) in
+        order[first_moved..].iter_mut().zip(prints).zip(targets)
+    {
         m.meta.schema_before = before;
         m.meta.schema_after = after;
+        m.meta.objects = objects;
         m.meta.checksum = files::checksum(&m.up, &m.down, &m.meta);
-        let name = m
-            .dir
-            .file_name()
-            .and_then(|f| f.to_str())
-            .and_then(|f| f.split_once('_'))
-            .map_or("migration", |(_, rest)| rest)
-            .to_owned();
-        let target = dir.join(files::folder_name(first_moved + n + 1, &name));
-        if target != m.dir && target.exists() {
-            return Err(Error::Chain {
-                message: format!("{} already exists", target.display()).into(),
-            });
-        }
-        let io = |e: std::io::Error| Error::Chain {
-            message: format!("{}: {e}", m.dir.display()).into(),
-        };
-        let staged = m.dir.join(".meta.json.writing");
-        std::fs::write(&staged, m.meta.to_json()).map_err(io)?;
-        std::fs::rename(&staged, m.dir.join("meta.json")).map_err(io)?;
-        if target != m.dir {
-            std::fs::rename(&m.dir, &target).map_err(io)?;
-        }
+        moves.push(files::Moving {
+            from: m.dir.clone(),
+            to: target.clone(),
+            up: m.up.clone(),
+            down: m.down.clone(),
+            meta: m.meta.clone(),
+            remove: false,
+        });
         out.push((m.dir.clone(), target));
     }
-    Ok(Rebased::Moved(out))
+    files::rebase(dir, &moves)?;
+    Ok(Rebased::Moved {
+        moved: out,
+        removed,
+    })
 }
 
 /// How a [`guarded`] run stopped short.
