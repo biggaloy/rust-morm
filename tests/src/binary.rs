@@ -63,8 +63,6 @@ impl Fits<Mood> for Mood {
     }
 }
 
-morm::field_value!(Mood);
-
 /// A table of `rows` rows with a `mood` column and a column of a second
 /// enum, `never`, that no model reads, so nothing ever looked it up.
 pub fn big_table(rows: u32) -> String {

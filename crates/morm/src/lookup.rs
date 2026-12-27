@@ -109,6 +109,9 @@ pub(crate) struct Types {
     taught: HashSet<u32>,
     /// The driver's lookup statements, behind a pooler with the caches off.
     kept: Vec<Kept>,
+    /// The server's `server_version_num`, read at the first describe:
+    /// `pg_prepared_statements.result_types` is there from Postgres 16.
+    version: Option<i32>,
 }
 
 /// Refuses, before anything is sent, a read of a model with a type the
@@ -248,6 +251,15 @@ impl Types {
         if !preparable(text) {
             return Ok(Vec::new());
         }
+        if self.version.is_none() {
+            let row = client
+                .query_typed(
+                    "SELECT pg_catalog.current_setting('server_version_num')::int4",
+                    &[],
+                )
+                .await?;
+            self.version = Some(row.first().map_or(0, |r| r.get(0)));
+        }
         self.wrapped(client, route, prefix, Job::Describe(text, params))
             .await
     }
@@ -343,6 +355,11 @@ impl Types {
         ours: &mut Vec<String>,
     ) -> Result<Vec<(u32, String)>, Failed> {
         let found = match job {
+            Job::Describe(text, params) if self.version < Some(160_000) => {
+                return self
+                    .described_by_driver(client, text, params, route, before, ours)
+                    .await;
+            }
             Job::Describe(text, params) => result_types(client, text, params).await?,
             Job::Teach(found) => found.to_vec(),
         };
@@ -376,6 +393,75 @@ impl Types {
             prepare(client, &teaching(prefix, &names)).await?;
         }
         self.taught.extend(oids);
+        Ok(found)
+    }
+
+    /// Postgres 15's describe, which has no `result_types`: the driver's
+    /// own prepare of the statement, which looks up each result type before
+    /// it returns. Behind a pooler with the caches on the text starts with
+    /// a comment of its own, so PgBouncer, which shares a server statement
+    /// among clients by its text, never answers it from a statement planned
+    /// before a change; with the caches off the driver's lookup statements
+    /// are put back first and kept after, as for a lookup.
+    async fn described_by_driver(
+        &mut self,
+        client: &Client,
+        text: &str,
+        params: &[Type],
+        route: Route,
+        before: &HashMap<String, String>,
+        ours: &mut Vec<String>,
+    ) -> Result<Vec<(u32, String)>, Failed> {
+        if route == Route::Pinned {
+            self.put_back(client, before, ours).await?;
+        }
+        let sent = if route == Route::Pooled {
+            format!(
+                "/* morm describe {} */ {text}",
+                DESCRIBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )
+        } else {
+            text.to_owned()
+        };
+        let statement = match client.prepare_typed(&sent, params).await {
+            Ok(s) => s,
+            Err(e) => {
+                return Err(match e.code() {
+                    Some(
+                        &tokio_postgres::error::SqlState::SYNTAX_ERROR
+                        | &tokio_postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION,
+                    ) => Failed::Unpreparable,
+                    _ => Failed::Pg(e),
+                });
+            }
+        };
+        let mut found: Vec<(u32, String)> = Vec::new();
+        for c in statement.columns() {
+            let t = c.type_();
+            if Type::from_oid(t.oid()).is_none() && !found.iter().any(|(o, _)| *o == t.oid()) {
+                let name = format!(
+                    "{}.{}",
+                    crate::reads::quote_ident(t.schema()),
+                    crate::reads::quote_ident(t.name())
+                );
+                found.push((t.oid(), name));
+            }
+        }
+        // Its Close is sent as it drops, before anything below.
+        drop(statement);
+        self.taught.extend(found.iter().map(|(o, _)| *o));
+        if route == Route::Pinned {
+            for (n, (t, params)) in statements_with_params(client).await? {
+                if t != sent && !before.contains_key(&n) && !ours.contains(&n) {
+                    self.kept.push(Kept {
+                        name: n.clone(),
+                        text: t,
+                        params,
+                    });
+                    ours.push(n);
+                }
+            }
+        }
         Ok(found)
     }
 
