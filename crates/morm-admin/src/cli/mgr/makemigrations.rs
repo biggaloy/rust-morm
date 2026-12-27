@@ -204,13 +204,39 @@ fn run(context: &Context, args: &[String]) -> ExitCode {
     let (result, finished) = runtime.block_on(async {
         let s = scratch.clone();
         let work = async move { makemigrations(&s, &config, &manifest, &dir, options).await };
+        // Ctrl-C, or SIGTERM, as a cancelled CI job sends (S32-18).
         let stop = async {
-            if tokio::signal::ctrl_c().await.is_err() {
-                std::future::pending::<()>().await;
-            }
+            #[cfg(unix)]
+            let term = async {
+                match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                    Ok(mut s) => {
+                        s.recv().await;
+                    }
+                    Err(_) => std::future::pending::<()>().await,
+                }
+            };
+            #[cfg(not(unix))]
+            let term = std::future::pending::<()>();
+            let ctrl = async {
+                if tokio::signal::ctrl_c().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            };
+            let (mut ctrl, mut term) = (std::pin::pin!(ctrl), std::pin::pin!(term));
+            std::future::poll_fn(|cx| {
+                if ctrl.as_mut().poll(cx).is_ready() || term.as_mut().poll(cx).is_ready() {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
+                }
+            })
+            .await;
         };
         guarded(&scratch, work, stop, None).await
     });
+    // A prompt's thread can still be in `read_line` after Ctrl-C: don't
+    // wait for it, so the process exits now (S32-18).
+    runtime.shutdown_background();
     let left = finished.err();
     if let Some(e) = &left {
         eprintln!("morm-admin mgr makemigrations: {e}");
@@ -289,6 +315,13 @@ fn json(outcome: &Outcome) -> String {
         ("refusals".to_owned(), list(&outcome.refusals)),
         ("unknown".to_owned(), list(&outcome.unknown)),
         ("swept".to_owned(), list(&outcome.swept)),
+        (
+            "sealed".to_owned(),
+            outcome
+                .sealed
+                .as_ref()
+                .map_or(Value::Null, |p| s(&p.display().to_string())),
+        ),
         ("up".to_owned(), s(&outcome.up)),
         ("down".to_owned(), s(&outcome.down)),
     ]);
@@ -308,6 +341,17 @@ fn report(outcome: &Outcome, args: &Args) -> ExitCode {
     for name in &outcome.swept {
         say(&format!(
             "dropped {name}, a temporary database an earlier run left"
+        ));
+    }
+    if let Some(p) = &outcome.sealed {
+        say(&format!(
+            "proved the SQL written by hand in {}{}",
+            p.display(),
+            if args.plan {
+                "; with --plan its meta.json isn't written"
+            } else {
+                ", and wrote its fingerprints, data effects and checksum to its meta.json"
+            }
         ));
     }
     for id in &outcome.unknown {
@@ -434,6 +478,7 @@ mod tests {
             down: String::new(),
             meta: None,
             folder: "0001_migration".to_owned(),
+            sealed: None,
         };
         let text = json(&o);
         let v = morm_core::json::parse(&text).unwrap();

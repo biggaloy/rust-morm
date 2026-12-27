@@ -11,7 +11,9 @@
 //!   index, redundant indexes (R-0318) and `SECURITY DEFINER` functions
 //!   with no `SET search_path` of their own (R-0110);
 //! - the statement findings of the pending migration, the ops from the
-//!   chain to the models, each op's own declared ones included (R-0988).
+//!   chain to the models, planned as `makemigrations` plans them, with the
+//!   renames a `was` answers (and the names they carry), each op's own
+//!   declared ones included (R-0988).
 //!   With `--url`, of the lock, rewrite and declared findings only those on
 //!   tables big enough to matter, by the sizes it reads there and
 //!   `[lint]`'s bounds, and those on tables the chain has and that
@@ -37,7 +39,7 @@ use morm_migrate::connect::Connector;
 use morm_migrate::lint::{self, Finding, Sizes, Threshold};
 use morm_migrate::schema::QualifiedName;
 use morm_migrate::scratch::{ChainMigration, Scratch};
-use morm_migrate::{diff, plan};
+
 
 use crate::cli::{Command, Context, fail};
 
@@ -214,17 +216,13 @@ pub(crate) async fn lint(
     url: Option<&str>,
 ) -> morm_migrate::Result<Linted> {
     let scratch = Scratch::from_config(config)?;
-    let built = async {
-        let before = scratch.chain_schema(chain).await?;
-        let models = scratch.models_schema(manifest).await?;
-        Ok::<_, morm_migrate::Error>((before, models))
-    }
-    .await;
+    // Planned as makemigrations plans it: the renames a `was` answers, and
+    // the names they carry, before the diff (R-0594, S32-9).
+    let built = morm_migrate::makemigrations::pending(&scratch, manifest, chain).await;
     scratch.finish().await?;
-    let (before, models) = built?;
+    let (before, models, plan) = built?;
     let mut findings = lint::models(&manifest.models);
     findings.extend(lint::schema(&models));
-    let plan = plan(diff(&before, &models));
     findings.extend(lint::statements(plan.ops()));
     // Accepted keys first, so one for a table `--url` finds small is
     // still used, not named as matching nothing.
@@ -276,9 +274,9 @@ mod tests {
         let down = "-- morm:step tx\nDROP TABLE t;\n";
         let mut meta = morm_migrate::files::Meta::from_json(
             "{\"format\": 1, \"id\": \"a1\", \"parent\": null, \"phase\": null, \
-             \"pg_major\": 18, \"schema_before\": \"\", \"schema_after\": \"\", \
+             \"pg_major\": 18, \"schema_before\": \"\", \"schema_after\": \"\", \"objects\": [], \
              \"checksum\": \"\", \"decisions\": [], \"data_effect\": \"none\", \
-             \"down_data_effect\": \"none\", \"op_data\": {\"up\": [], \"down\": []}}",
+             \"down_data_effect\": \"none\", \"hand_written\": false, \"op_data\": {\"up\": [], \"down\": []}}",
         )
         .unwrap();
         meta.checksum = morm_migrate::files::checksum(up, down, &meta);

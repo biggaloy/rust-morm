@@ -924,6 +924,7 @@ mod tests {
             pg_major: 18,
             schema_before: "a".repeat(64),
             schema_after: "b".repeat(64),
+            objects: vec!["table \"public\" \"t\"".into()],
             checksum: String::new(),
             decisions: vec![Recorded {
                 id: format!("{id}/lossy/public.t.c/0123456789abcdef"),
@@ -934,6 +935,7 @@ mod tests {
             }],
             data_effect: "lossy".into(),
             down_data_effect: "none".into(),
+            hand_written: false,
             op_data: Value::Object(vec![
                 ("up".into(), Value::Array(Vec::new())),
                 ("down".into(), Value::Array(Vec::new())),

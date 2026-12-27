@@ -22,7 +22,9 @@ const USAGE: &str = "usage: morm-admin mgr rebase-chain\n\n\
     When two branches each added migrations on the same parent and were merged,\n\
     the chain is diverged. This puts the branch whose first folder sorts last\n\
     after the other, renumbering its folders, once its migrations' up and down\n\
-    replay after it on the scratch server. Exit codes: 0 ok, 1 error, 2 refused.\n";
+    replay after it on the scratch server. The same migration in two folders, as\n\
+    when two branches made the same change, keeps the folder that sorts first.\n\
+    Exit codes: 0 ok, 1 error, 2 refused.\n";
 
 fn run(context: &Context, args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
@@ -76,7 +78,14 @@ fn run(context: &Context, args: &[String]) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Ok(Rebased::Moved(moved)) => {
+        Ok(Rebased::Moved { moved, removed }) => {
+            for (gone, kept) in removed {
+                println!(
+                    "{} removed: the same migration as {}",
+                    gone.display(),
+                    kept.display()
+                );
+            }
             for (from, to) in moved {
                 println!("{} -> {}", from.display(), to.display());
             }
