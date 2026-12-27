@@ -458,7 +458,11 @@ pub fn read_chain(dir: &Path) -> Result<Vec<Migration>> {
 pub fn read_chain_to_prove(dir: &Path) -> Result<Vec<Migration>> {
     let chain = order(read_all(dir)?)?;
     let last = chain.len().saturating_sub(1);
-    if let Some((_, m)) = chain.iter().enumerate().find(|(i, m)| m.edited && *i != last) {
+    if let Some((_, m)) = chain
+        .iter()
+        .enumerate()
+        .find(|(i, m)| m.edited && *i != last)
+    {
         return Err(edited_error(m, &chain));
     }
     Ok(chain)
@@ -628,9 +632,7 @@ pub fn twins(found: &[Migration]) -> Vec<Twins> {
                 out.push(Twins {
                     kept: kept.dir.clone(),
                     other: other.dir.clone(),
-                    same: a.up == b.up
-                        && a.down == b.down
-                        && a.meta.to_json() == b.meta.to_json(),
+                    same: a.up == b.up && a.down == b.down && a.meta.to_json() == b.meta.to_json(),
                 });
             }
         }
@@ -1007,7 +1009,11 @@ mod tests {
         let extra = text.replacen("{\n", "{\n  \"x\": 1,\n", 1);
         assert!(Meta::from_json(&extra).unwrap_err().contains("keys"));
         // S32-15: a data effect rollback wouldn't know is refused.
-        let odd = text.replacen("\"data_effect\": \"lossy\"", "\"data_effect\": \"loosy\"", 1);
+        let odd = text.replacen(
+            "\"data_effect\": \"lossy\"",
+            "\"data_effect\": \"loosy\"",
+            1,
+        );
         let e = Meta::from_json(&odd).unwrap_err();
         assert!(e.contains("`data_effect` is \"loosy\""), "{e}");
         let odd = text.replacen(
@@ -1015,7 +1021,11 @@ mod tests {
             "\"down_data_effect\": \"some\"",
             1,
         );
-        assert!(Meta::from_json(&odd).unwrap_err().contains("down_data_effect"));
+        assert!(
+            Meta::from_json(&odd)
+                .unwrap_err()
+                .contains("down_data_effect")
+        );
     }
 
     // S32-7: a staging folder a stopped run left is never read as a

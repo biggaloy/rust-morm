@@ -167,7 +167,11 @@ async fn read_in(client: &Client, table: &QualifiedName, column: Option<&str>) -
             let mut sql = format!(
                 "CREATE POLICY {} ON {t} AS {} FOR {cmd} TO {}",
                 quote(&name),
-                if permissive { "PERMISSIVE" } else { "RESTRICTIVE" },
+                if permissive {
+                    "PERMISSIVE"
+                } else {
+                    "RESTRICTIVE"
+                },
                 roles.join(", ")
             );
             if let Some(q) = r.get::<_, Option<String>>(4) {
@@ -466,7 +470,9 @@ async fn read_in(client: &Client, table: &QualifiedName, column: Option<&str>) -
         }
         create.extend(comment(format!("STATISTICS {name}"), r.get(3)));
         let drop = format!("DROP STATISTICS {name}");
-        found.items.push(item("statistics", name, create, Some(drop)));
+        found
+            .items
+            .push(item("statistics", name, create, Some(drop)));
     }
     // Security labels on the table or its columns.
     for r in client

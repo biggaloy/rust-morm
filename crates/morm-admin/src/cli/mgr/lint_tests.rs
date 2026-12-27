@@ -266,3 +266,53 @@ async fn lint_reports_the_pending_migration_and_with_url_only_big_tables() {
     };
     assert_eq!(report(&quiet), ExitCode::SUCCESS);
 }
+
+const fn was(mut c: ColumnMeta, old: &'static [&'static str]) -> ColumnMeta {
+    c.was = old;
+    c
+}
+
+const RENAMED: ModelMeta = model(
+    "small",
+    &[
+        column("id", "bigint", false),
+        was(column("total", "integer", true), &["n"]),
+    ],
+    &[],
+);
+
+// S32-9: the pending migration is planned as makemigrations plans it, so a
+// column a `was` renames is linted as its rename, not as a drop and an add,
+// which would report its data lost.
+// covers: R-0619, R-0594
+#[tokio::test]
+async fn lint_plans_the_renames_was_answers() {
+    let manifest = Manifest::new("mgr", &[&RENAMED], &[]);
+    let chain = vec![ChainMigration {
+        id: "0001_init".to_owned(),
+        steps: vec![ChainStep::new(
+            StepKind::Tx,
+            "CREATE TABLE small (id bigint PRIMARY KEY, n integer);",
+        )],
+    }];
+    let linted = lint(&config(""), &manifest, &chain, None).await.unwrap();
+    // A rename takes its lock only briefly and rewrites nothing, so it has
+    // no finding; planned as a drop and an add it had `data-loss`.
+    assert_eq!(keys(&linted.findings), Vec::<String>::new());
+    // The same models with no `was`: the rename is open, so it plans as
+    // the diff has it.
+    const PLAIN: ModelMeta = model(
+        "small",
+        &[
+            column("id", "bigint", false),
+            column("total", "integer", true),
+        ],
+        &[],
+    );
+    let manifest = Manifest::new("mgr", &[&PLAIN], &[]);
+    let linted = lint(&config(""), &manifest, &chain, None).await.unwrap();
+    assert_eq!(
+        keys(&linted.findings),
+        ["data-loss:drop_column public.small.n"]
+    );
+}

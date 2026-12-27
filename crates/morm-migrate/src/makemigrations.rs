@@ -213,10 +213,30 @@ const fn f(name: &'static str, needs: u32, matcher: Matcher, probe: &'static str
 /// (README).
 pub const FEATURES: &[Feature] = &[
     // Postgres 16.
-    f("any_value()", 16, Matcher::Call("any_value"), "SELECT any_value(x) FROM (VALUES (1)) v(x)"),
-    f("IS JSON", 16, Matcher::Words(&["is", "json"]), "SELECT '{}' IS JSON"),
-    f("IS NOT JSON", 16, Matcher::Words(&["is", "not", "json"]), "SELECT 'x' IS NOT JSON"),
-    f("json_array()", 16, Matcher::Call("json_array"), "SELECT json_array(1, 2)"),
+    f(
+        "any_value()",
+        16,
+        Matcher::Call("any_value"),
+        "SELECT any_value(x) FROM (VALUES (1)) v(x)",
+    ),
+    f(
+        "IS JSON",
+        16,
+        Matcher::Words(&["is", "json"]),
+        "SELECT '{}' IS JSON",
+    ),
+    f(
+        "IS NOT JSON",
+        16,
+        Matcher::Words(&["is", "not", "json"]),
+        "SELECT 'x' IS NOT JSON",
+    ),
+    f(
+        "json_array()",
+        16,
+        Matcher::Call("json_array"),
+        "SELECT json_array(1, 2)",
+    ),
     f(
         "json_arrayagg()",
         16,
@@ -229,9 +249,24 @@ pub const FEATURES: &[Feature] = &[
         Matcher::Call("json_objectagg"),
         "SELECT json_objectagg('k' VALUE x) FROM (VALUES (1)) v(x)",
     ),
-    f("random_normal()", 16, Matcher::Call("random_normal"), "SELECT random_normal()"),
-    f("array_sample()", 16, Matcher::Call("array_sample"), "SELECT array_sample(ARRAY[1, 2, 3], 2)"),
-    f("array_shuffle()", 16, Matcher::Call("array_shuffle"), "SELECT array_shuffle(ARRAY[1, 2])"),
+    f(
+        "random_normal()",
+        16,
+        Matcher::Call("random_normal"),
+        "SELECT random_normal()",
+    ),
+    f(
+        "array_sample()",
+        16,
+        Matcher::Call("array_sample"),
+        "SELECT array_sample(ARRAY[1, 2, 3], 2)",
+    ),
+    f(
+        "array_shuffle()",
+        16,
+        Matcher::Call("array_shuffle"),
+        "SELECT array_shuffle(ARRAY[1, 2])",
+    ),
     f(
         "date_add()",
         16,
@@ -258,7 +293,12 @@ pub const FEATURES: &[Feature] = &[
     ),
     f("erf()", 16, Matcher::Call("erf"), "SELECT erf(0.5)"),
     f("erfc()", 16, Matcher::Call("erfc"), "SELECT erfc(0.5)"),
-    f("SYSTEM_USER", 16, Matcher::Bare("system_user"), "SELECT system_user"),
+    f(
+        "SYSTEM_USER",
+        16,
+        Matcher::Bare("system_user"),
+        "SELECT system_user",
+    ),
     f(
         "numbers with _ or in hex, octal or binary",
         16,
@@ -266,16 +306,36 @@ pub const FEATURES: &[Feature] = &[
         "SELECT 1_000 + 0x1F",
     ),
     // Postgres 17.
-    f("json_value()", 17, Matcher::Call("json_value"), "SELECT json_value('{\"a\": 1}', '$.a')"),
-    f("json_query()", 17, Matcher::Call("json_query"), "SELECT json_query('{\"a\": [1]}', '$.a')"),
-    f("json_exists()", 17, Matcher::Call("json_exists"), "SELECT json_exists('{\"a\": 1}', '$.a')"),
+    f(
+        "json_value()",
+        17,
+        Matcher::Call("json_value"),
+        "SELECT json_value('{\"a\": 1}', '$.a')",
+    ),
+    f(
+        "json_query()",
+        17,
+        Matcher::Call("json_query"),
+        "SELECT json_query('{\"a\": [1]}', '$.a')",
+    ),
+    f(
+        "json_exists()",
+        17,
+        Matcher::Call("json_exists"),
+        "SELECT json_exists('{\"a\": 1}', '$.a')",
+    ),
     f(
         "json_table()",
         17,
         Matcher::Call("json_table"),
         "SELECT * FROM json_table('[1]', '$[*]' COLUMNS (x int PATH '$'))",
     ),
-    f("json_scalar()", 17, Matcher::Call("json_scalar"), "SELECT json_scalar(1)"),
+    f(
+        "json_scalar()",
+        17,
+        Matcher::Call("json_scalar"),
+        "SELECT json_scalar(1)",
+    ),
     f(
         "json_serialize()",
         17,
@@ -296,8 +356,18 @@ pub const FEATURES: &[Feature] = &[
     ),
     f("to_bin()", 17, Matcher::Call("to_bin"), "SELECT to_bin(5)"),
     f("to_oct()", 17, Matcher::Call("to_oct"), "SELECT to_oct(8)"),
-    f("random(min, max)", 17, Matcher::CallWithArgs("random"), "SELECT random(1, 10)"),
-    f("unicode_assigned()", 17, Matcher::Call("unicode_assigned"), "SELECT unicode_assigned('a')"),
+    f(
+        "random(min, max)",
+        17,
+        Matcher::CallWithArgs("random"),
+        "SELECT random(1, 10)",
+    ),
+    f(
+        "unicode_assigned()",
+        17,
+        Matcher::Call("unicode_assigned"),
+        "SELECT unicode_assigned('a')",
+    ),
     f(
         "to_regtypemod()",
         17,
@@ -310,17 +380,52 @@ pub const FEATURES: &[Feature] = &[
         Matcher::Call("pg_basetype"),
         "SELECT pg_basetype('int4'::regtype)",
     ),
-    f("AT LOCAL", 17, Matcher::Words(&["at", "local"]), "SELECT now() AT LOCAL"),
+    f(
+        "AT LOCAL",
+        17,
+        Matcher::Words(&["at", "local"]),
+        "SELECT now() AT LOCAL",
+    ),
     // Postgres 18.
     f("uuidv7()", 18, Matcher::Call("uuidv7"), "SELECT uuidv7()"),
     f("uuidv4()", 18, Matcher::Call("uuidv4"), "SELECT uuidv4()"),
-    f("casefold()", 18, Matcher::Call("casefold"), "SELECT casefold('A')"),
-    f("array_sort()", 18, Matcher::Call("array_sort"), "SELECT array_sort(ARRAY[2, 1])"),
-    f("array_reverse()", 18, Matcher::Call("array_reverse"), "SELECT array_reverse(ARRAY[1, 2])"),
-    f("crc32()", 18, Matcher::Call("crc32"), "SELECT crc32('a'::bytea)"),
-    f("crc32c()", 18, Matcher::Call("crc32c"), "SELECT crc32c('a'::bytea)"),
+    f(
+        "casefold()",
+        18,
+        Matcher::Call("casefold"),
+        "SELECT casefold('A')",
+    ),
+    f(
+        "array_sort()",
+        18,
+        Matcher::Call("array_sort"),
+        "SELECT array_sort(ARRAY[2, 1])",
+    ),
+    f(
+        "array_reverse()",
+        18,
+        Matcher::Call("array_reverse"),
+        "SELECT array_reverse(ARRAY[1, 2])",
+    ),
+    f(
+        "crc32()",
+        18,
+        Matcher::Call("crc32"),
+        "SELECT crc32('a'::bytea)",
+    ),
+    f(
+        "crc32c()",
+        18,
+        Matcher::Call("crc32c"),
+        "SELECT crc32c('a'::bytea)",
+    ),
     f("gamma()", 18, Matcher::Call("gamma"), "SELECT gamma(0.5)"),
-    f("lgamma()", 18, Matcher::Call("lgamma"), "SELECT lgamma(0.5)"),
+    f(
+        "lgamma()",
+        18,
+        Matcher::Call("lgamma"),
+        "SELECT lgamma(0.5)",
+    ),
     f(
         "NOT ENFORCED",
         18,
@@ -401,8 +506,7 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                 while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
                     j += 1;
                 }
-                if b.get(j) == Some(&b'$') && !b[i + 1..j].first().is_some_and(u8::is_ascii_digit)
-                {
+                if b.get(j) == Some(&b'$') && !b[i + 1..j].first().is_some_and(u8::is_ascii_digit) {
                     let tag = &sql[i..=j];
                     match sql[j + 1..].find(tag) {
                         Some(end) => i = j + 1 + end + tag.len(),
@@ -435,7 +539,9 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                     }
                 }
             }
-            c if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) => {
+            c if c.is_ascii_digit()
+                || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) =>
+            {
                 let start = i;
                 while i < b.len()
                     && (b[i].is_ascii_alphanumeric()
@@ -1445,8 +1551,8 @@ pub async fn makemigrations(
 /// block, a `CALL` or a `SELECT` of a function is taken to.
 fn writes_rows(sql: &str) -> bool {
     const SCHEMA_ONLY: [&str; 15] = [
-        "create", "alter", "drop", "comment", "grant", "revoke", "set", "reset", "lock",
-        "analyze", "vacuum", "reindex", "cluster", "refresh", "security",
+        "create", "alter", "drop", "comment", "grant", "revoke", "set", "reset", "lock", "analyze",
+        "vacuum", "reindex", "cluster", "refresh", "security",
     ];
     statement_starts(sql)
         .iter()
@@ -1576,7 +1682,11 @@ async fn prove_hand_written(
             return Ok(Err(refusals));
         }
         let back = db.read().await?;
-        refusals.extend(unreturned(&back, &before).into_iter().map(|r| format!("{name}: {r}")));
+        refusals.extend(
+            unreturned(&back, &before)
+                .into_iter()
+                .map(|r| format!("{name}: {r}")),
+        );
         if let Err(e) = db.replay(&[run("again", up.clone())]).await {
             refusals.push(format!(
                 "{name}'s hand-written up fails on scratch the second time, after its down: {e}"
@@ -2009,8 +2119,8 @@ async fn decide(
             _ => None,
         };
         if let Some((table, column)) = held {
-            let found = crate::attached::read(a.session().client(), &table, column.as_deref())
-                .await?;
+            let found =
+                crate::attached::read(a.session().client(), &table, column.as_deref()).await?;
             refused.extend(found.refused);
             if !found.items.is_empty() {
                 ops.push(Op::new(OpKind::Attached {
@@ -2199,7 +2309,8 @@ async fn held(
             ..
         } = op.kind()
         {
-            let found = crate::attached::read(db.session().client(), table, column.as_deref()).await?;
+            let found =
+                crate::attached::read(db.session().client(), table, column.as_deref()).await?;
             out.push((table.clone(), column.clone(), found.items));
         }
     }
@@ -2595,7 +2706,10 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
     order[first_moved].meta.parent = Some(order[first_moved - 1].meta.id.clone());
     // Where each moved migration goes: checked before anything is written,
     // against every folder that stays where it is.
-    let moving: Vec<&Path> = order[first_moved..].iter().map(|m| m.dir.as_path()).collect();
+    let moving: Vec<&Path> = order[first_moved..]
+        .iter()
+        .map(|m| m.dir.as_path())
+        .collect();
     let mut targets = Vec::new();
     for (n, m) in order[first_moved..].iter().enumerate() {
         let name = m
@@ -2635,7 +2749,11 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
             if i >= first_moved {
                 let after = db.read().await?;
                 let fp = after.fingerprint();
-                prints.push((std::mem::replace(&mut before, fp.clone()), fp, after.objects()));
+                prints.push((
+                    std::mem::replace(&mut before, fp.clone()),
+                    fp,
+                    after.objects(),
+                ));
             }
         }
         // Each moved down, last first, returns to its schema_before.
@@ -2858,7 +2976,15 @@ mod tests {
         let none: &[(String, String)] = &[];
         let new_names = decl(&["__UNQ_new_p__", "__IDX_new_c_btree__", "__UNQ_new_b__"]);
         assert_eq!(
-            morm_named("__UNQ_old_p__", &table, &["p"], None, "UNIQUE (p)", &new_names).as_deref(),
+            morm_named(
+                "__UNQ_old_p__",
+                &table,
+                &["p"],
+                None,
+                "UNIQUE (p)",
+                &new_names
+            )
+            .as_deref(),
             Some("__UNQ_new_p__")
         );
         // Not one the model declares: left alone.
@@ -2879,7 +3005,14 @@ mod tests {
             Some("__IDX_new_c_btree__")
         );
         assert_eq!(
-            morm_named("old_h_by_hand", &table, &["h"], None, "CHECK (h > 0)", &new_names),
+            morm_named(
+                "old_h_by_hand",
+                &table,
+                &["h"],
+                None,
+                "CHECK (h > 0)",
+                &new_names
+            ),
             None
         );
         assert_eq!(
@@ -2887,7 +3020,12 @@ mod tests {
             None
         );
         // A column's rename, with the object on its new name in database A.
-        let t_names = decl(&["__UNQ_t_b__", "__IDX_t_b_btree__", "__FK_t_b__", "__CHK_t_b__"]);
+        let t_names = decl(&[
+            "__UNQ_t_b__",
+            "__IDX_t_b_btree__",
+            "__FK_t_b__",
+            "__CHK_t_b__",
+        ]);
         for (name, method, want) in [
             ("__UNQ_t_a__", None, "__UNQ_t_b__"),
             ("__IDX_t_a_btree__", Some("btree"), "__IDX_t_b_btree__"),

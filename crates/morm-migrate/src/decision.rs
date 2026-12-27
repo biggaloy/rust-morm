@@ -314,7 +314,11 @@ pub async fn resolve_in_transaction(client: &Client, object: &Object) -> Result<
             )
             .await
             .map(|_| ()),
-        Err(_) => client.batch_execute("ROLLBACK TO SAVEPOINT morm_resolve").await,
+        Err(_) => {
+            client
+                .batch_execute("ROLLBACK TO SAVEPOINT morm_resolve")
+                .await
+        }
     };
     let end = client.batch_execute("RELEASE SAVEPOINT morm_resolve").await;
     let resolved = read?;

@@ -497,12 +497,18 @@ async fn a_refusal_and_an_open_decision_together() {
         ])
     };
     let fixed = || manifest(vec![model("t", vec![id_col()])]);
+    // The run has both a refusal and an open decision, the drop of `gone`,
+    // and exits 2. The refusal comes first: the models can't be built
+    // without the extension, so the decision isn't built either, and the
+    // user meets it once the extension is there, as the next run shows
+    // (S32-12).
     let both = mm(&cfg, &dir, &missing(), Options::default()).await;
     assert_eq!(both.exit_code(), 2, "{both:#?}");
     assert!(
         both.refusals[0].contains("morm_no_such_ext") && both.refusals[0].contains("t need"),
         "{both:#?}"
     );
+    assert!(both.decisions.is_empty(), "{both:#?}");
     let open = mm(&cfg, &dir, &fixed(), Options::default()).await;
     assert_eq!(open.exit_code(), 3, "{open:#?}");
     let lossy = open_of(&open, "lossy");
@@ -517,6 +523,7 @@ async fn a_refusal_and_an_open_decision_together() {
     assert_eq!(chain[1].meta.down_data_effect, "none");
     assert_eq!(chain[1].meta.decisions[0].id, lossy);
     assert_eq!(chain[1].meta.decisions[0].direction, "up");
+    std::fs::remove_dir_all(&dir).unwrap();
 
     // Step 30's checks: another table's default on a serial key's
     // sequence refuses the migration giving the key identity.
@@ -1011,7 +1018,11 @@ fn kinds_declared() -> Vec<Declared> {
             },
             Direction::Up,
         ),
-        d("index", Object::Index(QualifiedName::new("k", "q_i")), Direction::Up),
+        d(
+            "index",
+            Object::Index(QualifiedName::new("k", "q_i")),
+            Direction::Up,
+        ),
         d(
             "constraint",
             Object::Constraint {
@@ -1033,8 +1044,24 @@ fn kinds_declared() -> Vec<Declared> {
             Object::Statistics(QualifiedName::new("k", "q_s")),
             Direction::Up,
         ),
-        d("partkey", Object::Table(QualifiedName::new("k", "p")), Direction::Up),
-        d("both", Object::Table(q), Direction::Both),
+        d(
+            "partkey",
+            Object::Table(QualifiedName::new("k", "p")),
+            Direction::Up,
+        ),
+        d("both", Object::Table(q.clone()), Direction::Both),
+        // A list `other` refuses: its lines are kept only when accepted.
+        Declared {
+            refusing: vec!["other".into()],
+            ..d(
+                "list",
+                Object::List(vec![
+                    Object::Table(q),
+                    Object::Table(QualifiedName::new("k", "p")),
+                ]),
+                Direction::Up,
+            )
+        },
     ]
 }
 
@@ -1044,7 +1071,10 @@ async fn kinds_ids(
     dir: &Path,
     models: &Manifest,
     options: Options,
-) -> (Outcome, std::collections::BTreeMap<(String, String), String>) {
+) -> (
+    Outcome,
+    std::collections::BTreeMap<(String, String), String>,
+) {
     let mut o = options;
     o.extra_ops = Some(Arc::new(|_: &Schema| {
         let mut op = Op::new(OpKind::SetComment {
@@ -1061,7 +1091,12 @@ async fn kinds_ids(
     let ids = out
         .decisions
         .iter()
-        .map(|(d, _)| ((d.kind.clone(), d.direction.as_str().to_owned()), d.id.clone()))
+        .map(|(d, _)| {
+            (
+                (d.kind.clone(), d.direction.as_str().to_owned()),
+                d.id.clone(),
+            )
+        })
         .collect();
     (out, ids)
 }
@@ -1078,12 +1113,21 @@ async fn decisions_of_every_kind_and_both_directions() {
     let dir = temp("kinds");
     let base = ["a", "b", "NEW.a > 0", "q", "ndistinct", "RANGE"];
     kinds_chain(&dir, base);
-    let (out, first) = kinds_ids(&cfg, &dir, &kinds_models("a", "b"), plan(Options::default())).await;
+    let (out, first) = kinds_ids(
+        &cfg,
+        &dir,
+        &kinds_models("a", "b"),
+        plan(Options::default()),
+    )
+    .await;
     assert_eq!(out.exit_code(), 3, "{out:#?}");
     let up = |k: &str| first[&(k.to_owned(), "up".to_owned())].clone();
     assert!(up("trigger").contains("/trigger/q_t on k.q/"), "{first:?}");
     assert!(up("index").contains("/index/k.q_i/"), "{first:?}");
-    assert!(up("constraint").contains("/constraint/q_u on k.q/"), "{first:?}");
+    assert!(
+        up("constraint").contains("/constraint/q_u on k.q/"),
+        "{first:?}"
+    );
     assert!(up("rule").contains("/rule/q_r on k.q/"), "{first:?}");
     assert!(up("statistics").contains("/statistics/k.q_s/"), "{first:?}");
     assert!(up("partkey").contains("/partkey/k.p/"), "{first:?}");
@@ -1091,7 +1135,14 @@ async fn decisions_of_every_kind_and_both_directions() {
     let both_down = &first[&("both".to_owned(), "down".to_owned())];
     assert_eq!(&up("both"), both_down);
     // Each edit changes its own kind's ID alone.
-    let kinds = ["constraint", "index", "trigger", "rule", "statistics", "partkey"];
+    let kinds = [
+        "constraint",
+        "index",
+        "trigger",
+        "rule",
+        "statistics",
+        "partkey",
+    ];
     let edits = ["a, b", "b, a", "NEW.a > 1", "r", "dependencies", "LIST"];
     for (i, (kind, edit)) in kinds.iter().zip(edits).enumerate() {
         let mut parts = base;
@@ -1136,6 +1187,36 @@ async fn decisions_of_every_kind_and_both_directions() {
         .map(|d| d.direction.as_str())
         .collect();
     assert_eq!(both, ["down", "up"], "{:#?}", meta.decisions);
+    let list = meta.decisions.iter().find(|d| d.kind == "list").unwrap();
+    assert_eq!(list.lines.len(), 2, "an accepted list keeps its lines");
+    // Answered with an option that refuses: the run stops, and the lines
+    // aren't kept with that answer (S32-19).
+    let dir2 = temp("kinds-refused");
+    kinds_chain(&dir2, base);
+    let mut answers = Answers::new();
+    for ((kind, _), id) in &first {
+        let option = if kind == "list" { "other" } else { "accept" };
+        answers.add(&format!("{id}={option}")).unwrap();
+    }
+    let (out, _) = kinds_ids(
+        &cfg,
+        &dir2,
+        &kinds_models("a", "b"),
+        Options {
+            answers,
+            ..Options::default()
+        },
+    )
+    .await;
+    assert_eq!(out.exit_code(), 2, "{out:#?}");
+    let recorded = out.meta.as_ref().unwrap();
+    let list = recorded
+        .decisions
+        .iter()
+        .find(|d| d.kind == "list")
+        .unwrap();
+    assert!(list.lines.is_empty(), "{list:?}");
+    std::fs::remove_dir_all(&dir2).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1700,7 +1781,13 @@ async fn a_column_rename_carries_the_names_morm_gave_it() {
             ],
         )
         .check("__CHK_t_price__", leak(format!("CHECK ({renamed})")));
-        let out = mm(&config(""), &dir, &manifest(vec![t]), plan(Options::default())).await;
+        let out = mm(
+            &config(""),
+            &dir,
+            &manifest(vec![t]),
+            plan(Options::default()),
+        )
+        .await;
         assert_eq!(out.exit_code(), 0, "{check}: {out:#?}");
         assert!(
             out.up.contains("RENAME COLUMN \"price\" TO \"cost\""),
@@ -1770,9 +1857,7 @@ async fn up_reaches_every_object_the_models_declare() {
     assert_eq!(row.get::<_, i64>(1), i64::MAX);
     // Rows go in past 2^31.
     client
-        .batch_execute(
-            "SELECT setval('public.t_n_seq', 2147483647); INSERT INTO t (id) VALUES (1)",
-        )
+        .batch_execute("SELECT setval('public.t_n_seq', 2147483647); INSERT INTO t (id) VALUES (1)")
         .await
         .unwrap();
     // A new table with a `serial` column, and a `serial` column added to
@@ -1902,7 +1987,8 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
         assert!(out.down.contains(made), "no {made:?} in\n{}", out.down);
     }
     assert!(
-        out.up.contains("DROP TRIGGER \"u_stamp\" ON \"public\".\"u\""),
+        out.up
+            .contains("DROP TRIGGER \"u_stamp\" ON \"public\".\"u\""),
         "{}",
         out.up
     );
@@ -1929,10 +2015,9 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
     let out = mm(&cfg, &dir, &models, plan(answered(&refs))).await;
     assert_eq!(out.exit_code(), 2, "{out:#?}");
     assert!(
-        out.refusals
-            .iter()
-            .any(|r| r.contains("\"public\".\"pp1\" is a partition or inheritance child")
-                && r.contains("makemigrations --empty")),
+        out.refusals.iter().any(|r| r
+            .contains("\"public\".\"pp1\" is a partition or inheritance child")
+            && r.contains("makemigrations --empty")),
         "{out:#?}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1948,8 +2033,16 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
 async fn a_hand_written_migration_is_proven_and_sealed() {
     let cfg = config("");
     let dir = temp("hand-written");
-    let models = manifest(vec![model("item", vec![id_col(), col("name", "text", true)])]);
-    assert_eq!(mm(&cfg, &dir, &models, Options::default()).await.exit_code(), 0);
+    let models = manifest(vec![model(
+        "item",
+        vec![id_col(), col("name", "text", true)],
+    )]);
+    assert_eq!(
+        mm(&cfg, &dir, &models, Options::default())
+            .await
+            .exit_code(),
+        0
+    );
     let empty = mm(
         &cfg,
         &dir,
@@ -1972,10 +2065,17 @@ async fn a_hand_written_migration_is_proven_and_sealed() {
     assert_eq!(again.sealed, None);
     let edit = |up: &str, down: &str| {
         std::fs::write(folder.join("up.sql"), format!("-- morm:step tx\n{up}\n")).unwrap();
-        std::fs::write(folder.join("down.sql"), format!("-- morm:step tx\n{down}\n")).unwrap();
+        std::fs::write(
+            folder.join("down.sql"),
+            format!("-- morm:step tx\n{down}\n"),
+        )
+        .unwrap();
     };
     // Every other command refuses the edited files, naming makemigrations.
-    edit("COMMENT ON TABLE item IS 'x';", "COMMENT ON TABLE item IS NULL;");
+    edit(
+        "COMMENT ON TABLE item IS 'x';",
+        "COMMENT ON TABLE item IS NULL;",
+    );
     let e = files::read_chain(&dir).unwrap_err().to_string();
     assert!(e.contains("run `morm-admin mgr makemigrations`"), "{e}");
     // --plan proves it and writes nothing.
@@ -1988,7 +2088,9 @@ async fn a_hand_written_migration_is_proven_and_sealed() {
     assert_eq!(sealed.exit_code(), 0, "{sealed:#?}");
     assert_eq!(sealed.sealed.as_ref(), Some(folder));
     assert!(
-        sealed.up.contains("COMMENT ON TABLE \"public\".\"item\" IS NULL"),
+        sealed
+            .up
+            .contains("COMMENT ON TABLE \"public\".\"item\" IS NULL"),
         "{sealed:#?}"
     );
     let chain = files::read_chain(&dir).unwrap();
@@ -2009,7 +2111,12 @@ async fn a_hand_written_migration_is_proven_and_sealed() {
 
     // A data fix: the up changes rows, so both ways are marked lossy.
     let dir2 = temp("hand-written-fix");
-    assert_eq!(mm(&cfg, &dir2, &models, Options::default()).await.exit_code(), 0);
+    assert_eq!(
+        mm(&cfg, &dir2, &models, Options::default())
+            .await
+            .exit_code(),
+        0
+    );
     let empty = mm(
         &cfg,
         &dir2,
@@ -2121,7 +2228,10 @@ async fn the_same_change_on_two_branches_and_default_names_rebase() {
     let cfg = config("");
     let base = manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])]);
     let main = temp("twins-main");
-    assert_eq!(mm(&cfg, &main, &base, Options::default()).await.exit_code(), 0);
+    assert_eq!(
+        mm(&cfg, &main, &base, Options::default()).await.exit_code(),
+        0
+    );
     let side = temp("twins-side");
     copy_dir(&main, &side);
     let named = |n: &str| Options {
@@ -2166,9 +2276,14 @@ async fn the_same_change_on_two_branches_and_default_names_rebase() {
     let first = mm(&cfg, &one, &renamed, plan(Options::default())).await;
     let rename = open_of(&first, "rename");
     assert_eq!(
-        mm(&cfg, &one, &renamed, answered(&[&format!("{rename}=rename")]))
-            .await
-            .exit_code(),
+        mm(
+            &cfg,
+            &one,
+            &renamed,
+            answered(&[&format!("{rename}=rename")])
+        )
+        .await
+        .exit_code(),
         0
     );
     let dropped = mm(&cfg, &two, &renamed, answered(&[&format!("{rename}=drop")])).await;
@@ -2180,7 +2295,10 @@ async fn the_same_change_on_two_branches_and_default_names_rebase() {
     copy_dir(&one, &clash);
     copy_dir(&two, &clash);
     let e = files::read_chain(&clash).unwrap_err().to_string();
-    assert!(e.contains("made it differently") && e.contains("keep one"), "{e}");
+    assert!(
+        e.contains("made it differently") && e.contains("keep one"),
+        "{e}"
+    );
     let before = snapshot(&clash);
     let scratch = Scratch::from_config(&cfg).unwrap();
     let refused = rebase_chain(&scratch, &clash).await.unwrap();
@@ -2200,7 +2318,11 @@ async fn the_same_change_on_two_branches_and_default_names_rebase() {
     copy_dir(&kept, &moving);
     let add_a = manifest(vec![model(
         "t",
-        vec![id_col(), col("a", "integer", true), col("x", "integer", true)],
+        vec![
+            id_col(),
+            col("a", "integer", true),
+            col("x", "integer", true),
+        ],
     )]);
     assert_eq!(mm(&cfg, &kept, &add_a, named("add_a")).await.exit_code(), 0);
     let y = |cols: &[&str]| {
@@ -2208,8 +2330,18 @@ async fn the_same_change_on_two_branches_and_default_names_rebase() {
         c.extend(cols.iter().map(|n| col(n, "integer", true)));
         manifest(vec![model("t", c)])
     };
-    assert_eq!(mm(&cfg, &moving, &y(&["y"]), Options::default()).await.exit_code(), 0);
-    assert_eq!(mm(&cfg, &moving, &y(&["y", "z"]), Options::default()).await.exit_code(), 0);
+    assert_eq!(
+        mm(&cfg, &moving, &y(&["y"]), Options::default())
+            .await
+            .exit_code(),
+        0
+    );
+    assert_eq!(
+        mm(&cfg, &moving, &y(&["y", "z"]), Options::default())
+            .await
+            .exit_code(),
+        0
+    );
     let both = temp("names-both");
     copy_dir(&kept, &both);
     copy_dir(&moving, &both);
@@ -2260,7 +2392,9 @@ async fn the_same_change_on_two_branches_and_default_names_rebase() {
         "{refused:?}"
     );
     assert_eq!(snapshot(&blocked), before, "nothing changed");
-    for d in [main, side, merged, one, two, clash, kept, moving, both, blocked] {
+    for d in [
+        main, side, merged, one, two, clash, kept, moving, both, blocked,
+    ] {
         std::fs::remove_dir_all(d).unwrap();
     }
 }

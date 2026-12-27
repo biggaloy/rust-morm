@@ -166,7 +166,11 @@ impl W {
             match identity {
                 None => self.field(2, "identity", V::O(None)),
                 Some(Identity { always, options }) => {
-                    self.field(2, "identity", V::T(if *always { "always" } else { "by default" }));
+                    self.field(
+                        2,
+                        "identity",
+                        V::T(if *always { "always" } else { "by default" }),
+                    );
                     self.options(4, options);
                 }
             }
@@ -351,7 +355,14 @@ impl Schema {
             }
             w.field(0, "comment", V::O(comment.as_deref()));
         }
-        for (n, Composite { attributes, comment }) in composites {
+        for (
+            n,
+            Composite {
+                attributes,
+                comment,
+            },
+        ) in composites
+        {
             w.head(0, "composite", &[&n.schema, &n.name]);
             for Attribute {
                 name,
@@ -375,7 +386,11 @@ impl Schema {
             w.options(0, options);
             match owned_by {
                 None => w.field(0, "owned_by", V::O(None)),
-                Some((t, c)) => w.field(0, "owned_by", V::L(vec![t.schema.clone(), t.name.clone(), c.clone()])),
+                Some((t, c)) => w.field(
+                    0,
+                    "owned_by",
+                    V::L(vec![t.schema.clone(), t.name.clone(), c.clone()]),
+                ),
             }
             w.field(0, "comment", V::O(comment.as_deref()));
         }
@@ -520,7 +535,10 @@ impl Schema {
             ));
         }
         for o in self.policies.keys() {
-            out.insert(line("policy", &[&o.relation.schema, &o.relation.name, &o.name]));
+            out.insert(line(
+                "policy",
+                &[&o.relation.schema, &o.relation.name, &o.name],
+            ));
         }
         for g in &self.grants {
             let parts = grant_parts(g);
@@ -547,7 +565,8 @@ impl Schema {
         s.sequences.retain(|n, _| q("sequence", n));
         s.tables.retain(|n, _| q("table", n));
         s.views.retain(|n, _| q("view", n));
-        s.materialized_views.retain(|n, _| q("materialized-view", n));
+        s.materialized_views
+            .retain(|n, _| q("materialized-view", n));
         s.routines
             .retain(|n, _| has(line("routine", &[&n.schema, &n.name, &n.arguments])));
         s.triggers.retain(|o, _| {
@@ -594,7 +613,11 @@ fn readable(head: &str) -> String {
     let (kind, rest) = head.split_once(' ').unwrap_or((head, ""));
     let parts: Vec<String> = rest
         .split("\" \"")
-        .map(|p| p.trim_matches('"').replace("\\\"", "\"").replace("\\\\", "\\"))
+        .map(|p| {
+            p.trim_matches('"')
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+        })
         .collect();
     if kind == "grant" && parts.len() == 8 {
         let mut on = format!("{} {}.{}", parts[0], parts[1], parts[2]);
@@ -642,9 +665,9 @@ pub fn differences(got: &Schema, want: &Schema) -> Vec<String> {
                         } else if depth == 2 {
                             sub = None;
                         }
-                        let key = sub.clone().unwrap_or_else(|| {
-                            t.split_once(' ').map_or(t, |(k, _)| k).to_owned()
-                        });
+                        let key = sub
+                            .clone()
+                            .unwrap_or_else(|| t.split_once(' ').map_or(t, |(k, _)| k).to_owned());
                         set.insert(format!("{key}\u{0}{l}"));
                     }
                     set
@@ -655,11 +678,7 @@ pub fn differences(got: &Schema, want: &Schema) -> Vec<String> {
                     which.insert(x.split('\u{0}').next().unwrap_or("").to_owned());
                 }
                 let which: Vec<String> = which.into_iter().map(|s| readable(&s)).collect();
-                out.push(format!(
-                    "{} differs ({})",
-                    readable(head),
-                    which.join(", ")
-                ));
+                out.push(format!("{} differs ({})", readable(head), which.join(", ")));
             }
             Some(_) => {}
         }
@@ -758,7 +777,11 @@ mod tests {
             "v1:12aee0cdfb1f647c5639312218e7b91b13607f4793c57c9fc26e7d6a2a65aa28"
         );
         let mut other = s.clone();
-        other.tables.get_mut(&QualifiedName::new("app", "t")).unwrap().comment = Some("c".into());
+        other
+            .tables
+            .get_mut(&QualifiedName::new("app", "t"))
+            .unwrap()
+            .comment = Some("c".into());
         assert_ne!(other.fingerprint(), fp);
         assert_eq!(Schema::default().fingerprint().len(), 67);
     }

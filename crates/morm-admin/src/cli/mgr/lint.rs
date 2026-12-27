@@ -40,7 +40,6 @@ use morm_migrate::lint::{self, Finding, Sizes, Threshold};
 use morm_migrate::schema::QualifiedName;
 use morm_migrate::scratch::{ChainMigration, Scratch};
 
-
 use crate::cli::{Command, Context, fail};
 
 /// `lint`, in `mgr`'s table.
