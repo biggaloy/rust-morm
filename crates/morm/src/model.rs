@@ -38,6 +38,13 @@ pub trait Model: Sized + Send + Sync + 'static {
     /// field through it (R-0434). Not public API.
     #[doc(hidden)]
     const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
+    /// Each read column's type that the driver must know before an unnamed
+    /// run reads rows, as a cast: its column type when it has no read cast,
+    /// else `""`; a built-in one needs nothing (S15-14). `#[model]` and
+    /// `#[view]` write `Some`; `None`, for a model written by hand, makes
+    /// an unnamed run describe its statement first. Not public API.
+    #[doc(hidden)]
+    const __LOOKUPS: Option<&'static [&'static str]> = None;
     /// The statement's choice of decoders (R-1309), made once from the
     /// columns a statement's row description gives: `None` when every
     /// column has the type this binary was built against, so its rows read

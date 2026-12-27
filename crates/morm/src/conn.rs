@@ -403,6 +403,14 @@ pub trait RowSink: Send {
         let _ = choice;
         true
     }
+    /// The types the statement's result columns may have that the driver
+    /// must know before an unnamed run reads rows (S15-14): a model's
+    /// `__LOOKUPS`, for a read through morm's select lists. `None`, a sink
+    /// that can't know them, as for raw SQL, makes an unnamed run describe
+    /// its statement first, which looks every result type up.
+    fn lookups(&self) -> Option<&'static [&'static str]> {
+        None
+    }
 }
 
 /// The database: a pool of connections, each query on one checked out for it.

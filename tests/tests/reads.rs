@@ -78,6 +78,14 @@ pub struct Renamed {
     pub label: String,
 }
 
+/// A large table with an index on `n`, for a capped count's plan.
+#[model(table = "reading")]
+pub struct Reading {
+    #[col(pk)]
+    pub id: i64,
+    pub n: i32,
+}
+
 /// A vendor, for a JOIN with products.
 #[model(table = "vendor")]
 pub struct Vendor {
@@ -1123,6 +1131,103 @@ async fn a_limit_caps_every_ending() {
     negative(list().limit(-1).exists().await.map(drop));
     negative(list().limit(-1).fetch_opt().await.map(drop));
     assert!(db.__runs().is_empty(), "nothing was sent");
+}
+
+// A capped count is `least(count(*), $n)` over the plain filtered read, so
+// its text is the uncapped count's inside `least(..)` and it keeps the
+// uncapped count's plan: after six runs, when the plan cache may settle on
+// a generic plan, an index range count still reads through the index
+// (S15-13). Its answers agree with `fetch` for every limit.
+// covers: R-0394, R-0401
+#[tokio::test]
+async fn a_capped_count_keeps_the_uncapped_counts_plan() {
+    let (s, db) = setup("capped", "max = 1\n").await;
+    // 200,000 rows, the first 2,000 with n < 100, on about 11 of its 1,082
+    // pages, and the rest in no order of n on disk; with no vacuum to mark
+    // pages all-visible, as on a table that's written to, an index read
+    // visits the heap. Postgres guesses a range on a parameter matches a
+    // third of the rows and a `LIMIT` on one keeps a tenth of them, so a
+    // generic plan for a count capped by a subquery's `LIMIT` is a scan of
+    // the table, which reads all of it when fewer rows match than the cap.
+    s.sql(
+        "CREATE TABLE reading (id int8 PRIMARY KEY, n int4 NOT NULL)
+             WITH (autovacuum_enabled = off);
+         INSERT INTO reading SELECT i, CASE WHEN i <= 2000 THEN i % 100 ELSE 100 + (i * 7919) % 199999 END
+             FROM generate_series(1, 200000) i;
+         CREATE INDEX reading_n ON reading (n);
+         ANALYZE reading;",
+    )
+    .await;
+    const F: __ReadingColumns = Reading::F;
+    for n in [0_i64, 1, 2, 1000, 1999, 2000, 2001, i64::MAX] {
+        let list = || db.select::<Reading>().filter().qc(F.n, "<", &100);
+        let rows = list().limit(n).fetch().await.unwrap();
+        assert_eq!(rows.len() as i64, n.min(2000), "limit {n}");
+        let count = list().limit(n).count().await.unwrap();
+        assert_eq!(count, rows.len() as u64, "limit {n}");
+        assert_eq!(list().limit(n).exists().await.unwrap(), n > 0, "limit {n}");
+    }
+    // The first run is unnamed and each later one prepared: so after these
+    // the statement has run prepared six times, past the five custom plans
+    // after which the plan cache may settle on a generic one.
+    for _ in 0..7 {
+        let n = db
+            .select::<Reading>()
+            .filter()
+            .tag("r15.capped")
+            .qc(F.n, "<", &100)
+            .limit(5000)
+            .count()
+            .await
+            .unwrap();
+        assert_eq!(n, 2000);
+        let n = db
+            .select::<Reading>()
+            .filter()
+            .tag("r15.uncapped")
+            .qc(F.n, "<", &100)
+            .count()
+            .await
+            .unwrap();
+        assert_eq!(n, 2000);
+    }
+    let statement = |tag: &'static str| {
+        let db = &db;
+        async move {
+            let sql = format!(
+                "SELECT name, statement FROM pg_prepared_statements WHERE statement LIKE '%{tag} %'"
+            );
+            let rows = session::rows(db, &sql).await.unwrap();
+            assert_eq!(rows.len(), 1, "{tag}");
+            (session::text(&rows[0], 0), session::text(&rows[0], 1))
+        }
+    };
+    let (name, capped) = statement("r15.capped").await;
+    let (_, uncapped) = statement("r15.uncapped").await;
+    let plan: Vec<String> = session::rows(
+        &db,
+        &format!("EXPLAIN (ANALYZE, BUFFERS) EXECUTE {name}(100, 5000)"),
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| session::text(r, 0))
+    .collect();
+    let plan = plan.join("\n");
+    assert!(plan.contains("Index"), "{plan}");
+    assert!(!plan.contains("Seq Scan"), "{plan}");
+    let read: u32 = plan
+        .split("shared hit=")
+        .nth(1)
+        .and_then(|b| b.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{plan}"));
+    assert!(read < 100, "{read} buffers: {plan}");
+    // Its text is the uncapped count's inside `least(..)`.
+    let want = uncapped
+        .replace("r15.uncapped", "r15.capped")
+        .replace("SELECT count(*)", "SELECT least(count(*), ($2::int8))");
+    assert_eq!(capped, want);
 }
 
 // `None` as a key value in an equality read is refused before anything is

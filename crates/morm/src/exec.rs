@@ -342,6 +342,16 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     if mode == Mode::Fresh && cached_in {
         slot.caches.lru(q.cache).expect("on").remove(hash);
     }
+    // S15-14: behind a pooler with the caches off, a model with a type the
+    // driver would have to look up is refused before anything is sent.
+    let pinned = pooled && !machine.cfg.marker;
+    let lookups = sink.sink.lookups();
+    if !prepared
+        && pinned
+        && let Some(list) = lookups
+    {
+        crate::lookup::refuse(list).map_err(Fail::Sink)?;
+    }
     if h.core().manager().runs.get().is_some() {
         let id = h.slot().watch.id;
         if let Some(runs) = h.core().manager().runs.get() {
@@ -353,7 +363,10 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     let result = if prepared {
         prepared_run(h, machine, q, sink, hash).await
     } else {
-        unnamed_run(h.slot().client(), q, sink).await
+        match before_unnamed(h.slot(), q, lookups, pinned).await {
+            Ok(()) => unnamed_run(h.slot().client(), q, sink).await,
+            Err(e) => Err(e),
+        }
     };
     h.in_flight(false);
     match result {
@@ -447,6 +460,37 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
         .await
         .map_err(pg)?;
     drain(stream, sink, true).await
+}
+
+/// Before an unnamed run, makes sure the driver knows every result type, so
+/// `query_typed` never looks one up while its rows fill the connection's
+/// response channel, where the run would never return (S15-14): a read
+/// through morm's select lists looks its model's types up once per
+/// connection; any other statement is described first.
+async fn before_unnamed<P: Params + ?Sized>(
+    slot: &mut Slot,
+    q: &Query<'_, P>,
+    lookups: Option<&'static [&'static str]>,
+    pinned: bool,
+) -> std::result::Result<(), Fail> {
+    let pg = |error| Fail::Pg {
+        error,
+        cached: false,
+        delivered: 0,
+    };
+    let client = slot.client.as_ref().expect("open until it retires");
+    match lookups {
+        Some(_) if pinned => Ok(()),
+        Some(list) => slot.types.known(client, list).await.map_err(pg),
+        None => slot
+            .types
+            .describe(client, q.text, &carriers(q.params), pinned)
+            .await
+            .map_err(|e| match e {
+                crate::lookup::Failed::Pg(error) => pg(error),
+                crate::lookup::Failed::Refused(e) => Fail::Sink(e),
+            }),
+    }
 }
 
 async fn unnamed_run<P: Params + ?Sized, S: RowSink>(
