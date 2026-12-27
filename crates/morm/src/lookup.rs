@@ -9,21 +9,25 @@
 //!
 //! - a read through morm's select lists knows its model's types
 //!   (`Model::__LOOKUPS`): each connection looks up every model's met so
-//!   far when it opens, and one met later before its first unnamed run;
+//!   far in the process when it opens, and one met later before its first
+//!   unnamed run;
 //! - a statement whose result types can't be known ahead, such as raw SQL,
-//!   is described first, which looks each of them up.
+//!   is described first, by SQL `PREPARE` and `pg_prepared_statements`, a
+//!   fresh parse even behind a PgBouncer that keeps prepared statements;
+//!   each result type the driver doesn't know is then looked up.
 //!
-//! Behind a pooler with the caches off, the driver's lookup statements would
-//! be left on one server session and missing on the next, so a describe
-//! runs in a transaction of its own, puts back the lookup statements the
-//! driver already has, and removes every statement it prepared before it
-//! commits; and a model with a type that has no text form is refused, since
-//! its reads would need lookups on every server session.
+//! The driver looks a type up when it prepares `SELECT NULL::<type>, ..`.
+//! Behind a pooler with the caches off its lookup statements would be left
+//! on one server session and missing on the next, so there a describe runs
+//! in a transaction of its own, puts back the lookup statements the driver
+//! already has, and removes every statement it prepared before it commits;
+//! and a model with a type that has no text form is refused, since its reads
+//! would need the driver's lookups on every server session.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use tokio_postgres::types::Type;
+use tokio_postgres::types::{ToSql, Type};
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::Error;
@@ -61,14 +65,29 @@ fn needed(list: &[&'static str], out: &mut Vec<&'static str>) {
 pub(crate) enum Failed {
     /// The server refused a statement, or the connection was lost.
     Pg(tokio_postgres::Error),
-    /// morm refused before anything was sent.
+    /// morm refused.
     Refused(Error),
+    /// `PREPARE` doesn't take the statement: the run goes ahead.
+    Unpreparable,
 }
 
 impl From<tokio_postgres::Error> for Failed {
     fn from(e: tokio_postgres::Error) -> Self {
         Failed::Pg(e)
     }
+}
+
+/// How a describe reaches the server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Straight to Postgres: one session.
+    Direct,
+    /// Behind a pooler that keeps prepared statements, the caches on: in a
+    /// transaction of its own, so its statements reach one server session.
+    Pooled,
+    /// Behind a pooler with the caches off: in a transaction of its own,
+    /// with the driver's lookup statements put back and removed.
+    Pinned,
 }
 
 /// One of the driver's own lookup statements, as a describe behind a pooler
@@ -86,6 +105,8 @@ struct Kept {
 pub(crate) struct Types {
     /// The model lists whose types the driver knows on this connection.
     handled: HashSet<(usize, usize)>,
+    /// The result types a describe made the driver look up.
+    taught: HashSet<u32>,
     /// The driver's lookup statements, behind a pooler with the caches off.
     kept: Vec<Kept>,
 }
@@ -111,6 +132,47 @@ pub(crate) fn refuse(list: &'static [&'static str]) -> Result<(), Error> {
     }
 }
 
+/// `SELECT NULL::a, NULL::b, ..`, which the driver looks each type up to
+/// prepare, after `prefix`, the statement generation's marker behind a
+/// pooler with the caches on, so a type made again under the same name after
+/// a migration is a new text.
+fn teaching(prefix: Option<&str>, names: &[&str]) -> String {
+    let mut text = String::from(prefix.unwrap_or(""));
+    text.push_str("SELECT ");
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 {
+            text.push_str(", ");
+        }
+        text.push_str("NULL::");
+        text.push_str(name);
+    }
+    text
+}
+
+/// Prepares `text` and drops it: the driver looks up each result type it
+/// doesn't know before the prepare returns.
+async fn prepare(client: &Client, text: &str) -> Result<(), tokio_postgres::Error> {
+    let statement = client.prepare_typed(text, &[]).await?;
+    drop(statement);
+    Ok(())
+}
+
+/// The SQL `PREPARE` name a describe uses, `_morm_describe_<n>`, removed
+/// before it ends; a new `n` each time, so one left behind by a failure
+/// never blocks the next.
+static DESCRIBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Each result column's type, a domain's as its base, as the row
+/// description gives it: its oid and its qualified name.
+const RESULT_TYPES: &str = "WITH RECURSIVE d(t) AS ( \
+     SELECT x FROM pg_catalog.pg_prepared_statements, \
+     pg_catalog.unnest(result_types::pg_catalog.oid[]) x WHERE name = $1 \
+     UNION ALL SELECT y.typbasetype FROM d JOIN pg_catalog.pg_type y ON y.oid = d.t \
+     WHERE y.typtype = 'd') \
+     SELECT DISTINCT y.oid, pg_catalog.format('%I.%I', n.nspname, y.typname) \
+     FROM d JOIN pg_catalog.pg_type y ON y.oid = d.t \
+     JOIN pg_catalog.pg_namespace n ON n.oid = y.typnamespace WHERE y.typtype <> 'd'";
+
 impl Types {
     /// Makes sure the driver knows every type in a model's `list` before an
     /// unnamed run on `client` reads rows: once per list per connection.
@@ -118,6 +180,7 @@ impl Types {
         &mut self,
         client: &Client,
         list: &'static [&'static str],
+        prefix: Option<&str>,
     ) -> Result<(), tokio_postgres::Error> {
         let key = key(list);
         if self.handled.contains(&key) {
@@ -132,7 +195,7 @@ impl Types {
         let mut names = Vec::new();
         needed(list, &mut names);
         if !names.is_empty() {
-            look_up(client, &names).await?;
+            prepare(client, &teaching(prefix, &names)).await?;
         }
         self.handled.insert(key);
         Ok(())
@@ -143,46 +206,179 @@ impl Types {
     /// process, in one statement. If that fails, as when a model's type
     /// isn't in this database, nothing is marked, and each model's first
     /// unnamed run looks its own up.
-    pub(crate) async fn at_open(&mut self, client: &Client) {
+    pub(crate) async fn at_open(&mut self, client: &Client, prefix: Option<&str>) {
         let lists: Vec<_> = MET.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut names = Vec::new();
         for list in &lists {
             needed(list, &mut names);
         }
-        if names.is_empty() || look_up(client, &names).await.is_ok() {
+        if names.is_empty() || prepare(client, &teaching(prefix, &names)).await.is_ok() {
             self.handled.extend(lists.iter().map(|&l| key(l)));
         }
     }
 
-    /// Describes `text` before its unnamed run, which makes the driver look
-    /// up every result type it doesn't know, before any row comes. Behind
-    /// a pooler with the caches off (`pinned`), it runs in a transaction of
-    /// its own, so every statement reaches one server session, with the
-    /// driver's lookup statements put back first and every statement it
-    /// prepared removed before it commits.
+    /// Describes `text` before its unnamed run and looks up each result
+    /// type the driver doesn't know, so none is looked up mid-result.
+    /// `PREPARE` is sent through the extended protocol, which refuses more
+    /// than one statement, so the text can't run anything. Behind a pooler
+    /// every statement of it runs in one transaction, on one server session.
+    /// Inside a transaction (step 20) the session is already held, so the
+    /// caller passes [`Route::Direct`].
     pub(crate) async fn describe(
         &mut self,
         client: &Client,
         text: &str,
         params: &[Type],
-        pinned: bool,
+        route: Route,
+        prefix: Option<&str>,
     ) -> Result<(), Failed> {
-        if !pinned {
-            let statement = client.prepare_typed(text, params).await?;
-            drop(statement);
+        let before = match route {
+            Route::Direct => HashMap::new(),
+            Route::Pooled => {
+                client.simple_query("BEGIN").await?;
+                HashMap::new()
+            }
+            Route::Pinned => match statements(client).await {
+                Ok(before) => before,
+                Err(e) => {
+                    let _ = client.simple_query("ROLLBACK").await;
+                    return Err(Failed::Pg(e));
+                }
+            },
+        };
+        let mut ours = Vec::new();
+        let r = self
+            .describe_in(client, text, params, route, prefix, &before, &mut ours)
+            .await;
+        if route == Route::Direct {
+            return match r {
+                Err(Failed::Unpreparable) => Ok(()),
+                r => r,
+            };
+        }
+        // A prepared statement outlives a rollback, so each one this
+        // describe made is removed before the transaction ends.
+        let mut end = String::new();
+        if r.is_err() {
+            end.push_str("ROLLBACK TO SAVEPOINT morm_describe; ");
+            if route == Route::Pooled {
+                end.clear();
+                end.push_str("ROLLBACK");
+            }
+        }
+        if route == Route::Pinned {
+            for n in &ours {
+                end.push_str(&format!("DEALLOCATE {}; ", crate::reads::quote_ident(n)));
+            }
+            end.push_str("COMMIT");
+        } else if r.is_ok() {
+            end.push_str("COMMIT");
+        }
+        let ended = client.simple_query(&end).await;
+        match r {
+            Err(Failed::Unpreparable) => {}
+            r => r?,
+        }
+        if let Err(e) = ended {
+            let _ = client.simple_query("ROLLBACK").await;
+            return Err(Failed::Pg(e));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn describe_in(
+        &mut self,
+        client: &Client,
+        text: &str,
+        params: &[Type],
+        route: Route,
+        prefix: Option<&str>,
+        before: &HashMap<String, String>,
+        ours: &mut Vec<String>,
+    ) -> Result<(), Failed> {
+        let name = format!(
+            "_morm_describe_{}",
+            DESCRIBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let mut sql = format!("PREPARE {name}");
+        if !params.is_empty() {
+            sql.push('(');
+            for (i, t) in params.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(", ");
+                }
+                sql.push_str(&format!("{}.{}", t.schema(), t.name()));
+            }
+            sql.push(')');
+        }
+        sql.push_str(" AS ");
+        sql.push_str(text);
+        // A statement `PREPARE` doesn't take, such as `EXPLAIN`, `SHOW` or
+        // any other utility, is a syntax error here: its result, if any, is
+        // built in, and the run itself reports a real syntax error.
+        if let Err(e) = client.query_typed(&sql, &[]).await {
+            return Err(match e.code() {
+                Some(&tokio_postgres::error::SqlState::SYNTAX_ERROR) => Failed::Unpreparable,
+                _ => Failed::Pg(e),
+            });
+        }
+        let found = client
+            .query_typed(RESULT_TYPES, &[(&name as &(dyn ToSql + Sync), Type::TEXT)])
+            .await;
+        let gone = client.query_typed(&format!("DEALLOCATE {name}"), &[]).await;
+        let found = found?;
+        gone?;
+        let mut oids = Vec::new();
+        let mut names = Vec::new();
+        for row in &found {
+            let oid: u32 = row.try_get(0)?;
+            let name: &str = row.try_get(1)?;
+            if Type::from_oid(oid).is_none() && !self.taught.contains(&oid) {
+                oids.push(oid);
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
             return Ok(());
         }
-        let before = statements(client, "BEGIN; SAVEPOINT morm_describe; ").await?;
-        // Each kept statement this session doesn't have is put back, and
-        // removed again at the end; one another client left under that name
-        // with other text would answer the driver's bind wrongly.
-        let mut ours: Vec<String> = Vec::new();
+        if route == Route::Pinned {
+            self.put_back(client, before, ours).await?;
+            prepare(client, &teaching(None, &names)).await?;
+            // The driver's new lookup statements, kept for the next session.
+            let teach = teaching(None, &names);
+            for (n, (t, params)) in statements_with_params(client).await? {
+                if t != teach && !before.contains_key(&n) && !ours.contains(&n) {
+                    self.kept.push(Kept {
+                        name: n.clone(),
+                        text: t,
+                        params,
+                    });
+                    ours.push(n);
+                }
+            }
+        } else {
+            prepare(client, &teaching(prefix, &names)).await?;
+        }
+        self.taught.extend(oids);
+        Ok(())
+    }
+
+    /// Puts back each kept lookup statement this server session doesn't
+    /// have, naming it in `ours`; one another client left under that name
+    /// with other text would answer the driver's bind wrongly, so it's
+    /// refused.
+    async fn put_back(
+        &self,
+        client: &Client,
+        before: &HashMap<String, String>,
+        ours: &mut Vec<String>,
+    ) -> Result<(), Failed> {
         let mut put = String::new();
         for k in &self.kept {
             match before.get(&k.name) {
                 Some(text) if *text == k.text => {}
                 Some(_) => {
-                    let _ = client.simple_query("ROLLBACK").await;
                     return Err(Failed::Refused(Error::Config {
                         message: format!(
                             "behind `pooler = \"transaction\"` with the caches off, a server \
@@ -204,86 +400,20 @@ impl Types {
                 }
             }
         }
-        if !put.is_empty()
-            && let Err(e) = client.simple_query(&put).await
-        {
-            let _ = client.simple_query("ROLLBACK").await;
-            return Err(Failed::Pg(e));
-        }
-        let described = client.prepare_typed(text, params).await;
-        let failed = match described {
-            Ok(statement) => {
-                let after = statements_with_params(client).await;
-                // The described statement's own Close is sent as it drops.
-                drop(statement);
-                match after {
-                    Ok(after) => {
-                        for (n, (t, params)) in after {
-                            if t != text && !before.contains_key(&n) && !ours.contains(&n) {
-                                self.kept.push(Kept {
-                                    name: n.clone(),
-                                    text: t,
-                                    params,
-                                });
-                                ours.push(n);
-                            }
-                        }
-                        None
-                    }
-                    Err(e) => Some(e),
-                }
-            }
-            Err(e) => {
-                let _ = client
-                    .simple_query("ROLLBACK TO SAVEPOINT morm_describe")
-                    .await;
-                Some(e)
-            }
-        };
-        // A prepared statement outlives a rollback, so each one this
-        // describe made is removed before the transaction ends.
-        let mut end = String::new();
-        for n in &ours {
-            end.push_str(&format!("DEALLOCATE {}; ", crate::reads::quote_ident(n)));
-        }
-        end.push_str("COMMIT");
-        let ended = client.simple_query(&end).await;
-        if let Some(e) = failed {
-            return Err(Failed::Pg(e));
-        }
-        if let Err(e) = ended {
-            let _ = client.simple_query("ROLLBACK").await;
-            return Err(Failed::Pg(e));
+        if !put.is_empty() {
+            client.simple_query(&put).await?;
         }
         Ok(())
     }
 }
 
-/// Prepares `SELECT NULL::a, NULL::b, ..`, which makes the driver look up
-/// each type, and drops it.
-async fn look_up(client: &Client, names: &[&str]) -> Result<(), tokio_postgres::Error> {
-    let mut text = String::from("SELECT ");
-    for (i, name) in names.iter().enumerate() {
-        if i > 0 {
-            text.push_str(", ");
-        }
-        text.push_str("NULL::");
-        text.push_str(name);
-    }
-    let statement = client.prepare_typed(&text, &[]).await?;
-    drop(statement);
-    Ok(())
-}
-
-/// The session's prepared statements by name, with their text, after
-/// `start` (statements run first, in the same simple query).
-async fn statements(
-    client: &Client,
-    start: &str,
-) -> Result<HashMap<String, String>, tokio_postgres::Error> {
-    let sql = format!("{start}SELECT name, statement FROM pg_catalog.pg_prepared_statements");
+/// Starts a pinned describe's transaction and lists the session's prepared
+/// statements by name, with their text.
+async fn statements(client: &Client) -> Result<HashMap<String, String>, tokio_postgres::Error> {
+    let sql = "BEGIN; SAVEPOINT morm_describe; \
+               SELECT name, statement FROM pg_catalog.pg_prepared_statements";
     let mut out = HashMap::new();
-    for m in client.simple_query(&sql).await? {
+    for m in client.simple_query(sql).await? {
         if let SimpleQueryMessage::Row(row) = m
             && let (Some(name), Some(text)) = (row.get(0), row.get(1))
         {

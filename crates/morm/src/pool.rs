@@ -254,7 +254,9 @@ impl Manager {
         // Behind a pooler with the caches off such a model is refused.
         let mut types = crate::lookup::Types::default();
         if !cfg.pooled || cfg.marker {
-            types.at_open(&link.client).await;
+            types
+                .at_open(&link.client, self.machine.marker_text().as_deref())
+                .await;
         }
         {
             let mut opens = self.opens.lock().unwrap_or_else(|e| e.into_inner());

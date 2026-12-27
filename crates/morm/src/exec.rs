@@ -363,7 +363,7 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     let result = if prepared {
         prepared_run(h, machine, q, sink, hash).await
     } else {
-        match before_unnamed(h.slot(), q, lookups, pinned).await {
+        match before_unnamed(h.slot(), machine, q, lookups).await {
             Ok(()) => unnamed_run(h.slot().client(), q, sink).await,
             Err(e) => Err(e),
         }
@@ -469,10 +469,17 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
 /// connection; any other statement is described first.
 async fn before_unnamed<P: Params + ?Sized>(
     slot: &mut Slot,
+    machine: &Machine,
     q: &Query<'_, P>,
     lookups: Option<&'static [&'static str]>,
-    pinned: bool,
 ) -> std::result::Result<(), Fail> {
+    use crate::lookup::Route;
+    let route = match (machine.cfg.pooled, machine.cfg.marker) {
+        (false, _) => Route::Direct,
+        (true, true) => Route::Pooled,
+        (true, false) => Route::Pinned,
+    };
+    let prefix = machine.marker_text();
     let pg = |error| Fail::Pg {
         error,
         cached: false,
@@ -480,16 +487,24 @@ async fn before_unnamed<P: Params + ?Sized>(
     };
     let client = slot.client.as_ref().expect("open until it retires");
     match lookups {
-        Some(_) if pinned => Ok(()),
-        Some(list) => slot.types.known(client, list).await.map_err(pg),
-        None => slot
+        // Behind a pooler with the caches off such a model was refused.
+        Some(_) if route == Route::Pinned => Ok(()),
+        Some(list) => slot
             .types
-            .describe(client, q.text, &carriers(q.params), pinned)
+            .known(client, list, prefix.as_deref())
             .await
-            .map_err(|e| match e {
-                crate::lookup::Failed::Pg(error) => pg(error),
-                crate::lookup::Failed::Refused(e) => Fail::Sink(e),
-            }),
+            .map_err(pg),
+        None => {
+            let described = slot
+                .types
+                .describe(client, q.text, &carriers(q.params), route, prefix.as_deref())
+                .await;
+            match described {
+                Ok(()) | Err(crate::lookup::Failed::Unpreparable) => Ok(()),
+                Err(crate::lookup::Failed::Pg(error)) => Err(pg(error)),
+                Err(crate::lookup::Failed::Refused(e)) => Err(Fail::Sink(e)),
+            }
+        }
     }
 }
 
