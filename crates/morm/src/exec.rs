@@ -167,6 +167,11 @@ pub(crate) async fn read_n(client: &Client) -> Option<Read> {
 pub(crate) trait Hand: Send {
     /// The connection's slot.
     fn slot(&mut self) -> &mut Slot;
+    /// Whether it still has a connection: a pooled checkout whose row C2
+    /// second checkout failed has none.
+    fn has_slot(&self) -> bool {
+        true
+    }
     /// The connection's object, to swap a replacement in.
     fn object(&mut self) -> &mut Object<Manager>;
     /// The pool's core.
@@ -315,6 +320,9 @@ struct Counted<S> {
     sink: S,
     delivered: u64,
     chosen: bool,
+    /// What the call's describe found, its result types that aren't built
+    /// in, so a later run of the same call needs no describe (S15-14).
+    described: Option<Vec<(u32, String)>>,
 }
 
 /// One run of `q` on `h`, rows to `sink`: the rows it affected or returned.
@@ -342,6 +350,16 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     if mode == Mode::Fresh && cached_in {
         slot.caches.lru(q.cache).expect("on").remove(hash);
     }
+    // S15-14: behind a pooler with the caches off, a model with a type the
+    // driver would have to look up is refused before anything is sent.
+    let pinned = pooled && !machine.cfg.marker;
+    let lookups = sink.sink.lookups();
+    if !prepared
+        && pinned
+        && let Some(list) = lookups
+    {
+        crate::lookup::refuse(list).map_err(Fail::Sink)?;
+    }
     if h.core().manager().runs.get().is_some() {
         let id = h.slot().watch.id;
         if let Some(runs) = h.core().manager().runs.get() {
@@ -353,7 +371,10 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     let result = if prepared {
         prepared_run(h, machine, q, sink, hash).await
     } else {
-        unnamed_run(h.slot().client(), q, sink).await
+        match before_unnamed(h.slot(), machine, q, lookups, &mut sink.described).await {
+            Ok(()) => unnamed_run(h.slot().client(), q, sink).await,
+            Err(e) => Err(e),
+        }
     };
     h.in_flight(false);
     match result {
@@ -449,6 +470,80 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
     drain(stream, sink, true).await
 }
 
+/// Before an unnamed run, makes sure the driver knows every result type, so
+/// `query_typed` never looks one up while its rows fill the connection's
+/// response channel, where the run would never return (S15-14): a read
+/// through morm's select lists looks its model's types up once per
+/// connection; any other statement is described first.
+async fn before_unnamed<P: Params + ?Sized>(
+    slot: &mut Slot,
+    machine: &Machine,
+    q: &Query<'_, P>,
+    lookups: Option<&'static [&'static str]>,
+    described: &mut Option<Vec<(u32, String)>>,
+) -> std::result::Result<(), Fail> {
+    use crate::lookup::{Failed, Route};
+    let route = match (machine.cfg.pooled, machine.cfg.marker) {
+        (false, _) => Route::Direct,
+        (true, true) => Route::Pooled,
+        (true, false) => Route::Pinned,
+    };
+    let pg = |error| Fail::Pg {
+        error,
+        cached: false,
+        delivered: 0,
+    };
+    let client = slot.client.as_ref().expect("open until it retires");
+    match lookups {
+        // Behind a pooler with the caches off such a model was refused.
+        Some(_) if route == Route::Pinned => Ok(()),
+        // The common case, a model whose types this connection has looked
+        // up, costs one set lookup and allocates nothing.
+        Some(list) if slot.types.handled(list) => Ok(()),
+        Some(list) => {
+            let prefix = machine.marker_text();
+            slot.types
+                .known(client, list, prefix.as_deref())
+                .await
+                .map_err(pg)
+        }
+        None => {
+            let failed = |e| match e {
+                Failed::Pg(error) => pg(error),
+                Failed::Refused(e) => Fail::Sink(e),
+                // Never returned: a statement `PREPARE` doesn't take runs
+                // as it is.
+                Failed::Unpreparable => Fail::Sink(Error::Config {
+                    message: "a describe returned no result types".into(),
+                }),
+            };
+            let prefix = machine.marker_text();
+            // A later run of the same call, as row C2's, only looks up on
+            // its connection what the call's describe found.
+            if let Some(found) = described {
+                return slot
+                    .types
+                    .teach(client, found, route, prefix.as_deref())
+                    .await
+                    .map_err(failed);
+            }
+            let found = slot
+                .types
+                .describe(
+                    client,
+                    q.text,
+                    &carriers(q.params),
+                    route,
+                    prefix.as_deref(),
+                )
+                .await
+                .map_err(failed)?;
+            *described = Some(found);
+            Ok(())
+        }
+    }
+}
+
 async fn unnamed_run<P: Params + ?Sized, S: RowSink>(
     client: &Client,
     q: &Query<'_, P>,
@@ -520,6 +615,7 @@ pub(crate) async fn run<H: Hand, P: Params + ?Sized, S: RowSink>(
         sink,
         delivered: 0,
         chosen: false,
+        described: None,
     };
     let hash = stale::hash(q.text.as_bytes());
     let r = cached_run(h, &machine, &q, &mut sink, hash).await;
@@ -533,7 +629,9 @@ pub(crate) async fn run<H: Hand, P: Params + ?Sized, S: RowSink>(
         }
         other => other,
     };
-    let at_end = h.slot().stale.end_read;
+    // A row C2 call whose second checkout failed has no connection left,
+    // and nothing to end.
+    let at_end = h.has_slot() && h.slot().stale.end_read;
     if at_end {
         end_read(h).await;
     }

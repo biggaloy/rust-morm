@@ -957,11 +957,15 @@ fn not_null(call: &'static str, column: &'static str, is_null: bool) -> Result<(
     if !is_null {
         return Ok(());
     }
+    // The column as the fragment must name it, quoted as Postgres reads a
+    // name in upper case or a reserved word, written as a Rust string
+    // literal (S15-18).
+    let quoted = quote_ident(column).replace('"', "\\\"");
     Err(Error::InvalidQuery {
         call,
         message: format!(
             "column `{column}` was given `None`, and `= NULL` matches no row: \
-             read the rows where it's NULL with `select().filter().q(\"{column} IS NULL\", &[])`, \
+             read the rows where it's NULL with `select().filter().q(\"{quoted} IS NULL\", &[])`, \
              or one of them with `get_where(column, \"IS NULL\", &[])`"
         )
         .into(),
@@ -1264,6 +1268,42 @@ impl RowSink for Raw {
     }
     fn finish(self, _: u64) -> Result<Vec<Row>> {
         Ok(self.0)
+    }
+}
+
+/// A sink with the types its model's result columns may need the driver to
+/// know before an unnamed run reads rows (S15-14): every read through
+/// morm's select lists has its model's.
+struct Typed<K> {
+    sink: K,
+    lookups: Option<&'static [&'static str]>,
+}
+
+impl<K> Typed<K> {
+    fn of<M: Model>(sink: K) -> Self {
+        Typed {
+            sink,
+            lookups: M::__LOOKUPS,
+        }
+    }
+}
+
+impl<K: RowSink> RowSink for Typed<K> {
+    type Output = K::Output;
+    fn row(&mut self, row: Row) -> Result<()> {
+        self.sink.row(row)
+    }
+    fn finish(self, rows: u64) -> Result<K::Output> {
+        self.sink.finish(rows)
+    }
+    fn choose(&self, columns: &[tokio_postgres::Column]) -> Choice {
+        self.sink.choose(columns)
+    }
+    fn chosen(&mut self, choice: &Choice) -> bool {
+        self.sink.chosen(choice)
+    }
+    fn lookups(&self) -> Option<&'static [&'static str]> {
+        self.lookups
     }
 }
 
@@ -1681,11 +1721,16 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         if let Some(tag) = self.opts.tag {
             crate::shapes::push_tag(out, tag);
         }
-        // A count under a limit counts the rows the list would read, at
-        // most `n` (S15-2).
+        // A count under a limit is the rows the list would read, at most
+        // `n` (S15-2), written `least(count(*), $n)` over the plain filtered
+        // read so it keeps the uncapped count's plan: a `LIMIT` in a subquery
+        // makes the generic plan guess a tenth of the rows and scan the table
+        // (S15-13). The limit's parameter number is known once the filter is
+        // written, so the head goes in after.
         let limited = self.limit.limit().is_some();
+        let head = out.len();
         match ending {
-            Ending::Count if limited => out.push_str("SELECT count(*) FROM (SELECT 1 FROM "),
+            Ending::Count if limited => out.push_str(" FROM "),
             Ending::Count => out.push_str("SELECT count(*) FROM "),
             Ending::Exists => out.push_str("SELECT EXISTS (SELECT 1 FROM "),
             Ending::Json => out.push_str("SELECT coalesce(json_agg(t), '[]')::text FROM (SELECT "),
@@ -1707,6 +1752,11 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
             self.parts.sql(&mut w)?;
         }
         let next = w.next;
+        if ending == Ending::Count && limited {
+            let cap = format!("SELECT least(count(*), (${next}::int8))");
+            out.insert_str(head, &cap);
+            return Ok(());
+        }
         if !matches!(ending, Ending::Count | Ending::Exists) {
             match self.order {
                 Order::Default(by) => {
@@ -1736,7 +1786,6 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         }
         match ending {
             Ending::Exists => out.push(')'),
-            Ending::Count if limited => out.push_str(") t"),
             Ending::Json | Ending::JsonRows => out.push_str(") t"),
             _ => {}
         }
@@ -1792,7 +1841,7 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
             return sink.finish(0);
         }
         let args = self.args(ending);
-        run(self.conn, &text, &args, cache, sink).await
+        run(self.conn, &text, &args, cache, Typed::of::<M>(sink)).await
     }
 
     /// Reads each row as it comes, handing it to `f`, with flat memory, for
@@ -2177,10 +2226,10 @@ where
 {
     one_value("get", id.is_list())?;
     let args = id.args(M::__KEY);
-    let sink = First {
+    let sink = Typed::of::<M>(First {
         reader: ModelRead::<M>::new(),
         out: None,
-    };
+    });
     conn.run(
         Query {
             text: M::__GET,
@@ -2221,10 +2270,10 @@ pub(crate) async fn get_by<C: Conn + ?Sized, M: Model, T, Cap, V: Fits<T> + ?Siz
         Ok(())
     })?;
     let args = (Field::<T, V>::new(value, column.carrier()),);
-    let sink = First {
+    let sink = Typed::of::<M>(First {
         reader: ModelRead::<M>::new(),
         out: None,
-    };
+    });
     conn.run(
         Query {
             text: &text,
@@ -2295,10 +2344,10 @@ pub(crate) async fn get_where<C: Conn + ?Sized, M: Model, T, Cap>(
         };
         args.push((v as &(dyn ToSql + Sync), carrier.clone()));
     }
-    let sink = First {
+    let sink = Typed::of::<M>(First {
         reader: ModelRead::<M>::new(),
         out: None,
-    };
+    });
     conn.run(
         Query {
             text: &text,

@@ -578,7 +578,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's focused check 4 choice (2026-12-26) (names the step)
 - in text: Step 14's focused fix 4 (2026-12-26) (names the step)
 - in text: Step 14's focused check 5 (2026-12-26) (names the step)
-- in text: Step 14 merged (2026-12-26) (names the step)
+- in text: Step 14 merged (2026-12-26) (IDs here: T-0349)
 - in text: Step 31's build part 2 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15's review 2 (2026-12-27) (names the step)

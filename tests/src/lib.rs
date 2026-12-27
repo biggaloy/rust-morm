@@ -32,6 +32,7 @@
 //! A server that can't be reached fails the test. Nothing is skipped.
 
 pub mod bases;
+pub mod binary;
 pub mod contracts;
 pub mod groups;
 pub mod models;

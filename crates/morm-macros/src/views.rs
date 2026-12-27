@@ -1091,6 +1091,7 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
     let decoders_named =
         crate::model_core::decoders_named_body(read_cols.iter().map(|&i| &def.cols[i]));
     let items = crate::model_core::read_items(read_cols.iter().map(|&i| &def.cols[i]));
+    let lookups = crate::model_core::lookups(read_cols.iter().map(|&i| &def.cols[i]));
     let order_by = crate::model_core::order_by(def);
 
     // The readers: each read field through the model's reader; a write-only
@@ -1334,6 +1335,7 @@ fn view_items(model: &StructIr, def: &ModelDef, v: &ViewDef) -> TokenStream {
             type Scoped = #scoped_ty;
             const TABLE: &'static str = #table;
             const SELECT: &'static str = #ident::SELECT;
+            const __LOOKUPS: ::core::option::Option<&'static [&'static str]> = #lookups;
 
             fn from_row(row: &#row) -> ::morm::Result<Self> {
                 #scope

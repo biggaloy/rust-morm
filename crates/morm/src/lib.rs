@@ -20,6 +20,7 @@ mod groups;
 mod hold;
 mod hooks;
 mod infer;
+mod lookup;
 mod mgr;
 mod model;
 mod model_support;
@@ -144,6 +145,7 @@ pub mod __private {
     /// it: `<n>`, the comment row's `xmin` and `C`.
     pub type Under = (u64, Option<u32>, u64);
 
+    pub use crate::lookup::lookup_type;
     pub use crate::pool::C2Pause;
 
     /// Sets row C2's pause on `db`'s pool, for morm's tests: from then on

@@ -68,6 +68,9 @@ pub(crate) struct Slot {
     _entry: TaskEntry,
     /// Its two statement caches and shape table (R-0703, R-0707).
     pub(crate) caches: crate::exec::Caches,
+    /// The result types the driver knows on it, looked up before an
+    /// unnamed run reads rows (S15-14).
+    pub(crate) types: crate::lookup::Types,
     /// What the stale-session machine keeps for it: when it opened, what
     /// it opened under, and the two generations it last saw (R-1270).
     pub(crate) stale: ConnState,
@@ -246,6 +249,15 @@ impl Manager {
             None
         };
         let under = open_read.as_ref().map(OpenedUnder::from_read);
+        // S15-14: every model's types met so far, looked up when the
+        // connection opens, so an unnamed run never looks one up mid-result.
+        // Behind a pooler with the caches off such a model is refused.
+        let mut types = crate::lookup::Types::default();
+        if !cfg.pooled || cfg.marker {
+            types
+                .at_open(&link.client, self.machine.marker_text().as_deref())
+                .await;
+        }
         {
             let mut opens = self.opens.lock().unwrap_or_else(|e| e.into_inner());
             if opens.len() == OPENS {
@@ -262,6 +274,7 @@ impl Manager {
             peer: link.peer,
             watch: link.watch,
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
+            types,
             stale: self.machine.conn_state(under),
             open_read,
             queries: 0,
@@ -1593,6 +1606,10 @@ impl Pooled<'_> {
 impl crate::exec::Hand for Pooled<'_> {
     fn slot(&mut self) -> &mut Slot {
         self.object.as_mut().expect("held until drop")
+    }
+
+    fn has_slot(&self) -> bool {
+        self.object.is_some()
     }
 
     fn object(&mut self) -> &mut Object<Manager> {

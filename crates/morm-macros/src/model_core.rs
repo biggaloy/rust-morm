@@ -1644,9 +1644,42 @@ fn param(sql: &mut Sql, n: usize, col: &ColDef) {
     sql.text(")");
 }
 
+/// A result column's read cast, a constant expression: `READ_AS`, or `text`
+/// for a type with a text form on a column type that isn't a Postgres
+/// built-in, such as `citext`, `ltree` or a domain (R-1241), so the driver
+/// never looks the type up.
+fn read_as(col: &ColDef) -> TokenStream {
+    let t = sql_type(col);
+    match col.sql.as_deref().map(column_type) {
+        Some(ct) if !morm_core::cast::is_built_in(&ct.element) => {
+            let text = if ct.list { "text[]" } else { "text" };
+            quote!(if #t::TEXT_FORM { #text } else { #t::READ_AS })
+        }
+        _ => quote!(#t::READ_AS),
+    }
+}
+
+/// `Model::__LOOKUPS` (S15-14): each read column's type the driver must
+/// know before an unnamed run reads rows, its column type when the column
+/// has no read cast, else `""`; a built-in one is skipped when it's read.
+pub(crate) fn lookups<'a>(cols: impl Iterator<Item = &'a ColDef>) -> TokenStream {
+    let each = cols.map(|col| {
+        let t = sql_type(col);
+        let read_as = read_as(col);
+        let cast = match &col.sql {
+            Some(s) => {
+                let cast = column_type(s).cast;
+                quote!(#cast)
+            }
+            None => quote!(#t::CAST),
+        };
+        quote!(::morm::__private::lookup_type(#read_as, #cast))
+    });
+    quote!(::core::option::Option::Some(&[#(#each),*]))
+}
+
 /// One result column with its read cast, as `SELECT` and `RETURNING` list it.
 pub(crate) fn result_column(sql: &mut Sql, col: &ColDef) {
-    let t = sql_type(col);
     match &col.expr {
         Some(expr) => {
             sql.text(&format!("({expr})"));
@@ -1658,16 +1691,7 @@ pub(crate) fn result_column(sql: &mut Sql, col: &ColDef) {
             sql.text(&quote_ident(&col.name));
         }
     }
-    // R-1241: a type with a text form on a column type that isn't a
-    // Postgres built-in, such as `citext`, `ltree` or a domain, is read as
-    // text too, so the driver never looks the type up.
-    let read_as = match col.sql.as_deref().map(column_type) {
-        Some(ct) if !morm_core::cast::is_built_in(&ct.element) => {
-            let text = if ct.list { "text[]" } else { "text" };
-            quote!(if #t::TEXT_FORM { #text } else { #t::READ_AS })
-        }
-        _ => quote!(#t::READ_AS),
-    };
+    let read_as = read_as(col);
     sql.constant(quote!(::morm::__private::cast_sep(#read_as)))
         .constant(read_as);
     if col.expr.is_some() {
@@ -2778,6 +2802,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
     let decoders = decoders_body(read_cols());
     let decoders_named = decoders_named_body(read_cols());
     let items = read_items(read_cols());
+    let lookups = lookups(read_cols());
     let meta = metadata(ir, &def);
     let row = quote!(::morm::__private::tokio_postgres::Row);
     // Step 08: the group masks' types, from the model's groups.
@@ -2844,6 +2869,7 @@ fn expand(ir: &StructIr, out: &mut TokenStream) -> syn::Result<()> {
             const TABLE: &'static str = #table_quoted;
             const SELECT: &'static str = #ident::SELECT;
             const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = #uniques;
+            const __LOOKUPS: ::core::option::Option<&'static [&'static str]> = #lookups;
 
             fn from_row(row: &#row) -> ::morm::Result<Self> {
                 #scope

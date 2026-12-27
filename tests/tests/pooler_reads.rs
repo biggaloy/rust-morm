@@ -1,6 +1,7 @@
 //! Step 15 behind PgBouncer, in the `pooler` job: reads of columns whose
 //! types aren't built in, with no prepared statements (T-0304, T-0348,
-//! R-1314). Changes run straight on Postgres, by `MORM_TEST_DIRECT_DSN`.
+//! R-1314), and unnamed runs of types never looked up (T-0349, R-0716). Changes run
+//! straight on Postgres, by `MORM_TEST_DIRECT_DSN`.
 //!
 //! Which PgBouncer: with `MORM_TEST_PGBOUNCER_CACHES=off`, 1.20.1, which
 //! keeps no prepared statements, at `MORM_TEST_DSN`; with
@@ -136,8 +137,6 @@ const TYPES: &str = "
     CREATE DOMAIN p15_pos AS integer CHECK (VALUE > 0);
 ";
 
-/// Each answering server session's pid, and whether it holds a statement
-/// the driver prepared: through `db`, `rounds` times from `clients` clients.
 /// How many server sessions each PgBouncer here keeps for the test
 /// database: `default_pool_size` in `.github/pgbouncer/*.ini`.
 const SERVER_POOL: usize = 3;
@@ -150,6 +149,8 @@ fn server_pids(seen: &BTreeSet<(i32, i64)>) -> usize {
         .len()
 }
 
+/// Each answering server session's pid, and whether it holds a statement
+/// the driver prepared: through `db`, `rounds` times from `clients` clients.
 async fn sessions(db: &Db, clients: usize, rounds: usize) -> BTreeSet<(i32, i64)> {
     let mut seen = BTreeSet::new();
     for _ in 0..rounds {
@@ -430,4 +431,115 @@ async fn read_swap(db: &Db, tag: &'static str) -> i32 {
         ]
     );
     session::pid(db).await
+}
+
+/// S15-14's model: a hand-written type read in binary, with no text form.
+#[model(table = "big")]
+pub struct P15Big {
+    #[col(pk)]
+    pub id: i64,
+    pub mood: morm_tests::binary::Mood,
+}
+
+/// Raw SQL through the unnamed path, its sink knowing no types: every row,
+/// within the bound.
+async fn raw_rows(db: &Db, sql: &str, which: &str) -> Vec<tokio_postgres::Row> {
+    tokio::time::timeout(morm_tests::binary::BOUND, session::rows(db, sql))
+        .await
+        .unwrap_or_else(|_| panic!("{which}: the unnamed run hung: {sql}"))
+        .unwrap_or_else(|e| panic!("{which}: {sql}: {e}"))
+}
+
+// An unnamed run whose result has a type the connection never looked up
+// returns behind PgBouncer, over 20,000 rows. With the caches off (1.20.1,
+// or 1.26.1's instance with max_prepared_statements = 0), raw SQL with a
+// column of an enum no model reads is described in a transaction of its
+// own, and a second enum's describe on a later server session finds the
+// driver's lookup statements put back; no server session keeps a statement
+// afterwards; and a model with a hand-written type read in binary is refused
+// with a config error naming the type before anything is sent. With the
+// caches on (1.26.1), both the raw read and the model's `.custom_plan()`
+// read return. Before S15-14 tokio-postgres looked each type up mid-result
+// and never returned.
+// covers: T-0349, R-0716, R-1314
+#[tokio::test]
+async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    simple_rows(
+        &d,
+        "DROP TABLE IF EXISTS big; DROP TYPE IF EXISTS mood, never CASCADE;",
+    )
+    .await;
+    simple_rows(&d, &morm_tests::binary::big_table(20_000)).await;
+    let (host, port, which) = no_prepared();
+    let db = pool(&host, &port, false, 1).await;
+    let mut pids = BTreeSet::new();
+    for (sql, ty) in [
+        (
+            "SELECT id, never, pg_backend_pid() FROM big ORDER BY id",
+            "never",
+        ),
+        (
+            "SELECT id, mood, pg_backend_pid() FROM big ORDER BY id",
+            "mood",
+        ),
+    ] {
+        for _ in 0..4 {
+            let rows = raw_rows(&db, sql, which).await;
+            assert_eq!(rows.len(), 20_000, "{which}");
+            assert_eq!(rows[0].columns()[1].type_().name(), ty, "{which}");
+            pids.insert(rows[0].get::<_, i32>(2));
+        }
+    }
+    assert!(pids.len() >= 2, "{which}: {pids:?}");
+    // No server session keeps a statement the describes prepared.
+    let mut seen = BTreeSet::new();
+    for _ in 0..20 {
+        seen.extend(sessions(&db, 1, 5).await);
+        if server_pids(&seen) >= SERVER_POOL {
+            break;
+        }
+    }
+    assert!(
+        seen.iter().all(|(_, prepared)| *prepared == 0),
+        "{which}: a server session keeps a statement: {seen:?}"
+    );
+    // The model is refused, naming the type, before anything is sent.
+    db.__runs();
+    let refused = db
+        .select::<P15Big>()
+        .filter()
+        .custom_plan()
+        .all()
+        .fetch()
+        .await;
+    match refused {
+        Err(morm::Error::Config { message }) => {
+            assert!(message.contains("`mood`"), "{which}: {message}")
+        }
+        other => panic!("{which}: {other:?}"),
+    }
+    assert!(db.__runs().is_empty(), "{which}: nothing was sent");
+    db.close().await;
+    if caches_off() {
+        return;
+    }
+    let db = pool_on_target(true).await;
+    let rows = raw_rows(&db, "SELECT id, never FROM big ORDER BY id", "1.26.1").await;
+    assert_eq!(rows.len(), 20_000);
+    let read = db
+        .select::<P15Big>()
+        .filter()
+        .custom_plan()
+        .order()
+        .all()
+        .fetch();
+    let big = tokio::time::timeout(morm_tests::binary::BOUND, read)
+        .await
+        .expect("1.26.1: the unnamed run hung")
+        .unwrap();
+    assert_eq!(big.len(), 20_000);
+    assert_eq!(big[0].mood.0, "glad");
+    db.close().await;
 }
