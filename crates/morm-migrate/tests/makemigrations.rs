@@ -184,6 +184,7 @@ fn hand(dir: &Path, folder: &str, id: &str, parent: Option<&str>, up: &str, down
         checksum: String::new(),
         decisions: Vec::new(),
         data_effect: "none".to_owned(),
+        down_data_effect: "none".to_owned(),
         op_data: morm_core::json::parse("{\"up\": [], \"down\": []}").unwrap(),
     };
     let up = format!("-- morm:step tx\n{up}\n");
@@ -283,6 +284,10 @@ async fn a_changed_model_writes_the_same_files_and_a_failed_proof_none() {
     assert_ne!(chain[1].meta.schema_before, chain[1].meta.schema_after);
     assert_eq!(chain[1].meta.format, 1);
     assert_eq!(chain[1].meta.data_effect, "none");
+    // Its down drops the columns it added, with their values: lossy, as the
+    // first one's, which drops the table (step 32's question 6).
+    assert_eq!(chain[1].meta.down_data_effect, "lossy");
+    assert_eq!(chain[0].meta.down_data_effect, "lossy");
     std::fs::remove_dir_all(&copy).unwrap();
 
     // A proof that fails: an op whose down doesn't put back what its up
@@ -507,6 +512,7 @@ async fn a_refusal_and_an_open_decision_together() {
     assert_eq!(done.exit_code(), 0, "{done:#?}");
     let chain = files::read_chain(&dir).unwrap();
     assert_eq!(chain[1].meta.data_effect, "lossy");
+    assert_eq!(chain[1].meta.down_data_effect, "none");
     assert_eq!(chain[1].meta.decisions[0].id, lossy);
     assert_eq!(chain[1].meta.decisions[0].direction, "up");
 
@@ -1457,6 +1463,54 @@ async fn a_column_rename_carries_the_names_morm_gave_it() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+// Step 32's question 6: `meta.json` records the down's effect on data
+// beside the up's, under the checksum, so `rollback` knows a lossy down
+// with the files gone: a widening's down narrows, and loses what doesn't
+// fit, while its up loses nothing.
+// covers: R-0595
+#[tokio::test]
+async fn a_lossy_down_is_recorded_in_meta_json() {
+    // `lint` reports the up's `set_type` as a table scan.
+    let cfg = config("[lint]\naccept = [\"table-scan:set_type public.t.v\"]\n");
+    let dir = temp("lossy-down");
+    hand(
+        &dir,
+        "0001_init",
+        "w0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, v character varying(5));",
+        "DROP TABLE t;",
+    );
+    let wider = manifest(vec![model(
+        "t",
+        vec![id_col(), col("v", "character varying(8)", true)],
+    )]);
+    let out = mm(&cfg, &dir, &wider, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let chain = files::read_chain(&dir).unwrap();
+    let meta = &chain[1].meta;
+    assert_eq!(
+        (meta.data_effect.as_str(), meta.down_data_effect.as_str()),
+        ("none", "lossy")
+    );
+    let text = std::fs::read_to_string(chain[1].dir.join("meta.json")).unwrap();
+    assert!(
+        text.contains("  \"data_effect\": \"none\",\n  \"down_data_effect\": \"lossy\",\n"),
+        "{text}"
+    );
+    // The checksum covers it: an edit to it is refused.
+    std::fs::write(
+        chain[1].dir.join("meta.json"),
+        text.replace(
+            "\"down_data_effect\": \"lossy\"",
+            "\"down_data_effect\": \"none\"",
+        ),
+    )
+    .unwrap();
+    assert!(files::read_chain(&dir).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A migration's SQL without its `-- morm:step` markers, to run as one
 /// batch.
 fn files_sql(sql: &str) -> String {

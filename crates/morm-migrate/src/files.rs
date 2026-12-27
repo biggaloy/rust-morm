@@ -2,7 +2,8 @@
 //! number cosmetic, each with `up.sql` and `down.sql`, split into steps by
 //! `-- morm:step tx | no-tx | batch size=N` markers, and `meta.json`:
 //! `format`, `id`, `parent`, `phase`, `pg_major`, `schema_before`,
-//! `schema_after`, `checksum`, `decisions`, `data_effect` and `op_data`.
+//! `schema_after`, `checksum`, `decisions`, `data_effect`,
+//! `down_data_effect` and `op_data`.
 //!
 //! `id` is permanent and `parent` forms a chain, so two branches that each
 //! add a migration on the same parent are found when merged (`diverged`),
@@ -77,6 +78,9 @@ pub struct Meta {
     /// The worst of its up's ops' effects on data: `none`, `retires`,
     /// `lossy` or `irreversible`.
     pub data_effect: String,
+    /// The same for its down's ops, so `rollback` knows a down that loses
+    /// data with the files gone (step 32's question 6).
+    pub down_data_effect: String,
     /// What its ops store of their own (R-0989): `{"up": [..], "down": [..]}`.
     pub op_data: Value,
 }
@@ -278,6 +282,10 @@ impl Meta {
             ("checksum".to_owned(), string(&self.checksum)),
             ("decisions".to_owned(), Value::Array(decisions)),
             ("data_effect".to_owned(), string(&self.data_effect)),
+            (
+                "down_data_effect".to_owned(),
+                string(&self.down_data_effect),
+            ),
             ("op_data".to_owned(), self.op_data.clone()),
         ]);
         let mut out = String::new();
@@ -293,7 +301,7 @@ impl Meta {
         let Value::Object(fields) = &value else {
             return Err("it isn't a JSON object".to_owned());
         };
-        const KEYS: [&str; 11] = [
+        const KEYS: [&str; 12] = [
             "format",
             "id",
             "parent",
@@ -304,6 +312,7 @@ impl Meta {
             "checksum",
             "decisions",
             "data_effect",
+            "down_data_effect",
             "op_data",
         ];
         let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
@@ -373,6 +382,7 @@ impl Meta {
             checksum: text("checksum")?,
             decisions,
             data_effect: text("data_effect")?,
+            down_data_effect: text("down_data_effect")?,
             op_data: get("op_data").clone(),
         })
     }
@@ -591,6 +601,7 @@ mod tests {
                 lines: Vec::new(),
             }],
             data_effect: "lossy".into(),
+            down_data_effect: "none".into(),
             op_data: Value::Object(vec![
                 ("up".into(), Value::Array(Vec::new())),
                 ("down".into(), Value::Array(Vec::new())),
@@ -653,6 +664,9 @@ mod tests {
         assert_ne!(checksum("u", "d ", &m), m.checksum);
         let mut other = m.clone();
         other.data_effect = "none".into();
+        assert_ne!(checksum("u", "d", &other), m.checksum);
+        let mut other = m.clone();
+        other.down_data_effect = "lossy".into();
         assert_ne!(checksum("u", "d", &other), m.checksum);
         let newer = text.replacen("\"format\": 1", "\"format\": 2", 1);
         assert!(Meta::from_json(&newer).unwrap_err().contains("upgrade"));

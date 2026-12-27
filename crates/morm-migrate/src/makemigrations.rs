@@ -1139,6 +1139,7 @@ async fn run(
             checksum: String::new(),
             decisions: Vec::new(),
             data_effect: DataEffect::None.as_str().to_owned(),
+            down_data_effect: DataEffect::None.as_str().to_owned(),
             op_data: Value::Object(vec![
                 ("up".to_owned(), Value::Array(Vec::new())),
                 ("down".to_owned(), Value::Array(Vec::new())),
@@ -1236,6 +1237,7 @@ async fn run(
         checksum: String::new(),
         decisions,
         data_effect: data_effect(&up_plan).as_str().to_owned(),
+        down_data_effect: data_effect(&down_plan).as_str().to_owned(),
         op_data: Value::Object(vec![
             ("up".to_owned(), op_data(&up_plan)?),
             ("down".to_owned(), op_data(&down_plan)?),

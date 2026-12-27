@@ -278,7 +278,7 @@ mod tests {
             "{\"format\": 1, \"id\": \"a1\", \"parent\": null, \"phase\": null, \
              \"pg_major\": 18, \"schema_before\": \"\", \"schema_after\": \"\", \
              \"checksum\": \"\", \"decisions\": [], \"data_effect\": \"none\", \
-             \"op_data\": {\"up\": [], \"down\": []}}",
+             \"down_data_effect\": \"none\", \"op_data\": {\"up\": [], \"down\": []}}",
         )
         .unwrap();
         meta.checksum = morm_migrate::files::checksum(up, down, &meta);
