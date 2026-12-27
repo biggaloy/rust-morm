@@ -1,6 +1,6 @@
 # Brief: step 15, focused fix 2 (review 2's S15-13 to S15-18)
 
-Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-15-reads` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
+Done: head `ffb7e93`, CI green, R-0716, R-1314, R-0392 changed, new T-0349, one question (answered (a)), 2026-12-28. Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If its work isn't on `step-15-reads` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh agent with the brief below. Use the attribution lines the session then gives.
 
 ---
 
