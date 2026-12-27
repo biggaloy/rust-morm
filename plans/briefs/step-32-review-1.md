@@ -1,6 +1,6 @@
 # Brief: step 32, review 1 (deep)
 
-Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-32-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
+Done: `reviews/step-32-review-1.md` at `b83f4cd`, S32-1 to S32-11 block, nine nits, 2026-12-27. Started 2026-12-27 (`isolation: worktree`, background, Opus, high effort). If `plans/reviews/step-32-review-1.md` isn't on `origin/main` after a restart: in the same session, resume it with `SendMessage`; otherwise start a fresh reviewer with the brief below. Use the attribution lines the session then gives.
 
 ---
 
