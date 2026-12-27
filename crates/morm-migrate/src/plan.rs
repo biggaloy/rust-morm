@@ -172,6 +172,10 @@ fn rank_of(op: &Op, order: &Order) -> u8 {
         | OpKind::DropPrimaryKey { .. }
         | OpKind::DropIndex { .. } => 1,
         OpKind::DropIdentity { .. } | OpKind::ReplaceIdentityWithDefault(_) => 2,
+        // Before the table or column they are on goes (S32-3).
+        OpKind::Attached {
+            restores: false, ..
+        } => 1,
         OpKind::SetDefault { to: None, .. } => 3,
         OpKind::SetNotNull { to: false, .. } | OpKind::InvalidateNotNull { .. } => 4,
         OpKind::DropExpression { .. } => 5,
@@ -192,6 +196,8 @@ fn rank_of(op: &Op, order: &Order) -> u8 {
         }
         OpKind::SetType { .. } => 14,
         OpKind::AddColumn { .. } | OpKind::SetExpression { .. } => 15,
+        // A sequence a column owns follows its column's type (S32-2).
+        OpKind::SetSequence { .. } => 16,
         OpKind::SetDefault { .. } => 18,
         OpKind::SetNotNull { .. } | OpKind::ValidateNotNull { .. } => 19,
         OpKind::AddIdentity { .. }
@@ -210,16 +216,19 @@ fn rank_of(op: &Op, order: &Order) -> u8 {
         | OpKind::CreateIndex { .. }
         | OpKind::SetTableOptions { .. }
         | OpKind::SetRowSecurity { .. } => 21,
-        OpKind::SetComment { .. } => 23,
+        // A dropped table's or column's triggers, policies, rules, statistics
+        // and grants go back once it and its keys are made again (S32-3).
+        OpKind::Attached { restores: true, .. } => 23,
+        OpKind::SetComment { .. } => 24,
         // After every column, default, constraint and index that used it
         // has changed (S30-3).
-        OpKind::DropExtension { .. } => 24,
+        OpKind::DropExtension { .. } => 25,
         // Last, once everything in it has gone or moved out, an extension
         // moved to another schema among them.
-        OpKind::DropSchema { .. } => 25,
+        OpKind::DropSchema { .. } => 26,
         // A kind a later step adds plans after everything here.
         #[allow(unreachable_patterns, reason = "OpKind is non_exhaustive")]
-        _ => 26,
+        _ => 27,
     }
 }
 

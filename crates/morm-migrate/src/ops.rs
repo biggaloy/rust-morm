@@ -425,6 +425,58 @@ pub enum OpKind {
         /// The comment after.
         to: Option<String>,
     },
+    /// `ALTER SEQUENCE ... AS ... INCREMENT BY ... MAXVALUE ...`: the
+    /// options of a sequence a column owns, `serial`'s, when the column
+    /// stays and the models' sequence differs, such as `serial` becoming
+    /// `bigserial`, whose sequence is `bigint` with `bigint`'s maximum,
+    /// which a type change of the column alone leaves `integer` (step 32's
+    /// review 1, S32-2). It locks the sequence, not its table.
+    SetSequence {
+        /// The table whose column owns it.
+        table: QualifiedName,
+        /// The column.
+        column: String,
+        /// The sequence.
+        sequence: QualifiedName,
+        /// Its options before.
+        from: SequenceOptions,
+        /// Its options after.
+        to: SequenceOptions,
+    },
+    /// What a table, or one of its columns, holds that its drop takes with
+    /// it and that the table's or column's definition doesn't hold:
+    /// triggers, policies, rules, extended statistics, grants and
+    /// publication memberships, each read from the catalog with the SQL
+    /// that makes it again (step 32's review 1, S32-3). Forward, before the
+    /// drop, it drops what has a drop of its own; its inverse, after the
+    /// table or column is made again, makes each again, so a dropped
+    /// table's down puts them back.
+    Attached {
+        /// The table.
+        table: QualifiedName,
+        /// The column, for what a dropped column holds; `None` for a
+        /// table.
+        column: Option<String>,
+        /// What it holds.
+        items: Vec<AttachedItem>,
+        /// `true` on the inverse, which makes them again.
+        restores: bool,
+    },
+}
+
+/// One thing an [`OpKind::Attached`] holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachedItem {
+    /// What it is: `trigger`, `policy`, `rule`, `statistics`, `grant` or
+    /// `publication`.
+    pub kind: String,
+    /// Its name, for a person and the catalog check.
+    pub name: String,
+    /// The statements that make it again, as the catalog printed them.
+    pub create: Vec<String>,
+    /// The statement that drops it before the table or column goes, if it
+    /// has one of its own; a grant goes with what it's on.
+    pub drop: Option<String>,
 }
 
 /// A column's type and collation, as the reader reads them.
@@ -1232,7 +1284,7 @@ pub(crate) fn qualified(name: &QualifiedName) -> String {
 
 /// A string literal, under `standard_conforming_strings = on`, which an
 /// `E''` literal doesn't depend on: a backslash is doubled.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('\'', "''");
     if text.contains('\\') {
         format!("E'{escaped}'")
@@ -1581,6 +1633,11 @@ impl OpKind {
             },
             OpKind::RenameColumn { .. } => "rename_column",
             OpKind::SetComment { .. } => "set_comment",
+            OpKind::SetSequence { .. } => "set_sequence",
+            OpKind::Attached {
+                restores: false, ..
+            } => "drop_attached",
+            OpKind::Attached { restores: true, .. } => "restore_attached",
         }
     }
 
@@ -1616,7 +1673,9 @@ impl OpKind {
             | OpKind::SetTableOptions { table, .. }
             | OpKind::SetRowSecurity { table, .. }
             | OpKind::RenameObject { table, .. }
-            | OpKind::RenameColumn { table, .. } => Some(table),
+            | OpKind::RenameColumn { table, .. }
+            | OpKind::SetSequence { table, .. }
+            | OpKind::Attached { table, .. } => Some(table),
             OpKind::RenameTable { from, .. } => Some(from),
             OpKind::ReplaceDefaultWithIdentity(s) | OpKind::ReplaceIdentityWithDefault(s) => {
                 Some(&s.table)
@@ -2010,6 +2069,21 @@ impl OpKind {
                 quote(to)
             )],
             OpKind::SetComment { target, to, .. } => vec![comment_sql(target, to.as_deref())],
+            OpKind::SetSequence { sequence, to, .. } => vec![format!(
+                "ALTER SEQUENCE {} AS {} {}",
+                qualified(sequence),
+                to.type_name,
+                sequence_options(to)
+            )],
+            OpKind::Attached {
+                items, restores, ..
+            } => {
+                if *restores {
+                    items.iter().flat_map(|i| i.create.clone()).collect()
+                } else {
+                    items.iter().filter_map(|i| i.drop.clone()).collect()
+                }
+            }
         }
     }
 
@@ -2256,6 +2330,30 @@ impl OpKind {
                 from: to,
                 to: from,
             },
+            OpKind::SetSequence {
+                table,
+                column,
+                sequence,
+                from,
+                to,
+            } => OpKind::SetSequence {
+                table,
+                column,
+                sequence,
+                from: to,
+                to: from,
+            },
+            OpKind::Attached {
+                table,
+                column,
+                items,
+                restores,
+            } => OpKind::Attached {
+                table,
+                column,
+                items,
+                restores: !restores,
+            },
         }
     }
 
@@ -2436,6 +2534,12 @@ impl OpKind {
                 // A comment on an index locks the index, not its table.
                 CommentTarget::Index(..) => plain(Vec::new()),
             },
+            // `ALTER SEQUENCE` locks the sequence alone.
+            OpKind::SetSequence { .. } => plain(Vec::new()),
+            // `DROP TRIGGER`, `DROP POLICY` and `DROP RULE` take `ACCESS
+            // EXCLUSIVE` on the table, as the drop that follows does, and so
+            // does `CREATE POLICY` after the table is made again.
+            OpKind::Attached { table, .. } => plain(on(table, AccessExclusive)),
         }
     }
 
@@ -2706,6 +2810,65 @@ impl OpKind {
                 comment_expr(target),
                 literal_opt(to.as_deref())
             ),
+            OpKind::SetSequence { sequence, to, .. } => format!(
+                "EXISTS (SELECT 1 FROM pg_sequence s WHERE s.seqrelid = to_regclass({}) \
+                 AND format_type(s.seqtypid, NULL) = {} AND s.seqincrement = {} \
+                 AND s.seqmin = {} AND s.seqmax = {} AND s.seqstart = {} AND s.seqcache = {} \
+                 AND s.seqcycle = {})",
+                literal(&qualified(sequence)),
+                literal(&to.type_name),
+                to.increment,
+                to.min,
+                to.max,
+                to.start,
+                to.cache,
+                to.cycle
+            ),
+            OpKind::Attached {
+                table,
+                items,
+                restores,
+                ..
+            } => {
+                // What has a name of its own in the catalog: there after a
+                // restore, gone after the drop. Grants and publications are
+                // read as done with the rest.
+                let rel = literal(&qualified(table));
+                let named: Vec<String> = items
+                    .iter()
+                    .filter_map(|i| {
+                        let n = literal(&i.name);
+                        match i.kind.as_str() {
+                            "trigger" => Some(format!(
+                                "EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass({rel}) \
+                                 AND tgname = {n})"
+                            )),
+                            "policy" => Some(format!(
+                                "EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = to_regclass({rel}) \
+                                 AND polname = {n})"
+                            )),
+                            "rule" => Some(format!(
+                                "EXISTS (SELECT 1 FROM pg_rewrite WHERE ev_class = to_regclass({rel}) \
+                                 AND rulename = {n})"
+                            )),
+                            "statistics" => Some(format!("EXISTS \
+                                 (SELECT 1 FROM pg_statistic_ext x JOIN pg_namespace s ON s.oid = \
+                                 x.stxnamespace WHERE format('%I.%I', s.nspname, x.stxname) = {n})")),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                match (restores, named.is_empty()) {
+                    (true, true) => table_exists(table),
+                    (true, false) => format!("{} AND {}", table_exists(table), named.join(" AND ")),
+                    (false, true) => "true".to_owned(),
+                    (false, false) => format!(
+                        "NOT {} OR NOT ({})",
+                        table_exists(table),
+                        named.join(" OR ")
+                    ),
+                }
+            }
         }
     }
 

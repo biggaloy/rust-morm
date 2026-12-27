@@ -2,8 +2,8 @@
 //! number cosmetic, each with `up.sql` and `down.sql`, split into steps by
 //! `-- morm:step tx | no-tx | batch size=N` markers, and `meta.json`:
 //! `format`, `id`, `parent`, `phase`, `pg_major`, `schema_before`,
-//! `schema_after`, `checksum`, `decisions`, `data_effect`,
-//! `down_data_effect` and `op_data`.
+//! `schema_after`, `objects`, `checksum`, `decisions`, `data_effect`,
+//! `down_data_effect`, `hand_written` and `op_data`.
 //!
 //! `id` is permanent and `parent` forms a chain, so two branches that each
 //! add a migration on the same parent are found when merged (`diverged`),
@@ -71,6 +71,11 @@ pub struct Meta {
     pub schema_before: String,
     /// The fingerprint of the schema after its up.
     pub schema_after: String,
+    /// The objects the chain manages after its up, sorted, each as
+    /// [`Schema::objects`](crate::schema::Schema::objects) names it: what
+    /// step 33's live read covers, so the fingerprint it builds there is of
+    /// these alone (step 32's review 1, S32-8).
+    pub objects: Vec<String>,
     /// The SHA-256 of its files.
     pub checksum: String,
     /// Its decisions, sorted.
@@ -81,9 +86,17 @@ pub struct Meta {
     /// The same for its down's ops, so `rollback` knows a down that loses
     /// data with the files gone (step 32's question 6).
     pub down_data_effect: String,
+    /// Whether `makemigrations --empty` wrote it, for SQL written by hand:
+    /// while it's the chain's last migration, an edit to its `up.sql` or
+    /// `down.sql` is proven by the next `makemigrations`, which writes its
+    /// fingerprints, data effects and checksum again (S32-4).
+    pub hand_written: bool,
     /// What its ops store of their own (R-0989): `{"up": [..], "down": [..]}`.
     pub op_data: Value,
 }
+
+/// The values `data_effect` and `down_data_effect` may hold.
+pub const DATA_EFFECTS: [&str; 4] = ["none", "retires", "lossy", "irreversible"];
 
 /// A migration read from `morm-migrations/`.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +109,10 @@ pub struct Migration {
     pub up: String,
     /// Its `down.sql`.
     pub down: String,
+    /// A migration `makemigrations --empty` wrote whose files were edited
+    /// since: its checksum no longer matches, and only `makemigrations`,
+    /// which proves it, reads it, while it's the chain's last (S32-4).
+    pub edited: bool,
 }
 
 impl Migration {
@@ -279,6 +296,10 @@ impl Meta {
             ),
             ("schema_before".to_owned(), string(&self.schema_before)),
             ("schema_after".to_owned(), string(&self.schema_after)),
+            (
+                "objects".to_owned(),
+                Value::Array(self.objects.iter().map(|o| string(o)).collect()),
+            ),
             ("checksum".to_owned(), string(&self.checksum)),
             ("decisions".to_owned(), Value::Array(decisions)),
             ("data_effect".to_owned(), string(&self.data_effect)),
@@ -286,6 +307,7 @@ impl Meta {
                 "down_data_effect".to_owned(),
                 string(&self.down_data_effect),
             ),
+            ("hand_written".to_owned(), Value::Bool(self.hand_written)),
             ("op_data".to_owned(), self.op_data.clone()),
         ]);
         let mut out = String::new();
@@ -301,7 +323,7 @@ impl Meta {
         let Value::Object(fields) = &value else {
             return Err("it isn't a JSON object".to_owned());
         };
-        const KEYS: [&str; 12] = [
+        const KEYS: [&str; 14] = [
             "format",
             "id",
             "parent",
@@ -309,10 +331,12 @@ impl Meta {
             "pg_major",
             "schema_before",
             "schema_after",
+            "objects",
             "checksum",
             "decisions",
             "data_effect",
             "down_data_effect",
+            "hand_written",
             "op_data",
         ];
         let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
@@ -369,6 +393,30 @@ impl Meta {
                 lines,
             });
         }
+        // `rollback` reads these to refuse a down that loses data (R-0951),
+        // so a value it wouldn't know is refused here.
+        let effect = |k: &str| {
+            let v = text(k)?;
+            if DATA_EFFECTS.contains(&v.as_str()) {
+                Ok(v)
+            } else {
+                Err(format!(
+                    "`{k}` is {v:?}, which isn't one of {}",
+                    DATA_EFFECTS.join(", ")
+                ))
+            }
+        };
+        let objects = get("objects")
+            .as_array()
+            .ok_or("`objects` isn't a list")?
+            .iter()
+            .map(|o| o.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("`objects` holds something that isn't text")?;
+        let hand_written = match get("hand_written") {
+            Value::Bool(b) => *b,
+            _ => return Err("`hand_written` isn't true or false".to_owned()),
+        };
         Ok(Meta {
             format,
             id: text("id")?,
@@ -379,10 +427,12 @@ impl Meta {
                 .ok_or("`pg_major` isn't a number")?,
             schema_before: text("schema_before")?,
             schema_after: text("schema_after")?,
+            objects,
             checksum: text("checksum")?,
             decisions,
-            data_effect: text("data_effect")?,
-            down_data_effect: text("down_data_effect")?,
+            data_effect: effect("data_effect")?,
+            down_data_effect: effect("down_data_effect")?,
+            hand_written,
             op_data: get("op_data").clone(),
         })
     }
@@ -395,20 +445,68 @@ impl Meta {
 /// migrations with one id, and a chain that forks (`diverged`, fixed with
 /// `rebase-chain`) are refused, naming the folders.
 pub fn read_chain(dir: &Path) -> Result<Vec<Migration>> {
-    let found = read_all(dir)?;
-    order(found)
+    let chain = order(read_all(dir)?)?;
+    if let Some(m) = chain.iter().find(|m| m.edited) {
+        return Err(edited_error(m, &chain));
+    }
+    Ok(chain)
 }
 
-/// Every migration folder in `dir`, by folder name.
+/// [`read_chain`], but the chain's last migration may be one
+/// `makemigrations --empty` wrote and a person edited since
+/// ([`Migration::edited`]), which `makemigrations` proves (S32-4).
+pub fn read_chain_to_prove(dir: &Path) -> Result<Vec<Migration>> {
+    let chain = order(read_all(dir)?)?;
+    let last = chain.len().saturating_sub(1);
+    if let Some((_, m)) = chain.iter().enumerate().find(|(i, m)| m.edited && *i != last) {
+        return Err(edited_error(m, &chain));
+    }
+    Ok(chain)
+}
+
+fn edited_error(m: &Migration, chain: &[Migration]) -> Error {
+    let last = chain.last().is_some_and(|l| l.dir == m.dir);
+    chain_error(if last {
+        format!(
+            "{} was written by makemigrations --empty and its SQL was edited since, so it isn't \
+             proven: run `morm-admin mgr makemigrations`, which proves it on scratch and writes \
+             its fingerprints and checksum",
+            m.dir.display()
+        )
+    } else {
+        format!(
+            "{}: the checksum in meta.json doesn't match its files, and a migration follows it, \
+             so it was edited after makemigrations proved it: put it back, or repair the chain",
+            m.dir.display()
+        )
+    })
+}
+
+/// Every migration folder in `dir`, by folder name. A folder whose name
+/// starts with `.` is never a migration: it's a writer's staging folder
+/// ([`write`]'s `.<folder>.writing`, which a run stopped while writing can
+/// leave and the next [`write`] removes), or one a person hid. A
+/// `rebase-chain` stopped part way is named, with how to finish it.
 pub fn read_all(dir: &Path) -> Result<Vec<Migration>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(chain_error(format!("{}: {e}", dir.display()))),
     };
+    if dir.join(REBASE).join(READY).exists() {
+        return Err(chain_error(format!(
+            "{}: a rebase-chain stopped part way, with its new folders ready in {}: run \
+             `morm-admin mgr rebase-chain` again to finish it",
+            dir.display(),
+            dir.join(REBASE).display()
+        )));
+    }
     let mut dirs = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| chain_error(format!("{}: {e}", dir.display())))?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         if entry.path().is_dir() {
             dirs.push(entry.path());
         }
@@ -436,7 +534,8 @@ fn read_one(dir: &Path) -> Result<Migration> {
     let meta = Meta::from_json(&text)
         .map_err(|e| chain_error(format!("{}: {e}", dir.join("meta.json").display())))?;
     let sum = checksum(&up, &down, &meta);
-    if sum != meta.checksum {
+    let edited = sum != meta.checksum;
+    if edited && !meta.hand_written {
         return Err(chain_error(format!(
             "{}: the checksum in meta.json doesn't match its files, so one was edited or \
              damaged: put it back, or repair the chain",
@@ -451,6 +550,7 @@ fn read_one(dir: &Path) -> Result<Migration> {
         meta,
         up,
         down,
+        edited,
     })
 }
 
@@ -477,18 +577,78 @@ fn diverged_error(d: &Diverged) -> Error {
     ))
 }
 
+/// Two folders holding one migration id: the same change made on two
+/// branches, since an id is built from the parent, the schema before and
+/// the models (R-0596). `same` when their three files match, the folder
+/// apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Twins {
+    /// The folder that sorts first, which `rebase-chain` keeps.
+    pub kept: PathBuf,
+    /// The other.
+    pub other: PathBuf,
+    /// Whether their files match.
+    pub same: bool,
+}
+
+impl Twins {
+    /// What it means and how to go on.
+    pub fn message(&self) -> String {
+        if self.same {
+            format!(
+                "{} and {} are the same migration, as when two branches made the same change \
+                 and were merged: their files match, so one is enough; run `morm-admin mgr \
+                 rebase-chain`, which removes {}, or delete that folder yourself",
+                self.kept.display(),
+                self.other.display(),
+                self.other.display()
+            )
+        } else {
+            format!(
+                "{} and {} have the same id and parent, as when two branches made the same \
+                 change and were merged, but made it differently (their files differ, such as \
+                 one answering a decision rename and the other drop): keep one and delete the \
+                 other's folder, then run makemigrations again; on a database that applied the \
+                 deleted one, put it back to the kept one's schema by hand and repair its \
+                 ledger row with `morm-admin mgr repair`",
+                self.kept.display(),
+                self.other.display()
+            )
+        }
+    }
+}
+
+/// Every pair of folders in `found` holding one id.
+pub fn twins(found: &[Migration]) -> Vec<Twins> {
+    let mut out = Vec::new();
+    for (i, a) in found.iter().enumerate() {
+        for b in &found[i + 1..] {
+            if a.meta.id == b.meta.id {
+                let (kept, other) = if a.dir <= b.dir { (a, b) } else { (b, a) };
+                out.push(Twins {
+                    kept: kept.dir.clone(),
+                    other: other.dir.clone(),
+                    same: a.up == b.up
+                        && a.down == b.down
+                        && a.meta.to_json() == b.meta.to_json(),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Children of each parent, by id.
 fn children(found: &[Migration]) -> Result<BTreeMap<Option<&str>, Vec<usize>>> {
+    if let Some(t) = twins(found).first() {
+        return Err(chain_error(format!(
+            "the migration chain is diverged: {}",
+            t.message()
+        )));
+    }
     let mut ids: BTreeMap<&str, &Path> = BTreeMap::new();
     for m in found {
-        if let Some(other) = ids.insert(&m.meta.id, &m.dir) {
-            return Err(chain_error(format!(
-                "{} and {} have the same id {}",
-                other.display(),
-                m.dir.display(),
-                m.meta.id
-            )));
-        }
+        ids.insert(&m.meta.id, &m.dir);
     }
     let mut by: BTreeMap<Option<&str>, Vec<usize>> = BTreeMap::new();
     for (i, m) in found.iter().enumerate() {
@@ -557,26 +717,198 @@ pub fn folder_name(number: usize, name: &str) -> String {
     format!("{number:04}_{clean}")
 }
 
+/// Writes `text` to `path` and flushes it to disk.
+fn write_synced(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
+}
+
+/// Flushes a folder's entries to disk, so a rename in it survives a power
+/// cut. Where a folder can't be opened as a file, as on Windows, it's left
+/// to the file system.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(dir) {
+        Ok(f) => f.sync_all().or(Ok(())),
+        Err(_) => Ok(()),
+    }
+}
+
+/// The staging folders [`write`] leaves when a run stops while writing:
+/// each `.<folder>.writing` in `dir`.
+pub fn stale_staging(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .filter_map(std::result::Result::ok)
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with('.') && n.ends_with(".writing") && e.path().is_dir()
+        })
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Writes one migration's three files into `folder`, a new folder, each
+/// flushed to disk, and then the folder's entries.
+fn write_files(folder: &Path, up: &str, down: &str, meta: &Meta) -> std::io::Result<()> {
+    std::fs::create_dir(folder)?;
+    write_synced(&folder.join("up.sql"), up)?;
+    write_synced(&folder.join("down.sql"), down)?;
+    write_synced(&folder.join("meta.json"), &meta.to_json())?;
+    sync_dir(folder)
+}
+
 /// Writes a migration into `dir`, refusing a folder that's already there:
-/// its files are written into a hidden folder beside it first, then moved
-/// into place, so a stopped run never leaves half a migration.
+/// its files are written into a hidden folder beside it first, each
+/// flushed to disk, then the folder is moved into place, so a stopped run,
+/// or a power cut, never leaves half a migration where the chain reads
+/// one. Staging folders an earlier run left are removed first.
 pub fn write(dir: &Path, folder: &str, up: &str, down: &str, meta: &Meta) -> Result<PathBuf> {
     let target = dir.join(folder);
     if target.exists() {
         return Err(chain_error(format!("{} already exists", target.display())));
     }
     std::fs::create_dir_all(dir).map_err(|e| chain_error(format!("{}: {e}", dir.display())))?;
+    for stale in stale_staging(dir) {
+        std::fs::remove_dir_all(&stale)
+            .map_err(|e| chain_error(format!("{}: {e}", stale.display())))?;
+    }
     let staging = dir.join(format!(".{folder}.writing"));
+    let io = |e: std::io::Error| chain_error(format!("{}: {e}", staging.display()));
+    write_files(&staging, up, down, meta).map_err(io)?;
+    std::fs::rename(&staging, &target).map_err(io)?;
+    sync_dir(dir).map_err(io)?;
+    Ok(target)
+}
+
+/// Writes `meta` as the `meta.json` of the migration in `folder`, through a
+/// hidden file beside it, flushed, then moved over it, so a stop leaves the
+/// old file or the new one.
+pub fn rewrite_meta(folder: &Path, meta: &Meta) -> Result<()> {
+    let staged = folder.join(".meta.json.writing");
+    let io = |e: std::io::Error| chain_error(format!("{}: {e}", staged.display()));
+    write_synced(&staged, &meta.to_json()).map_err(io)?;
+    std::fs::rename(&staged, folder.join("meta.json")).map_err(io)?;
+    sync_dir(folder).map_err(io)
+}
+
+/// The folder `rebase-chain` writes the moved migrations into, in `dir`,
+/// before it moves them into place.
+pub const REBASE: &str = ".rebase-chain.writing";
+
+/// The file in [`REBASE`] that says every new folder is written, so the
+/// rebase is finished by moving them in.
+pub const READY: &str = "ready";
+
+/// One moved migration, as [`rebase`] writes it: its old folder, its new
+/// one, and its files.
+#[derive(Clone, Debug)]
+pub struct Moving {
+    /// Its folder now.
+    pub from: PathBuf,
+    /// Its folder after, in the same `dir`.
+    pub to: PathBuf,
+    /// Its `up.sql`.
+    pub up: String,
+    /// Its `down.sql`.
+    pub down: String,
+    /// Its new `meta.json`.
+    pub meta: Meta,
+    /// A folder to remove: a second copy of one migration (R-0596).
+    pub remove: bool,
+}
+
+/// Moves migrations in `dir` as `rebase-chain` decided, all or none: every
+/// new folder is written into [`REBASE`] first, each file flushed, then
+/// [`READY`]; only then are the old folders removed and the new ones moved
+/// in. A failure before [`READY`] leaves the chain as it was, with the
+/// staging folder removed; a stop after it is named by [`read_all`] and
+/// finished by [`finish_rebase`], which `rebase-chain` runs first.
+pub fn rebase(dir: &Path, moves: &[Moving]) -> Result<()> {
+    let staging = dir.join(REBASE);
     let io = |e: std::io::Error| chain_error(format!("{}: {e}", staging.display()));
     if staging.exists() {
         std::fs::remove_dir_all(&staging).map_err(io)?;
     }
-    std::fs::create_dir(&staging).map_err(io)?;
-    std::fs::write(staging.join("up.sql"), up).map_err(io)?;
-    std::fs::write(staging.join("down.sql"), down).map_err(io)?;
-    std::fs::write(staging.join("meta.json"), meta.to_json()).map_err(io)?;
-    std::fs::rename(&staging, &target).map_err(io)?;
-    Ok(target)
+    let written = (|| {
+        std::fs::create_dir(&staging)?;
+        let mut removed = String::new();
+        for m in moves {
+            if m.remove {
+                let name = m.from.file_name().and_then(|f| f.to_str()).unwrap_or("");
+                removed.push_str(name);
+                removed.push('\n');
+                continue;
+            }
+            let name = m.to.file_name().expect("a folder name");
+            write_files(&staging.join(name), &m.up, &m.down, &m.meta)?;
+        }
+        write_synced(&staging.join("remove"), &removed)?;
+        write_synced(&staging.join(READY), "")?;
+        sync_dir(&staging)?;
+        sync_dir(dir)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(io(e));
+    }
+    finish_rebase(dir)
+}
+
+/// Finishes a [`rebase`] whose new folders are all written: removes every
+/// folder in `dir` holding the id of a new one, and the folders its
+/// `remove` file names, then moves the new ones in and removes the staging
+/// folder. Run again after a stop, it carries on from where it stopped.
+/// Nothing to finish is `Ok`.
+pub fn finish_rebase(dir: &Path) -> Result<()> {
+    let staging = dir.join(REBASE);
+    let io = |e: std::io::Error| chain_error(format!("{}: {e}", staging.display()));
+    if !staging.join(READY).exists() {
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging).map_err(io)?;
+        }
+        return Ok(());
+    }
+    let mut new: Vec<(PathBuf, String)> = Vec::new();
+    for e in std::fs::read_dir(&staging).map_err(io)? {
+        let e = e.map_err(io)?;
+        if e.path().is_dir() {
+            let text = std::fs::read_to_string(e.path().join("meta.json")).map_err(io)?;
+            let meta = Meta::from_json(&text)
+                .map_err(|m| chain_error(format!("{}: {m}", e.path().display())))?;
+            new.push((e.path(), meta.id));
+        }
+    }
+    new.sort();
+    let removed = std::fs::read_to_string(staging.join("remove")).map_err(io)?;
+    let ids: Vec<&str> = new.iter().map(|(_, id)| id.as_str()).collect();
+    for e in std::fs::read_dir(dir).map_err(io)? {
+        let e = e.map_err(io)?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !e.path().is_dir() {
+            continue;
+        }
+        let id = std::fs::read_to_string(e.path().join("meta.json"))
+            .ok()
+            .and_then(|t| Meta::from_json(&t).ok())
+            .map(|m| m.id);
+        if removed.lines().any(|r| r == name) || id.is_some_and(|i| ids.contains(&i.as_str())) {
+            std::fs::remove_dir_all(e.path()).map_err(io)?;
+        }
+    }
+    sync_dir(dir).map_err(io)?;
+    for (path, _) in &new {
+        let target = dir.join(path.file_name().expect("a folder name"));
+        std::fs::rename(path, &target).map_err(io)?;
+    }
+    sync_dir(dir).map_err(io)?;
+    std::fs::remove_dir_all(&staging).map_err(io)?;
+    sync_dir(dir).map_err(io)
 }
 
 #[cfg(test)]
