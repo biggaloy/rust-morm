@@ -2025,6 +2025,350 @@ async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What a database's tables, columns, indexes, rules and sequences hold,
+/// each property by a line of its own, read with SQL written for this test
+/// alone: neither the list the down's restore reads (`attached`) nor the
+/// proof's own comparison (`snapshot`) is behind it, so a property both
+/// missed would show here (S32-21).
+async fn everything(client: &tokio_postgres::Client) -> Vec<String> {
+    const SQL: &[&str] = &[
+        "SELECT 'rel ' || oid::regclass || ' ' || concat_ws('|', relkind, relpersistence, \
+         relreplident, relrowsecurity, relforcerowsecurity, relowner::regrole, reloptions::text, \
+         reltablespace, reloftype::regtype, relispartition, relacl::text, \
+         obj_description(oid, 'pg_class')) FROM pg_class \
+         WHERE relnamespace = 'public'::regnamespace AND relkind <> 'c'",
+        "SELECT 'toast ' || c.oid::regclass || ' ' || COALESCE(t.reloptions::text, '') \
+         FROM pg_class c JOIN pg_class t ON t.oid = c.reltoastrelid \
+         WHERE c.relnamespace = 'public'::regnamespace",
+        "SELECT 'column ' || c.oid::regclass || '.' || a.attname || ' ' || concat_ws('|', \
+         format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity, a.attgenerated, \
+         a.attstorage, a.attcompression, COALESCE(NULLIF(a.attstattarget, -1)::text, ''), \
+         a.attacl::text, col_description(c.oid, a.attnum), \
+         (SELECT string_agg(o, ',') FROM unnest(a.attoptions) o WHERE o LIKE 'n_distinct%')) \
+         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+         WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped",
+        // A dropped column comes back last, so the order is a whole table's.
+        "SELECT 'order ' || string_agg(a.attname, ',' ORDER BY a.attnum) \
+         FROM pg_attribute a WHERE a.attrelid = to_regclass('public.u') AND a.attnum > 0 \
+         AND NOT a.attisdropped",
+        "SELECT 'index ' || pg_get_indexdef(indexrelid) || concat_ws('|', indisclustered, \
+         indisreplident, indisvalid) FROM pg_index WHERE indrelid IN (SELECT oid FROM pg_class \
+         WHERE relnamespace = 'public'::regnamespace)",
+        "SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' ' || \
+         pg_get_constraintdef(oid, false) || COALESCE(obj_description(oid, 'pg_constraint'), '') \
+         FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0",
+        "SELECT 'rule ' || ev_class::regclass || ' ' || rulename || ev_enabled::text || \
+         pg_get_ruledef(oid) FROM pg_rewrite WHERE ev_class IN (SELECT oid FROM pg_class \
+         WHERE relnamespace = 'public'::regnamespace)",
+        "SELECT 'trigger ' || tgenabled::text || pg_get_triggerdef(oid) FROM pg_trigger \
+         WHERE NOT tgisinternal",
+        "SELECT 'sequence ' || s.seqrelid::regclass || ' ' || concat_ws('|', \
+         s.seqtypid::regtype, s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, \
+         s.seqcycle, (SELECT pg_describe_object(refclassid, refobjid, refobjsubid) FROM pg_depend \
+         WHERE objid = s.seqrelid AND refobjsubid > 0 AND deptype = 'i')) FROM pg_sequence s",
+        "SELECT 'statistics ' || stxname || stxowner::regrole || \
+         COALESCE(NULLIF(stxstattarget, -1)::text, '') || stxkind::text || \
+         (SELECT string_agg(attname, ',' ORDER BY attname) FROM pg_attribute \
+         WHERE attrelid = stxrelid AND attnum = ANY (stxkeys)) FROM pg_statistic_ext",
+    ];
+    let mut out = Vec::new();
+    for sql in SQL {
+        for r in client.query(*sql, &[]).await.unwrap() {
+            out.push(r.get::<_, Option<String>>(0).unwrap_or_default());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Runs makemigrations for `models` on a chain whose one migration is
+/// `sql`, every loss accepted, and gives the outcome; one that's written
+/// is run up and down on a database of its own, and what [`everything`]
+/// reads before and after must be the same.
+async fn there_and_back(name: &str, sql: &str, models: Vec<M>) -> Outcome {
+    let cfg = config("[lint]\naccept = [\"table-scan:set_type public.keep.x\"]\n");
+    let dir = temp(name);
+    let models = manifest(models);
+    // The down of a chain's first migration isn't run here.
+    hand(&dir, "0001_init", "h0", None, sql, "SELECT 1;");
+    let first = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    let answers: Vec<String> = first
+        .open()
+        .map(|d| {
+            assert_eq!(d.kind, "lossy", "{name}: {d:?}");
+            format!("{}=accept", d.id)
+        })
+        .collect();
+    let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, &models, answered(&refs)).await;
+    if out.exit_code() == 0 {
+        assert!(matches!(out.status, Status::Written(_)), "{name}: {out:#?}");
+        let db = common::database("").await;
+        let client = db.session().client();
+        client.batch_execute(sql).await.unwrap();
+        let before = everything(client).await;
+        // One transaction, which keeps the setting a dropped identity's next
+        // value is given to its down in.
+        client.batch_execute("BEGIN").await.unwrap();
+        client.batch_execute(&files_sql(&out.up)).await.unwrap();
+        assert_ne!(
+            everything(client).await,
+            before,
+            "{name}: the up did something"
+        );
+        client.batch_execute(&files_sql(&out.down)).await.unwrap();
+        client.batch_execute("COMMIT").await.unwrap();
+        let after = everything(client).await;
+        let lost: Vec<_> = before.iter().filter(|l| !after.contains(l)).collect();
+        let new: Vec<_> = after.iter().filter(|l| !before.contains(l)).collect();
+        assert!(
+            lost.is_empty() && new.is_empty(),
+            "{name}: lost {lost:#?}, new {new:#?}, in\n{}",
+            out.down
+        );
+    } else {
+        assert_eq!(out.exit_code(), 2, "{name}: {out:#?}");
+        assert_eq!(files::read_chain(&dir).unwrap().len(), 1, "nothing written");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    out
+}
+
+// S32-21: whatever a dropped table, column, index, constraint or identity
+// had comes back in the down, compared with SQL that shares nothing with
+// what morm restores or compares.
+// covers: R-0591
+#[tokio::test]
+async fn a_down_puts_back_everything_what_it_dropped_had() {
+    common::role("morm_mm_reader", "NOLOGIN").await;
+    let major = common::major(common::database("").await.session().client()).await;
+    let keep = || model("keep", vec![id_col()]);
+    const KEEP: &str = "CREATE TABLE keep (id bigint PRIMARY KEY);";
+    let k = |sql: &str| format!("{KEEP} {sql}");
+    // A whole table: its form, its indexes, its identity's sequence, its
+    // rules' states.
+    let not_null = if major >= 18 {
+        "ALTER TABLE u RENAME CONSTRAINT \"u_Req_not_null\" TO req_there;
+         COMMENT ON CONSTRAINT req_there ON u IS 'must';
+         ALTER TABLE u ALTER CONSTRAINT req_there NO INHERIT;"
+    } else {
+        ""
+    };
+    let out = there_and_back(
+        "back-table",
+        &k(&format!(
+            "CREATE UNLOGGED TABLE u (z text, id bigint GENERATED ALWAYS AS IDENTITY \
+             (SEQUENCE NAME u_ids START 7) PRIMARY KEY WITH (fillfactor = 70), \"Req\" text NOT \
+             NULL, a integer, n serial) WITH (fillfactor = 80, toast.autovacuum_enabled = false);
+             CREATE INDEX u_expr ON u ((a + 1), a);
+             ALTER INDEX u_expr ALTER COLUMN 1 SET STATISTICS 300;
+             ALTER TABLE u CLUSTER ON u_expr;
+             COMMENT ON INDEX u_pkey IS 'the key';
+             COMMENT ON SEQUENCE u_ids IS 'ids';
+             GRANT USAGE ON SEQUENCE u_ids TO morm_mm_reader;
+             GRANT SELECT ON SEQUENCE u_n_seq TO morm_mm_reader;
+             ALTER SEQUENCE u_ids SET LOGGED;
+             ALTER SEQUENCE u_n_seq SET UNLOGGED;
+             CREATE UNIQUE INDEX u_req ON u (\"Req\");
+             ALTER TABLE u REPLICA IDENTITY USING INDEX u_req;
+             CREATE RULE u_off AS ON INSERT TO u DO INSTEAD NOTHING;
+             ALTER TABLE u DISABLE RULE u_off;
+             CREATE RULE u_always AS ON DELETE TO u DO ALSO NOTIFY gone;
+             ALTER TABLE u ENABLE ALWAYS RULE u_always;
+             CREATE STATISTICS u_s (ndistinct) ON z, a FROM u;
+             ALTER STATISTICS u_s SET STATISTICS 50;
+             {not_null}"
+        )),
+        vec![keep()],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.down.contains("CREATE UNLOGGED TABLE") && out.down.contains("DISABLE RULE \"u_off\""),
+        "{}",
+        out.down
+    );
+    // Its columns are in the order they were in.
+    let at = |c: &str| out.down.find(&format!("\"{c}\" ")).unwrap();
+    assert!(at("z") < at("id") && at("id") < at("Req") && at("Req") < at("a"));
+
+    // Another role's table: its owner goes back last, so its grants do too.
+    let out = there_and_back(
+        "back-owner",
+        &k("CREATE TABLE u (id bigint PRIMARY KEY, n serial);
+            GRANT morm_mm_reader TO CURRENT_USER;
+            ALTER TABLE u OWNER TO morm_mm_reader;
+            GRANT SELECT ON u TO PUBLIC;
+            CREATE STATISTICS u_s ON id, n FROM u;"),
+        vec![keep()],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+
+    // Dropped columns: an identity's and a `serial`'s grants, and
+    // statistics that name both a dropped column and one that stays, or two
+    // dropped ones.
+    let out = there_and_back(
+        "back-columns",
+        "CREATE TABLE keep (a integer, b integer, n serial, i integer GENERATED BY DEFAULT AS \
+         IDENTITY (SEQUENCE NAME keep_other), id bigint PRIMARY KEY, c integer, x text);
+         GRANT USAGE ON SEQUENCE keep_n_seq TO morm_mm_reader;
+         GRANT USAGE ON SEQUENCE keep_other TO morm_mm_reader;
+         COMMENT ON SEQUENCE keep_other IS 'other';
+         ALTER TABLE keep ALTER COLUMN x SET STATISTICS 9;
+         ALTER TABLE keep ALTER COLUMN x SET STORAGE MAIN;
+         CREATE STATISTICS k1 (dependencies) ON a, c FROM keep;
+         CREATE STATISTICS k2 (dependencies) ON a, b FROM keep;
+         CREATE INDEX keep_c ON keep ((c + 1));
+         ALTER INDEX keep_c ALTER COLUMN 1 SET STATISTICS 11;
+         ALTER TABLE keep CLUSTER ON keep_c;",
+        vec![model("keep", vec![id_col(), col("c", "integer", true)])],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert_eq!(
+        out.up.matches("DROP STATISTICS public.k2").count(),
+        1,
+        "dropped once: {}",
+        out.up
+    );
+
+    // Not dropped, but changed: a type change sets the storage and
+    // compression back, a dropped identity takes its sequence's name, and
+    // on 18 a dropped NOT NULL has a name.
+    let named = if major >= 18 {
+        "ALTER TABLE keep RENAME CONSTRAINT keep_r_not_null TO r_there;"
+    } else {
+        ""
+    };
+    let out = there_and_back(
+        "back-changed",
+        &format!(
+            "CREATE TABLE keep (id bigint GENERATED BY DEFAULT AS IDENTITY (SEQUENCE NAME ids) \
+             PRIMARY KEY, x varchar(20), r integer NOT NULL, q integer);
+             ALTER TABLE keep ALTER COLUMN x SET STORAGE EXTERNAL;
+             ALTER TABLE keep ALTER COLUMN x SET COMPRESSION pglz;
+             ALTER TABLE keep ADD CONSTRAINT keep_q UNIQUE (q) WITH (fillfactor = 60);
+             ALTER TABLE keep CLUSTER ON keep_q; {named}"
+        ),
+        vec![model(
+            "keep",
+            vec![
+                id_col(),
+                col("x", "text", true),
+                col("r", "integer", true),
+                col("q", "integer", true),
+            ],
+        )],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.up.contains("SET STORAGE EXTERNAL"),
+        "the up keeps it too: {}",
+        out.up
+    );
+}
+
+// S32-21: what the down can't put back is refused, naming the object and
+// the property, and nothing is written, a property no list of morm's holds
+// among them.
+// covers: R-0591, R-0590
+#[tokio::test]
+async fn what_a_down_cant_put_back_is_refused_by_name() {
+    common::role("morm_mm_reader", "NOLOGIN").await;
+    common::role("morm_mm_other", "NOLOGIN").await;
+    let keep = || model("keep", vec![id_col()]);
+    const KEEP: &str = "CREATE TABLE keep (id bigint PRIMARY KEY);";
+    for (name, sql, says) in [
+        (
+            "partitioned",
+            "CREATE TABLE u (id bigint, at date) PARTITION BY RANGE (at);",
+            vec!["\"public\".\"u\" is partitioned by RANGE (at)"],
+        ),
+        (
+            "typed",
+            "CREATE TYPE ty AS (id bigint, a text); CREATE TABLE u OF ty;",
+            vec!["\"public\".\"u\" is a typed table, OF public.ty"],
+        ),
+        (
+            "child",
+            "CREATE TABLE u (a integer) INHERITS (keep);",
+            vec!["\"public\".\"u\" is a partition or inheritance child of"],
+        ),
+        (
+            "row-type",
+            "CREATE TABLE u (id bigint); GRANT USAGE ON TYPE u TO morm_mm_reader;
+             COMMENT ON TYPE u IS 'row';",
+            vec![
+                "table public.u: its grants on its row type",
+                "type public.u: its comment was row",
+            ],
+        ),
+        (
+            "grantor",
+            "CREATE TABLE u (id bigint);
+             GRANT SELECT ON u TO morm_mm_reader WITH GRANT OPTION;
+             SET ROLE morm_mm_reader; GRANT SELECT ON u TO morm_mm_other; RESET ROLE;",
+            vec!["table public.u: its grants was", "by morm_mm_reader"],
+        ),
+        (
+            "key-triggers",
+            "CREATE TABLE u (id bigint, k bigint CONSTRAINT u_k REFERENCES keep);
+             ALTER TABLE u DISABLE TRIGGER ALL;",
+            vec!["constraint u_k on public.u on public.u: its state (tgenabled) was D, and is O"],
+        ),
+        (
+            "extension",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+             CREATE TABLE u (id bigint);
+             CREATE TRIGGER u_t BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();
+             ALTER TRIGGER u_t ON u DEPENDS ON EXTENSION plpgsql;",
+            vec![
+                "trigger u_t on table public.u",
+                "depends on extension plpgsql",
+            ],
+        ),
+        // S32-28: a statement of Postgres's that fails says how to go on.
+        (
+            "view",
+            "CREATE TABLE u (id bigint); CREATE VIEW v AS SELECT id FROM u;",
+            vec!["other objects depend on it", "makemigrations --empty"],
+        ),
+    ] {
+        let out = there_and_back(
+            &format!("cant-{name}"),
+            &format!("{KEEP} {sql}"),
+            vec![keep()],
+        )
+        .await;
+        assert_eq!(out.exit_code(), 2, "{name}: {out:#?}");
+        for s in says {
+            assert!(
+                out.refusals
+                    .iter()
+                    .any(|r| r.contains(s) && r.contains("makemigrations --empty")),
+                "{name}: no {s:?} in {:#?}",
+                out.refusals
+            );
+        }
+    }
+    // S32-28: an integer column made serial has no sequence, and no op
+    // makes one.
+    let out = there_and_back(
+        "cant-serial",
+        "CREATE TABLE keep (id bigint PRIMARY KEY, n integer NOT NULL);",
+        vec![model("keep", vec![id_col(), col("n", "serial", false)])],
+    )
+    .await;
+    assert!(
+        out.refusals
+            .iter()
+            .any(|r| r.contains("keep_n_seq") && r.contains("OWNED BY")),
+        "{out:#?}"
+    );
+}
+
 // S32-4 (a): a migration `--empty` wrote, given SQL by hand, is proven by
 // the next makemigrations, up, down and up again with rows, and its
 // fingerprints, data effects and checksum are written again: a data fix

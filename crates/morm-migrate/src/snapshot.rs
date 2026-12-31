@@ -292,9 +292,16 @@ async fn read_in(client: &Client) -> Result<Snapshot> {
 pub fn lost(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -> Vec<String> {
     let mut out = Vec::new();
     for (object, props) in &was.objects {
-        let Some(have) = now.objects.get(object) else {
-            out.push(format!("{object} is gone"));
-            continue;
+        let none = BTreeMap::new();
+        let have = match now.objects.get(object) {
+            Some(have) => have,
+            // Read for what's on it alone, a comment, a label or its
+            // extension: it may well be there without it.
+            None if props.keys().all(|k| noted(k)) => &none,
+            None => {
+                out.push(format!("{object} is gone"));
+                continue;
+            }
         };
         for (key, value) in props {
             match have.get(key) {
@@ -315,10 +322,16 @@ pub fn lost(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -
             }
         }
     }
-    for object in now.objects.keys() {
-        if !was.objects.contains_key(object) {
-            out.push(format!("{object} is there, and wasn't"));
+    for (object, props) in &now.objects {
+        if was.objects.contains_key(object) {
+            continue;
         }
+        out.push(match props.first_key_value() {
+            Some((key, value)) if props.keys().all(|k| noted(k)) => {
+                format!("{object}: its {key} is {value}, and there was none")
+            }
+            _ => format!("{object} is there, and wasn't"),
+        });
     }
     for table in dropped {
         if let (Some(a), Some(b)) = (was.orders.get(table), now.orders.get(table))
@@ -332,6 +345,18 @@ pub fn lost(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -
         }
     }
     out
+}
+
+/// Whether `key` is what a catalog of notes on other objects gives.
+fn noted(key: &str) -> bool {
+    [
+        "comment",
+        "security label for ",
+        "depends on extension ",
+        "belongs to extension ",
+    ]
+    .iter()
+    .any(|p| key.starts_with(p))
 }
 
 /// A catalog column's name as a person would say it, where one wouldn't
