@@ -35,11 +35,31 @@ Independent checker; I didn't write the step or the fix. Scope: `git diff c9d725
   - Straight to Postgres, an already prepared read is safe: it returned `WrongType` for the enum and the right rows for `citext`.
   - Raw SQL is safe after a type is made again, since it's described on every run.
 - **Impact: the library behaves wrongly.** An app still running its old build during a migration hangs on ordinary large lists behind a pooler, where a small list returns rows or an error. The README's "never makes the driver look a result type up in the middle of its rows" is untrue, and so is R-0716's "The driver knows every result type before an unnamed run reads a row". The hang isn't new, but S15-14 (a) already says a type that can't be known ahead is looked up before rows are read.
-- **Options:**
-  - **(a)** Describe model reads too, by the driver's own `prepare` of the statement's text just before each unnamed run, as Postgres 15's path does now. One more round trip per unnamed run; with the caches off, every read also pays for the describe's transaction.
-  - **(b)** (a), but once per statement text and connection. Cheaper for `.custom_plan()` and the caches-off mode, but a type changed later on an open connection still hangs.
-  - **(c)** Fix it in tokio-postgres, so `query_typed` reads or buffers the rest of the result before its lookup. No added cost and no case left, but it needs a fork or an upstream release.
-- **Recommendation:** (a). A shape's first use happens once per connection and `.custom_plan()` is chosen by the caller, so the cost falls mostly on the caches-off mode, where the README should state it. Add T-0349 cases for a column changed to `citext` and to an enum, cached and first use, and for a type made again.
+- **Why a cached read hangs behind a pooler and not straight to Postgres:** in both, the cached read is a named statement, and after the change it fails with `0A000`, "cached plan must not change result type". morm then runs it again (R-0718's fresh run). Straight to Postgres that run is prepared by name, so types are looked up before any row. Behind a pooler it's unnamed (`Mode::Fresh` in `exec.rs`), so they're looked up mid-result. The pool's move to a new statement text comes only after the fresh run returns, so while that run hangs, every other connection's cached read hangs the same way.
+- **Options** (corrected on 2026-12-31 after the coordinator's follow-up: (a) as first written, a describe followed by an unnamed run, left a window and didn't give its costs by mode):
+  - **(a)** No unnamed run straight to Postgres or behind a pooler with the caches on: prepare the text through the driver, run that same statement, and close it. Behind a pooler a fresh comment goes after the text. With the caches off, the prepare and the run go in one transaction. Extra round trips:
+
+    | Run | direct | pooled | pinned |
+    |---|---|---|---|
+    | Ordinary cached read | 0 | 0 | there are none |
+    | Its one retry after a type change | 0 | 1 | there are none |
+    | A shape's first use on a connection, or `.custom_plan()` | 1 | 1 | 4, or 5 once the connection has looked a type up |
+    | Raw SQL, uncached (3, 5 and 5 now on Postgres 16 and later) | 1 | 1 | 4 or 5 |
+
+    - The pinned figures are those of the describe as built for Postgres 15, and they apply to **every** read in that mode, since each one is unnamed: five or six round trips where there's one now. The first describe on a connection also reads the server version.
+    - Behind PgBouncer each such run also adds a statement to its per-server cache.
+    - **Window:** the statement that was prepared must be the one that runs. If a type changes in between, it then fails with `0A000` and doesn't hang. A describe followed by a separate unnamed run still hangs. With the caches off, the describe's open transaction holds the table's lock, so the `ALTER` waits, but only if the run is inside that transaction. Today it comes after the `COMMIT`.
+  - **(b)** (a) once per statement text and connection. A type changed later on an open connection still hangs, so it isn't a full fix.
+  - **(c)** Fix tokio-postgres, so `query_typed` reads or buffers the rest of the result before its lookup. No added round trips straight to Postgres or with the caches on, and no hang, but it needs a fork or an upstream release. With the caches off the driver's lookup can still fail with `26000`.
+  - **(d)** Spot the lookup and fail. morm runs one statement at a time on a connection, so a named `Parse` the driver sends after an unnamed run's own, before that run has answered, is a mid-result lookup. morm watches what the driver sends, returns an error and closes the connection.
+    - **Cost:** no round trips. With TLS the watch must sit inside the TLS stream, where morm's socket wrapper isn't today.
+    - **What the user sees:** the read fails at once whatever its size, so small lists that work today fail too, `text` to `citext` included, on each unnamed run until the app is rebuilt or the caller casts the column. A write with `RETURNING` has already taken effect when its error comes.
+  - Decoding from types morm already holds isn't an option of its own: `query_typed` always resolves the types itself, and the only way to give the driver known types is to run a prepared statement, which is (a).
+- **Evidence for the options (18.6 and 17.11):**
+  - **(a), a prototype in `exec.rs`:** none of the `citext` cases above hangs in any mode, and each returns its rows. It ran the pinned describe before the run, not in one transaction. 17 of 18 `reads.rs` tests pass. The other finds its own query in `pg_prepared_statements`, now that it has a name, so the test needs a narrower filter.
+  - **The window:** checked with the plain driver, each case as described above.
+  - **(d), a watcher around the plain driver's socket, without TLS:** it spotted the lookup in about 1 ms for 20,000 rows and for 5, and stayed silent for built-in types.
+- **Recommendation:** (a) straight to Postgres and behind a pooler with the caches on: ordinary cached reads pay nothing, and raw SQL gets cheaper than it is now. With the caches off, (d) for model reads and (a) for raw SQL, since four or five more round trips on every read is too much, and that mode already refuses types it would have to look up. If one mechanism matters more than speed there, use (a) everywhere and state the cost loudly in the README. Either way, add T-0349 cases for a column changed to `citext` and to an enum, cached and first use, and for a type made again.
 
 **S15-20 — blocks — R-0716, choices 28 and 29 — `lookup.rs` (`teaching`, `known`, `job`)**
 
@@ -63,7 +83,7 @@ Independent checker; I didn't write the step or the fix. Scope: `git diff c9d725
 - **What's wrong:** a statement whose first word isn't on the list runs with no describe, because its "result if any is built in". That isn't so for `FETCH` and `EXECUTE`. A nested comment, which Postgres allows, also hides the first word.
 - **Evidence:** all three hang over 20,000 rows of an enum column no connection had looked up: `FETCH 20000 FROM c` and `EXECUTE p` on a held connection, and `/* a /* b */ c */ SELECT a6 FROM t` in all three modes. `FETCH 100` returns.
 - **Impact: the library behaves wrongly.** It's the same endless hang. Reading a cursor on a held connection is an ordinary use of raw SQL, which step 16 opens to users.
-- **Fix:** describe `FETCH` and `EXECUTE` through the driver's `prepare` (the protocol describes both without running them; I didn't test that), and skip nested comments. Correct R-0716's sentence and add the three cases to T-0349.
+- **Fix:** describe `FETCH` and `EXECUTE` through the driver's `prepare` (checked with the plain driver: prepared and then run, both return all 20,000 rows), and skip nested comments. Correct R-0716's sentence and add the three cases to T-0349.
 
 **S15-22 — blocks — README, choice 31, PR body**
 
