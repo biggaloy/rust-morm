@@ -177,6 +177,10 @@ pub async fn volatile(client: &tokio_postgres::Client) -> Result<BTreeSet<String
 /// Whether `sql` holds a statement that isn't known to keep every row and
 /// value; `volatile` as [`volatile()`] reads it.
 pub fn can_lose(sql: &str, volatile: &BTreeSet<String>) -> bool {
+    // A name in Unicode escapes, `U&"..."`, isn't read, so it could be any.
+    if sql.to_ascii_lowercase().contains("u&\"") {
+        return true;
+    }
     tokens(sql)
         .split(|t| *t == Token::Semi)
         .any(|s| !s.is_empty() && !safe(s, volatile))
@@ -438,6 +442,7 @@ mod tests {
             "ALTER EXTENSION x UPDATE",
             "REFRESH MATERIALIZED VIEW m",
             "NEWWORD x",
+            "CREATE INDEX i ON t ((U&\"\\0077ipe\"()))",
         ] {
             assert!(can_lose(sql, &volatile), "{sql}");
         }

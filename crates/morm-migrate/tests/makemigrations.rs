@@ -2195,6 +2195,29 @@ async fn a_down_puts_back_everything_what_it_dropped_had() {
     let at = |c: &str| out.down.find(&format!("\"{c}\" ")).unwrap();
     assert!(at("z") < at("id") && at("id") < at("Req") && at("Req") < at("a"));
 
+    // Names that need quoting, in a statement, a literal and a `DO` block.
+    let named = if major >= 18 {
+        "ALTER TABLE \"U %I 'q'\" RENAME CONSTRAINT \"U %I 'q'_select_not_null\" TO \"n '%I'\";
+         COMMENT ON CONSTRAINT \"n '%I'\" ON \"U %I 'q'\" IS 'a%s''b';"
+    } else {
+        ""
+    };
+    let out = there_and_back(
+        "back-names",
+        &k(&format!(
+            "CREATE TABLE \"U %I 'q'\" (\"i \"\"d %s\" integer GENERATED ALWAYS AS IDENTITY \
+             (SEQUENCE NAME \"S 'q' %I\"), \"select\" integer NOT NULL CONSTRAINT \"k %L\" \
+             UNIQUE WITH (fillfactor = 50));
+             ALTER TABLE \"U %I 'q'\" CLUSTER ON \"k %L\";
+             COMMENT ON SEQUENCE \"S 'q' %I\" IS 'it''s \\ %s';
+             CREATE RULE \"r '%\" AS ON UPDATE TO \"U %I 'q'\" DO INSTEAD NOTHING;
+             ALTER TABLE \"U %I 'q'\" ENABLE REPLICA RULE \"r '%\"; {named}"
+        )),
+        vec![keep()],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+
     // Another role's table: its owner goes back last, so its grants do too.
     let out = there_and_back(
         "back-owner",
