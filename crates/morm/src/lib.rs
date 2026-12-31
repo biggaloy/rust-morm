@@ -145,6 +145,16 @@ pub mod __private {
         db.pool.extra_pause()
     }
 
+    pub use crate::stale::StaleClock;
+
+    /// The clock `db`'s pool times its `stale_cooldown` windows, epoch and
+    /// entries by, for morm's tests to stop, start and move: a test stops it
+    /// so what must happen inside a window does, however slow the machine
+    /// (T-0306).
+    pub fn stale_clock(db: &crate::Db) -> std::sync::Arc<StaleClock> {
+        db.pool.stale_clock()
+    }
+
     /// Takes the momentary extra against the process's connection budget on
     /// `db`'s server, as a replacement's step does, for morm's tests: whether
     /// there was room. [`give_extra`] gives it back (R-0981, review 1's

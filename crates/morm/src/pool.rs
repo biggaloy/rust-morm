@@ -793,6 +793,11 @@ impl Pool {
         )
     }
 
+    /// The clock this pool's stale windows run on, in a test's hands.
+    pub(crate) fn stale_clock(&self) -> Arc<stale::StaleClock> {
+        self.deadpool.manager().machine.test_clock()
+    }
+
     /// Takes the momentary extra against the process's budget, as a
     /// replacement does: whether there was room.
     pub(crate) fn take_extra(&self) -> bool {
