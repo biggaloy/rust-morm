@@ -592,7 +592,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-28 Decisions; 0 read, 28 in text.
+29 Decisions; 0 read, 29 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -622,6 +622,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's review 2 choices (2026-12-27) (names the step)
 - in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0392, R-1314)
 - in text: Step 15's fix 2 question (2026-12-28) (names the step)
+- in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
@@ -695,7 +696,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-62 Decisions; 0 read, 62 in text.
+63 Decisions; 0 read, 63 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -759,6 +760,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's build part 2 (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's part 2 questions (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: T-0312)
+- in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks
 

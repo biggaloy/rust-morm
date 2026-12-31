@@ -332,3 +332,18 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S32-19** (decisions): a list's lines recorded with any answer.
 - **S32-20** (PR #41's body): stale lines; choice numbers differ from the brief's.
 
+### From step 15's focused check 3 (`reviews/step-15-check-3.md`, 2026-12-31), nits (S15-26 to be fixed in fix 3)
+
+- **S15-24** (README): with the caches off, `.count()`, `.exists()` and `.filter_cols(..)` are refused too on a model with a `READ_AS = ""` column; the notice doesn't say so.
+- **S15-25** (`Types::at_open`): one type missing from a database fails the whole lookup and logs a server error at each open; goes away if by-name lookups go.
+- **S15-26** (step 20's text): inside a transaction behind a pooler, step 20 must pass `Route::Direct`, or the describe's COMMIT commits the user's transaction.
+- **S15-27** (`DESCRIBES`): a leftover `_morm_describe_<n>` on a PgBouncer session can make another process's describe fail with 42P05.
+
+### From step 32's review 2 (`reviews/step-32-review-2.md`, 2026-12-31), nits (the cheap ones to be fixed in fix round 2)
+
+- **S32-27** (`min_postgres`): a call to a user's own function, such as `app.uuidv7()`, is taken for Postgres's.
+- **S32-28** (makemigrations): `integer` to `serial` is refused with only Postgres's raw error.
+- **S32-29** (PR #41's body): the CI line is missing; one test comment is wrong.
+- **S32-30** (fingerprint test): the pinned hash covers only a few object kinds.
+- **S32-31** (messages): cite plan steps 51 and 57; `rebase-chain` says "nothing to do" after finishing a stopped rebase.
+- **S32-32** (down): unrestored column options are named only in a code comment.
