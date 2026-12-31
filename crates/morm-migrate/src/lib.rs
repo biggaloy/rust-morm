@@ -16,6 +16,7 @@ pub mod decision;
 mod default_text;
 pub mod diff;
 mod error;
+pub mod features;
 pub mod files;
 pub mod fingerprint;
 pub mod lint;

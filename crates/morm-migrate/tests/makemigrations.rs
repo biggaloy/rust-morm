@@ -2183,23 +2183,24 @@ async fn a_hand_written_migration_is_proven_and_sealed() {
 // covers: R-0602
 #[tokio::test]
 async fn every_feature_runs_from_its_version_and_not_before() {
-    use morm_migrate::makemigrations::FEATURES;
+    use morm_migrate::makemigrations::{FEATURES, UNTOLD};
     let major = common::major(&common::admin().await).await;
     let db = common::database("").await;
     let client = db.session().client();
-    for f in FEATURES {
+    let known = FEATURES.iter().map(|f| (f.name, f.needs, f.probe));
+    // What the README says a model's text can't show is as true.
+    let untold = UNTOLD.iter().filter(|(_, _, probe)| !probe.is_empty());
+    for (name, needs, probe) in known.chain(untold.copied()) {
         let ran = client
-            .batch_execute(&format!("BEGIN; {}; ROLLBACK", f.probe))
+            .batch_execute(&format!("BEGIN; {probe}; ROLLBACK"))
             .await;
         if ran.is_err() {
             client.batch_execute("ROLLBACK").await.unwrap();
         }
         assert_eq!(
             ran.is_ok(),
-            major >= i32::try_from(f.needs).unwrap(),
-            "{} (needs {}) on Postgres {major}: {ran:?}",
-            f.name,
-            f.needs
+            major >= i32::try_from(needs).unwrap(),
+            "{name} (needs {needs}) on Postgres {major}: {ran:?}"
         );
     }
 }
