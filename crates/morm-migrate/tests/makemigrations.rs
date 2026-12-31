@@ -2355,6 +2355,16 @@ async fn what_a_down_cant_put_back_is_refused_by_name() {
                 "depends on extension plpgsql",
             ],
         ),
+        (
+            "schema",
+            "CREATE SCHEMA s AUTHORIZATION morm_mm_other; CREATE TABLE s.u (id bigint);",
+            vec!["schema s: its owner was morm_mm_other"],
+        ),
+        (
+            "extension-version",
+            "CREATE EXTENSION citext VERSION '1.4';",
+            vec!["extension citext: its version was 1.4"],
+        ),
         // S32-28: a statement of Postgres's that fails says how to go on.
         (
             "view",

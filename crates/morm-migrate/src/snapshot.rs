@@ -1,6 +1,6 @@
-//! Everything the catalog holds of a database's own relations and what
-//! hangs on them, for the proof's comparison after up and down (R-0591,
-//! step 32's review 2, S32-21).
+//! Everything the catalog holds of a database's own relations, what hangs
+//! on them, and its schemas and extensions, for the proof's comparison
+//! after up and down (R-0591, step 32's review 2, S32-21).
 //!
 //! The [`Schema`](crate::Schema) IR holds what models declare, and
 //! `attached` what the down of a dropped table or column makes again: each
@@ -211,6 +211,22 @@ fn queries() -> Vec<String> {
              FROM rel c JOIN pg_publication_rel p ON p.prrelid = c.oid",
             names("p.prattrs::int2[]", "p.prrelid")
         ),
+        // Schemas and extensions, which a model's going can drop too.
+        format!(
+            "SELECT 'schema ' || quote_ident(n.nspname), jsonb_build_object(\
+             'owner', n.nspowner::regrole, 'grants', {grants}, 'default grants', \
+             (SELECT to_jsonb(array_agg(d.defaclrole::regrole || ' ' || d.defaclobjtype::text \
+               || ' ' || d.defaclacl::text ORDER BY d.oid)) FROM pg_default_acl d \
+               WHERE d.defaclnamespace = n.oid)) \
+             FROM pg_namespace n WHERE n.nspname !~ '^pg_' \
+             AND n.nspname NOT IN ('information_schema', '_morm')",
+            grants = acl("n.nspacl", "acldefault('n', n.nspowner)")
+        ),
+        "SELECT 'extension ' || quote_ident(e.extname), jsonb_build_object(\
+         'version', e.extversion, 'owner', e.extowner::regrole, \
+         'schema', e.extnamespace::regnamespace, 'condition', e.extcondition) \
+         FROM pg_extension e"
+            .to_owned(),
         // Comments, security labels, and what depends on an extension or
         // belongs to one, on any object that isn't Postgres's own.
         "SELECT pg_describe_object(classoid, objoid, objsubid), \
