@@ -479,6 +479,7 @@ fn every_kind() -> Vec<Op> {
             name: t.clone(),
             table: table(&[("a", c.clone())]),
             sequences: Vec::new(),
+            form: Default::default(),
         },
         OpKind::AddColumn {
             table: t.clone(),
@@ -896,6 +897,7 @@ fn a_step_locks_each_table_once_at_its_strongest_mode() {
         name: q("c"),
         table: table(&[]),
         sequences: Vec::new(),
+        form: Default::default(),
     });
     let p = plan(vec![comment, fk, drop, create]);
     assert_eq!(

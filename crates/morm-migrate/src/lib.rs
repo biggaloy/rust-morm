@@ -26,6 +26,7 @@ pub mod plan;
 pub mod proof;
 pub mod schema;
 pub mod scratch;
+mod snapshot;
 mod tls;
 
 pub use diff::{check_names, diff};

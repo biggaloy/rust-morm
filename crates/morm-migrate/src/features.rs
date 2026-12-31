@@ -561,7 +561,8 @@ pub const UNTOLD: &[(&str, u32, &str)] = &[
     (
         "`LIKE` and `position()` with a nondeterministic collation",
         18,
-        "",
+        "CREATE COLLATION morm_nd (provider = icu, locale = 'und', deterministic = false); \
+         SELECT 'a'::text COLLATE morm_nd LIKE 'a'",
     ),
 ];
 

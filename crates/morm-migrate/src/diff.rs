@@ -96,6 +96,7 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
                     name: name.clone(),
                     table: plain,
                     sequences: OwnedSequence::of(after, name, None),
+                    form: Default::default(),
                 });
                 for (c, constraint) in keys {
                     push(OpKind::AddConstraint {
@@ -156,6 +157,7 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
                 name: name.clone(),
                 table: plain,
                 sequences: OwnedSequence::of(before, name, None),
+                form: Default::default(),
             });
         }
     }

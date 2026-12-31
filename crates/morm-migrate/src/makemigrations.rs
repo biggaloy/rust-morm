@@ -37,11 +37,12 @@ pub use crate::features::{FEATURES, Feature, UNTOLD, feature_refusals};
 use crate::features::{Token, tokens};
 use crate::files::{self, Meta, Migration, Recorded};
 use crate::lint::{self, Finding};
-use crate::ops::{DataEffect, Op, OpKind, pg_object_name};
+use crate::ops::{AttachedTo, DataEffect, Op, OpKind, pg_object_name};
 use crate::plan::{Plan, plan};
 use crate::proof::{self, Fill};
 use crate::schema::{QualifiedName, Schema};
 use crate::scratch::{ChainMigration, Scratch};
+use crate::snapshot::{self, Snapshot};
 
 /// Asks a person one decision, off the async threads: the option chosen,
 /// or `None` to leave it open.
@@ -967,6 +968,22 @@ fn unreturned(back: &Schema, before: &Schema) -> Vec<String> {
         .collect()
 }
 
+/// R-0591's refusal for each property of the catalog's, which the IR
+/// doesn't hold, that up and down together lost or changed (S32-21).
+fn not_put_back(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -> Vec<String> {
+    snapshot::lost(was, now, dropped)
+        .into_iter()
+        .map(|d| {
+            format!(
+                "the down doesn't put back what it had exactly: {d}; no op of morm's restores \
+                 that, so drop or change it in an earlier migration of your own, written with \
+                 makemigrations --empty, whose down.sql puts it back, and run makemigrations \
+                 again"
+            )
+        })
+        .collect()
+}
+
 /// Runs `makemigrations` for `manifest`'s models against the chain in
 /// `dir`, on `scratch`, after [`Scratch::sweep`]. The caller awaits
 /// [`Scratch::finish`] after it on every path, as [`guarded`] does.
@@ -1588,32 +1605,111 @@ async fn decide(
         ops.extend(carried);
         a.read().await?
     };
-    let diffed = crate::diff(&renamed, models);
+    let planned = crate::diff(&renamed, models);
+    let mut diffed = Vec::new();
+    let mut statistics = BTreeSet::new();
     let mut backfill = Vec::new();
     let mut refused = Vec::new();
     let mut lossy = Vec::new();
-    for op in &diffed {
-        // What a dropped table or column holds beyond its definition, which
-        // its drop takes with it: dropped first by an op whose inverse makes
-        // it again after the down makes the table or column again (S32-3).
+    for op in &planned {
+        // What a dropped or changed object holds beyond its definition,
+        // which goes with it: dropped first by an op whose inverse makes it
+        // again after the down makes the object again (S32-3, S32-21). A
+        // rebuilt index gets it back in the up too, as does a column
+        // Postgres sets back to its new type's storage.
+        let mut table_form = None;
         let held = match op.kind() {
-            OpKind::DropTable { name, .. } => Some((name.clone(), None)),
-            OpKind::DropColumn { table, name, .. } => Some((table.clone(), Some(name.clone()))),
+            OpKind::DropTable { name, .. } => {
+                table_form = Some(crate::attached::form(a.session().client(), name).await?);
+                Some((name, AttachedTo::Table, false))
+            }
+            OpKind::DropColumn { table, name, .. } => {
+                Some((table, AttachedTo::Column(name.clone()), false))
+            }
+            OpKind::DropIndex { table, name, index } => {
+                let again = models.tables.get(table).is_some_and(|t| {
+                    t.indexes
+                        .get(name)
+                        .is_some_and(|i| i.definition == index.definition)
+                });
+                Some((table, AttachedTo::Index(name.clone()), again))
+            }
+            OpKind::DropConstraint {
+                table,
+                name,
+                constraint,
+            } => {
+                let again = models.tables.get(table).is_some_and(|t| {
+                    t.constraints
+                        .get(name)
+                        .is_some_and(|c| c.definition == constraint.definition)
+                });
+                Some((table, AttachedTo::Index(name.clone()), again))
+            }
+            OpKind::DropPrimaryKey { table, key } => {
+                let again = models.tables.get(table).is_some_and(|t| {
+                    t.primary_key
+                        .as_ref()
+                        .is_some_and(|k| k.name == key.name && k.definition == key.definition)
+                });
+                Some((table, AttachedTo::Index(key.name.clone()), again))
+            }
+            OpKind::DropIdentity { table, column, .. } => {
+                Some((table, AttachedTo::Identity(column.clone()), false))
+            }
+            OpKind::SetNotNull {
+                table,
+                column,
+                to: false,
+                ..
+            } => Some((table, AttachedTo::NotNull(column.clone()), false)),
+            OpKind::SetType {
+                table, column, to, ..
+            } => {
+                let toasted = toasted(a.session().client(), &to.type_name).await?;
+                Some((table, AttachedTo::Type(column.clone()), toasted))
+            }
             _ => None,
         };
-        if let Some((table, column)) = held {
-            let found =
-                crate::attached::read(a.session().client(), &table, column.as_deref()).await?;
+        if let Some((table, of, again)) = held
+            && renamed.tables.contains_key(table)
+        {
+            let mut found = crate::attached::read(a.session().client(), table, &of).await?;
             refused.extend(found.refused);
+            // Statistics on two dropped columns are dropped once.
+            found
+                .items
+                .retain(|i| i.kind != "statistics" || statistics.insert(i.name.clone()));
             if !found.items.is_empty() {
-                ops.push(Op::new(OpKind::Attached {
-                    table,
-                    column,
+                let attached = Op::new(OpKind::Attached {
+                    table: table.clone(),
+                    of,
                     items: found.items,
                     restores: false,
-                }));
+                });
+                if again {
+                    ops.push(attached.inverse());
+                }
+                ops.push(attached);
             }
         }
+        diffed.push(match (op.kind(), table_form) {
+            (
+                OpKind::DropTable {
+                    name,
+                    table,
+                    sequences,
+                    ..
+                },
+                Some(form),
+            ) => Op::new(OpKind::DropTable {
+                name: name.clone(),
+                table: table.clone(),
+                sequences: sequences.clone(),
+                form,
+            }),
+            _ => op.clone(),
+        });
         if op.data_effect() == DataEffect::Lossy
             && let Some((object, loses)) = lossy_object(op)
         {
@@ -1777,27 +1873,36 @@ fn lint_refusals(
         .collect()
 }
 
-/// What each `drop_attached` op of `up` is about, read on `db` now: what
-/// the down must put back.
-async fn held(
-    db: &crate::scratch::ScratchDb,
-    up: &Plan,
-) -> Result<Vec<(QualifiedName, Option<String>, Vec<crate::ops::AttachedItem>)>> {
-    let mut out = Vec::new();
-    for op in up.ops() {
-        if let OpKind::Attached {
-            table,
-            column,
-            restores: false,
-            ..
-        } = op.kind()
-        {
-            let found =
-                crate::attached::read(db.session().client(), table, column.as_deref()).await?;
-            out.push((table.clone(), column.clone(), found.items));
+/// Whether a value of `type_name` can be stored out of line, so its column
+/// takes any storage and compression. A type not made yet is taken not to.
+async fn toasted(client: &tokio_postgres::Client, type_name: &str) -> Result<bool> {
+    Ok(client
+        .query_one(
+            "SELECT COALESCE((SELECT t.typstorage <> 'p' FROM pg_catalog.pg_type t \
+             WHERE t.oid = pg_catalog.to_regtype($1)), false)",
+            &[&type_name],
+        )
+        .await?
+        .get(0))
+}
+
+/// How to go on from a statement of morm's that `e` failed: what depends on
+/// what it drops, or something it needs that no op makes (S32-28).
+fn way_on(e: &tokio_postgres::Error) -> &'static str {
+    match e.code().map(tokio_postgres::error::SqlState::code) {
+        Some("2BP01") => {
+            "; no op of morm's drops what depends on it, such as a view, a policy, a trigger, a \
+             rule or a publication's column list: drop or change that first, in a migration of \
+             your own, written with makemigrations --empty, and run makemigrations again"
         }
+        Some("42P01") => {
+            "; no op of morm's makes it: if it's the sequence of a column that stays, such as an \
+             integer column made serial, make it and give it to the column (CREATE SEQUENCE ... \
+             OWNED BY) in a migration of your own, written with makemigrations --empty, and run \
+             makemigrations again"
+        }
+        _ => "",
     }
-    Ok(out)
 }
 
 /// The five-part proof on `db`, a fresh database: the refusals it found,
@@ -1818,9 +1923,9 @@ async fn prove(
 ) -> Result<(Vec<String>, Option<Schema>)> {
     db.replay(replay).await?;
     let mut refusals = Vec::new();
-    // What a dropped table or column holds beyond the IR, which the down
-    // must put back (S32-3).
-    let attached_before = held(db, up).await?;
+    // Everything the catalog holds, which the down must put back, the IR
+    // and what morm's ops restore or not (S32-21).
+    let held = snapshot::read(db.session().client()).await?;
     // The rows (R-0593).
     let mut labels = BTreeMap::new();
     for m in &manifest.models {
@@ -1904,9 +2009,10 @@ async fn prove(
         }
         if let Err(e) = proof::run_step(db.session().client(), step, &mut stored).await {
             refusals.push(format!(
-                "the up failed on scratch at step {}: {}",
+                "the up failed on scratch at step {}: {}{}",
                 i + 1,
-                crate::error::db_text(&e)
+                crate::error::db_text(&e),
+                way_on(&e)
             ));
             return Ok((refusals, None));
         }
@@ -1957,35 +2063,25 @@ async fn prove(
         }
         if let Err(e) = proof::run_step(db.session().client(), step, &mut stored).await {
             refusals.push(format!(
-                "the down failed on scratch at step {}: {}",
+                "the down failed on scratch at step {}: {}{}",
                 i + 1,
-                crate::error::db_text(&e)
+                crate::error::db_text(&e),
+                way_on(&e)
             ));
             return Ok((refusals, Some(after)));
         }
     }
     let back = db.read().await?;
     refusals.extend(unreturned(&back, before));
-    // What the IR doesn't hold of a dropped table or column, put back as it
-    // was (S32-3).
-    for ((table, column, was), (_, _, now)) in attached_before.iter().zip(held(db, up).await?) {
-        if *was != now {
-            let on = column
-                .as_ref()
-                .map_or(table.to_string(), |c| format!("{table}.{c}"));
-            let kinds: BTreeSet<&str> = was
-                .iter()
-                .filter(|i| !now.contains(i))
-                .chain(now.iter().filter(|i| !was.contains(i)))
-                .map(|i| i.kind.as_str())
-                .collect();
-            refusals.push(format!(
-                "the down doesn't put back what {on} held exactly: its {} differ after up and \
-                 down; drop them in an earlier migration of your own, written with \
-                 makemigrations --empty, and run makemigrations again",
-                kinds.into_iter().collect::<Vec<_>>().join(", ")
-            ));
-        }
+    // What the IR doesn't hold, put back as it was too (S32-3, S32-21).
+    if refusals.is_empty() {
+        let tables = dropped
+            .iter()
+            .filter(|(_, c)| c.is_none())
+            .map(|(t, _)| t.clone())
+            .collect();
+        let now = snapshot::read(db.session().client()).await?;
+        refusals.extend(not_put_back(&held, &now, &tables));
     }
     let sums_back = proof::checksums(db.session().client(), &keep).await?;
     for (table, sum) in &sums {

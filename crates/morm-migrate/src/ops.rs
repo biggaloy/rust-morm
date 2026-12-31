@@ -94,6 +94,10 @@ pub enum OpKind {
         /// The sequences its columns own, `serial`'s, made before it and
         /// owned by their columns after (S32-2).
         sequences: Vec<OwnedSequence>,
+        /// What `CREATE TABLE` says of it that its definition doesn't:
+        /// nothing for a model's table, and for a dropped table's down what
+        /// the table had (S32-21).
+        form: TableForm,
     },
     /// `DROP TABLE`, never with `CASCADE`. Its foreign keys, and those that
     /// reference it, are dropped first, by ops of their own.
@@ -105,6 +109,8 @@ pub enum OpKind {
         /// The sequences its columns own, which the drop takes with it and
         /// the inverse makes again.
         sequences: Vec<OwnedSequence>,
+        /// What the inverse's `CREATE TABLE` says beyond its definition.
+        form: TableForm,
     },
     /// `ADD COLUMN`.
     AddColumn {
@@ -455,25 +461,43 @@ pub enum OpKind {
         /// Its options after.
         to: SequenceOptions,
     },
-    /// What a table, or one of its columns, holds that its drop takes with
-    /// it and that the table's or column's definition doesn't hold:
-    /// triggers, policies, rules, extended statistics, grants and
-    /// publication memberships, each read from the catalog with the SQL
-    /// that makes it again (step 32's review 1, S32-3). Forward, before the
+    /// What a table, a column, an index or a constraint holds that its drop
+    /// takes with it and that its definition doesn't hold: triggers,
+    /// policies, rules, extended statistics, grants, publication
+    /// memberships, an identity sequence's name and the rest, each read
+    /// from the catalog with the SQL that makes it again (step 32's
+    /// reviews, S32-3 and S32-21). Forward, before the
     /// drop, it drops what has a drop of its own; its inverse, after the
     /// table or column is made again, makes each again, so a dropped
     /// table's down puts them back.
     Attached {
         /// The table.
         table: QualifiedName,
-        /// The column, for what a dropped column holds; `None` for a
-        /// table.
-        column: Option<String>,
+        /// What of it is dropped or changed.
+        of: AttachedTo,
         /// What it holds.
         items: Vec<AttachedItem>,
         /// `true` on the inverse, which makes them again.
         restores: bool,
     },
+}
+
+/// What a table has that its definition in the IR doesn't hold and that
+/// `CREATE TABLE` gives it, for a dropped table's down (S32-21). The
+/// default is a model's table: columns in name order, logged, with the
+/// default access method and tablespace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableForm {
+    /// Its columns, in order; one it doesn't name comes after, by name.
+    pub columns: Vec<String>,
+    /// `UNLOGGED`.
+    pub unlogged: bool,
+    /// Its access method, when it isn't `heap`.
+    pub access_method: Option<String>,
+    /// Its tablespace, when it isn't the database's.
+    pub tablespace: Option<String>,
+    /// Its `TOAST` table's options, such as `autovacuum_enabled=false`.
+    pub toast: Vec<String>,
 }
 
 /// A sequence a column owns, `OWNED BY`, as `serial` makes one: made with
@@ -541,11 +565,44 @@ impl OwnedSequence {
     }
 }
 
+/// What an [`OpKind::Attached`]'s items are on, in its table.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AttachedTo {
+    /// The whole table, dropped.
+    Table,
+    /// A dropped column.
+    Column(String),
+    /// A dropped index, or the index of a dropped constraint or key.
+    Index(String),
+    /// A column whose identity is dropped: its sequence.
+    Identity(String),
+    /// A column whose `NOT NULL` is dropped, which has a name on Postgres
+    /// 18.
+    NotNull(String),
+    /// A column whose type changes, which sets its storage and compression
+    /// back to the type's.
+    Type(String),
+}
+
+impl AttachedTo {
+    /// The column's or index's name, for the planner's order.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            AttachedTo::Table => "",
+            AttachedTo::Column(n)
+            | AttachedTo::Index(n)
+            | AttachedTo::Identity(n)
+            | AttachedTo::NotNull(n)
+            | AttachedTo::Type(n) => n,
+        }
+    }
+}
+
 /// One thing an [`OpKind::Attached`] holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachedItem {
-    /// What it is: `trigger`, `policy`, `rule`, `statistics`, `grant` or
-    /// `publication`.
+    /// What it is, such as `trigger`, `policy`, `rule`, `statistics`,
+    /// `grant` or `publication`.
     pub kind: String,
     /// Its name, for a person and the catalog check.
     pub name: String,
@@ -1798,10 +1855,18 @@ impl OpKind {
                 name,
                 table,
                 sequences,
+                form,
             } => {
-                let mut items: Vec<String> = table
+                let mut items: Vec<String> = form
                     .columns
                     .iter()
+                    .filter_map(|c| table.columns.get_key_value(c))
+                    .chain(
+                        table
+                            .columns
+                            .iter()
+                            .filter(|(c, _)| !form.columns.contains(c)),
+                    )
                     .map(|(c, column)| column_sql(c, column))
                     .collect();
                 if let Some(key) = &table.primary_key {
@@ -1814,14 +1879,22 @@ impl OpKind {
                 for (c, constraint) in &table.constraints {
                     items.push(format!("CONSTRAINT {} {}", quote(c), constraint.definition));
                 }
-                let with = if table.options.is_empty() {
-                    String::new()
-                } else {
-                    format!(" WITH ({})", table.options.join(", "))
-                };
+                let mut options = table.options.clone();
+                options.extend(form.toast.iter().map(|o| format!("toast.{o}")));
+                let mut with = String::new();
+                if let Some(am) = &form.access_method {
+                    with.push_str(&format!(" USING {}", quote(am)));
+                }
+                if !options.is_empty() {
+                    with.push_str(&format!(" WITH ({})", options.join(", ")));
+                }
+                if let Some(t) = &form.tablespace {
+                    with.push_str(&format!(" TABLESPACE {}", quote(t)));
+                }
                 let mut out: Vec<String> = sequences.iter().map(OwnedSequence::create).collect();
                 out.push(format!(
-                    "CREATE TABLE {} ({}){with}",
+                    "CREATE {}TABLE {} ({}){with}",
+                    if form.unlogged { "UNLOGGED " } else { "" },
                     qualified(name),
                     items.join(", ")
                 ));
@@ -2192,19 +2265,23 @@ impl OpKind {
                 name,
                 table,
                 sequences,
+                form,
             } => OpKind::DropTable {
                 name,
                 table,
                 sequences,
+                form,
             },
             OpKind::DropTable {
                 name,
                 table,
                 sequences,
+                form,
             } => OpKind::CreateTable {
                 name,
                 table,
                 sequences,
+                form,
             },
             OpKind::AddColumn {
                 table,
@@ -2455,12 +2532,12 @@ impl OpKind {
             },
             OpKind::Attached {
                 table,
-                column,
+                of,
                 items,
                 restores,
             } => OpKind::Attached {
                 table,
-                column,
+                of,
                 items,
                 restores: !restores,
             },
@@ -2649,6 +2726,12 @@ impl OpKind {
             // `DROP TRIGGER`, `DROP POLICY` and `DROP RULE` take `ACCESS
             // EXCLUSIVE` on the table, as the drop that follows does, and so
             // does `CREATE POLICY` after the table is made again.
+            // Nothing to drop first, so nothing runs and nothing is locked.
+            OpKind::Attached {
+                items,
+                restores: false,
+                ..
+            } if items.iter().all(|i| i.drop.is_none()) => plain(Vec::new()),
             OpKind::Attached { table, .. } => plain(on(table, AccessExclusive)),
         }
     }

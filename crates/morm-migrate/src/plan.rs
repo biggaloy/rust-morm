@@ -273,6 +273,7 @@ fn object(op: &Op) -> String {
             | CommentTarget::Constraint(_, c)
             | CommentTarget::Index(_, c) => c.clone(),
         },
+        OpKind::Attached { of, .. } => of.name().to_owned(),
         _ => String::new(),
     }
 }
