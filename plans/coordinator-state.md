@@ -2,7 +2,7 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-28: steps 01–14, 28–31, 55 and 56 done; step 15 in focused check 3 (head `ffb7e93`); step 32 in fix round 1.
+**Last updated:** 2026-12-31: steps 01–14, 28–31, 55 and 56 done; step 15 in focused check 3 (head `ffb7e93`, restarted 2026-12-31); step 32 in review 2 (head `7e08324`).
 
 ## Where things stand
 
@@ -22,9 +22,9 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 29:** done. PR #32 merged 2026-12-25 as `c1f1f4d` after three reviews, fix rounds 1 to 4 and focused checks 4 and 5 (INDEX Decisions from "Step 29 built" to "Step 29's focused check 5 and merge").
 - **Step 30:** done. PR #34 merged 2026-12-25 as `16427e4` after three reviews, fix rounds 1 to 7 and focused checks 4 to 6 (INDEX Decisions from "Step 30 built" to "Step 30's focused check 6 and merge").
 - **Step 31:** done, PR #39 merged as `2ddb2dc` on 2026-12-27.
-- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). Part 3 done (head `29418df`); owner chose Q6 (a). Part 4 (Q6 (a)) done (head `16f6ecd`). Review 1 found S32-1 to S32-11 (owner answered S32-3, 4, 8, 10). **Running:** fix round 1, `briefs/step-32-fix-1.md` (no new IDs; last pushed head `7e08324` on 2026-12-28; after a restart, resume from that branch, not from scratch).
+- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). Part 3 done (head `29418df`); owner chose Q6 (a). Part 4 (Q6 (a)) done (head `16f6ecd`). Review 1 found S32-1 to S32-11 (owner answered S32-3, 4, 8, 10). Fix round 1 done (head `7e08324`, CI green, no new IDs). **Waiting on the owner:** Q7, an enum's added label refused until step 51 (a, recommended) or built here (b). **Running:** review 2, `briefs/step-32-review-2.md`.
 - **Flaky test fix:** done, PR #42 merged 2026-12-27 (a race in the test).
-- **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. Part 2 done (head `13d75cc`). Review 1 done (S15-1 to S15-7; owner: refuse None keys, tuple with field names). Fix round 1 done (head `907a53a`); owner chose S15-11 (b). S15-11 (b) built (head `c9d7256`). Review 2 found S15-13, S15-14 (owner: least(); look up types at connect). Fix 2 done (head `ffb7e93`, new T-0349); owner chose (a) on its question. **Running:** focused check 3, `briefs/step-15-check-3.md`; then merge. Then 16 and 17.
+- **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. Part 2 done (head `13d75cc`). Review 1 done (S15-1 to S15-7; owner: refuse None keys, tuple with field names). Fix round 1 done (head `907a53a`); owner chose S15-11 (b). S15-11 (b) built (head `c9d7256`). Review 2 found S15-13, S15-14 (owner: least(); look up types at connect). Fix 2 done (head `ffb7e93`, new T-0349); owner chose (a) on its question. **Running:** focused check 3, `briefs/step-15-check-3.md` (restarted 2026-12-31; the first checker's probe test is on `autosave/agent-af5482148abd2a26d`); then merge. Then 16 and 17.
 - **Step 56:** done. PR #33 merged 2026-12-24 as `17c9ecf` after three reviews, fix rounds 1 to 4 and focused check 5 (INDEX Decisions from "Step 56 built" to "Step 56's focused check 5 and merge"). New IDs R-1308, T-0343 to T-0346.
 - **Step 14:** done, PR #35 merged as `af4a655` on 2026-12-26.
 - **PR body:** GitHub's limit is 262,144 bytes; older rounds are moved word for word to `reviews/step-55-pr-history.md` (moves at `19be048`, `b46a0ea`, `214744e`, `8b40835`). It grows about 10 KB a round, so a fix agent moves the oldest remaining rounds again when it passes about 240,000.
@@ -37,7 +37,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 ## How to resume after a restart
 
 1. The owner starts `claude` in the parent folder, `neurobin`, which isn't a git repo: `cd` into `rust-morm` first, so that agents' worktrees are made in this repo. Read `plan-approved/INDEX.md` ("The coordinating session" and "Decisions since the split") and this file. Stay thin: don't read code or the frozen plan.
-2. Set the wake-up again with `CronCreate`: cron `7,27,47 * * * *` (every 20 minutes), recurring, prompt as in `coordinator-briefs.md`. Check `CronList` first: reopening the same session brings it back, a fresh session doesn't. It expires after 30 days anyway. Last set: `6799ef28`, 2026-12-04, expires 2027-01-03. Record the new ID and expiry here.
+2. Set the wake-up again with `CronCreate`: cron `7,27,47 * * * *` (every 20 minutes), recurring, prompt as in `coordinator-briefs.md`. Check `CronList` first: reopening the same session brings it back, a fresh session doesn't. It expires after 30 days anyway. Last set: `649ead17`, 2026-12-31, expires 2027-01-30. Record the new ID and expiry here.
 3. Check what landed, including the newest snapshot of each agent's unpushed work on `autosave/<worktree>` branches (`git ls-remote origin 'refs/heads/autosave/*'`; a restarted agent can start from one, then the branch is deleted). Also: `gh pr view 3`, `git log origin/step-55-enum-proofs`, and `git log origin/main -- plans/reviews/`. Commits are the truth; unpushed agent work is lost in a crash.
 4. Background agents don't survive a restart. Restart whatever the "Where things stand" line names as running, from its brief in `briefs/` (or the matching template in `coordinator-briefs.md`), after checking its old worktree for uncommitted work.
 5. Remove stale agent worktrees under `.claude/worktrees/` only after checking each has no uncommitted or unpushed work.

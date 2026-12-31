@@ -935,7 +935,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 31: `lint`
 
-19 Decisions; 0 read, 19 in text.
+20 Decisions; 0 read, 20 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0988; spans: 1 here; `op_data` in 30, 32, 33)
 - in text: Step 30's focused check 6 and merge (2026-12-25) (names the step)
@@ -954,12 +954,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15 built (2026-12-27) (names the step)
+- in text: Step 32's fix round 1 (2026-12-31) (IDs here: R-0619)
 - in text: Step 32 built (2026-12-27) (IDs here: R-0619)
 - in text: Step 32's part 2 (2026-12-27) (IDs here: R-0619)
 
 ## Step 32: Proof pipeline, files and decisions
 
-42 Decisions; 0 read, 42 in text.
+43 Decisions; 0 read, 43 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -993,6 +994,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31's fix round 1 (2026-12-26) (IDs here: R-0594)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
+- in text: Step 32's fix round 1 (2026-12-31) (IDs here: R-0587, R-0590, R-0591, R-0594, R-0595, R-0596, R-0602, R-0949)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
@@ -1006,7 +1008,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 33: Migration execution and recovery
 
-22 Decisions; 0 read, 22 in text.
+23 Decisions; 0 read, 23 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1028,6 +1030,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-0598, T-0211)
 - in text: Step 31's review 2 (2026-12-26) (names the step)
 - in text: Step 31's focused check 3 (2026-12-26) (names the step)
+- in text: Step 32's fix round 1 (2026-12-31) (IDs here: R-0600)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's review 1 choices (2026-12-27) (names the step)
 
@@ -1404,12 +1407,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 51: Managed enums: add and reorder
 
-4 Decisions; 0 read, 4 in text.
+5 Decisions; 0 read, 5 in text.
 
 - in text: Third review corrections (IDs here: T-0164; spans: 3 here)
 - in text: Fourth review corrections (names the step; spans: 2 here)
 - in text: Online widening of a referenced key, designed (IDs here: R-1025; spans: 1 here; `--fast` in 39, 40, 41, 50, 52, 60; `currval` in 40, 41, 50, 52, 60; `lastval` in 40, 41, 50, 52, 60; `min(cutover_lock_timeout, deadlock_timeout / (2 × locks))` in 39, 40, 41, 52, 60)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
+- in text: Step 32's fix round 1 (2026-12-31) (names the step)
 
 ## Step 52: Managed enums: online swap
 
