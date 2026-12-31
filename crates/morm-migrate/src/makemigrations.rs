@@ -938,10 +938,10 @@ fn unreached(after: &Schema, models: &Schema) -> Vec<String> {
         .into_iter()
         .map(|d| {
             let how = if d.starts_with("enum ") {
-                "adding, removing or reordering an enum type's labels is the managed enums' work \
-                 (steps 51 and 57), which this morm doesn't do yet: keep the labels the chain has \
-                 in the model, or change the type in a migration of your own, written with \
-                 makemigrations --empty, and run makemigrations again"
+                "this version of morm has no op that adds, removes or reorders an enum type's \
+                 labels: keep the labels the chain has in the model, or change the type in a \
+                 migration of your own, written with makemigrations --empty, and run \
+                 makemigrations again"
             } else {
                 "no op of this morm makes that change: change it in a migration of your own, \
                  written with makemigrations --empty, and run makemigrations again"

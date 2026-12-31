@@ -1886,8 +1886,8 @@ async fn up_reaches_every_object_the_models_declare() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 
-    // An enum's added label: refused, naming the type and the managed
-    // enums' steps, and nothing is written.
+    // An enum's added label: refused, naming the type and how to go on,
+    // and nothing is written.
     let dir = temp("reach-enum");
     hand(
         &dir,
@@ -1911,7 +1911,10 @@ async fn up_reaches_every_object_the_models_declare() {
     assert!(
         out.refusals
             .iter()
-            .any(|r| r.contains("enum public.mood differs") && r.contains("steps 51 and 57")),
+            .any(|r| r.contains("enum public.mood differs")
+                && r.contains("this version of morm has no op")
+                && r.contains("makemigrations --empty")
+                && !r.contains("step")),
         "{out:#?}"
     );
     assert_eq!(files::read_chain(&dir).unwrap().len(), 1, "nothing written");

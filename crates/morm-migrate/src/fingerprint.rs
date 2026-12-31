@@ -25,9 +25,10 @@
 //! **Managed objects.** [`Schema::objects`] names every object a schema
 //! holds, one line each, as `meta.json`'s `objects` records it, and
 //! [`Schema::restrict`] keeps only the objects a list names, so step 33
-//! fingerprints a live database's managed objects alone (R-0600): on
-//! database A, which only the chain builds, restricting to its own
-//! objects changes nothing.
+//! fingerprints a live database's managed objects alone (R-0600): the
+//! parent migration's before an up, and the migration's own with its
+//! parent's after it. On database A, which only the chain builds,
+//! restricting to its own objects changes nothing.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -491,8 +492,10 @@ impl Schema {
     /// same give the same fingerprint, and any difference the reader sees
     /// gives another. `schema_before` and `schema_after` in `meta.json`
     /// are fingerprints of database A before and after a migration's up,
-    /// and step 33 builds the same on the live database, of the objects
-    /// `meta.json`'s `objects` names ([`Schema::restrict`]).
+    /// and step 33 builds the same on the live database, restricted
+    /// ([`Schema::restrict`]) to the parent migration's `objects` for
+    /// `schema_before`, and to the migration's own and its parent's for
+    /// `schema_after`.
     pub fn fingerprint(&self) -> String {
         let mut out = format!("v{VERSION}:");
         for b in morm_core::names::sha256(self.canonical().as_bytes()) {
@@ -694,6 +697,7 @@ pub fn differences(got: &Schema, want: &Schema) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn sample() -> Schema {
         let mut s = Schema::default();
@@ -786,6 +790,256 @@ mod tests {
         assert_eq!(Schema::default().fingerprint().len(), 67);
     }
 
+    /// A schema with one of every kind the IR holds, each field set to
+    /// something other than its default.
+    fn every_kind() -> Schema {
+        let q = |n: &str| QualifiedName::new("app", n);
+        let c = |t: &str| Some(t.to_owned());
+        let on = |t: &str, n: &str| OnRelation {
+            relation: QualifiedName::new("app", t),
+            name: n.into(),
+        };
+        let options = SequenceOptions {
+            type_name: "integer".into(),
+            start: 5,
+            increment: -2,
+            min: -9,
+            max: 9,
+            cache: 3,
+            cycle: true,
+        };
+        let index = |d: &str| Index {
+            definition: d.into(),
+            comment: Some("ic".into()),
+        };
+        let mut s = sample();
+        s.extensions.insert(
+            "ltree".into(),
+            Extension {
+                schema: "app".into(),
+            },
+        );
+        s.enums.insert(
+            q("mood"),
+            Enum {
+                labels: vec!["sad".into(), "o\"k".into()],
+                comment: c("ec"),
+            },
+        );
+        s.domains.insert(
+            q("pos"),
+            Domain {
+                base_type: "text".into(),
+                collation: c("pg_catalog.\"C\""),
+                not_null: true,
+                default: c("'a'::text"),
+                checks: BTreeMap::from([("pos_check".into(), "CHECK (VALUE <> '')".into())]),
+                comment: c("dc"),
+            },
+        );
+        s.composites.insert(
+            q("pair"),
+            Composite {
+                attributes: vec![Attribute {
+                    name: "a".into(),
+                    type_name: "text".into(),
+                    collation: c("pg_catalog.\"C\""),
+                }],
+                comment: c("cc"),
+            },
+        );
+        s.sequences.insert(
+            q("t_n_seq"),
+            Sequence {
+                options: options.clone(),
+                owned_by: Some((q("t"), "n".into())),
+                comment: c("sc"),
+            },
+        );
+        let t = s.tables.get_mut(&q("t")).unwrap();
+        t.columns.insert(
+            "g".into(),
+            Column {
+                type_name: "text".into(),
+                collation: c("pg_catalog.\"C\""),
+                not_null: true,
+                not_null_validated: false,
+                default: None,
+                identity: None,
+                generated: Some(Generated {
+                    expression: "(id)::text".into(),
+                    stored: true,
+                }),
+                comment: c("gc"),
+            },
+        );
+        t.columns.insert(
+            "n".into(),
+            Column {
+                type_name: "integer".into(),
+                collation: None,
+                not_null: false,
+                not_null_validated: false,
+                default: c("1"),
+                identity: Some(Identity {
+                    always: true,
+                    options,
+                }),
+                generated: None,
+                comment: None,
+            },
+        );
+        t.constraints.insert(
+            "t_u".into(),
+            Constraint {
+                kind: ConstraintKind::Unique,
+                definition: "UNIQUE (n)".into(),
+                deferrable: true,
+                deferred: true,
+                validated: false,
+                comment: c("uc"),
+            },
+        );
+        t.indexes.insert(
+            "t_i".into(),
+            index("CREATE INDEX t_i ON app.t USING btree (n)"),
+        );
+        t.options = vec!["fillfactor=70".into()];
+        t.row_security = true;
+        t.force_row_security = true;
+        t.comment = c("tc");
+        s.tables.insert(
+            q("part"),
+            Table {
+                held_key: Some(HeldKey::new("part_pkey", &["id"], q("t"), "t_pkey")),
+                ..Table::default()
+            },
+        );
+        s.views.insert(
+            q("v"),
+            View {
+                definition: " SELECT 1;".into(),
+                options: vec!["security_barrier=true".into()],
+                comment: c("vc"),
+            },
+        );
+        s.materialized_views.insert(
+            q("m"),
+            MaterializedView {
+                definition: " SELECT 1 AS a;".into(),
+                options: vec!["fillfactor=70".into()],
+                indexes: BTreeMap::from([(
+                    "m_i".into(),
+                    index("CREATE INDEX m_i ON app.m USING btree (a)"),
+                )]),
+                comment: c("mc"),
+            },
+        );
+        s.routines.insert(
+            RoutineName {
+                schema: "app".into(),
+                name: "f".into(),
+                arguments: "integer".into(),
+            },
+            Routine {
+                kind: RoutineKind::Function,
+                definition: "CREATE FUNCTION ...".into(),
+                comment: c("rc"),
+                security_definer: true,
+                config: vec!["search_path=app".into()],
+            },
+        );
+        s.triggers.insert(
+            on("t", "tg"),
+            Trigger {
+                definition: "CREATE TRIGGER tg ...".into(),
+                enabled: 'D',
+                comment: c("tgc"),
+            },
+        );
+        s.policies.insert(
+            on("t", "p"),
+            Policy {
+                permissive: false,
+                command: "r".into(),
+                roles: vec!["public".into(), "reader".into()],
+                using: c("(id > 0)"),
+                with_check: c("true"),
+                comment: c("pc"),
+            },
+        );
+        s.grants.insert(Grant {
+            kind: "function".into(),
+            schema: "app".into(),
+            name: c("f"),
+            column: None,
+            arguments: c("integer"),
+            grantee: Grantee::Public,
+            privilege: "EXECUTE".into(),
+            grantable: true,
+        });
+        s.grants.insert(Grant {
+            kind: "column".into(),
+            schema: "app".into(),
+            name: c("t"),
+            column: c("n"),
+            arguments: None,
+            grantee: Grantee::Owner,
+            privilege: "UPDATE".into(),
+            grantable: false,
+        });
+        s
+    }
+
+    // The canonical form of every kind of object is pinned, not a table's
+    // alone, so a change to how any is written needs a new version
+    // (S32-30).
+    // covers: R-0595
+    #[test]
+    fn every_kinds_form_is_pinned() {
+        let s = every_kind();
+        // A kind, or a table's part, the IR gains later is added above.
+        let Schema {
+            schemas,
+            extensions,
+            enums,
+            domains,
+            composites,
+            sequences,
+            tables,
+            views,
+            materialized_views,
+            routines,
+            triggers,
+            policies,
+            grants,
+        } = &s;
+        for n in [
+            schemas.len(),
+            extensions.len(),
+            enums.len(),
+            domains.len(),
+            composites.len(),
+            sequences.len(),
+            tables.len(),
+            views.len(),
+            materialized_views.len(),
+            routines.len(),
+            triggers.len(),
+            policies.len(),
+            grants.len(),
+        ] {
+            assert!(n > 0);
+        }
+        assert_eq!(
+            s.fingerprint(),
+            "v1:df3adc81345db587cd3e9a3214465f6311f40d09466dc78869e26bcb10b2a00a",
+            "{}",
+            s.canonical()
+        );
+        assert_eq!(s.restrict(&s.objects()), s);
+    }
+
     // Restricted to its own objects a schema reads the same; a live
     // database's other objects are left out (R-0600).
     // covers: R-0595
@@ -824,5 +1078,22 @@ mod tests {
             grantable: false,
         });
         assert_eq!(live.restrict(&objects).fingerprint(), s.fingerprint());
+        // The read before a migration's up takes its parent's objects: with
+        // its own, a table it drops is left out, and `schema_before` never
+        // matches (S32-24). After it, its own and its parent's: a table it
+        // should have dropped is seen.
+        let mut before = s.clone();
+        before
+            .tables
+            .insert(QualifiedName::new("app", "dropped"), Table::default());
+        let (parents, own) = (before.objects(), s.objects());
+        assert_eq!(
+            before.restrict(&parents).fingerprint(),
+            before.fingerprint()
+        );
+        assert_ne!(before.restrict(&own).fingerprint(), before.fingerprint());
+        let both = [parents, own].concat();
+        assert_eq!(s.restrict(&both).fingerprint(), s.fingerprint());
+        assert_ne!(before.restrict(&both).fingerprint(), s.fingerprint());
     }
 }
