@@ -744,7 +744,7 @@ impl Machine {
     }
 
     fn start_window(&self, inner: &mut Inner, now: Duration, n: u64) {
-        let end = now + self.cfg.cooldown;
+        let end = now + self.cfg.cooldown * 12 / 10;
         inner.window = Some(Window { n, end });
         self.window_end.store(nanos(end));
     }
