@@ -2,7 +2,7 @@
 
 Read this first when resuming. It's what the coordinating session needs that isn't in `plan-approved/INDEX.md`. The coordinator updates and pushes it after each milestone. Agent briefs to reuse are in `coordinator-briefs.md`.
 
-**Last updated:** 2026-12-31: steps 01–14, 28–31, 55 and 56 done; step 15 in focused check 3 (head `ffb7e93`, restarted 2026-12-31); step 32 in review 2 (head `7e08324`).
+**Last updated:** 2026-12-31: steps 01–14, 28–31, 55 and 56 done; step 15 in focused check 3 (head `ffb7e93`, restarted 2026-12-31); step 32 in fix round 2 (from head `7e08324`).
 
 ## Where things stand
 
@@ -22,7 +22,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 - **Step 29:** done. PR #32 merged 2026-12-25 as `c1f1f4d` after three reviews, fix rounds 1 to 4 and focused checks 4 and 5 (INDEX Decisions from "Step 29 built" to "Step 29's focused check 5 and merge").
 - **Step 30:** done. PR #34 merged 2026-12-25 as `16427e4` after three reviews, fix rounds 1 to 7 and focused checks 4 to 6 (INDEX Decisions from "Step 30 built" to "Step 30's focused check 6 and merge").
 - **Step 31:** done, PR #39 merged as `2ddb2dc` on 2026-12-27.
-- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). Part 3 done (head `29418df`); owner chose Q6 (a). Part 4 (Q6 (a)) done (head `16f6ecd`). Review 1 found S32-1 to S32-11 (owner answered S32-3, 4, 8, 10). Fix round 1 done (head `7e08324`, CI green, no new IDs). **Waiting on the owner:** Q7, an enum's added label refused until step 51 (a, recommended) or built here (b). **Running:** review 2, `briefs/step-32-review-2.md`.
+- **Step 32:** built in part, PR #41 (head `4d61ef9`, CI green); the owner answered its four questions. Part 2 done (head `d40d8da`); the owner chose Q5 (a). Part 3 done (head `29418df`); owner chose Q6 (a). Part 4 (Q6 (a)) done (head `16f6ecd`). Review 1 found S32-1 to S32-11 (owner answered S32-3, 4, 8, 10). Fix round 1 done (head `7e08324`, CI green, no new IDs). **Waiting on the owner:** Q7, an enum's added label refused until step 51 (a, recommended) or built here (b). Review 2 found S32-21 to S32-26 (none needs the owner). **Running:** fix round 2, `briefs/step-32-fix-2.md` (no new IDs); then review 3, the last.
 - **Flaky test fix:** done, PR #42 merged 2026-12-27 (a race in the test).
 - **Step 15:** built in part, PR #40 (head `8ca69b0`, CI green); the owner answered its four questions. Part 2 done (head `13d75cc`). Review 1 done (S15-1 to S15-7; owner: refuse None keys, tuple with field names). Fix round 1 done (head `907a53a`); owner chose S15-11 (b). S15-11 (b) built (head `c9d7256`). Review 2 found S15-13, S15-14 (owner: least(); look up types at connect). Fix 2 done (head `ffb7e93`, new T-0349); owner chose (a) on its question. **Running:** focused check 3, `briefs/step-15-check-3.md` (restarted 2026-12-31; the first checker's probe test is on `autosave/agent-af5482148abd2a26d`); then merge. Then 16 and 17.
 - **Step 56:** done. PR #33 merged 2026-12-24 as `17c9ecf` after three reviews, fix rounds 1 to 4 and focused check 5 (INDEX Decisions from "Step 56 built" to "Step 56's focused check 5 and merge"). New IDs R-1308, T-0343 to T-0346.
