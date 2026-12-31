@@ -69,8 +69,8 @@ impl Clock for RealClock {
 /// window must not depend on how fast the machine runs them (T-0306). It
 /// goes on from the pool's own time until the test stops it. Not public API.
 pub struct StaleClock {
-    /// The time it was last set to, and when it last started from there,
-    /// none while it's stopped.
+    /// The time it was last set to, and when it started from there, none
+    /// once it's stopped.
     at: Mutex<(Duration, Option<Instant>)>,
 }
 
@@ -98,12 +98,6 @@ impl StaleClock {
     pub fn stop(&self) {
         let mut at = self.at();
         *at = (Self::read(*at), None);
-    }
-
-    /// Lets it run again, from where it stopped, with real time.
-    pub fn start(&self) {
-        let mut at = self.at();
-        *at = (Self::read(*at), Some(Instant::now()));
     }
 
     /// Moves it forward by `by`.

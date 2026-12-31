@@ -148,7 +148,7 @@ pub mod __private {
     pub use crate::stale::StaleClock;
 
     /// The clock `db`'s pool times its `stale_cooldown` windows, epoch and
-    /// entries by, for morm's tests to stop, start and move: a test stops it
+    /// entries by, for morm's tests to stop and move: a test stops it
     /// so what must happen inside a window does, however slow the machine
     /// (T-0306).
     pub fn stale_clock(db: &crate::Db) -> std::sync::Arc<StaleClock> {
