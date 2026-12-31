@@ -406,7 +406,7 @@ extern "C" fn stop_local() {
             .args(["stop", "-w", "-m", "immediate", "-D"])
             .arg(server.dir.join("data"))
             .output();
-        let _ = fs::remove_dir_all(&server.dir);
+        if std::env::var_os("KEEPLOG").is_some() { let _ = fs::copy(server.dir.join("postgres.log"), std::env::var("KEEPLOG").unwrap()); } let _ = fs::remove_dir_all(&server.dir);
     }
 }
 
