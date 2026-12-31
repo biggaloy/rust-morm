@@ -402,6 +402,9 @@ fn ci_runs_every_check_the_plan_names() {
                 "grep -q \"test up_reaches_every_object_the_models_declare ... ok\" migrate.out",
                 "grep -q \"test a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down \
                  ... ok\" migrate.out",
+                "grep -q \"test a_down_puts_back_everything_what_it_dropped_had ... ok\" migrate.out",
+                "grep -q \"test what_a_down_cant_put_back_is_refused_by_name ... ok\" migrate.out",
+                "grep -q \"test a_hand_written_migrations_data_effect_never_hides_a_loss ... ok\" migrate.out",
                 "grep -q \"test a_hand_written_migration_is_proven_and_sealed ... ok\" \
                  migrate.out",
                 "grep -q \"test decisions_of_every_kind_and_both_directions ... ok\" migrate.out",
@@ -417,6 +420,7 @@ fn ci_runs_every_check_the_plan_names() {
                  lint.out",
                 "grep -q \"test cli::mgr::lint::pg_tests::lint_plans_the_renames_was_answers ... \
                  ok\" lint.out",
+                "grep -q \"test cli::mgr::lint::pg_tests::lint_sizes_a_table_a_was_renames_by_its_old_name ... ok\" lint.out",
                 "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \
                  migrate-tree.out",
                 "grep -q \"rustls v\" migrate-tree.out",
