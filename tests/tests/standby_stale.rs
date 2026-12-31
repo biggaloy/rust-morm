@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use morm::{Cache, Db, Error};
-use morm_tests::session::{self, text};
+use morm_tests::session::{self, stop_clock, text};
 use morm_tests::{connect_to, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
@@ -445,7 +445,9 @@ async fn a_lowering_and_a_migration_back_leave_n_but_change_xmin_so_the_connecti
     let c = case("xmin", &comment(2)).await;
     let db = c.pool("min = 1\nmax = 1\nstale_cooldown = \"60s\"\n").await;
     // An epoch in force under <n> 2, so a connection opened since is old
-    // only by what its server's read shows.
+    // only by what its server's read shows. The stopped clock keeps it in
+    // force however long the replay takes.
+    let _clock = stop_clock(&db);
     call(&db, BAD).await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 1);
     let _ = db.__opens();
@@ -523,6 +525,9 @@ async fn open_xid_case(c: &Case, prepared: bool) {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     let db = c.pool("min = 1\nmax = 1\nstale_cooldown = \"60s\"\n").await;
+    // One epoch throughout, on the stopped clock, so only the reads make a
+    // connection old.
+    let _clock = stop_clock(&db);
     // Opened after the standby replayed the migration, with that
     // transaction still running: replaced at its first failure, and so is
     // its replacement.
@@ -596,7 +601,9 @@ async fn no_comment_case(name: &str, undo: &str) {
     let db = c.pool("min = 1\nmax = 1\nstale_cooldown = \"60s\"\n").await;
     let _ = db.__opens();
     // A failure on stored text: an epoch starts and the connection is
-    // replaced.
+    // replaced. The stopped clock keeps that epoch in force, so the
+    // replacement is old only by what its server's read shows.
+    let _clock = stop_clock(&db);
     let e = call(&db, BAD).await.unwrap_err();
     assert!(retired_22p02(&e), "{e:?}");
     assert_eq!(db.pool_stats().stale_replacements, 1);
@@ -680,6 +687,8 @@ async fn after_xid_wraparound_a_lowering_and_a_migration_back_with_the_same_32_b
     let _ = std::fs::remove_dir_all(&dir);
     // An epoch in force under <n> 2, by a failure on stored text, so the
     // replacement opened since is old only by what its server's read shows.
+    // The stopped clock keeps it in force however long the replay takes.
+    let _clock = stop_clock(&db);
     let err = call(&db, BAD).await.unwrap_err();
     assert!(retired_22p02(&err), "{err:?}");
     assert_eq!(db.pool_stats().stale_replacements, 1);

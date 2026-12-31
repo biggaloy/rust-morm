@@ -2,7 +2,11 @@
 //! that read a session's settings or a backend's pid: each statement on a
 //! connection checked out for it, as every morm query runs.
 
-use morm::{Cache, Conn, Params, Query, RowSink};
+use std::sync::Arc;
+use std::time::Duration;
+
+use morm::__private::StaleClock;
+use morm::{Cache, Conn, Db, Params, Query, RowSink};
 use tokio_postgres::Row;
 use tokio_postgres::types::Type;
 
@@ -90,4 +94,21 @@ pub async fn one(c: &impl Conn, sql: &str) -> String {
 /// The backend pid of the connection a statement runs on.
 pub async fn pid(c: &impl Conn) -> i32 {
     one(c, "SELECT pg_backend_pid()").await.parse().unwrap()
+}
+
+/// Stops the clock `db`'s stale windows run on: what a test asserts inside a
+/// `stale_cooldown`, a window, an epoch or a cool-down, then happens inside
+/// it however slow the machine, where real time could end it first. It ends
+/// only once the test starts or moves the clock.
+pub fn stop_clock(db: &Db) -> Arc<StaleClock> {
+    let clock = morm::__private::stale_clock(db);
+    clock.stop();
+    clock
+}
+
+/// Starts the clock again and lets `cooldown`, a `stale_cooldown` that began
+/// while it was stopped, pass in real time.
+pub async fn window_ends(clock: &StaleClock, cooldown: Duration) {
+    clock.start();
+    tokio::time::sleep(cooldown + Duration::from_millis(100)).await;
 }

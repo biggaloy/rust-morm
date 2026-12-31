@@ -14,7 +14,7 @@ use std::time::Duration;
 use morm::__private::StaleClock;
 use morm::convert::Free;
 use morm::{Cache, Db, Error};
-use morm_tests::session;
+use morm_tests::session::{self, stop_clock, window_ends};
 use morm_tests::{connect_to, simple_rows, target};
 use tokio::sync::Mutex;
 use tokio_postgres::Client;
@@ -101,23 +101,6 @@ async fn generation(direct: &Client) -> u64 {
     )
     .await;
     rows[0].get(0).unwrap().parse().unwrap()
-}
-
-/// Stops the clock `db`'s stale windows run on: what a test asserts inside a
-/// `stale_cooldown` window then happens inside it however slow the machine,
-/// where a second of real time could end first. The window ends only once the
-/// test starts or moves the clock.
-fn stop_clock(db: &Db) -> std::sync::Arc<StaleClock> {
-    let clock = morm::__private::stale_clock(db);
-    clock.stop();
-    clock
-}
-
-/// Starts the clock again and lets `window`, a `stale_cooldown` that began
-/// while it was stopped, pass in real time.
-async fn window_ends(clock: &StaleClock, window: Duration) {
-    clock.start();
-    tokio::time::sleep(window + Duration::from_millis(100)).await;
 }
 
 /// Runs `round` again and again over ten windows of `db`'s
@@ -1248,6 +1231,7 @@ async fn c2s_second_run_is_on_another_idle_connection_and_with_max_1_on_its_own(
         a.unwrap();
         b.unwrap();
         assert_eq!(db.pool_stats().size, max as usize);
+        let _clock = stop_clock(&db);
         let _ = db.__runs();
         let e = qt(&db, "SELECT p14.f_declare('a')", &[]).await.unwrap_err();
         assert_eq!(pg_code(&e).as_deref(), Some("22P02"), "{e:?}");
