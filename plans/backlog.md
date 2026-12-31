@@ -347,3 +347,11 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S32-30** (fingerprint test): the pinned hash covers only a few object kinds.
 - **S32-31** (messages): cite plan steps 51 and 57; `rebase-chain` says "nothing to do" after finishing a stopped rebase.
 - **S32-32** (down): unrestored column options are named only in a code comment.
+
+### From step 32's review 3 (`reviews/step-32-review-3.md`, 2027-01-01), nits (S32-37 recommended for the last fix, the cheap ones with it)
+
+- **S32-37** (`tokens`, `effect.rs`): a carriage return ending a comment, an `E''` string continued on the next line, a non-ASCII dollar tag, `standard_conforming_strings = off`, or a `STABLE` function calling a deleting one can hide a loss when no made-up row fits the table.
+- **S32-38** (R-0949): a down that swaps two names of one type, or drops and adds an identity, is sealed `none`; the README names neither.
+- **S32-39** (README): `pg_attver` is stock Postgres's own option, not "some server builds'".
+- **S32-40** (`features.rs`): false hits on `json_object(keys, value)` and `json(format)`.
+- **S32-41** (PR #41's body): says no open question; Q8 is open.
