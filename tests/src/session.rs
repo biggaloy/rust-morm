@@ -99,16 +99,24 @@ pub async fn pid(c: &impl Conn) -> i32 {
 /// Stops the clock `db`'s stale windows run on: what a test asserts inside a
 /// `stale_cooldown`, a window, an epoch or a cool-down, then happens inside
 /// it however slow the machine, where real time could end it first. It ends
-/// only once the test starts or moves the clock.
+/// only once the test moves the clock, by [`last_ms`] and [`window_ends`].
 pub fn stop_clock(db: &Db) -> Arc<StaleClock> {
     let clock = morm::__private::stale_clock(db);
     clock.stop();
     clock
 }
 
-/// Starts the clock again and lets `cooldown`, a `stale_cooldown` that began
-/// while it was stopped, pass in real time.
-pub async fn window_ends(clock: &StaleClock, cooldown: Duration) {
-    clock.start();
-    tokio::time::sleep(cooldown + Duration::from_millis(100)).await;
+/// Moves the stopped clock to the last millisecond of `cooldown`, a
+/// `stale_cooldown` that began at the clock's time: what a test asserts next
+/// fails when the library ends the window, epoch or cool-down any earlier.
+pub fn last_ms(clock: &StaleClock, cooldown: Duration) {
+    clock.advance(cooldown - Duration::from_millis(1));
+}
+
+/// Moves the stopped clock from [`last_ms`] to the very end of that
+/// `stale_cooldown`: what a test asserts next fails when the library ends it
+/// any later. That a pool's own clock keeps real time is for morm's unit test
+/// `a_window_an_epoch_and_a_cool_down_end_in_real_time_on_a_pools_own_clock`.
+pub fn window_ends(clock: &StaleClock) {
+    clock.advance(Duration::from_millis(1));
 }

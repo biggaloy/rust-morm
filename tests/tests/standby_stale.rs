@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use morm::{Cache, Db, Error};
-use morm_tests::session::{self, stop_clock, text};
+use morm_tests::session::{self, last_ms, stop_clock, text};
 use morm_tests::{connect_to, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
@@ -447,7 +447,7 @@ async fn a_lowering_and_a_migration_back_leave_n_but_change_xmin_so_the_connecti
     // An epoch in force under <n> 2, so a connection opened since is old
     // only by what its server's read shows. The stopped clock keeps it in
     // force however long the replay takes.
-    let _clock = stop_clock(&db);
+    let clock = stop_clock(&db);
     call(&db, BAD).await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 1);
     let _ = db.__opens();
@@ -459,8 +459,10 @@ async fn a_lowering_and_a_migration_back_leave_n_but_change_xmin_so_the_connecti
     c.sql(&migration(2, "00000000000000c1")).await;
     resume().await;
     caught_up().await;
-    // Its next call fails with the 22P02; its read finds the <n> it opened
-    // under with another xmin: it's replaced and the call succeeds.
+    // Its next call, in that epoch's last millisecond, fails with the 22P02;
+    // its read finds the <n> it opened under with another xmin: it's
+    // replaced and the call succeeds.
+    last_ms(&clock, Duration::from_secs(60));
     assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
     let stats = db.pool_stats();
     assert_eq!(stats.stale_replacements, 2, "{stats:?}");
@@ -527,7 +529,7 @@ async fn open_xid_case(c: &Case, prepared: bool) {
     let db = c.pool("min = 1\nmax = 1\nstale_cooldown = \"60s\"\n").await;
     // One epoch throughout, on the stopped clock, so only the reads make a
     // connection old.
-    let _clock = stop_clock(&db);
+    let clock = stop_clock(&db);
     // Opened after the standby replayed the migration, with that
     // transaction still running: replaced at its first failure, and so is
     // its replacement.
@@ -568,6 +570,7 @@ async fn open_xid_case(c: &Case, prepared: bool) {
     assert_eq!(db.pool_stats().stale_replacements, 3);
     let _ = db.__runs();
     let (reads, _) = reads_logged();
+    last_ms(&clock, Duration::from_secs(60));
     for _ in 0..3 {
         let e = call(&db, BAD).await.unwrap_err();
         assert!(retired_22p02(&e), "{e:?}");
@@ -603,7 +606,7 @@ async fn no_comment_case(name: &str, undo: &str) {
     // A failure on stored text: an epoch starts and the connection is
     // replaced. The stopped clock keeps that epoch in force, so the
     // replacement is old only by what its server's read shows.
-    let _clock = stop_clock(&db);
+    let clock = stop_clock(&db);
     let e = call(&db, BAD).await.unwrap_err();
     assert!(retired_22p02(&e), "{e:?}");
     assert_eq!(db.pool_stats().stale_replacements, 1);
@@ -615,12 +618,16 @@ async fn no_comment_case(name: &str, undo: &str) {
     assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
     // A migration, then the comment row removed by hand, replayed: its next
     // call fails with the 22P02, its read finds no row, as at its open, and
-    // a next xid above its C: it's replaced and the call succeeds.
+    // a next xid above its C: it's replaced and the call succeeds, in the
+    // epoch's last millisecond.
     c.sql(&migration(2, "00000000000000e1")).await;
     c.sql(undo).await;
     caught_up().await;
+    last_ms(&clock, Duration::from_secs(60));
     assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
-    assert_eq!(db.pool_stats().stale_replacements, 2, "{undo}");
+    let stats = db.pool_stats();
+    assert_eq!(stats.stale_replacements, 2, "{undo}");
+    assert_eq!(stats.stale_epochs, 1, "{undo}: the same epoch: {stats:?}");
 }
 
 // covers: R-0981, T-0311
@@ -688,7 +695,7 @@ async fn after_xid_wraparound_a_lowering_and_a_migration_back_with_the_same_32_b
     // An epoch in force under <n> 2, by a failure on stored text, so the
     // replacement opened since is old only by what its server's read shows.
     // The stopped clock keeps it in force however long the replay takes.
-    let _clock = stop_clock(&db);
+    let clock = stop_clock(&db);
     let err = call(&db, BAD).await.unwrap_err();
     assert!(retired_22p02(&err), "{err:?}");
     assert_eq!(db.pool_stats().stale_replacements, 1);
@@ -727,7 +734,9 @@ async fn after_xid_wraparound_a_lowering_and_a_migration_back_with_the_same_32_b
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // Its read finds the <n> and xmin it opened under and a next xid above
-    // its C: it's replaced and the call succeeds.
+    // its C: it's replaced and the call succeeds, in the epoch's last
+    // millisecond.
+    last_ms(&clock, Duration::from_secs(60));
     assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
     let stats = db.pool_stats();
     assert_eq!(stats.stale_replacements, 2, "{stats:?}");
