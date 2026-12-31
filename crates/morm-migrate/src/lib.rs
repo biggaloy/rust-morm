@@ -15,6 +15,7 @@ pub mod connect;
 pub mod decision;
 mod default_text;
 pub mod diff;
+mod effect;
 mod error;
 pub mod features;
 pub mod files;

@@ -34,7 +34,6 @@ use morm_core::manifest::Manifest;
 use crate::decision::{Answers, Decision, Declared, Direction, Object, Resolved, hash16, resolve};
 use crate::error::{Error, Result};
 pub use crate::features::{FEATURES, Feature, UNTOLD, feature_refusals};
-use crate::features::{Token, tokens};
 use crate::files::{self, Meta, Migration, Recorded};
 use crate::lint::{self, Finding};
 use crate::ops::{AttachedTo, DataEffect, Op, OpKind, pg_object_name};
@@ -970,8 +969,8 @@ fn unreturned(back: &Schema, before: &Schema) -> Vec<String> {
 
 /// R-0591's refusal for each property of the catalog's, which the IR
 /// doesn't hold, that up and down together lost or changed (S32-21).
-fn not_put_back(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -> Vec<String> {
-    snapshot::lost(was, now, dropped)
+fn not_put_back(was: &Snapshot, now: &Snapshot) -> Vec<String> {
+    snapshot::lost(was, now)
         .into_iter()
         .map(|d| {
             format!(
@@ -1046,37 +1045,6 @@ pub async fn makemigrations(
     Ok(outcome)
 }
 
-/// Whether a statement of hand-written SQL can change rows: anything but
-/// DDL, grants, comments, settings and maintenance, so an `UPDATE`, a `DO`
-/// block, a `CALL` or a `SELECT` of a function is taken to.
-fn writes_rows(sql: &str) -> bool {
-    const SCHEMA_ONLY: [&str; 15] = [
-        "create", "alter", "drop", "comment", "grant", "revoke", "set", "reset", "lock", "analyze",
-        "vacuum", "reindex", "cluster", "refresh", "security",
-    ];
-    statement_starts(sql)
-        .iter()
-        .any(|w| !SCHEMA_ONLY.contains(&w.as_str()))
-}
-
-/// The first word of each statement of `sql`, lower-cased, outside strings,
-/// quoted names, dollar quotes and comments.
-fn statement_starts(sql: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut want = true;
-    for t in tokens(sql) {
-        match t {
-            Token::Semi => want = true,
-            Token::Word(w) if want => {
-                out.push(w);
-                want = false;
-            }
-            _ => want = false,
-        }
-    }
-    out
-}
-
 /// Each column's rows' checksum ([`proof::checksums`] of that column
 /// alone), by table and column.
 async fn column_sums(
@@ -1102,9 +1070,11 @@ async fn column_sums(
 /// up again gives the same fingerprint. Its data effects are worked out,
 /// since hand-written SQL's can't be read from ops: each direction's is the
 /// worst of the diff's ops between its two schemas, and `lossy` where its
-/// SQL holds a statement that can change rows ([`writes_rows`]) or, for
-/// the up, where it changed the rows of a column it kept. Lint doesn't read
-/// hand-written SQL. Its new `meta.json`, with its fingerprints, `objects`,
+/// SQL holds a statement not known to keep every row and value
+/// ([`crate::effect::can_lose`]), or where it changed the rows of a column
+/// it kept: the up's with rows of the schema before in place, the down's
+/// with rows of the schema after, its own enum labels among them (S32-22).
+/// Lint doesn't read hand-written SQL. Its new `meta.json`, with its fingerprints, `objects`,
 /// `pg_major`, data effects and checksum, or the refusals.
 async fn prove_hand_written(
     scratch: &Scratch,
@@ -1142,6 +1112,8 @@ async fn prove_hand_written(
             .map(|(t, tb)| (t.clone(), tb.columns.keys().cloned().collect()))
             .collect();
         let sums = column_sums(db.session().client(), &keep).await?;
+        let held = snapshot::read(db.session().client()).await?;
+        let mut volatile = crate::effect::volatile(db.session().client()).await?;
         let mut refusals = Vec::new();
         let run = |which: &str, steps: Vec<crate::scratch::ChainStep>| ChainMigration {
             id: format!("{}-{which}", m.meta.id),
@@ -1152,6 +1124,7 @@ async fn prove_hand_written(
             return Ok::<_, Error>(Err(refusals));
         }
         let after = db.read().await?;
+        volatile.extend(crate::effect::volatile(db.session().client()).await?);
         // Rows of the columns the up kept, read before anything else
         // writes.
         let kept: BTreeMap<QualifiedName, Vec<String>> = keep
@@ -1182,11 +1155,20 @@ async fn prove_hand_written(
             return Ok(Err(refusals));
         }
         let back = db.read().await?;
-        refusals.extend(
-            unreturned(&back, &before)
+        let mut lost = unreturned(&back, &before);
+        if lost.is_empty() {
+            let now = snapshot::read(db.session().client()).await?;
+            lost = snapshot::lost(&held, &now)
                 .into_iter()
-                .map(|r| format!("{name}: {r}")),
-        );
+                .map(|d| {
+                    format!(
+                        "the down doesn't put back what it had exactly: {d}; put it back in \
+                         down.sql, and run makemigrations again"
+                    )
+                })
+                .collect();
+        }
+        refusals.extend(lost.into_iter().map(|r| format!("{name}: {r}")));
         if let Err(e) = db.replay(&[run("again", up.clone())]).await {
             refusals.push(format!(
                 "{name}'s hand-written up fails on scratch the second time, after its down: {e}"
@@ -1202,13 +1184,30 @@ async fn prove_hand_written(
         if !refusals.is_empty() {
             return Ok(Err(refusals));
         }
+        // The down with rows the schema after takes: what the up's own
+        // rows can't show, such as a label it added to an enum. One that
+        // fails on them can't be told to keep them.
+        let empty: Vec<String> = after.tables.keys().map(crate::ops::qualified).collect();
+        let emptied = empty.is_empty()
+            || db
+                .session()
+                .client()
+                .batch_execute(&format!("TRUNCATE {} CASCADE", empty.join(", ")))
+                .await
+                .is_ok();
+        proof::fill(db.session().client(), &after, &fill_after, &[]).await?;
+        let sums_after = column_sums(db.session().client(), &kept).await?;
+        let down_changed = match db.replay(&[run("down-rows", down.clone())]).await {
+            Err(_) => true,
+            Ok(_) => !emptied || column_sums(db.session().client(), &kept).await? != sums_after,
+        };
         let effect = |from: &Schema, to: &Schema, sql: &str, extra: bool| {
             let mut e = crate::diff(from, to)
                 .iter()
                 .map(Op::data_effect)
                 .max()
                 .unwrap_or(DataEffect::None);
-            if extra || writes_rows(sql) {
+            if extra || crate::effect::can_lose(sql, &volatile) {
                 e = e.max(DataEffect::Lossy);
             }
             e.as_str().to_owned()
@@ -1219,7 +1218,7 @@ async fn prove_hand_written(
         meta.schema_after = after.fingerprint();
         meta.objects = after.objects();
         meta.data_effect = effect(&before, &after, &m.up, changed);
-        meta.down_data_effect = effect(&after, &before, &m.down, false);
+        meta.down_data_effect = effect(&after, &before, &m.down, down_changed);
         meta.checksum = files::checksum(&m.up, &m.down, &meta);
         Ok(Ok(meta))
     }
@@ -2075,13 +2074,8 @@ async fn prove(
     refusals.extend(unreturned(&back, before));
     // What the IR doesn't hold, put back as it was too (S32-3, S32-21).
     if refusals.is_empty() {
-        let tables = dropped
-            .iter()
-            .filter(|(_, c)| c.is_none())
-            .map(|(t, _)| t.clone())
-            .collect();
         let now = snapshot::read(db.session().client()).await?;
-        refusals.extend(not_put_back(&held, &now, &tables));
+        refusals.extend(not_put_back(&held, &now));
     }
     let sums_back = proof::checksums(db.session().client(), &keep).await?;
     for (table, sum) in &sums {

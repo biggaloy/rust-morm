@@ -22,7 +22,7 @@
 //! last, so a table's column order is compared only where the whole table
 //! was dropped ([`lost`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use tokio_postgres::Client;
 
@@ -34,8 +34,9 @@ use crate::schema::QualifiedName;
 pub struct Snapshot {
     /// Each object, by what it is and its name, with its properties.
     objects: BTreeMap<String, BTreeMap<String, String>>,
-    /// Each table's columns, in order.
-    orders: BTreeMap<QualifiedName, Vec<String>>,
+    /// Each table's OID, which says whether it's the same table, and its
+    /// columns, in order.
+    orders: BTreeMap<QualifiedName, (u32, Vec<String>)>,
 }
 
 /// The relations read: every one of the database's own, but its schemas'
@@ -270,9 +271,9 @@ async fn read_in(client: &Client) -> Result<Snapshot> {
         .query(
             &format!(
                 "{RELS} SELECT c.nspname::text, c.relname::text, \
-                 array_agg(a.attname::text ORDER BY a.attnum) FROM rel c \
+                 array_agg(a.attname::text ORDER BY a.attnum), c.id FROM rel c \
                  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 \
-                 AND NOT a.attisdropped WHERE c.relkind IN ('r', 'p') GROUP BY 1, 2"
+                 AND NOT a.attisdropped WHERE c.relkind IN ('r', 'p') GROUP BY 1, 2, 4"
             ),
             &[],
         )
@@ -280,16 +281,16 @@ async fn read_in(client: &Client) -> Result<Snapshot> {
     {
         let (schema, name): (String, String) = (r.get(0), r.get(1));
         out.orders
-            .insert(QualifiedName::new(schema, name), r.get(2));
+            .insert(QualifiedName::new(schema, name), (r.get(3), r.get(2)));
     }
     Ok(out)
 }
 
 /// What `now` holds otherwise than `was`, each naming the object and the
 /// property: what up and down together lost or changed. The column order
-/// is compared for the tables in `dropped` alone: a column the up dropped
-/// from a table it kept comes back last.
-pub fn lost(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -> Vec<String> {
+/// is compared for a table that was dropped and made again alone: a column
+/// dropped from a table that stayed comes back last.
+pub fn lost(was: &Snapshot, now: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
     for (object, props) in &was.objects {
         let none = BTreeMap::new();
@@ -333,8 +334,9 @@ pub fn lost(was: &Snapshot, now: &Snapshot, dropped: &BTreeSet<QualifiedName>) -
             _ => format!("{object} is there, and wasn't"),
         });
     }
-    for table in dropped {
-        if let (Some(a), Some(b)) = (was.orders.get(table), now.orders.get(table))
+    for (table, (oid, a)) in &was.orders {
+        if let Some((again, b)) = now.orders.get(table)
+            && oid != again
             && a != b
         {
             out.push(format!(

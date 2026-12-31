@@ -2455,7 +2455,8 @@ async fn a_hand_written_migration_is_proven_and_sealed() {
         m.objects
     );
 
-    // A data fix: the up changes rows, so both ways are marked lossy.
+    // A data fix: the up changes rows, so it's marked lossy, and the down,
+    // which does nothing, isn't.
     let dir2 = temp("hand-written-fix");
     assert_eq!(
         mm(&cfg, &dir2, &models, Options::default())
@@ -2518,6 +2519,113 @@ async fn a_hand_written_migration_is_proven_and_sealed() {
     assert!(e.contains("a migration follows it"), "{e}");
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+// S32-22: a hand-written migration's data effect is never `none` where rows
+// or values are lost, either way: by what its SQL says, for a statement no
+// row of the proof's shows, such as on a table none fits; and by its rows,
+// for one the SQL can't show, such as two tables' names swapped.
+// covers: R-0949, R-0595
+#[tokio::test]
+async fn a_hand_written_migrations_data_effect_never_hides_a_loss() {
+    let cfg = config("");
+    for (name, before, up, down, effects) in [
+        // The route the refusal of an enum's added label names: no row
+        // before the up has the label the down has no place for.
+        (
+            "enum",
+            "CREATE TYPE mood AS ENUM ('sad', 'ok'); CREATE TABLE t (id bigint, m mood);",
+            "ALTER TYPE mood ADD VALUE 'happy';",
+            "ALTER TYPE mood RENAME TO mood_new; CREATE TYPE mood AS ENUM ('sad', 'ok');
+             ALTER TABLE t ALTER COLUMN m TYPE mood USING
+             (CASE WHEN m::text = 'happy' THEN NULL ELSE m::text END)::mood;
+             DROP TYPE mood_new;",
+            ("none", "lossy"),
+        ),
+        (
+            "table",
+            "CREATE TABLE t (id bigint);",
+            "COMMENT ON TABLE t IS 'x';",
+            "DROP TABLE t; CREATE TABLE t (id bigint);",
+            ("none", "lossy"),
+        ),
+        (
+            "parenthesis",
+            "CREATE TABLE t (id bigint);
+             CREATE FUNCTION wipe() RETURNS void LANGUAGE sql AS 'DELETE FROM t';",
+            "COMMENT ON TABLE t IS 'x';",
+            "COMMENT ON TABLE t IS NULL; (SELECT wipe());",
+            ("none", "lossy"),
+        ),
+        // No synthetic row fits the CHECK, so no row shows the rewrite.
+        (
+            "no-row",
+            "CREATE TABLE t (a text NOT NULL CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));",
+            "ALTER TABLE t ALTER COLUMN a TYPE text USING 'abcde-1234567';",
+            "COMMENT ON TABLE t IS NULL;",
+            ("lossy", "none"),
+        ),
+        // Nor does one show a function called over the rows of a table.
+        (
+            "called",
+            "CREATE TABLE t (a text NOT NULL CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));
+             CREATE FUNCTION wipe() RETURNS int LANGUAGE sql AS 'DELETE FROM t; SELECT 1';",
+            "ALTER TABLE t ADD COLUMN b int DEFAULT wipe();",
+            "ALTER TABLE t DROP COLUMN b;",
+            ("lossy", "lossy"),
+        ),
+        // Every statement keeps its rows, and `t` has other ones after.
+        (
+            "swapped",
+            "CREATE TABLE t (id bigint); CREATE TABLE u (id bigint CHECK (id > 100));",
+            "ALTER TABLE t RENAME TO x; ALTER TABLE u RENAME TO t; ALTER TABLE x RENAME TO u;",
+            "ALTER TABLE t RENAME TO x; ALTER TABLE u RENAME TO t; ALTER TABLE x RENAME TO u;",
+            ("lossy", "lossy"),
+        ),
+        // What keeps every row stays `none`, so no flag is asked for.
+        (
+            "kept",
+            "CREATE TABLE t (id bigint);",
+            "ALTER TABLE t ADD CONSTRAINT c CHECK (id = id) NOT VALID; CREATE INDEX i ON t (id);",
+            "DROP INDEX i; ALTER TABLE t DROP CONSTRAINT c;",
+            ("none", "none"),
+        ),
+    ] {
+        let dir = temp(&format!("effect-{name}"));
+        hand(&dir, "0001_init", "f0", None, before, "SELECT 1;");
+        let none = manifest(vec![]);
+        let empty = mm(
+            &cfg,
+            &dir,
+            &none,
+            Options {
+                empty: true,
+                ..Options::default()
+            },
+        )
+        .await;
+        let Status::Written(folder) = &empty.status else {
+            panic!("{name}: {empty:#?}");
+        };
+        std::fs::write(folder.join("up.sql"), format!("-- morm:step tx\n{up}\n")).unwrap();
+        std::fs::write(
+            folder.join("down.sql"),
+            format!("-- morm:step tx\n{down}\n"),
+        )
+        .unwrap();
+        // The models drop the tables, which leaves a decision open: the
+        // hand-written migration is sealed all the same.
+        let out = mm(&cfg, &dir, &none, Options::default()).await;
+        assert_eq!(out.sealed.as_ref(), Some(folder), "{name}: {out:#?}");
+        let chain = files::read_chain(&dir).unwrap();
+        let m = &chain[1].meta;
+        assert_eq!(
+            (m.data_effect.as_str(), m.down_data_effect.as_str()),
+            effects,
+            "{name}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 // S32-10 (owner: the fuller table): each function and syntax min_postgres

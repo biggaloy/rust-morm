@@ -1,0 +1,445 @@
+//! Whether hand-written SQL can lose rows or values (R-0949, S32-22): a
+//! migration `makemigrations --empty` wrote has no ops to ask, so its SQL is
+//! read by its tokens against what is known to lose nothing. It's a list of
+//! what's safe, not of what isn't: a statement, an action or a form that
+//! isn't on it is taken to lose rows, since an unneeded `lossy` costs a
+//! flag at rollback and a missing one costs the rows.
+
+use std::collections::BTreeSet;
+
+use crate::error::Result;
+use crate::features::{Token, tokens};
+
+/// `CREATE`'s kinds that run nothing over a table's rows but what
+/// [`calls`] finds, and drop nothing.
+const CREATES: &[&[&str]] = &[
+    &["schema"],
+    &["table"],
+    &["unlogged", "table"],
+    &["foreign", "table"],
+    &["index"],
+    &["unique", "index"],
+    &["view"],
+    &["recursive", "view"],
+    &["materialized", "view"],
+    &["sequence"],
+    &["unlogged", "sequence"],
+    &["type"],
+    &["domain"],
+    &["function"],
+    &["procedure"],
+    &["aggregate"],
+    &["operator"],
+    &["cast"],
+    &["collation"],
+    &["extension"],
+    &["trigger"],
+    &["constraint", "trigger"],
+    &["rule"],
+    &["policy"],
+    &["statistics"],
+    &["publication"],
+    &["text", "search"],
+    &["role"],
+];
+
+/// `ALTER`'s kinds that hold no rows, whose every action is safe but for
+/// `CASCADE`.
+const ALTERS: &[&[&str]] = &[
+    &["schema"],
+    &["index"],
+    &["view"],
+    &["function"],
+    &["procedure"],
+    &["routine"],
+    &["aggregate"],
+    &["operator"],
+    &["collation"],
+    &["trigger"],
+    &["rule"],
+    &["policy"],
+    &["statistics"],
+    &["publication"],
+    &["text", "search"],
+    &["role"],
+    &["default", "privileges"],
+    &["domain"],
+];
+
+/// `DROP`'s kinds that take no rows with them.
+const DROPS: &[&[&str]] = &[
+    &["index"],
+    &["view"],
+    &["trigger"],
+    &["rule"],
+    &["policy"],
+    &["function"],
+    &["procedure"],
+    &["routine"],
+    &["aggregate"],
+    &["statistics"],
+    &["publication"],
+    &["cast"],
+    &["operator"],
+    &["collation"],
+    &["text", "search"],
+    &["role"],
+];
+
+/// An `ALTER TABLE` action's first words that lose nothing. One that
+/// starts with a column's name comes after `ALTER [COLUMN] name`, in
+/// [`COLUMN_ACTIONS`].
+const TABLE_ACTIONS: &[&[&str]] = &[
+    &["add"],
+    &["drop", "constraint"],
+    &["validate", "constraint"],
+    &["alter", "constraint"],
+    &["rename"],
+    &["owner"],
+    &["set", "schema"],
+    &["set", "tablespace"],
+    &["set", "logged"],
+    &["set", "without", "cluster"],
+    &["set", "("],
+    &["reset"],
+    &["cluster"],
+    &["enable"],
+    &["disable"],
+    &["force"],
+    &["no", "force"],
+    &["replica", "identity"],
+    &["attach", "partition"],
+    &["inherit"],
+    &["of"],
+    &["not", "of"],
+];
+
+/// What `ALTER [COLUMN] name` may do that keeps its values.
+const COLUMN_ACTIONS: &[&[&str]] = &[
+    &["set", "default"],
+    &["drop", "default"],
+    &["set", "not", "null"],
+    &["drop", "not", "null"],
+    &["set", "statistics"],
+    &["set", "storage"],
+    &["set", "compression"],
+    &["set", "("],
+    &["reset"],
+    &["add", "generated"],
+    &["set", "generated"],
+    &["set", "increment"],
+    &["set", "minvalue"],
+    &["set", "maxvalue"],
+    &["set", "start"],
+    &["set", "cache"],
+    &["set", "no"],
+    &["set", "cycle"],
+    &["drop", "identity"],
+    &["drop", "expression"],
+];
+
+/// Statements that change no row and call nothing.
+const PLAIN: &[&str] = &[
+    "comment", "grant", "revoke", "set", "reset", "lock", "analyze", "vacuum", "reindex",
+    "cluster", "security",
+];
+
+/// Postgres's own volatile functions that a default or an expression calls
+/// and that change no row.
+const HARMLESS: &[&str] = &[
+    "clock_timestamp",
+    "gen_random_uuid",
+    "nextval",
+    "random",
+    "random_normal",
+    "timeofday",
+    "uuidv4",
+    "uuidv7",
+];
+
+/// The names of every volatile function on `client`: one a statement over
+/// a table's rows calls could change rows. A function that isn't volatile
+/// can't write.
+pub async fn volatile(client: &tokio_postgres::Client) -> Result<BTreeSet<String>> {
+    Ok(client
+        .query(
+            "SELECT DISTINCT proname::text FROM pg_catalog.pg_proc \
+             WHERE provolatile = 'v' AND prorettype <> 'pg_catalog.trigger'::pg_catalog.regtype",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(|r| r.get::<_, String>(0))
+        .filter(|n| !HARMLESS.contains(&n.as_str()))
+        .collect())
+}
+
+/// Whether `sql` holds a statement that isn't known to keep every row and
+/// value; `volatile` as [`volatile()`] reads it.
+pub fn can_lose(sql: &str, volatile: &BTreeSet<String>) -> bool {
+    tokens(sql)
+        .split(|t| *t == Token::Semi)
+        .any(|s| !s.is_empty() && !safe(s, volatile))
+}
+
+/// Whether `t` is the word `w`, or `(` for `"("`.
+fn is(t: Option<&Token>, w: &str) -> bool {
+    match t {
+        Some(Token::Word(x)) => x == w,
+        Some(Token::Open) => w == "(",
+        _ => false,
+    }
+}
+
+fn starts(t: &[Token], words: &[&str]) -> bool {
+    words.iter().enumerate().all(|(i, w)| is(t.get(i), w))
+}
+
+fn any(t: &[Token], list: &[&[&str]]) -> bool {
+    list.iter().any(|words| starts(t, words))
+}
+
+/// `t` without the words it starts with, each once at most, in this order.
+fn skip<'a>(mut t: &'a [Token], words: &[&str]) -> &'a [Token] {
+    for w in words {
+        if is(t.first(), w) {
+            t = &t[1..];
+        }
+    }
+    t
+}
+
+/// `t` past a name, qualified or not.
+fn past_name(t: &[Token]) -> Option<&[Token]> {
+    let mut t = t;
+    loop {
+        match t {
+            [Token::Word(_) | Token::Quoted(_), Token::Dot, rest @ ..] => t = rest,
+            [Token::Word(_) | Token::Quoted(_), rest @ ..] => return Some(rest),
+            _ => return None,
+        }
+    }
+}
+
+/// The parts of `t` between commas outside every parenthesis.
+fn parts(t: &[Token]) -> Vec<&[Token]> {
+    let mut depth = 0i32;
+    let mut start = 0;
+    let mut out = Vec::new();
+    for (i, x) in t.iter().enumerate() {
+        match x {
+            Token::Open | Token::OpenBracket => depth += 1,
+            Token::Close | Token::CloseBracket => depth -= 1,
+            Token::Comma if depth == 0 => {
+                out.push(&t[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&t[start..]);
+    out
+}
+
+/// Whether `t` drops what depends on its object: `CASCADE` that isn't a
+/// foreign key's action.
+fn cascades(t: &[Token]) -> bool {
+    t.iter().enumerate().any(|(i, x)| {
+        is(Some(x), "cascade")
+            && !(i >= 2
+                && is(t.get(i - 2), "on")
+                && (is(t.get(i - 1), "delete") || is(t.get(i - 1), "update")))
+    })
+}
+
+/// Whether `t` calls a function that can change rows.
+fn calls(t: &[Token], volatile: &BTreeSet<String>) -> bool {
+    t.windows(2).any(|w| {
+        w[1] == Token::Open
+            && matches!(&w[0], Token::Word(n) | Token::Quoted(n) if volatile.contains(n))
+    })
+}
+
+fn safe(t: &[Token], volatile: &BTreeSet<String>) -> bool {
+    let Some(Token::Word(first)) = t.first() else {
+        return false;
+    };
+    if PLAIN.contains(&first.as_str()) {
+        return true;
+    }
+    let rest = &t[1..];
+    match first.as_str() {
+        "create" => {
+            let rest = skip(rest, &["or", "replace"]);
+            if !any(rest, CREATES) {
+                return false;
+            }
+            // A body or a definition that runs later, not now.
+            let later = ["function", "procedure", "view", "trigger", "rule", "policy"];
+            if later.iter().any(|w| is(rest.first(), w)) || is(rest.get(1), "trigger") {
+                return true;
+            }
+            // `CREATE TABLE ... AS` and `CREATE MATERIALIZED VIEW ... AS`
+            // run a query: a view's may only read.
+            let table = any(
+                rest,
+                &[&["table"], &["unlogged", "table"], &["foreign", "table"]],
+            );
+            let mut depth = 0i32;
+            let runs = table
+                && rest.iter().any(|x| {
+                    match x {
+                        Token::Open => depth += 1,
+                        Token::Close => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0 && (is(Some(x), "as") || is(Some(x), "execute"))
+                });
+            !runs && !calls(rest, volatile)
+        }
+        "alter" => {
+            if cascades(rest) {
+                return false;
+            }
+            if any(rest, &[&["table"], &["foreign", "table"]]) {
+                return alter_table(rest, volatile);
+            }
+            if is(rest.first(), "sequence") {
+                return !rest.iter().any(|x| is(Some(x), "restart"));
+            }
+            if is(rest.first(), "type") {
+                return past_name(&rest[1..]).is_some_and(|a| {
+                    parts(a).iter().all(|a| {
+                        any(
+                            a,
+                            &[
+                                &["add"],
+                                &["rename"],
+                                &["owner"],
+                                &["set", "schema"],
+                                &["set", "("],
+                            ],
+                        )
+                    })
+                });
+            }
+            if is(rest.first(), "extension") {
+                return past_name(&rest[1..]).is_some_and(|a| starts(a, &["set", "schema"]));
+            }
+            if starts(rest, &["materialized", "view"]) {
+                return true;
+            }
+            any(rest, ALTERS) && !calls(rest, volatile)
+        }
+        "drop" => any(rest, DROPS) && !cascades(rest),
+        _ => false,
+    }
+}
+
+/// Whether every action of an `ALTER TABLE`, `t` from its `TABLE` on, keeps
+/// the table's rows and values.
+fn alter_table(t: &[Token], volatile: &BTreeSet<String>) -> bool {
+    let t = skip(t, &["foreign", "table", "if", "exists", "only"]);
+    let Some(mut t) = past_name(t) else {
+        return false;
+    };
+    // `ALTER TABLE t * ...`.
+    if t.first() == Some(&Token::Other) {
+        t = &t[1..];
+    }
+    parts(t).iter().all(|a| {
+        if calls(a, volatile) {
+            return false;
+        }
+        if any(a, TABLE_ACTIONS) {
+            return true;
+        }
+        if !is(a.first(), "alter") {
+            return false;
+        }
+        past_name(skip(&a[1..], &["column"]))
+            .is_some_and(|c| any(c, COLUMN_ACTIONS) && !c.iter().any(|x| is(Some(x), "restart")))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // S32-22: only what's known to keep every row and value is safe.
+    // covers: R-0949
+    #[test]
+    fn only_what_is_known_to_keep_rows_is_safe() {
+        let volatile = BTreeSet::from(["wipe".to_owned()]);
+        for sql in [
+            "",
+            "-- nothing\n;",
+            "COMMENT ON TABLE t IS 'DROP TABLE t'",
+            "ALTER TYPE mood ADD VALUE IF NOT EXISTS 'happy' BEFORE 'ok'",
+            "ALTER TYPE mood RENAME VALUE 'a' TO 'b'",
+            "CREATE TABLE t (a int, b int GENERATED ALWAYS AS (a + 1) STORED, \
+             FOREIGN KEY (a) REFERENCES u ON DELETE CASCADE ON UPDATE CASCADE)",
+            "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT wipe()'",
+            "CREATE OR REPLACE VIEW v AS SELECT wipe()",
+            "CREATE TRIGGER t BEFORE UPDATE ON t EXECUTE FUNCTION wipe()",
+            "CREATE UNIQUE INDEX CONCURRENTLY i ON t (lower(a))",
+            "ALTER TABLE ONLY public.\"T\" ADD COLUMN a numeric(4, 2) DEFAULT 0, \
+             ADD CONSTRAINT c CHECK (a > 0) NOT VALID, ALTER COLUMN \"type\" SET NOT NULL, \
+             DROP CONSTRAINT d, ALTER b DROP DEFAULT",
+            "ALTER TABLE t RENAME COLUMN type TO \"drop\"",
+            "ALTER TABLE t ADD CONSTRAINT k FOREIGN KEY (a) REFERENCES u ON DELETE CASCADE",
+            "ALTER SEQUENCE s OWNED BY t.a",
+            "DROP INDEX i; DROP TRIGGER g ON t; DROP FUNCTION f(int)",
+            "SET lock_timeout = '2s'; GRANT SELECT ON t TO r",
+            "ALTER EXTENSION x SET SCHEMA y",
+        ] {
+            assert!(!can_lose(sql, &volatile), "{sql}");
+        }
+        for sql in [
+            "DELETE FROM t",
+            "(SELECT wipe())",
+            "\"x\"",
+            "WITH d AS (DELETE FROM t RETURNING *) SELECT 1",
+            "DO $$ BEGIN END $$",
+            "CALL p()",
+            "TRUNCATE t",
+            "COMMENT ON TABLE t IS 'x'; (SELECT 1)",
+            "ALTER TABLE t ALTER COLUMN a TYPE text USING 'x'",
+            "ALTER TABLE t ALTER a SET DATA TYPE varchar(3)",
+            "ALTER TABLE t ADD COLUMN b int, DROP COLUMN a",
+            "ALTER TABLE t DROP a",
+            "ALTER TABLE t DROP IF EXISTS a",
+            "ALTER TABLE t DROP CONSTRAINT c CASCADE",
+            "ALTER TABLE t DETACH PARTITION p",
+            "ALTER TABLE t ALTER COLUMN a RESTART",
+            "ALTER TABLE t ALTER COLUMN a SET EXPRESSION AS (b)",
+            "ALTER TABLE t SET UNLOGGED",
+            "ALTER TABLE t SOMETHING NEW",
+            "ALTER TABLE t ADD COLUMN a int DEFAULT wipe()",
+            "ALTER TABLE t ADD CHECK (public.\"wipe\"() > 0)",
+            "CREATE INDEX i ON t ((wipe()))",
+            "CREATE TABLE u AS SELECT * FROM t",
+            "CREATE TABLE u (a) AS SELECT * FROM t",
+            "CREATE TABLE u AS EXECUTE q",
+            "CREATE MATERIALIZED VIEW m AS SELECT wipe()",
+            "CREATE EVENT TRIGGER e ON ddl_command_end EXECUTE FUNCTION f()",
+            "DROP TABLE t",
+            "DROP SCHEMA s",
+            "DROP TYPE mood",
+            "DROP DOMAIN d",
+            "DROP EXTENSION e",
+            "DROP SEQUENCE s",
+            "DROP MATERIALIZED VIEW m",
+            "DROP OWNED BY r",
+            "DROP FUNCTION f() CASCADE",
+            "ALTER SEQUENCE s RESTART WITH 1",
+            "ALTER TYPE c DROP ATTRIBUTE a",
+            "ALTER TYPE c ALTER ATTRIBUTE a TYPE int",
+            "ALTER EXTENSION x UPDATE",
+            "REFRESH MATERIALIZED VIEW m",
+            "NEWWORD x",
+        ] {
+            assert!(can_lose(sql, &volatile), "{sql}");
+        }
+    }
+}
