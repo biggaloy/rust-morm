@@ -73,8 +73,9 @@ pub struct Meta {
     pub schema_after: String,
     /// The objects the chain manages after its up, sorted, each as
     /// [`Schema::objects`](crate::schema::Schema::objects) names it: what
-    /// step 33's live read covers, so the fingerprint it builds there is of
-    /// these alone (step 32's review 1, S32-8).
+    /// step 33's live read covers after its up, with its parent's, and
+    /// before the next migration's, so the fingerprint it builds there is
+    /// of these alone (S32-8, S32-24).
     pub objects: Vec<String>,
     /// The SHA-256 of its files.
     pub checksum: String,
