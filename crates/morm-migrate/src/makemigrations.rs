@@ -2554,6 +2554,9 @@ async fn declare(
 pub enum Rebased {
     /// The chain doesn't fork: nothing to do.
     NotDiverged,
+    /// A `rebase-chain` that stopped part way is finished, and the chain
+    /// doesn't fork.
+    Finished,
     /// The chain no longer forks.
     Moved {
         /// The later branch now follows the other: each moved migration's
@@ -2621,7 +2624,7 @@ fn branch(found: &[Migration], first: &Path) -> Result<Vec<usize>> {
 /// changed, and it's refused: then delete that branch's migrations and run
 /// `makemigrations` again.
 pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
-    files::finish_rebase(dir)?;
+    let finished = files::finish_rebase(dir)?;
     let all = files::read_all(dir)?;
     if let Some(m) = all.iter().find(|m| m.edited) {
         return Ok(Rebased::Refused(format!(
@@ -2663,7 +2666,11 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
         if removed.is_empty() {
             // Read it whole, so a broken chain is still named.
             files::read_chain(dir)?;
-            return Ok(Rebased::NotDiverged);
+            return Ok(if finished {
+                Rebased::Finished
+            } else {
+                Rebased::NotDiverged
+            });
         }
         files::rebase(dir, &remove_moves(&removed))?;
         files::read_chain(dir)?;

@@ -425,4 +425,20 @@ impl Plan {
     pub fn ops(&self) -> impl Iterator<Item = &Op> {
         self.steps.iter().flat_map(|s| s.ops.iter())
     }
+
+    /// Each table this plan renames, by its name after, with its name
+    /// before: its other ops name it as the rename leaves it, and a
+    /// database it hasn't run on has it under the old one.
+    pub fn renamed_tables(&self) -> BTreeMap<QualifiedName, QualifiedName> {
+        self.ops()
+            .filter_map(|op| match op.kind() {
+                OpKind::RenameTable {
+                    from,
+                    to,
+                    restores: false,
+                } => Some((QualifiedName::new(&from.schema, to), from.clone())),
+                _ => None,
+            })
+            .collect()
+    }
 }

@@ -2710,6 +2710,21 @@ async fn a_diverged_chain_is_found_and_rebased() {
     assert_eq!(chain[2].meta.schema_before, chain[1].meta.schema_after);
     let again = mm(&cfg, &merged, &both, Options::default()).await;
     assert_eq!(again.status, Status::NoChanges, "{again:#?}");
+    // A rebase that stopped before its last file went is finished, and said
+    // so, not reported as nothing to do (S32-31).
+    let left = merged.join(files::REBASE);
+    std::fs::create_dir_all(left.join(files::NEW)).unwrap();
+    std::fs::create_dir(left.join(files::OLD)).unwrap();
+    std::fs::write(left.join(files::READY), "0002_right\n").unwrap();
+    copy_dir(&side, &left.join(files::OLD));
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let finished = rebase_chain(&scratch, &merged).await.unwrap();
+    let nothing = rebase_chain(&scratch, &merged).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert_eq!(finished, Rebased::Finished);
+    assert_eq!(nothing, Rebased::NotDiverged);
+    assert!(!left.exists());
+    assert_eq!(files::read_chain(&merged).unwrap().len(), 3);
 
     // Both branches add the same column: the moved one can't follow.
     let side2 = temp("rebase-side2");

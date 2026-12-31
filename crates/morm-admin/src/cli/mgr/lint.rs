@@ -18,7 +18,8 @@
 //!   tables big enough to matter, by the sizes it reads there and
 //!   `[lint]`'s bounds, and those on tables the chain has and that
 //!   database doesn't, which it names on stderr; data lost is reported on
-//!   every table. `--url` gives sizes and nothing else.
+//!   every table. A table the pending migration renames is sized by its old
+//!   name, which that database has. `--url` gives sizes and nothing else.
 //!
 //! The findings whose keys `[lint] accept` lists are left out (R-1315),
 //! matched before `--url`'s size filter. Each other one prints as
@@ -234,7 +235,13 @@ pub(crate) async fn lint(
             let session = Connector::new(connection)?.open().await?;
             let sizes = Sizes::read(session.client()).await;
             session.close().await;
-            let sized = lint::by_size(kept, &sizes?, Threshold::from(&config.lint), &before);
+            let sized = lint::by_size(
+                kept,
+                &sizes?,
+                Threshold::from(&config.lint),
+                &before,
+                &plan.renamed_tables(),
+            );
             (sized.findings, sized.missing)
         }
     };

@@ -159,7 +159,7 @@ fn by_size_keeps_data_loss_and_tables_the_database_lacks() {
         finding(Rule::Op("declared"), "elsewhere", true),
         finding(Rule::TableRewrite, "created", true),
     ];
-    let kept = by_size(findings, &sizes, threshold, &chain);
+    let kept = by_size(findings, &sizes, threshold, &chain, &Default::default());
     let keys: Vec<String> = kept.findings.iter().map(Finding::key).collect();
     assert_eq!(
         keys,

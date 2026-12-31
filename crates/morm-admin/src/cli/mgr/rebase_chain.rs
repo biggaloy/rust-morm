@@ -24,6 +24,7 @@ const USAGE: &str = "usage: morm-admin mgr rebase-chain\n\n\
     after the other, renumbering its folders, once its migrations' up and down\n\
     replay after it on the scratch server. The same migration in two folders, as\n\
     when two branches made the same change, keeps the folder that sorts first.\n\
+    One that stopped part way is finished first.\n\
     Exit codes: 0 ok, 1 error, 2 refused.\n";
 
 fn run(context: &Context, args: &[String]) -> ExitCode {
@@ -74,6 +75,13 @@ fn run(context: &Context, args: &[String]) -> ExitCode {
         Ok(Rebased::NotDiverged) => {
             eprintln!(
                 "morm-admin mgr rebase-chain: the chain in {} isn't diverged: nothing to do",
+                dir.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(Rebased::Finished) => {
+            println!(
+                "finished the rebase-chain that stopped part way: the chain in {} is whole",
                 dir.display()
             );
             ExitCode::SUCCESS

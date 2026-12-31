@@ -738,7 +738,7 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// The staging folders [`write`] leaves when a run stops while writing:
-/// each `.<folder>.writing` in `dir`.
+/// each `.<folder>.writing` in `dir`, and a [`REBASE`] with no [`READY`].
 pub fn stale_staging(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -747,7 +747,11 @@ pub fn stale_staging(dir: &Path) -> Vec<PathBuf> {
         .filter_map(std::result::Result::ok)
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            n.starts_with('.') && n.ends_with(".writing") && e.path().is_dir()
+            n.starts_with('.')
+                && n.ends_with(".writing")
+                && e.path().is_dir()
+                // A rebase to finish is never stale.
+                && !(n == REBASE && e.path().join(READY).exists())
         })
         .map(|e| e.path())
         .collect();
@@ -799,13 +803,22 @@ pub fn rewrite_meta(folder: &Path, meta: &Meta) -> Result<()> {
     sync_dir(folder).map_err(io)
 }
 
-/// The folder `rebase-chain` writes the moved migrations into, in `dir`,
-/// before it moves them into place.
+/// The folder `rebase-chain` works in, in `dir`: its new folders in
+/// [`NEW`], the old ones it takes out in [`OLD`], and [`READY`].
 pub const REBASE: &str = ".rebase-chain.writing";
 
 /// The file in [`REBASE`] that says every new folder is written, so the
-/// rebase is finished by moving them in.
+/// rebase is finished by moving them in. It lists every old folder the
+/// rebase takes out, one name a line, and is there from the last new
+/// folder's writing to the last move, never half written.
 pub const READY: &str = "ready";
+
+/// The folder in [`REBASE`] that holds each new folder until it's moved in.
+pub const NEW: &str = "new";
+
+/// The folder in [`REBASE`] each old folder is moved to, whole, until the
+/// rebase is done.
+pub const OLD: &str = "old";
 
 /// One moved migration, as [`rebase`] writes it: its old folder, its new
 /// one, and its files.
@@ -825,92 +838,175 @@ pub struct Moving {
     pub remove: bool,
 }
 
+/// Each change a rebase makes to the disk goes through one of these, so a
+/// test can stop it before any one of them, as a kill would.
+mod disk {
+    use std::io::Result;
+    use std::path::Path;
+
+    #[cfg(test)]
+    std::thread_local! {
+        /// How many more changes this thread makes before every one fails.
+        pub static LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn step() -> Result<()> {
+        #[cfg(test)]
+        if let Some(n) = LEFT.get() {
+            if n == 0 {
+                return Err(std::io::Error::other("stopped here"));
+            }
+            LEFT.set(Some(n - 1));
+        }
+        Ok(())
+    }
+
+    pub fn create_dir(path: &Path) -> Result<()> {
+        step()?;
+        std::fs::create_dir(path)
+    }
+
+    /// Two changes: the file made, and its text written and flushed.
+    pub fn write(path: &Path, text: &str) -> Result<()> {
+        use std::io::Write as _;
+        step()?;
+        let mut f = std::fs::File::create(path)?;
+        step()?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    }
+
+    pub fn rename(from: &Path, to: &Path) -> Result<()> {
+        step()?;
+        std::fs::rename(from, to)
+    }
+
+    pub fn remove_file(path: &Path) -> Result<()> {
+        step()?;
+        std::fs::remove_file(path)
+    }
+
+    /// Removes a folder and all in it, one entry at a time.
+    pub fn remove_tree(path: &Path) -> Result<()> {
+        for e in std::fs::read_dir(path)? {
+            let e = e?;
+            if e.file_type()?.is_dir() {
+                remove_tree(&e.path())?;
+            } else {
+                remove_file(&e.path())?;
+            }
+        }
+        step()?;
+        std::fs::remove_dir(path)
+    }
+}
+
+fn folder_of(path: &Path) -> &str {
+    path.file_name().and_then(|f| f.to_str()).unwrap_or("")
+}
+
 /// Moves migrations in `dir` as `rebase-chain` decided, all or none: every
 /// new folder is written into [`REBASE`] first, each file flushed, then
-/// [`READY`]; only then are the old folders removed and the new ones moved
-/// in. A failure before [`READY`] leaves the chain as it was, with the
-/// staging folder removed; a stop after it is named by [`read_all`] and
-/// finished by [`finish_rebase`], which `rebase-chain` runs first.
+/// [`READY`], which lists every old folder by name; only then is anything
+/// in `dir` touched, as [`finish_rebase`] says. A failure or a stop before
+/// [`READY`] leaves the chain as it was; a stop after it is named by
+/// [`read_all`] and finished by [`finish_rebase`], which `rebase-chain`
+/// runs first.
 pub fn rebase(dir: &Path, moves: &[Moving]) -> Result<()> {
     let staging = dir.join(REBASE);
     let io = |e: std::io::Error| chain_error(format!("{}: {e}", staging.display()));
     if staging.exists() {
-        std::fs::remove_dir_all(&staging).map_err(io)?;
+        disk::remove_tree(&staging).map_err(io)?;
     }
     let written = (|| {
-        std::fs::create_dir(&staging)?;
-        let mut removed = String::new();
+        disk::create_dir(&staging)?;
+        let new = staging.join(NEW);
+        disk::create_dir(&new)?;
+        disk::create_dir(&staging.join(OLD))?;
+        let mut old = String::new();
         for m in moves {
+            old.push_str(folder_of(&m.from));
+            old.push('\n');
             if m.remove {
-                let name = m.from.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                removed.push_str(name);
-                removed.push('\n');
                 continue;
             }
-            let name = m.to.file_name().expect("a folder name");
-            write_files(&staging.join(name), &m.up, &m.down, &m.meta)?;
+            let folder = new.join(folder_of(&m.to));
+            disk::create_dir(&folder)?;
+            disk::write(&folder.join("up.sql"), &m.up)?;
+            disk::write(&folder.join("down.sql"), &m.down)?;
+            disk::write(&folder.join("meta.json"), &m.meta.to_json())?;
+            sync_dir(&folder)?;
         }
-        write_synced(&staging.join("remove"), &removed)?;
-        write_synced(&staging.join(READY), "")?;
+        sync_dir(&new)?;
+        let listed = staging.join("ready.writing");
+        disk::write(&listed, &old)?;
         sync_dir(&staging)?;
-        sync_dir(dir)
+        sync_dir(dir)?;
+        disk::rename(&listed, &staging.join(READY))?;
+        sync_dir(&staging)
     })();
     if let Err(e) = written {
-        let _ = std::fs::remove_dir_all(&staging);
+        if !staging.join(READY).exists() {
+            let _ = disk::remove_tree(&staging);
+        }
         return Err(io(e));
     }
-    finish_rebase(dir)
+    finish_rebase(dir).map(|_| ())
 }
 
-/// Finishes a [`rebase`] whose new folders are all written: removes every
-/// folder in `dir` holding the id of a new one, and the folders its
-/// `remove` file names, then moves the new ones in and removes the staging
-/// folder. Run again after a stop, it carries on from where it stopped.
-/// Nothing to finish is `Ok`.
-pub fn finish_rebase(dir: &Path) -> Result<()> {
+/// Finishes a [`rebase`] whose new folders are all written, from wherever
+/// it stopped, and says whether there was one to finish. Each old folder
+/// [`READY`] lists is renamed into [`OLD`], whole, so none is ever half
+/// removed where the chain is read; then each new one is renamed in; then
+/// [`READY`] goes, and only after it, the rest of [`REBASE`] is removed. A
+/// listed name already in [`OLD`] is done: a folder in `dir` with that name
+/// is a new one that took it. A [`REBASE`] with no [`READY`] is one whose
+/// moves never began or are all made, and is removed.
+pub fn finish_rebase(dir: &Path) -> Result<bool> {
     let staging = dir.join(REBASE);
     let io = |e: std::io::Error| chain_error(format!("{}: {e}", staging.display()));
-    if !staging.join(READY).exists() {
+    let ready = staging.join(READY);
+    if !ready.exists() {
         if staging.exists() {
-            std::fs::remove_dir_all(&staging).map_err(io)?;
+            disk::remove_tree(&staging).map_err(io)?;
         }
-        return Ok(());
+        return Ok(false);
     }
-    let mut new: Vec<(PathBuf, String)> = Vec::new();
-    for e in std::fs::read_dir(&staging).map_err(io)? {
-        let e = e.map_err(io)?;
-        if e.path().is_dir() {
-            let text = std::fs::read_to_string(e.path().join("meta.json")).map_err(io)?;
-            let meta = Meta::from_json(&text)
-                .map_err(|m| chain_error(format!("{}: {m}", e.path().display())))?;
-            new.push((e.path(), meta.id));
+    let old = staging.join(OLD);
+    let listed = std::fs::read_to_string(&ready).map_err(io)?;
+    for name in listed.lines().filter(|n| !n.is_empty()) {
+        let (from, to) = (dir.join(name), old.join(name));
+        if !to.exists() && from.exists() {
+            disk::rename(&from, &to).map_err(io)?;
         }
     }
+    sync_dir(&old).map_err(io)?;
+    sync_dir(dir).map_err(io)?;
+    let mut new: Vec<PathBuf> = std::fs::read_dir(staging.join(NEW))
+        .map_err(io)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<_>>()
+        .map_err(io)?;
     new.sort();
-    let removed = std::fs::read_to_string(staging.join("remove")).map_err(io)?;
-    let ids: Vec<&str> = new.iter().map(|(_, id)| id.as_str()).collect();
-    for e in std::fs::read_dir(dir).map_err(io)? {
-        let e = e.map_err(io)?;
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || !e.path().is_dir() {
-            continue;
+    for path in &new {
+        let target = dir.join(folder_of(path));
+        if target.exists() {
+            return Err(chain_error(format!(
+                "{} is in the way of the rebase-chain that stopped part way, which moves its own \
+                 folder of that name there: move it out of {}, and run `morm-admin mgr \
+                 rebase-chain` again to finish it",
+                target.display(),
+                dir.display()
+            )));
         }
-        let id = std::fs::read_to_string(e.path().join("meta.json"))
-            .ok()
-            .and_then(|t| Meta::from_json(&t).ok())
-            .map(|m| m.id);
-        if removed.lines().any(|r| r == name) || id.is_some_and(|i| ids.contains(&i.as_str())) {
-            std::fs::remove_dir_all(e.path()).map_err(io)?;
-        }
+        disk::rename(path, &target).map_err(io)?;
     }
     sync_dir(dir).map_err(io)?;
-    for (path, _) in &new {
-        let target = dir.join(path.file_name().expect("a folder name"));
-        std::fs::rename(path, &target).map_err(io)?;
-    }
+    disk::remove_file(&ready).map_err(io)?;
+    sync_dir(&staging).map_err(io)?;
+    disk::remove_tree(&staging).map_err(io)?;
     sync_dir(dir).map_err(io)?;
-    std::fs::remove_dir_all(&staging).map_err(io)?;
-    sync_dir(dir).map_err(io)
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1055,41 +1151,162 @@ mod tests {
         }
     }
 
-    // S32-6: a rebase writes every new folder before it moves any, so one
-    // stopped after that is named, and finished by the next run, from
-    // wherever it stopped; one stopped before leaves the chain as it was.
-    // covers: R-0596
-    #[test]
-    fn a_rebase_stopped_part_way_is_named_and_finished() {
-        let dir = temp("rebase-stop");
+    fn tree(dir: &Path) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                for (n, t) in tree(&p) {
+                    out.push((format!("{}/{n}", folder_of(&p)), t));
+                }
+                out.push((format!("{}/", folder_of(&p)), String::new()));
+            } else {
+                out.push((
+                    folder_of(&p).to_owned(),
+                    std::fs::read_to_string(&p).unwrap(),
+                ));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A diverged chain whose moved folders keep their default names, so an
+    /// old folder's name is also a new one's, with a second copy to remove.
+    fn forked(name: &str) -> (PathBuf, Vec<Moving>) {
+        let dir = temp(name);
         put(&dir, "0001_a", "aa", None);
         put(&dir, "0002_b", "bb", Some("aa"));
-        put(&dir, "0002_c", "cc", Some("aa"));
-        // Staged but not ready: removed, nothing else changes.
-        let staging = dir.join(REBASE);
-        std::fs::create_dir(&staging).unwrap();
-        finish_rebase(&dir).unwrap();
-        assert!(!staging.exists());
-        // Ready, stopped after the old folder went and before the new one
-        // came in.
-        let mut m = read_one(&dir.join("0002_c")).unwrap();
-        m.meta.parent = Some("bb".to_owned());
-        m.meta.checksum = checksum(&m.up, &m.down, &m.meta);
-        std::fs::create_dir(&staging).unwrap();
-        write_files(&staging.join("0003_c"), &m.up, &m.down, &m.meta).unwrap();
-        std::fs::write(staging.join("remove"), "").unwrap();
-        std::fs::write(staging.join(READY), "").unwrap();
-        std::fs::remove_dir_all(dir.join("0002_c")).unwrap();
-        let e = read_chain(&dir).unwrap_err().to_string();
-        assert!(e.contains("rebase-chain stopped part way"), "{e}");
-        finish_rebase(&dir).unwrap();
+        put(&dir, "0002_migration", "cc", Some("aa"));
+        put(&dir, "0003_migration", "dd", Some("cc"));
+        copy(&dir.join("0002_b"), &dir.join("0002_twin"));
+        let moved = |from: &str, to: &str, parent: &str| {
+            let mut m = read_one(&dir.join(from)).unwrap();
+            m.meta.parent = Some(parent.to_owned());
+            m.meta.checksum = checksum(&m.up, &m.down, &m.meta);
+            Moving {
+                from: dir.join(from),
+                to: dir.join(to),
+                up: m.up,
+                down: m.down,
+                meta: m.meta,
+                remove: false,
+            }
+        };
+        let mut twin = moved("0002_twin", "0002_twin", "aa");
+        twin.remove = true;
+        let moves = vec![
+            twin,
+            moved("0002_migration", "0003_migration", "bb"),
+            moved("0003_migration", "0004_migration", "cc"),
+        ];
+        (dir, moves)
+    }
+
+    /// Runs `work`, stopped before its change number `at` to the disk, as a
+    /// kill there would leave it; whether it got to its end.
+    fn stopped<T>(at: usize, work: impl FnOnce() -> Result<T>) -> bool {
+        disk::LEFT.set(Some(at));
+        let done = work().is_ok();
+        disk::LEFT.set(None);
+        done
+    }
+
+    // S32-6 and S32-23: a rebase stopped before any one of its changes to
+    // the disk, every file's removal among them, leaves the chain as it was
+    // or is finished by the next run, itself stopped anywhere.
+    // covers: R-0596
+    #[test]
+    fn a_rebase_stopped_at_any_point_is_finished_by_the_next_run() {
+        let (dir, moves) = forked("rebase-all");
+        let before = tree(&dir);
+        rebase(&dir, &moves).unwrap();
+        let after = tree(&dir);
         let ids: Vec<String> = read_chain(&dir)
             .unwrap()
             .into_iter()
             .map(|m| m.meta.id)
             .collect();
-        assert_eq!(ids, ["aa", "bb", "cc"]);
-        assert!(dir.join("0003_c").exists() && !staging.exists());
+        assert_eq!(ids, ["aa", "bb", "cc", "dd"]);
+        assert!(!dir.join("0002_twin").exists() && !dir.join(REBASE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (mut untouched, mut finished, mut at) = (0, 0, 0);
+        loop {
+            let (dir, moves) = forked("rebase-stop");
+            if stopped(at, || rebase(&dir, &moves)) {
+                assert_eq!(tree(&dir), after);
+                std::fs::remove_dir_all(&dir).unwrap();
+                break;
+            }
+            let ready = dir.join(REBASE).join(READY).exists();
+            if ready {
+                // Every reader names it, and how to finish it.
+                let e = read_chain(&dir).unwrap_err().to_string();
+                assert!(e.contains("rebase-chain stopped part way"), "{at}: {e}");
+            }
+            // The next run, stopped at each point in turn, then let through.
+            let left = temp("rebase-left");
+            copy_tree(&dir, &left);
+            let mut again = 0;
+            while !stopped(again, || finish_rebase(&dir)) {
+                finish_rebase(&dir).unwrap();
+                let now = tree(&dir);
+                assert!(now == after || (!ready && now == before), "{at}, {again}");
+                std::fs::remove_dir_all(&dir).unwrap();
+                copy_tree(&left, &dir);
+                again += 1;
+            }
+            std::fs::remove_dir_all(&left).unwrap();
+            let now = tree(&dir);
+            if now == before {
+                assert!(!ready, "{at}");
+                untouched += 1;
+            } else {
+                assert_eq!(now, after, "{at}");
+                finished += 1;
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+            at += 1;
+        }
+        assert!(untouched > 10 && finished > 10, "{untouched}, {finished}");
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let p = e.unwrap().path();
+            let t = to.join(folder_of(&p));
+            if p.is_dir() {
+                copy_tree(&p, &t);
+            } else {
+                std::fs::copy(&p, &t).unwrap();
+            }
+        }
+    }
+
+    // S32-23: a folder made meanwhile under a name the rebase moves to is
+    // named, never overwritten, and the rebase is finished once it's gone.
+    // covers: R-0596
+    #[test]
+    fn a_folder_in_a_stopped_rebases_way_is_named() {
+        let (dir, moves) = forked("rebase-way");
+        let mut at = 0;
+        while !dir.join(REBASE).join(READY).exists() {
+            assert!(!stopped(at, || rebase(&dir, &moves)));
+            at += 1;
+        }
+        let way = dir.join("0004_migration");
+        std::fs::create_dir(&way).unwrap();
+        let e = finish_rebase(&dir).unwrap_err().to_string();
+        assert!(
+            e.contains("0004_migration is in the way") && e.contains("rebase-chain"),
+            "{e}"
+        );
+        std::fs::remove_dir(&way).unwrap();
+        assert!(finish_rebase(&dir).unwrap());
+        assert!(!finish_rebase(&dir).unwrap(), "nothing left to finish");
+        assert_eq!(read_chain(&dir).unwrap().len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

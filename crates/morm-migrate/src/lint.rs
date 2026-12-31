@@ -814,12 +814,18 @@ pub struct BySize {
 /// the database doesn't have it and neither does `chain`, the schema the
 /// migration chain builds, so it's a table the pending migration creates.
 /// One `chain` has and the database doesn't is kept, as big, and named in
-/// [`BySize::missing`].
+/// [`BySize::missing`]. A finding on a table the pending migration renames
+/// names it as the rename leaves it, which neither the database nor
+/// `chain` has yet, so `renamed`, [`Plan::renamed_tables`], gives the name
+/// both are read by (S32-25).
+///
+/// [`Plan::renamed_tables`]: crate::Plan::renamed_tables
 pub fn by_size(
     findings: Vec<Finding>,
     sizes: &Sizes,
     threshold: Threshold,
     chain: &Schema,
+    renamed: &BTreeMap<QualifiedName, QualifiedName>,
 ) -> BySize {
     let mut missing = Vec::new();
     let findings = findings
@@ -828,7 +834,13 @@ pub fn by_size(
             let Some(t) = &f.sized_by else {
                 return true;
             };
-            match sizes.matters(t, threshold) {
+            let now = t;
+            let t = renamed.get(now).unwrap_or(now);
+            // A database the migration already ran on has the new name.
+            let sized = sizes
+                .matters(t, threshold)
+                .or_else(|| sizes.matters(now, threshold));
+            match sized {
                 Some(m) => m,
                 None if chain.tables.contains_key(t) => {
                     if !missing.contains(t) {
