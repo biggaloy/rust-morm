@@ -7,11 +7,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use morm::convert::Free;
 use morm::{Cache, Db, Error, Params};
 use morm_tests::session::{self, text};
+use morm_tests::wait::{self, Gate};
 use morm_tests::{connect, endpoints, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
@@ -160,15 +160,13 @@ async fn under_random_and_repeated_shapes_fixed_statements_stay_cached_and_stale
     }
     // On every connection the fixed statement is still prepared, and the
     // shapes stay within shape_cache: one-off ones were never prepared.
-    let all = futures_util::future::join_all((0..4).map(|_| {
-        session::rows(
-            &*db,
-            "SELECT count(*) FILTER (WHERE statement = 'SELECT n FROM t WHERE id = ($1::int4)'), \
-             count(*) FROM pg_prepared_statements, pg_sleep(0.2)",
-        )
-    }))
-    .await;
-    for rows in all {
+    let prepared = format!(
+        "SELECT count(*) FILTER (WHERE statement = 'SELECT n FROM t WHERE id = ($1::int4)'), \
+         count(*) FROM pg_prepared_statements, {}",
+        Gate::WAIT
+    );
+    let all = futures_util::future::join_all((0..4).map(|_| session::rows(&*db, &prepared)));
+    for rows in Gate::new(s.client().await).together(4, all).await {
         let row = &rows.unwrap()[0];
         let (fixed, total): (i64, i64) = (row.get(0), row.get(1));
         assert!(fixed <= 1 && total <= 1 + 6, "{fixed} {total}");
@@ -716,7 +714,7 @@ async fn database_errors_come_back_typed() {
     let e = session::rows(&a, "SELECT * FROM r").await.unwrap_err();
     assert!(matches!(e, Error::LockTimeout), "{e:?}");
     session::rows(&b, "ROLLBACK").await.unwrap();
-    session::rows(&a, "SET lock_timeout = '5s'").await.unwrap();
+    session::rows(&a, "SET lock_timeout = 0").await.unwrap();
     // A deadlock: each holds a row the other wants.
     session::rows(&a, "BEGIN").await.unwrap();
     session::rows(&b, "BEGIN").await.unwrap();
@@ -726,10 +724,11 @@ async fn database_errors_come_back_typed() {
     session::rows(&b, "UPDATE r SET v = 1 WHERE id = 2")
         .await
         .unwrap();
+    let watcher = s.client().await;
     let (x, y) = tokio::join!(
         session::rows(&a, "UPDATE r SET v = 2 WHERE id = 2"),
         async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            wait::blocked(&watcher).await;
             session::rows(&b, "UPDATE r SET v = 2 WHERE id = 1").await
         }
     );
@@ -758,21 +757,23 @@ async fn database_errors_come_back_typed() {
     a.release().await;
     b.release().await;
     // A connection lost under a statement.
-    let pid = session::pid(&db).await;
     let killer = s.client().await;
-    let (r, _) = tokio::join!(
-        session::rows(&db, "SELECT pg_backend_pid(), pg_sleep(5)"),
-        async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            simple_rows(&killer, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_backend_pid(), pg_sleep(5)'").await
-        }
-    );
+    let sql = "SELECT pg_backend_pid(), pg_sleep(600)";
+    let (r, _) = tokio::join!(session::rows(&db, sql), async {
+        wait::sleeping(&killer, sql).await;
+        simple_rows(
+            &killer,
+            &format!(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = '{sql}'"
+            ),
+        )
+        .await
+    });
     let e = r.unwrap_err();
     assert!(
         matches!(e, Error::ConnectionLost { .. } | Error::Postgres(_)),
         "{e:?}"
     );
-    let _ = pid;
 }
 
 // covers: R-0434, R-0642, R-0697
@@ -804,7 +805,7 @@ async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
         let e = q(
             &db,
             "SELECT pg_sleep(($1::float8))",
-            &(Free(&2.0_f64),),
+            &(Free(&600.0_f64),),
             cache,
         )
         .await
@@ -821,7 +822,7 @@ async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
         let e = q(
             &db,
             "SELECT pg_sleep(($1::float8))::text, ($2::st)::text",
-            &(Free(&2.0_f64), Free("a")),
+            &(Free(&600.0_f64), Free("a")),
             cache,
         )
         .await
@@ -843,7 +844,7 @@ async fn a_transaction_past_transaction_timeout_is_transaction_timeout() {
         let e = session::query(
             &held,
             "SELECT pg_sleep(($1::float8))",
-            &(Free(&2.0_f64),),
+            &(Free(&600.0_f64),),
             cache,
         )
         .await

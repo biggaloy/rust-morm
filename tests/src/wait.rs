@@ -45,6 +45,19 @@ pub async fn sleeping(client: &Client, sql: &str) {
     .await;
 }
 
+/// Moves tokio's clock past `time` at once, for the timers of a test's own
+/// runtime: those due go off. What's timed by the system clock isn't moved,
+/// and nothing may be waiting for the server meanwhile.
+pub async fn pass(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    // The tasks the timers woke.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::resume();
+}
+
 /// Waits until a session on `client`'s database waits for a lock another one
 /// holds.
 pub async fn blocked(client: &Client) {
