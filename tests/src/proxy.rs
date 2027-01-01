@@ -17,13 +17,15 @@ struct Seen {
     /// The requests the server has answered, a statement's close aside,
     /// which nothing waits for.
     answered: AtomicUsize,
-    /// The next `Bind` of a statement with a name is held back.
+    /// The next statement is held back between its prepare and its run.
     hold: AtomicBool,
+    /// The server's answer to the next prepare is held back.
+    stall: AtomicBool,
     held: Notify,
     go: Notify,
 }
 
-/// A proxy to the target server, over TCP with no TLS, until it drops.
+/// A proxy to a server, over TCP with no TLS, until it drops.
 pub struct Proxy {
     /// Where morm connects, on 127.0.0.1.
     pub port: u16,
@@ -49,12 +51,20 @@ async fn to_server(
     seen: Arc<Seen>,
 ) {
     let mut tagged = false;
+    let mut prepared = false;
     while let Some(m) = message(&mut from, tagged).await {
         tagged = true;
-        // The unnamed portal, then a statement's name.
-        if m[0] == b'B' && m[5] == 0 && m[6] != 0 && seen.hold.swap(false, Ordering::SeqCst) {
-            seen.held.notify_one();
-            seen.go.notified().await;
+        // Its prepare is one `Parse` with nothing bound; its run is the next
+        // `Bind`, or the next `Parse` when the run parses the text again.
+        if seen.hold.load(Ordering::SeqCst) && matches!(m[0], b'P' | b'B') {
+            if prepared {
+                prepared = false;
+                seen.hold.store(false, Ordering::SeqCst);
+                seen.held.notify_one();
+                seen.go.notified().await;
+            } else {
+                prepared = true;
+            }
         }
         if to.write_all(&m).await.is_err() {
             break;
@@ -73,6 +83,11 @@ async fn to_client(
         if m[0] == b'Z' && before != b'3' {
             seen.answered.fetch_add(1, Ordering::SeqCst);
         }
+        // A `ParameterDescription`, which answers only a prepare.
+        if m[0] == b't' && seen.stall.swap(false, Ordering::SeqCst) {
+            seen.held.notify_one();
+            seen.go.notified().await;
+        }
         before = m[0];
         if to.write_all(&m).await.is_err() {
             break;
@@ -84,15 +99,21 @@ async fn to_client(
 impl Proxy {
     /// Starts one to the target server.
     pub async fn start() -> Proxy {
+        let (host, port) = &endpoints().tcp;
+        Proxy::to(host, *port).await
+    }
+
+    /// Starts one to the server, or the pooler, at `host` and `port`.
+    pub async fn to(host: &str, port: u16) -> Proxy {
+        let host = host.to_owned();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let here = listener.local_addr().unwrap().port();
         let seen = Arc::new(Seen::default());
         let task = tokio::spawn({
             let seen = Arc::clone(&seen);
             async move {
                 while let Ok((client, _)) = listener.accept().await {
-                    let (host, port) = &endpoints().tcp;
-                    let server = TcpStream::connect((host.as_str(), *port)).await.unwrap();
+                    let server = TcpStream::connect((host.as_str(), port)).await.unwrap();
                     let _ = (client.set_nodelay(true), server.set_nodelay(true));
                     let (cr, cw) = client.into_split();
                     let (sr, sw) = server.into_split();
@@ -101,7 +122,11 @@ impl Proxy {
                 }
             }
         });
-        Proxy { port, seen, task }
+        Proxy {
+            port: here,
+            seen,
+            task,
+        }
     }
 
     /// The round trips `call` takes, with its result.
@@ -111,14 +136,35 @@ impl Proxy {
         (out, self.seen.answered.load(Ordering::SeqCst) - before)
     }
 
-    /// Runs `call`, and `meanwhile` once `call`'s next prepared statement
-    /// has been prepared and is about to run.
+    /// Runs `call`, and `meanwhile` once `call`'s next statement has been
+    /// prepared and is about to run. Its result types must be ones the
+    /// driver knows.
     pub async fn between<T, U>(
         &self,
         call: impl Future<Output = T>,
         meanwhile: impl Future<Output = U>,
     ) -> (T, U) {
-        self.seen.hold.store(true, Ordering::SeqCst);
+        self.at(&self.seen.hold, call, meanwhile).await
+    }
+
+    /// Runs `call`, and `meanwhile` once the server has prepared `call`'s
+    /// next statement but morm doesn't know it yet, so what morm sends in
+    /// the meantime comes before the run.
+    pub async fn preparing<T, U>(
+        &self,
+        call: impl Future<Output = T>,
+        meanwhile: impl Future<Output = U>,
+    ) -> (T, U) {
+        self.at(&self.seen.stall, call, meanwhile).await
+    }
+
+    async fn at<T, U>(
+        &self,
+        stop: &AtomicBool,
+        call: impl Future<Output = T>,
+        meanwhile: impl Future<Output = U>,
+    ) -> (T, U) {
+        stop.store(true, Ordering::SeqCst);
         tokio::join!(call, async {
             self.seen.held.notified().await;
             let out = meanwhile.await;
