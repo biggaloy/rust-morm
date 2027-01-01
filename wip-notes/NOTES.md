@@ -23,3 +23,7 @@
 - INTERMITTENT STALL found: chop 7 (also 1), proto4 and proto5, ~1 in 5 runs; s15f4 never. finding cause. proto5: abandoned paused run fixed with discard
 - stall cause: PgBouncer server_login_retry=15s after RECONNECT hits a server mid-login (rig, not prototype); set 0 and rerun
 - suites on proto5: pooler suites pass (18.6/1.26.1), unit 189 pass; direct via own server: suite5-direct-*.txt, sockets dir ~/.claude/scratch/p36s (delete)
+- NEW IDEA (proto6, 'rename'): cached run via query_typed; Writer drops its Parse, points Bind at the prepared name, D S'' -> D P''. Driver builds columns from run's own T. No read-side hook.
+- proto6 design: cached pooled run = client.query_typed_raw("", params); hook: drop P, Bind -> prepared name (from wire.record()), D S'' -> D P''. T passes through; driver builds columns. Type OIDs neither builtin nor in the statement's own columns -> Capture (as proto4), resolve, replay. No pausing, no stripping.  Without capture, every enum swap would cost each connection a loud error.
+- proto6 WORKS: 97 probe lines = proto4, stress 0 wrong. Now RECOMMENDED. running batch6.sh -> batch6.txt, suites6, bench6
+- bench6-18-*.txt done; db error x2 at 03:47 under load 65 not reproduced in 16 runs

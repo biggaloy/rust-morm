@@ -45,7 +45,7 @@ async fn pool(port: &str, pooled: bool, caches: bool, max: u32) -> Db {
 }
 #[allow(dead_code)]
 fn short(e: impl std::fmt::Display + std::fmt::Debug) -> String {
-    let d = format!("{e}"); let mut s = d; s.truncate(110); s
+    let d = format!("{e}"); let mut s = if d == "db error" { format!("{e:?}").split("message: ").nth(1).unwrap_or("?").to_owned() } else { d }; s.truncate(110); s
 }
 fn show(v: Vec<String>) -> String {
     let mut out: Vec<(String, usize)> = vec![];

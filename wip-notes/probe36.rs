@@ -70,7 +70,7 @@ impl<'a> FromSql<'a> for AnyV {
 async fn raw(db: &Db, sql: &str, cache: Cache) -> String {
     match query(db, sql, &(), cache).await {
         Ok(rows) => {
-            let r = &rows[0];
+            let Some(r) = rows.first() else { return "no rows".into() };
             let cols: Vec<String> = (0..r.len()).map(|i| {
                 let v = r.try_get::<_, Option<AnyV>>(i);
                 format!("{}={}", r.columns()[i].name(), v.map_or_else(|e| format!("ERR {e}"), |v| v.map_or("null".into(), |v| v.0)))
@@ -170,6 +170,7 @@ async fn direct_only() {
       for (name, setup, change, sql) in [
         ("SQL EXECUTE", "DEALLOCATE ALL;; PREPARE p36 AS SELECT 7::float8 AS v", "DEALLOCATE p36;; PREPARE p36 AS SELECT 7::int8 AS v", "EXECUTE p36"),
         ("FETCH", "CLOSE ALL;; DECLARE c36 CURSOR WITH HOLD FOR SELECT 7::float8 AS v FROM generate_series(1,9)", "CLOSE c36;; DECLARE c36 CURSOR WITH HOLD FOR SELECT 7::int8 AS v FROM generate_series(1,9)", "FETCH 1 FROM c36"),
+        ("CALL gains INOUT", "DROP PROCEDURE IF EXISTS pr37;; CREATE PROCEDURE pr37(IN w int8) LANGUAGE plpgsql AS 'BEGIN w := 7; END'", "DROP PROCEDURE pr37;; CREATE PROCEDURE pr37(INOUT v int8) LANGUAGE plpgsql AS 'BEGIN v := 7; END'", "CALL pr37(1::int8)"),
         ("CALL INOUT", "DROP PROCEDURE IF EXISTS pr36;; CREATE PROCEDURE pr36(INOUT v float8) LANGUAGE plpgsql AS 'BEGIN v := 7; END'", "DROP PROCEDURE pr36;; CREATE PROCEDURE pr36(INOUT v int8) LANGUAGE plpgsql AS 'BEGIN v := 7; END'", "CALL pr36(NULL)"),
         ("function", "DROP FUNCTION IF EXISTS f36;; CREATE FUNCTION f36() RETURNS float8 LANGUAGE sql AS 'SELECT 7::float8'", "DROP FUNCTION f36;; CREATE FUNCTION f36() RETURNS int8 LANGUAGE sql AS 'SELECT 7::int8'", "SELECT f36() AS v"),
         ("SETOF record plpgsql table", "DROP FUNCTION IF EXISTS g36;; CREATE FUNCTION g36() RETURNS TABLE(v float8) LANGUAGE sql AS 'SELECT 7::float8'", "DROP FUNCTION g36;; CREATE FUNCTION g36() RETURNS TABLE(v int8) LANGUAGE sql AS 'SELECT 7::int8'", "SELECT * FROM g36()"),

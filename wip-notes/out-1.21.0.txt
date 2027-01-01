@@ -31,10 +31,12 @@ help: consider changing the field to be of unit type to suppress this warning wh
 running 3 tests
 direct | SQL EXECUTE | before 3x [v=float8:7.0] | after 3x [v=int8:7]
 direct | FETCH | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+direct | CALL gains INOUT | before 3x no rows | after 1x db error; 2x [v=int8:7]
 direct | CALL INOUT | before 3x [v=float8:7.0] | after 1x db error; 2x [v=int8:7]
 direct | function | before 3x [v=float8:7.0] | after 3x [v=int8:7]
 direct | SETOF record plpgsql table | before 3x [v=float8:7.0] | after 3x [v=int8:7]
 direct | search_path | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+pooled | CALL gains INOUT | before 3x no rows | after 3x [v=int8:7]
 pooled | CALL INOUT | before 3x [v=float8:7.0] | after 3x [v=int8:7]
 pooled | function | before 3x [v=float8:7.0] | after 3x [v=int8:7]
 pooled | SETOF record plpgsql table | before 3x [v=float8:7.0] | after 3x [v=int8:7]
@@ -127,5 +129,5 @@ raw direct unnamed | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x 
 raw direct cached | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
 raw direct unnamed | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
 .
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.39s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.77s
 

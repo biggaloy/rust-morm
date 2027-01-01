@@ -61,18 +61,19 @@ async fn cost() {
         let sql = format!("{text} WHERE \"id\" <= ($1::int8)");
         let st = plain.prepare_typed(&sql, &[tokio_postgres::types::Type::INT8]).await.unwrap();
         for db in [&on, &off, &con, &coff] { for _ in 0..5 { query(db, &sql, &(Free(&lim),), Cache::Statement).await.unwrap(); } }
-        let (mut a, mut b, mut c) = (vec![], vec![], vec![]);
+        let (mut a, mut b, mut c, mut e) = (vec![], vec![], vec![], vec![]);
         // Blocks of one kind, in every order, so no kind gains from what ran
         // just before it.
         let block = (rounds / 24).max(1);
         for i in 0..24 {
-            let order = [[0, 1, 2], [2, 1, 0], [1, 0, 2], [2, 0, 1], [0, 2, 1], [1, 2, 0]][i % 6];
+            let order = [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]][i % 4];
             for kind in order {
                 for j in 0..block + block / 10 {
                     let t = Instant::now();
                     match kind {
                         0 => { query(&on, &sql, &(Free(&lim),), Cache::Statement).await.unwrap(); if j >= block / 10 { a.push(t.elapsed()) } }
                         1 => { query(&off, &sql, &(Free(&lim),), Cache::Statement).await.unwrap(); if j >= block / 10 { b.push(t.elapsed()) } }
+                        3 => { plain.query_typed(&sql, &[(&lim, tokio_postgres::types::Type::INT8)]).await.unwrap(); if j >= block / 10 { e.push(t.elapsed()) } }
                         _ => { plain.query(&st, &[&lim]).await.unwrap(); if j >= block / 10 { c.push(t.elapsed()) } }
                     }
                 }
@@ -87,7 +88,7 @@ async fn cost() {
         }
         let tail = |v: &Vec<Duration>| { let mut v = v.clone(); v.sort(); v[v.len() * 95 / 100].as_nanos() as f64 / 1000.0 };
         let low = |v: &Vec<Duration>| { let mut m: Vec<f64> = v.chunks(block).map(|c| med(c.to_vec())).collect(); m.sort_by(f64::total_cmp); (m[0], m[m.len() / 4]) };
-        println!("{what}: best block and lower quartile of block medians, us: described {:.1?} not {:.1?} plain {:.1?}", low(&a), low(&b), low(&c));
+        println!("{what}: best block and lower quartile of block medians, us: described {:.1?} not {:.1?} plain {:.1?} plain query_typed, parsed each run {:.1?}", low(&a), low(&b), low(&c), low(&e));
         println!("{what}: median us described {:.1} not {:.1} plain driver {:.1} | p95 {:.1} {:.1} {:.1} | per read (allocs, alloc bytes, sent, received) described {:?} not {:?}", med(a.clone()), med(b.clone()), med(c.clone()), tail(&a), tail(&b), tail(&c), per[0], per[1]);
     }
     for db in [on, off, con, coff] { db.close().await; }
