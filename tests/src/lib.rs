@@ -36,6 +36,7 @@ pub mod binary;
 pub mod contracts;
 pub mod groups;
 pub mod models;
+pub mod proxy;
 pub mod scene;
 pub mod session;
 

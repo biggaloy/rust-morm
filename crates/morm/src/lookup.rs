@@ -1,36 +1,40 @@
-//! Result types looked up before an unnamed run reads rows (S15-14, R-0716).
+//! Result types the driver doesn't know, so a run never stops at one
+//! (S15-14, S15-19, R-0716).
 //!
 //! tokio-postgres's `query_typed` looks a result column's type it doesn't
 //! know up when the row description arrives, through statements of its own
 //! on the same connection, while the first query's rows fill its response
 //! channel; past about 200 rows the lookup's answer is never read and the
-//! run never returns. So the driver must know every result type before an
-//! unnamed run starts:
+//! run never returns. Its `prepare` looks each type up before it returns,
+//! from the statement itself, so it needs no type's name and no privilege on
+//! its schema. So `exec.rs` runs no statement through `query_typed` straight
+//! to Postgres, or behind a pooler with the caches on: it prepares the text
+//! and runs that statement, which is closed after.
 //!
-//! - a read through morm's select lists knows its model's types
-//!   (`Model::__LOOKUPS`): each connection looks up every model's met so
-//!   far in the process when it opens, and one met later before its first
-//!   unnamed run;
-//! - a statement whose result types can't be known ahead, such as raw SQL,
-//!   is described first, by SQL `PREPARE` and `pg_prepared_statements`, a
-//!   fresh parse even behind a PgBouncer that keeps prepared statements;
-//!   each result type the driver doesn't know is then looked up.
+//! Behind a pooler with the caches off, a statement the driver prepares is
+//! on one server session only, and so are its lookup statements:
 //!
-//! The driver looks a type up when it prepares `SELECT NULL::<type>, ..`.
-//! Behind a pooler with the caches off its lookup statements would be left
-//! on one server session and missing on the next, so there a describe runs
-//! in a transaction of its own, puts back the lookup statements the driver
-//! already has, and removes every statement it prepared before it commits;
-//! and a model with a type that has no text form is refused, since its reads
-//! would need the driver's lookups on every server session.
+//! - raw SQL is prepared and run inside one transaction ([`Types::begin`],
+//!   [`end`]), which keeps one session, and whose lock has an `ALTER` of a
+//!   table it reads wait until the rows are read. The driver's lookup
+//!   statements are put back when a session lacks them, and removed before
+//!   the transaction ends;
+//! - a read through morm's select lists, which cast every type the driver
+//!   doesn't know to `text`, runs unnamed in one round trip, watched
+//!   ([`crate::wire`]): a column whose type isn't the one the model was
+//!   built with ends it in [`mismatch`]'s error instead. A model with a type
+//!   that has no text form is refused before anything is sent ([`refuse`]).
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::fmt::Write as _;
 
-use tokio_postgres::types::{ToSql, Type};
-use tokio_postgres::{Client, SimpleQueryMessage};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::types::Type;
+use tokio_postgres::{Client, SimpleQueryMessage, Statement};
 
-use crate::Error;
+use crate::reads::quote_ident;
+use crate::wire::{Prepared, Unknown, Wire};
+use crate::{Error, SchemaFinding};
 
 /// `Model::__LOOKUPS`' entry for one read column: its column type when it
 /// has no read cast, else `""`. Not public API.
@@ -39,87 +43,13 @@ pub const fn lookup_type(read_as: &'static str, cast: &'static str) -> &'static 
     if read_as.is_empty() { cast } else { "" }
 }
 
-/// Every model's list an unnamed run has met in this process, so a
-/// connection opened later looks its types up when it opens.
-static MET: Mutex<Vec<&'static [&'static str]>> = Mutex::new(Vec::new());
-
-/// A list's identity: its address and length.
-fn key(list: &'static [&'static str]) -> (usize, usize) {
-    (list.as_ptr() as usize, list.len())
-}
-
-/// The types in `list` the driver must look up: not empty, and not a
-/// Postgres built-in.
-fn needed(list: &[&'static str], out: &mut Vec<&'static str>) {
-    for &cast in list {
-        if !cast.is_empty()
-            && !morm_core::cast::is_built_in(&morm_core::cast::type_key(cast))
-            && !out.contains(&cast)
-        {
-            out.push(cast);
-        }
-    }
-}
-
-/// What a lookup failed on.
-pub(crate) enum Failed {
-    /// The server refused a statement, or the connection was lost.
-    Pg(tokio_postgres::Error),
-    /// morm refused.
-    Refused(Error),
-    /// `PREPARE` doesn't take the statement: the run goes ahead.
-    Unpreparable,
-}
-
-impl From<tokio_postgres::Error> for Failed {
-    fn from(e: tokio_postgres::Error) -> Self {
-        Failed::Pg(e)
-    }
-}
-
-/// How a describe reaches the server.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Route {
-    /// Straight to Postgres: one session.
-    Direct,
-    /// Behind a pooler that keeps prepared statements, the caches on: in a
-    /// transaction of its own, so its statements reach one server session.
-    Pooled,
-    /// Behind a pooler with the caches off: in a transaction of its own,
-    /// with the driver's lookup statements put back and removed.
-    Pinned,
-}
-
-/// One of the driver's own lookup statements, as a describe behind a pooler
-/// with the caches off found it prepared: put back by name on the next
-/// server session a describe reaches, so the driver's cached statement is
-/// there when it binds it.
-struct Kept {
-    name: String,
-    text: String,
-    params: String,
-}
-
-/// What one connection has looked up.
-#[derive(Default)]
-pub(crate) struct Types {
-    /// The model lists whose types the driver knows on this connection.
-    handled: HashSet<(usize, usize)>,
-    /// The result types a describe made the driver look up.
-    taught: HashSet<u32>,
-    /// The driver's lookup statements, behind a pooler with the caches off.
-    kept: Vec<Kept>,
-    /// The server's `server_version_num`, read at the first describe:
-    /// `pg_prepared_statements.result_types` is there from Postgres 16.
-    version: Option<i32>,
-}
-
 /// Refuses, before anything is sent, a read of a model with a type the
 /// driver would have to look up, behind a pooler with the caches off.
 pub(crate) fn refuse(list: &'static [&'static str]) -> Result<(), Error> {
-    let mut names = Vec::new();
-    needed(list, &mut names);
-    match names.first() {
+    let unknown = list.iter().find(|cast| {
+        !cast.is_empty() && !morm_core::cast::is_built_in(&morm_core::cast::type_key(cast))
+    });
+    match unknown {
         None => Ok(()),
         Some(name) => Err(Error::Config {
             message: format!(
@@ -135,513 +65,366 @@ pub(crate) fn refuse(list: &'static [&'static str]) -> Result<(), Error> {
     }
 }
 
-/// `SELECT NULL::a, NULL::b, ..`, which the driver looks each type up to
-/// prepare, after `prefix`, the statement generation's marker behind a
-/// pooler with the caches on, so a type made again under the same name after
-/// a migration is a new text.
-fn teaching(prefix: Option<&str>, names: &[&str]) -> String {
-    let mut text = String::from(prefix.unwrap_or(""));
-    text.push_str("SELECT ");
-    for (i, name) in names.iter().enumerate() {
-        if i > 0 {
-            text.push_str(", ");
-        }
-        text.push_str("NULL::");
-        text.push_str(name);
-    }
-    text
-}
-
-/// Prepares `text` and drops it: the driver looks up each result type it
-/// doesn't know before the prepare returns.
-async fn prepare(client: &Client, text: &str) -> Result<(), tokio_postgres::Error> {
-    let statement = client.prepare_typed(text, &[]).await?;
-    drop(statement);
-    Ok(())
-}
-
-/// The SQL `PREPARE` name a describe uses, `_morm_describe_<n>`, removed
-/// before it ends; a new `n` each time, so one left behind by a failure
-/// never blocks the next.
-static DESCRIBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Each result column's type, a domain's as its base, as the row
-/// description gives it: its oid and its qualified name.
-const RESULT_TYPES: &str = "WITH RECURSIVE d(t) AS ( \
-     SELECT x FROM pg_catalog.pg_prepared_statements, \
-     pg_catalog.unnest(result_types::pg_catalog.oid[]) x WHERE name = $1 \
-     UNION ALL SELECT y.typbasetype FROM d JOIN pg_catalog.pg_type y ON y.oid = d.t \
-     WHERE y.typtype = 'd') \
-     SELECT DISTINCT y.oid, pg_catalog.format('%I.%I', n.nspname, y.typname) \
-     FROM d JOIN pg_catalog.pg_type y ON y.oid = d.t \
-     JOIN pg_catalog.pg_namespace n ON n.oid = y.typnamespace WHERE y.typtype <> 'd'";
-
-impl Types {
-    /// Whether the driver knows every type in a model's `list` on this
-    /// connection.
-    pub(crate) fn handled(&self, list: &'static [&'static str]) -> bool {
-        self.handled.contains(&key(list))
-    }
-
-    /// Makes sure the driver knows every type in a model's `list` before an
-    /// unnamed run on `client` reads rows: once per list per connection.
-    pub(crate) async fn known(
-        &mut self,
-        client: &Client,
-        list: &'static [&'static str],
-        prefix: Option<&str>,
-    ) -> Result<(), tokio_postgres::Error> {
-        let key = key(list);
-        if self.handled.contains(&key) {
-            return Ok(());
-        }
-        {
-            let mut met = MET.lock().unwrap_or_else(|e| e.into_inner());
-            if !met.iter().any(|&m| self::key(m) == key) {
-                met.push(list);
-            }
-        }
-        let mut names = Vec::new();
-        needed(list, &mut names);
-        if !names.is_empty() {
-            prepare(client, &teaching(prefix, &names)).await?;
-        }
-        self.handled.insert(key);
-        Ok(())
-    }
-
-    /// When a connection opens, straight to Postgres or behind a pooler with
-    /// the caches on: looks up every type of every model met so far in this
-    /// process, in one statement. If that fails, as when a model's type
-    /// isn't in this database, nothing is marked, and each model's first
-    /// unnamed run looks its own up.
-    pub(crate) async fn at_open(&mut self, client: &Client, prefix: Option<&str>) {
-        let lists: Vec<_> = MET.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut names = Vec::new();
-        for list in &lists {
-            needed(list, &mut names);
-        }
-        if names.is_empty() || prepare(client, &teaching(prefix, &names)).await.is_ok() {
-            self.handled.extend(lists.iter().map(|&l| key(l)));
-        }
-    }
-
-    /// Describes `text` before its unnamed run and looks up each result
-    /// type the driver doesn't know, so none is looked up mid-result.
-    /// Returns the result types that aren't built in, by oid and name, so
-    /// a later run of the same call, as row C2's, needs no describe of its
-    /// own: [`teach`](Self::teach) looks them up on its connection.
-    /// `PREPARE` is sent through the extended protocol, which refuses more
-    /// than one statement, so the text can't run anything. Behind a pooler
-    /// every statement of it runs in one transaction, on one server session.
-    /// Inside a transaction (step 20) the session is already held, so the
-    /// caller passes [`Route::Direct`]. Only a statement `PREPARE` takes is
-    /// described: anything else, a utility such as `LOCK`, `SET` or
-    /// `ROLLBACK`, whose result if any is built in, runs as it is, so a
-    /// describe never fails where the run itself wouldn't, as inside a
-    /// transaction, where its error would end the transaction.
-    pub(crate) async fn describe(
-        &mut self,
-        client: &Client,
-        text: &str,
-        params: &[Type],
-        route: Route,
-        prefix: Option<&str>,
-    ) -> Result<Vec<(u32, String)>, Failed> {
-        if !preparable(text) {
-            return Ok(Vec::new());
-        }
-        if self.version.is_none() {
-            let row = client
-                .query_typed(
-                    "SELECT pg_catalog.current_setting('server_version_num')::int4",
-                    &[],
-                )
-                .await?;
-            self.version = Some(row.first().map_or(0, |r| r.get(0)));
-        }
-        self.wrapped(client, route, prefix, Job::Describe(text, params))
-            .await
-    }
-
-    /// Looks up each of `found`, a describe's result types, that the driver
-    /// doesn't know on this connection.
-    pub(crate) async fn teach(
-        &mut self,
-        client: &Client,
-        found: &[(u32, String)],
-        route: Route,
-        prefix: Option<&str>,
-    ) -> Result<(), Failed> {
-        if found.iter().all(|(oid, _)| self.taught.contains(oid)) {
-            return Ok(());
-        }
-        self.wrapped(client, route, prefix, Job::Teach(found))
-            .await
-            .map(drop)
-    }
-
-    /// Runs `job` as `route` says: straight, or in a transaction of its own
-    /// behind a pooler, with the driver's lookup statements put back and
-    /// removed when the caches are off.
-    async fn wrapped(
-        &mut self,
-        client: &Client,
-        route: Route,
-        prefix: Option<&str>,
-        job: Job<'_>,
-    ) -> Result<Vec<(u32, String)>, Failed> {
-        let before = match route {
-            Route::Direct => HashMap::new(),
-            Route::Pooled => {
-                client.simple_query("BEGIN").await?;
-                HashMap::new()
-            }
-            Route::Pinned => match statements(client).await {
-                Ok(before) => before,
-                Err(e) => {
-                    let _ = client.simple_query("ROLLBACK").await;
-                    return Err(Failed::Pg(e));
-                }
-            },
-        };
-        let mut ours = Vec::new();
-        let r = self
-            .job(client, route, prefix, job, &before, &mut ours)
-            .await;
-        if route == Route::Direct {
-            return match r {
-                Err(Failed::Unpreparable) => Ok(Vec::new()),
-                r => r,
-            };
-        }
-        // A prepared statement outlives a rollback, so each one this made is
-        // removed before the transaction ends.
-        let mut end = String::new();
-        if r.is_err() {
-            end.push_str(if route == Route::Pooled {
-                "ROLLBACK"
-            } else {
-                "ROLLBACK TO SAVEPOINT morm_describe; "
-            });
-        }
-        if route == Route::Pinned {
-            for n in &ours {
-                end.push_str(&format!("DEALLOCATE {}; ", crate::reads::quote_ident(n)));
-            }
-            end.push_str("COMMIT");
-        } else if r.is_ok() {
-            end.push_str("COMMIT");
-        }
-        let ended = client.simple_query(&end).await;
-        let found = match r {
-            Err(Failed::Unpreparable) => Vec::new(),
-            r => r?,
-        };
-        if let Err(e) = ended {
-            let _ = client.simple_query("ROLLBACK").await;
-            return Err(Failed::Pg(e));
-        }
-        Ok(found)
-    }
-
-    async fn job(
-        &mut self,
-        client: &Client,
-        route: Route,
-        prefix: Option<&str>,
-        job: Job<'_>,
-        before: &HashMap<String, String>,
-        ours: &mut Vec<String>,
-    ) -> Result<Vec<(u32, String)>, Failed> {
-        let found = match job {
-            Job::Describe(text, params) if self.version < Some(160_000) => {
-                return self
-                    .described_by_driver(client, text, params, route, before, ours)
-                    .await;
-            }
-            Job::Describe(text, params) => result_types(client, text, params).await?,
-            Job::Teach(found) => found.to_vec(),
-        };
-        let mut oids = Vec::new();
-        let mut names = Vec::new();
-        for (oid, name) in &found {
-            if !self.taught.contains(oid) {
-                oids.push(*oid);
-                names.push(name.as_str());
-            }
-        }
-        if names.is_empty() {
-            return Ok(found);
-        }
-        if route == Route::Pinned {
-            self.put_back(client, before, ours).await?;
-            let teach = teaching(None, &names);
-            prepare(client, &teach).await?;
-            // The driver's new lookup statements, kept for the next session.
-            for (n, (t, params)) in statements_with_params(client).await? {
-                if t != teach && !before.contains_key(&n) && !ours.contains(&n) {
-                    self.kept.push(Kept {
-                        name: n.clone(),
-                        text: t,
-                        params,
-                    });
-                    ours.push(n);
-                }
-            }
+/// The error of a run that met a type the driver doesn't know behind a
+/// pooler with the caches off: one finding for each such column, or one for
+/// the whole result when the columns can't be told.
+pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>) -> Error {
+    let finding = |column: Option<String>, found: String| SchemaFinding {
+        table: if table.is_empty() {
+            "the statement's result".to_owned()
         } else {
-            prepare(client, &teaching(prefix, &names)).await?;
-        }
-        self.taught.extend(oids);
-        Ok(found)
-    }
+            table.to_owned()
+        },
+        column,
+        expected: "a built-in type, or one it casts to text".to_owned(),
+        found,
+        problem: "its type isn't the one this binary was built with, or its `expr` returns a \
+                  type that isn't built in, and behind `pooler = \"transaction\"` with \
+                  `statement_cache` and `shape_cache` at 0 such a column can't be read, so morm \
+                  closed the connection, and a write may have taken effect: build with the \
+                  column's new type, cast the `expr` to text, or turn the caches on behind a \
+                  PgBouncer that keeps prepared statements"
+            .to_owned(),
+    };
+    let findings: Vec<_> = if columns.is_empty() {
+        vec![finding(None, "a type that isn't built in".to_owned())]
+    } else {
+        columns
+            .into_iter()
+            .map(|c| finding(Some(c.column), format!("the type with OID {}", c.oid)))
+            .collect()
+    };
+    Error::SchemaMismatch(findings.into())
+}
 
-    /// Postgres 15's describe, which has no `result_types`: the driver's
-    /// own prepare of the statement, which looks up each result type before
-    /// it returns. Behind a pooler with the caches on the text starts with
-    /// a comment of its own, so PgBouncer, which shares a server statement
-    /// among clients by its text, never answers it from a statement planned
-    /// before a change; with the caches off the driver's lookup statements
-    /// are put back first and kept after, as for a lookup.
-    async fn described_by_driver(
-        &mut self,
-        client: &Client,
-        text: &str,
-        params: &[Type],
-        route: Route,
-        before: &HashMap<String, String>,
-        ours: &mut Vec<String>,
-    ) -> Result<Vec<(u32, String)>, Failed> {
-        if route == Route::Pinned {
-            self.put_back(client, before, ours).await?;
-        }
-        let sent = if route == Route::Pooled {
-            format!(
-                "/* morm describe {} */ {text}",
-                DESCRIBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            )
-        } else {
-            text.to_owned()
-        };
-        let statement = match client.prepare_typed(&sent, params).await {
-            Ok(s) => s,
-            Err(e) => {
-                return Err(match e.code() {
-                    Some(
-                        &tokio_postgres::error::SqlState::SYNTAX_ERROR
-                        | &tokio_postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION,
-                    ) => Failed::Unpreparable,
-                    _ => Failed::Pg(e),
-                });
-            }
-        };
-        let mut found: Vec<(u32, String)> = Vec::new();
-        for c in statement.columns() {
-            let t = c.type_();
-            if Type::from_oid(t.oid()).is_none() && !found.iter().any(|(o, _)| *o == t.oid()) {
-                let name = format!(
-                    "{}.{}",
-                    crate::reads::quote_ident(t.schema()),
-                    crate::reads::quote_ident(t.name())
-                );
-                found.push((t.oid(), name));
-            }
-        }
-        // Its Close is sent as it drops, before anything below.
-        drop(statement);
-        self.taught.extend(found.iter().map(|(o, _)| *o));
-        if route == Route::Pinned {
-            for (n, (t, params)) in statements_with_params(client).await? {
-                if t != sent && !before.contains_key(&n) && !ours.contains(&n) {
-                    self.kept.push(Kept {
-                        name: n.clone(),
-                        text: t,
-                        params,
-                    });
-                    ours.push(n);
-                }
-            }
-        }
-        Ok(found)
-    }
+/// How a statement behind a pooler with the caches off runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Raw {
+    /// Prepared and run in one transaction: it can return any type, and
+    /// Postgres takes it in a transaction block.
+    InTransaction,
+    /// `CALL`, whose procedure may end transactions, which it can't inside
+    /// one: prepared in a transaction of its own, for its `INOUT`
+    /// parameters' types, then run alone, watched.
+    Alone,
+    /// Anything else: a utility, whose result, if any, is of built-in
+    /// types, and which a transaction block may refuse, as it does
+    /// `VACUUM`. Run alone, watched.
+    Utility,
+}
 
-    /// Puts back each kept lookup statement this server session doesn't
-    /// have, naming it in `ours`; one another client left under that name
-    /// with other text would answer the driver's bind wrongly, so it's
-    /// refused.
-    async fn put_back(
-        &self,
-        client: &Client,
-        before: &HashMap<String, String>,
-        ours: &mut Vec<String>,
-    ) -> Result<(), Failed> {
-        let mut put = String::new();
-        for k in &self.kept {
-            match before.get(&k.name) {
-                Some(text) if *text == k.text => {}
-                Some(_) => {
-                    return Err(Failed::Refused(Error::Config {
-                        message: format!(
-                            "behind `pooler = \"transaction\"` with the caches off, a server \
-                             session already has a prepared statement named `{}` that isn't \
-                             the driver's type lookup: another client left it there",
-                            k.name
-                        )
-                        .into(),
-                    }));
-                }
-                None => {
-                    put.push_str(&format!(
-                        "PREPARE {}({}) AS {}; ",
-                        crate::reads::quote_ident(&k.name),
-                        k.params,
-                        k.text
-                    ));
-                    ours.push(k.name.clone());
-                }
-            }
-        }
-        if !put.is_empty() {
-            client.simple_query(&put).await?;
-        }
-        Ok(())
+/// How `text` runs, by its first word, after white space, comments, nested
+/// ones too, and opening parentheses.
+pub(crate) fn raw(text: &str) -> Raw {
+    let word = first_word(text);
+    let is = |words: &[&str]| words.iter().any(|w| word.eq_ignore_ascii_case(w));
+    if is(&[
+        "SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE", "FETCH",
+        "EXECUTE",
+    ]) {
+        Raw::InTransaction
+    } else if is(&["CALL"]) {
+        Raw::Alone
+    } else {
+        Raw::Utility
     }
 }
 
-/// Whether `text` is a statement `PREPARE` takes: its first word, after
-/// white space, comments and opening parentheses, is `SELECT`, `WITH`,
-/// `VALUES`, `TABLE`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`.
-fn preparable(text: &str) -> bool {
+fn first_word(text: &str) -> &str {
     let mut rest = text;
     loop {
-        let t = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-        if let Some(after) = t.strip_prefix("--") {
-            rest = after.split_once('\n').map_or("", |(_, r)| r);
-        } else if let Some(after) = t.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |(_, r)| r);
+        rest =
+            rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}' || c == '(');
+        if let Some(line) = rest.strip_prefix("--") {
+            rest = line.split_once(['\n', '\r']).map_or("", |(_, r)| r);
+        } else if rest.starts_with("/*") {
+            rest = after_comment(rest);
         } else {
-            rest = t;
-            break;
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(rest.len());
+            return &rest[..end];
         }
     }
-    let word: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .collect();
-    [
-        "SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE",
-    ]
-    .iter()
-    .any(|k| word.eq_ignore_ascii_case(k))
 }
 
-/// What a wrapped lookup does.
-enum Job<'a> {
-    /// Describes a statement, then looks up its result types.
-    Describe(&'a str, &'a [Type]),
-    /// Looks up result types a describe found.
-    Teach(&'a [(u32, String)]),
-}
-
-/// A statement's result types that aren't built in, by SQL `PREPARE` and
-/// `pg_prepared_statements`, each domain as its base.
-async fn result_types(
-    client: &Client,
-    text: &str,
-    params: &[Type],
-) -> Result<Vec<(u32, String)>, Failed> {
-    let name = format!(
-        "_morm_describe_{}",
-        DESCRIBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
-    let mut sql = format!("PREPARE {name}");
-    if !params.is_empty() {
-        sql.push('(');
-        for (i, t) in params.iter().enumerate() {
-            if i > 0 {
-                sql.push_str(", ");
+/// What follows the block comment `text` starts with, which holds any
+/// nested in it, as Postgres reads it; nothing when it's left open.
+fn after_comment(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let (mut at, mut depth) = (0, 0_usize);
+    while at + 1 < bytes.len() {
+        match &bytes[at..at + 2] {
+            b"/*" => depth += 1,
+            b"*/" => depth -= 1,
+            _ => {
+                at += 1;
+                continue;
             }
-            sql.push_str(&format!("{}.{}", t.schema(), t.name()));
         }
-        sql.push(')');
-    }
-    sql.push_str(" AS ");
-    sql.push_str(text);
-    // A statement `PREPARE` refuses anyway is a syntax error here, and in a
-    // failed transaction every statement is refused: the run itself
-    // reports either.
-    if let Err(e) = client.query_typed(&sql, &[]).await {
-        return Err(match e.code() {
-            Some(
-                &tokio_postgres::error::SqlState::SYNTAX_ERROR
-                | &tokio_postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION,
-            ) => Failed::Unpreparable,
-            _ => Failed::Pg(e),
-        });
-    }
-    let found = client
-        .query_typed(RESULT_TYPES, &[(&name as &(dyn ToSql + Sync), Type::TEXT)])
-        .await;
-    let gone = client.query_typed(&format!("DEALLOCATE {name}"), &[]).await;
-    let found = found?;
-    gone?;
-    let mut out = Vec::new();
-    for row in &found {
-        let oid: u32 = row.try_get(0)?;
-        let name: &str = row.try_get(1)?;
-        if Type::from_oid(oid).is_none() {
-            out.push((oid, name.to_owned()));
+        at += 2;
+        if depth == 0 {
+            return &text[at..];
         }
     }
-    Ok(out)
+    ""
 }
 
-/// Starts a pinned describe's transaction and lists the session's prepared
-/// statements by name, with their text.
-async fn statements(client: &Client) -> Result<HashMap<String, String>, tokio_postgres::Error> {
-    let sql = "BEGIN; SAVEPOINT morm_describe; \
-               SELECT name, statement FROM pg_catalog.pg_prepared_statements";
-    let mut out = HashMap::new();
-    for m in client.simple_query(sql).await? {
-        if let SimpleQueryMessage::Row(row) = m
-            && let (Some(name), Some(text)) = (row.get(0), row.get(1))
+/// What a run in a transaction of its own failed on.
+pub(crate) enum Failed {
+    /// The server refused a statement, or the connection was lost.
+    Pg(tokio_postgres::Error),
+    /// morm refused.
+    Refused(Error),
+}
+
+impl From<tokio_postgres::Error> for Failed {
+    fn from(e: tokio_postgres::Error) -> Self {
+        Failed::Pg(e)
+    }
+}
+
+/// What the driver has prepared for its own lookups on one connection behind
+/// a pooler with the caches off: each statement put back by name on a server
+/// session that lacks it, so it's there when the driver binds it. Empty
+/// anywhere else.
+#[derive(Default)]
+pub(crate) struct Types {
+    kept: Vec<Prepared>,
+}
+
+/// A statement prepared in a transaction of its own.
+pub(crate) struct Begun {
+    /// Dropped only after [`end`], which removes it by name: a row keeps its
+    /// statement, so the driver may close it long after the session is
+    /// another client's. Closing a name that isn't there does nothing.
+    pub(crate) statement: Statement,
+    /// Every statement the session must not keep.
+    names: Vec<String>,
+}
+
+/// The savepoint a failed prepare rolls back to, so the transaction can
+/// still list and remove what the driver prepared.
+const SAVEPOINT: &str = "morm_prepare";
+/// The savepoint the end of the transaction falls back to.
+const END: &str = "morm_end";
+
+impl Types {
+    /// Starts a transaction and prepares `text` in it through the driver,
+    /// which looks up each result type it doesn't know before it returns.
+    /// A failure has ended the transaction.
+    pub(crate) async fn begin(
+        &mut self,
+        client: &Client,
+        wire: &Wire,
+        text: &str,
+        params: &[Type],
+    ) -> Result<Begun, Failed> {
+        let start = format!(
+            "BEGIN; SAVEPOINT {SAVEPOINT}; \
+             SELECT name, statement FROM pg_catalog.pg_prepared_statements"
+        );
+        let mut before = HashMap::new();
+        let rows = match simple_rows(client, &start).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                // It may have failed after the `BEGIN`.
+                let _ = client.simple_query("ROLLBACK").await;
+                return Err(Failed::Pg(e));
+            }
+        };
+        for row in rows {
+            if let (Some(name), Some(text)) = (row.get(0), row.get(1)) {
+                before.insert(name.to_owned(), text.to_owned());
+            }
+        }
+        let mut names = Vec::new();
+        let prepared = self
+            .prepare(client, wire, text, params, &before, &mut names)
+            .await;
+        match prepared {
+            Ok(statement) => Ok(Begun { statement, names }),
+            Err(e) => {
+                let _ = remove(client, &names, false).await;
+                Err(e)
+            }
+        }
+    }
+
+    async fn prepare(
+        &mut self,
+        client: &Client,
+        wire: &Wire,
+        text: &str,
+        params: &[Type],
+        before: &HashMap<String, String>,
+        names: &mut Vec<String>,
+    ) -> Result<Statement, Failed> {
+        // Another client's statement under the name of one of the driver's
+        // would answer its bind wrongly.
+        if let Some(k) = self
+            .kept
+            .iter()
+            .find(|k| before.get(&k.name).is_some_and(|text| !is(text, k)))
         {
-            out.insert(name.to_owned(), text.to_owned());
+            return Err(Failed::Refused(Error::Config {
+                message: format!(
+                    "behind `pooler = \"transaction\"` with the caches off, a server session \
+                     already has a prepared statement named `{}` that isn't the driver's type \
+                     lookup: another client left it there",
+                    k.name
+                )
+                .into(),
+            }));
+        }
+        // The driver numbers each statement it prepares, so a name another
+        // client left on the session is passed by trying again, at most
+        // once for each.
+        let mut taken = before.len();
+        let mut put_back = false;
+        loop {
+            wire.record();
+            let result = client.prepare_typed(text, params).await;
+            let mut sent = wire.recorded();
+            let error = match result {
+                Ok(statement) => {
+                    names.extend(sent.iter().map(|p| p.name.clone()));
+                    // The first is `text`'s own.
+                    self.kept.extend(sent.drain(..).skip(1));
+                    return Ok(statement);
+                }
+                Err(e) => e,
+            };
+            // What the server took of them is on the session still: a
+            // rollback doesn't remove a statement.
+            let list = format!(
+                "ROLLBACK TO SAVEPOINT {SAVEPOINT}; \
+                 SELECT name FROM pg_catalog.pg_prepared_statements"
+            );
+            let Ok(there) = simple_rows(client, &list).await else {
+                return Err(Failed::Pg(error));
+            };
+            sent.retain(|p| {
+                !before.contains_key(&p.name) && there.iter().any(|r| r.get(0) == Some(&*p.name))
+            });
+            names.extend(sent.iter().map(|p| p.name.clone()));
+            self.kept
+                .extend(sent.into_iter().filter(|p| p.text != text));
+            let code = error.code();
+            if code == Some(&SqlState::INVALID_SQL_STATEMENT_NAME)
+                && !put_back
+                && !self.kept.is_empty()
+            {
+                put_back = true;
+                let mut sql = String::new();
+                for k in &self.kept {
+                    if !before.contains_key(&k.name) && !names.contains(&k.name) {
+                        // Each of the driver's lookups takes one OID.
+                        let name = quote_ident(&k.name);
+                        let _ = write!(sql, "PREPARE {name}(pg_catalog.oid) AS {}; ", k.text);
+                        names.push(k.name.clone());
+                    }
+                }
+                client.simple_query(&sql).await?;
+            } else if code == Some(&SqlState::DUPLICATE_PSTATEMENT) && taken > 0 {
+                taken -= 1;
+            } else {
+                return Err(Failed::Pg(error));
+            }
         }
     }
-    Ok(out)
 }
 
-/// The session's prepared statements by name, with their text and their
-/// parameter types as `PREPARE` lists them.
-async fn statements_with_params(
+/// Whether a server session's statement is the driver's lookup `k`: with
+/// its text, or put back by a `PREPARE`.
+fn is(text: &str, k: &Prepared) -> bool {
+    text == k.text || (text.starts_with("PREPARE ") && text.ends_with(&*k.text))
+}
+
+/// Ends a transaction [`Types::begin`] started, removing every statement it
+/// left on the session in the same message, so the pooler can't hand the
+/// session on between: with `COMMIT` when `commit`, else with `ROLLBACK`.
+/// The transaction is over whatever this returns.
+pub(crate) async fn end(
     client: &Client,
-) -> Result<Vec<(String, (String, String))>, tokio_postgres::Error> {
-    let sql = "SELECT name, statement, \
-               array_to_string(parameter_types::text[], ', ') \
-               FROM pg_catalog.pg_prepared_statements";
-    let mut out = Vec::new();
-    for m in client.simple_query(sql).await? {
-        if let SimpleQueryMessage::Row(row) = m
-            && let (Some(name), Some(text)) = (row.get(0), row.get(1))
-        {
-            let params = row.get(2).unwrap_or("").to_owned();
-            out.push((name.to_owned(), (text.to_owned(), params)));
+    begun: Begun,
+    commit: bool,
+) -> Result<(), tokio_postgres::Error> {
+    remove(client, &begun.names, commit).await
+}
+
+async fn remove(
+    client: &Client,
+    names: &[String],
+    commit: bool,
+) -> Result<(), tokio_postgres::Error> {
+    let (savepoint, start, last) = if commit {
+        (END, format!("SAVEPOINT {END}"), "COMMIT")
+    } else {
+        let start = format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}");
+        (SAVEPOINT, start, "ROLLBACK")
+    };
+    let sql = |start: &str, names: &mut dyn Iterator<Item = &String>| {
+        let mut sql = start.to_owned();
+        for name in names {
+            let _ = write!(sql, "; DEALLOCATE {}", quote_ident(name));
         }
+        let _ = write!(sql, "; {last}");
+        sql
+    };
+    let Err(error) = client.simple_query(&sql(&start, &mut names.iter())).await else {
+        return Ok(());
+    };
+    // Still in the transaction, so a `DEALLOCATE` failed, not the `COMMIT`:
+    // the SQL dropped the statements itself, as a function can. Only what's
+    // there is removed, and what the run did is kept.
+    let list = format!(
+        "ROLLBACK TO SAVEPOINT {savepoint}; SELECT name FROM pg_catalog.pg_prepared_statements"
+    );
+    let result = match simple_rows(client, &list).await {
+        Ok(there) => {
+            let mut left = names
+                .iter()
+                .filter(|n| there.iter().any(|row| row.get(0) == Some(&***n)));
+            let start = format!("RELEASE SAVEPOINT {savepoint}");
+            client.simple_query(&sql(&start, &mut left)).await.map(drop)
+        }
+        Err(_) => Err(error),
+    };
+    if result.is_err() {
+        // Nothing to end when the `COMMIT` failed: a warning.
+        let _ = client.simple_query("ROLLBACK").await;
     }
-    Ok(out)
+    result
+}
+
+async fn simple_rows(
+    client: &Client,
+    sql: &str,
+) -> Result<Vec<tokio_postgres::SimpleQueryRow>, tokio_postgres::Error> {
+    let messages = client.simple_query(sql).await?;
+    Ok(messages
+        .into_iter()
+        .filter_map(|m| match m {
+            SimpleQueryMessage::Row(row) => Some(row),
+            _ => None,
+        })
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::preparable;
+    use super::*;
 
     // covers: R-0716
     #[test]
-    fn only_a_statement_prepare_takes_is_described() {
+    fn a_statement_runs_by_its_first_word() {
         for text in [
             "SELECT 1",
             "  /* t */ -- x\n (select 1)",
+            "/* a /* b */ c */ SELECT 1",
+            "/* a /* b /* c */*/ */-- d\r\n/**/((SELECT 1))",
+            "/*/* x */*/SELECT 1",
             "WITH a AS (SELECT 1) SELECT * FROM a",
             "values (1)",
             "INSERT INTO t VALUES (1) RETURNING *",
@@ -649,20 +432,27 @@ mod tests {
             "DELETE FROM t",
             "MERGE INTO t USING s ON true WHEN MATCHED THEN DO NOTHING",
             "TABLE t",
+            "FETCH 100 FROM c",
+            "execute p(1)",
         ] {
-            assert!(preparable(text), "{text}");
+            assert_eq!(raw(text), Raw::InTransaction, "{text}");
         }
+        assert_eq!(raw("/* x */ call p(1)"), Raw::Alone);
         for text in [
             "BEGIN",
             "ROLLBACK",
             "LOCK TABLE r",
             "SET x = 1",
+            "VACUUM t",
             "EXPLAIN SELECT 1",
             "SHOW x",
             "",
             "/* open",
+            "/* a /* b */ SELECT 1",
+            "-- SELECT",
+            "SELECTED",
         ] {
-            assert!(!preparable(text), "{text}");
+            assert_eq!(raw(text), Raw::Utility, "{text}");
         }
     }
 }

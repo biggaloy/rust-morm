@@ -1203,7 +1203,9 @@ async fn a_capped_count_keeps_the_uncapped_counts_plan() {
         let db = &db;
         async move {
             let sql = format!(
-                "SELECT name, statement FROM pg_prepared_statements WHERE statement LIKE '%{tag} %'"
+                "SELECT name, statement FROM pg_prepared_statements \
+                 WHERE statement LIKE '%{tag} %' \
+                 AND statement NOT LIKE '%pg_prepared_statements%'"
             );
             let rows = session::rows(db, &sql).await.unwrap();
             assert_eq!(rows.len(), 1, "{tag}");
@@ -1240,9 +1242,9 @@ async fn a_capped_count_keeps_the_uncapped_counts_plan() {
 
 // An unnamed run whose result has a type the connection never looked up
 // returns, straight to Postgres, on a fresh connection, over 20,000 rows:
-// raw SQL with a column of an enum no model reads, described before it runs,
+// raw SQL with a column of an enum no model reads,
 // and a model's `.custom_plan()` read of a hand-written type read in binary
-// (`READ_AS = ""`), whose type the connection looks up first. Before S15-14
+// (`READ_AS = ""`), each prepared before it runs. Before S15-14
 // tokio-postgres looked each up mid-result and never returned.
 // covers: T-0349, R-0716, R-0393, R-1314
 #[tokio::test]

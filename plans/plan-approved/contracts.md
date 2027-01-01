@@ -53,8 +53,9 @@ pub trait Model: Sized + Send + Sync + 'static {
     // missing (rows read through from_row_named, which names it)
     #[doc(hidden)] fn __decoders(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
     #[doc(hidden)] fn __decoders_named(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
-    // S15-14: each read column's type, by __private::lookup_type, when it has no read cast,
-    // that the driver must know before an unnamed run; #[model] and #[view] write Some
+    // R-0716: each read column's type, by __private::lookup_type, when it has no read cast, so
+    // the type reaches the driver; behind a pooler with the caches off a read is refused when
+    // one isn't built in; #[model] and #[view] write Some
     #[doc(hidden)] const __LOOKUPS: Option<&'static [&'static str]> = None;
 }
 // One statement's choice, per field: its column's position and real type, kept with the
@@ -391,8 +392,10 @@ pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Resu
     // chosen before the first row; false (another model's choice) makes run choose again
     #[doc(hidden)] fn choose(&self, columns: &[tokio_postgres::Column]) -> __private::Choice { .. }
     #[doc(hidden)] fn chosen(&mut self, choice: &__private::Choice) -> bool { true }
-    // S15-14: a model's __LOOKUPS; None (raw SQL) makes an unnamed run describe it first
+    // R-0716: a model's __LOOKUPS; None (raw SQL) has an unnamed run behind a pooler with the
+    // caches off prepared and run in one transaction; and the table a model read names in errors
     #[doc(hidden)] fn lookups(&self) -> Option<&'static [&'static str]> { None }
+    #[doc(hidden)] fn table(&self) -> &'static str { "" }
 }
 // Step 15, hidden: KeyArg<K> also has type Args<'s>: Params and args(&self, carriers) -> Args,
 // each value as a convert::Field with its key column's carrier (from HasPk::__KEY), for one
@@ -626,7 +629,8 @@ pub enum Error {
                                                // and behind PgBouncer with pending entries off, on row D1. Otherwise the server's error is
                                                // returned as Error::Postgres, so .retry(n) stops (the stale-session machine, MA, MB, EQ3)
     UnknownEnumValue { type_name: &'static str, label: String },  // a label this binary's enum doesn't have
-    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong
+    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong; or a column whose type an
+                                               // unnamed run can't read behind a pooler with the caches off (R-0716)
     Config { message: Cow<'static, str> },     // naming the setting
     Connect(Box<tokio_postgres::Error>),
     ServerTooOld { version_num: u32 },         // the server's server_version_num, below 150000

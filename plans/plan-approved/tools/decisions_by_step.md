@@ -584,7 +584,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15's review 2 (2026-12-27) (names the step)
 - in text: Step 15's review 2 choices (2026-12-27) (names the step)
-- in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0716)
+- in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0716, T-0349)
 - in text: Test timing races (2027-01-01) (IDs here: R-0981, T-0311)
 - in text: Owner answers (2027-01-01) (IDs here: R-0981)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
@@ -700,7 +700,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-63 Decisions; 0 read, 63 in text.
+64 Decisions; 0 read, 64 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -764,6 +764,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's build part 2 (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's part 2 questions (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: T-0312)
+- in text: Step 14 merged (2026-12-26) (IDs here: R-1316)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks

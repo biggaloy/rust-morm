@@ -2,7 +2,7 @@
 //! (`READ_AS = ""`), as for an extension's type such as PostGIS's
 //! `geometry`: here the enum `mood`, whose binary form is its label. A
 //! column of it reaches the driver as that type, so the driver looks it up
-//! (S15-14).
+//! (R-0716).
 
 use bytes::BytesMut;
 use morm::{Fits, SqlType};

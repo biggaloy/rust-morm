@@ -1,0 +1,135 @@
+//! A proxy between morm and the test server that reads the protocol as it
+//! passes: it counts the round trips a call takes, and can stop a statement
+//! between its prepare and its run.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
+
+use crate::endpoints;
+
+/// What a proxy has seen, and where it stops.
+#[derive(Default)]
+struct Seen {
+    /// The requests the server has answered, a statement's close aside,
+    /// which nothing waits for.
+    answered: AtomicUsize,
+    /// The next `Bind` of a statement with a name is held back.
+    hold: AtomicBool,
+    held: Notify,
+    go: Notify,
+}
+
+/// A proxy to the target server, over TCP with no TLS, until it drops.
+pub struct Proxy {
+    /// Where morm connects, on 127.0.0.1.
+    pub port: u16,
+    seen: Arc<Seen>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Reads one message: its tag, unless it's the startup packet, its length
+/// and its body.
+async fn message(from: &mut (impl AsyncRead + Unpin), tagged: bool) -> Option<Vec<u8>> {
+    let head = if tagged { 5 } else { 4 };
+    let mut out = vec![0; head];
+    from.read_exact(&mut out).await.ok()?;
+    let len = u32::from_be_bytes(out[head - 4..].try_into().unwrap()) as usize;
+    out.resize(head + len - 4, 0);
+    from.read_exact(&mut out[head..]).await.ok()?;
+    Some(out)
+}
+
+async fn to_server(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    seen: Arc<Seen>,
+) {
+    let mut tagged = false;
+    while let Some(m) = message(&mut from, tagged).await {
+        tagged = true;
+        // The unnamed portal, then a statement's name.
+        if m[0] == b'B' && m[5] == 0 && m[6] != 0 && seen.hold.swap(false, Ordering::SeqCst) {
+            seen.held.notify_one();
+            seen.go.notified().await;
+        }
+        if to.write_all(&m).await.is_err() {
+            break;
+        }
+    }
+    let _ = to.shutdown().await;
+}
+
+async fn to_client(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    seen: Arc<Seen>,
+) {
+    let mut before = 0;
+    while let Some(m) = message(&mut from, true).await {
+        if m[0] == b'Z' && before != b'3' {
+            seen.answered.fetch_add(1, Ordering::SeqCst);
+        }
+        before = m[0];
+        if to.write_all(&m).await.is_err() {
+            break;
+        }
+    }
+    let _ = to.shutdown().await;
+}
+
+impl Proxy {
+    /// Starts one to the target server.
+    pub async fn start() -> Proxy {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Seen::default());
+        let task = tokio::spawn({
+            let seen = Arc::clone(&seen);
+            async move {
+                while let Ok((client, _)) = listener.accept().await {
+                    let (host, port) = &endpoints().tcp;
+                    let server = TcpStream::connect((host.as_str(), *port)).await.unwrap();
+                    let _ = (client.set_nodelay(true), server.set_nodelay(true));
+                    let (cr, cw) = client.into_split();
+                    let (sr, sw) = server.into_split();
+                    tokio::spawn(to_server(cr, sw, Arc::clone(&seen)));
+                    tokio::spawn(to_client(sr, cw, Arc::clone(&seen)));
+                }
+            }
+        });
+        Proxy { port, seen, task }
+    }
+
+    /// The round trips `call` takes, with its result.
+    pub async fn trips<T>(&self, call: impl Future<Output = T>) -> (T, usize) {
+        let before = self.seen.answered.load(Ordering::SeqCst);
+        let out = call.await;
+        (out, self.seen.answered.load(Ordering::SeqCst) - before)
+    }
+
+    /// Runs `call`, and `meanwhile` once `call`'s next prepared statement
+    /// has been prepared and is about to run.
+    pub async fn between<T, U>(
+        &self,
+        call: impl Future<Output = T>,
+        meanwhile: impl Future<Output = U>,
+    ) -> (T, U) {
+        self.seen.hold.store(true, Ordering::SeqCst);
+        tokio::join!(call, async {
+            self.seen.held.notified().await;
+            let out = meanwhile.await;
+            self.seen.go.notify_one();
+            out
+        })
+    }
+}
+
+impl Drop for Proxy {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}

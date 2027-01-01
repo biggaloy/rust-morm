@@ -47,7 +47,7 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 # Step 04: the test models implement Serialize, as every field type must.
 serde = "1"
 serde_json = "1.0.157"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-postgres = "0.7"
 trybuild = { version = "1", optional = true }
 # The time crate's types, morm's default timestamps (R-0049, R-0186); already

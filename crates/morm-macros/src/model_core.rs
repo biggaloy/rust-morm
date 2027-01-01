@@ -1659,9 +1659,9 @@ fn read_as(col: &ColDef) -> TokenStream {
     }
 }
 
-/// `Model::__LOOKUPS` (S15-14): each read column's type the driver must
-/// know before an unnamed run reads rows, its column type when the column
-/// has no read cast, else `""`; a built-in one is skipped when it's read.
+/// `Model::__LOOKUPS` (R-0716): each read column's type that reaches the
+/// driver as it is, its column type when the column has no read cast, else
+/// `""`; a built-in one is skipped when it's read.
 pub(crate) fn lookups<'a>(cols: impl Iterator<Item = &'a ColDef>) -> TokenStream {
     let each = cols.map(|col| {
         let t = sql_type(col);

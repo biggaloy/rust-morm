@@ -68,8 +68,10 @@ pub(crate) struct Slot {
     _entry: TaskEntry,
     /// Its two statement caches and shape table (R-0703, R-0707).
     pub(crate) caches: crate::exec::Caches,
-    /// The result types the driver knows on it, looked up before an
-    /// unnamed run reads rows (S15-14).
+    /// What its messages are watched for, behind a pooler with the caches
+    /// off: the driver's own type lookup (S15-19).
+    pub(crate) wire: Option<Arc<crate::wire::Wire>>,
+    /// The result types the driver has looked up on it, in that mode.
     pub(crate) types: crate::lookup::Types,
     /// What the stale-session machine keeps for it: when it opened, what
     /// it opened under, and the two generations it last saw (R-1270).
@@ -249,15 +251,6 @@ impl Manager {
             None
         };
         let under = open_read.as_ref().map(OpenedUnder::from_read);
-        // S15-14: every model's types met so far, looked up when the
-        // connection opens, so an unnamed run never looks one up mid-result.
-        // Behind a pooler with the caches off such a model is refused.
-        let mut types = crate::lookup::Types::default();
-        if !cfg.pooled || cfg.marker {
-            types
-                .at_open(&link.client, self.machine.marker_text().as_deref())
-                .await;
-        }
         {
             let mut opens = self.opens.lock().unwrap_or_else(|e| e.into_inner());
             if opens.len() == OPENS {
@@ -273,8 +266,9 @@ impl Manager {
             tcp: link.tcp,
             peer: link.peer,
             watch: link.watch,
+            wire: link.wire,
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
-            types,
+            types: crate::lookup::Types::default(),
             stale: self.machine.conn_state(under),
             open_read,
             queries: 0,
@@ -509,11 +503,12 @@ impl Pool {
     /// The pool with its settings checked and no connection open.
     pub(crate) fn build(opened: Opened, config: Arc<Config>, rule: Option<Rule>) -> Result<Pool> {
         let limits = limits(&opened)?;
-        let connector =
-            Connector::new(opened.connection.clone())?.waiting_up_to(opened.pool.wait_timeout);
         let settings = &opened.pool;
         let pooled = opened.connection.pooler == Pooler::Transaction;
         let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
+        let connector = Connector::new(opened.connection.clone())?
+            .waiting_up_to(opened.pool.wait_timeout)
+            .watching(pooled && !caches_on);
         let machine = Arc::new(Machine::new(stale::Cfg {
             pooled,
             marker: pooled && caches_on,

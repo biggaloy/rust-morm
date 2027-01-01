@@ -43,6 +43,7 @@ mod time_types;
 mod tls;
 mod types;
 mod values;
+mod wire;
 
 // So `::morm::..`, the paths #[model] writes, resolve in morm's own tests.
 extern crate self as morm;

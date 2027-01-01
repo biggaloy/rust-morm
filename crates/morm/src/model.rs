@@ -38,11 +38,13 @@ pub trait Model: Sized + Send + Sync + 'static {
     /// field through it (R-0434). Not public API.
     #[doc(hidden)]
     const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
-    /// Each read column's type that the driver must know before an unnamed
-    /// run reads rows, as a cast: its column type when it has no read cast,
-    /// else `""`; a built-in one needs nothing (S15-14). `#[model]` and
-    /// `#[view]` write `Some`; `None`, for a model written by hand, makes
-    /// an unnamed run describe its statement first. Not public API.
+    /// Each read column's type that reaches the driver as it is, as a cast:
+    /// its column type when it has no read cast, else `""`. Behind a pooler
+    /// with the caches off a read is refused when one isn't built in, and
+    /// takes one round trip otherwise (R-0716, R-1314). `#[model]` and
+    /// `#[view]` write `Some`; `None`, for a model written by hand, has the
+    /// read prepared and run in a transaction there, as raw SQL is. Not
+    /// public API.
     #[doc(hidden)]
     const __LOOKUPS: Option<&'static [&'static str]> = None;
     /// The statement's choice of decoders (R-1309), made once from the
