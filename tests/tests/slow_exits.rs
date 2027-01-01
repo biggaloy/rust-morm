@@ -825,7 +825,7 @@ async fn a_pool_opened_again_waits_for_the_closed_ones_share_and_gets_its_max() 
 
 // covers: R-0643, R-0653, T-0311
 #[tokio::test]
-async fn too_many_clients_is_retried_within_the_same_wait_timeout() {
+async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_comes_back() {
     let s = setup("one_wait_53300").await;
     let admin = s.client().await;
     let role = "morm_exits_limited";
@@ -835,12 +835,13 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout() {
     ] {
         morm_tests::simple_rows(&admin, &sql).await;
     }
-    let user = morm_tests::endpoints().user.clone();
-    s.file(
-        &s.config("max = 1\nmax_queries = 1\nwait_timeout = \"4s\"\n")
-            .replace(&format!("user = \"{user}\""), &format!("user = \"{role}\"")),
-    );
-    let db = Db::connect().await.unwrap();
+    let user = format!("user = \"{}\"", morm_tests::endpoints().user);
+    let connect = async |pool: &str| {
+        let config = s.config(pool);
+        s.file(&config.replace(&user, &format!("user = \"{role}\"")));
+        Db::connect().await.unwrap()
+    };
+    let db = connect("max = 1\nmax_queries = 1\nwait_timeout = \"4s\"\n").await;
     let gate = Gate::new(s.client().await);
     gate.close().await;
     let sql = format!("SELECT 1 FROM {}", Gate::WAIT);
@@ -866,6 +867,27 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout() {
     };
     assert_eq!(e.code().map(|c| c.code()), Some("53300"), "{e}");
     assert!(waited < Duration::from_millis(5500), "{waited:?}");
+    drop(db);
+    // While it retries, it takes a connection that comes back.
+    let limit = format!("ALTER ROLE {role} CONNECTION LIMIT 1");
+    morm_tests::simple_rows(&admin, &limit).await;
+    wait::until("the role's sessions gone", async || {
+        count(&s, &admin).await == 0
+    })
+    .await;
+    let db = connect("max = 2\nwait_timeout = \"60s\"\n").await;
+    gate.close().await;
+    let sql = format!("SELECT pg_backend_pid() FROM {}", Gate::WAIT);
+    let mut busy = Box::pin(session::rows(&db, &sql));
+    tokio::select! {
+        r = &mut busy => panic!("before the gate: {r:?}"),
+        () = gate.reached(1) => {}
+    }
+    let mut next = Box::pin(pid(&db));
+    still_waits("a call with no room on the server", next.as_mut()).await;
+    gate.open().await;
+    let came_back: i32 = busy.await.unwrap()[0].get(0);
+    assert_eq!(wait::within("it", next).await.unwrap(), came_back);
     drop(db);
     wait::until("the role's sessions gone", async || {
         count(&s, &admin).await == 0

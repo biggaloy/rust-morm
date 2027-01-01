@@ -202,12 +202,11 @@ impl managed::Manager for Manager {
         let deadline = DEADLINE
             .try_with(|d| *d)
             .unwrap_or_else(|_| places::after(self.wait_timeout));
-        let usable = |free: Free| {
-            let mut slot = free.slot();
-            self.usable(&mut slot).is_ok().then_some(slot)
-        };
-        match self.places.take(deadline, || self.idle(), usable).await? {
-            Got::Place(place) => self.open_slot(Some(deadline), place).await,
+        let got = self
+            .places
+            .take(deadline, || self.idle(), |free| self.take_over(free));
+        match got.await? {
+            Got::Place(place) => self.open_slot(Retry::Checkout(deadline), place).await,
             Got::Back(slot) => Ok(slot),
         }
     }
@@ -221,22 +220,26 @@ impl managed::Manager for Manager {
     }
 }
 
+/// What an open does when the server has no slot left ("too many clients",
+/// `53300`).
+#[derive(Clone, Copy)]
+pub(crate) enum Retry {
+    /// Returns the error at once, as a replacement beside an old connection
+    /// does (R-0981).
+    No,
+    /// Tries again until then, with a short backoff (R-0653).
+    Until(tokio::time::Instant),
+    /// The same, for a checkout: before each try it takes an idle connection
+    /// instead, if one came back meanwhile (R-0643).
+    Checkout(tokio::time::Instant),
+}
+
 /// A connection that came back to the pool while a call waited for one.
 pub(crate) enum Free {
     /// As its user gave it back: dropping it puts it with the idle ones.
     Returned(Object<Manager>),
     /// Taken from the idle ones.
     Idle(Slot),
-}
-
-impl Free {
-    /// Out of the pool, for the waiting call to put in its own slot.
-    fn slot(self) -> Slot {
-        match self {
-            Free::Returned(object) => Object::take(object),
-            Free::Idle(slot) => slot,
-        }
-    }
 }
 
 impl Manager {
@@ -246,6 +249,16 @@ impl Manager {
         let mut found = false;
         let mut out = pool.retain(|_, _| std::mem::replace(&mut found, true));
         out.removed.pop().map(Free::Idle)
+    }
+
+    /// Takes one that came back out of the pool, for the call to put in its
+    /// own slot, or closes it when it can't be handed out.
+    fn take_over(&self, free: Free) -> Option<Slot> {
+        let mut slot = match free {
+            Free::Returned(object) => Object::take(object),
+            Free::Idle(slot) => slot,
+        };
+        self.usable(&mut slot).is_ok().then_some(slot)
     }
 
     /// Whether a pooled connection can be handed out, or why it can't.
@@ -277,30 +290,33 @@ impl Manager {
         }
     }
 
-    /// Opens a connection in `place`. With `retry`, when the server has no
-    /// slot left ("too many clients", `53300`) it retries with a short
-    /// backoff until then (R-0653); without, as for a replacement
-    /// beside an old connection, `53300` returns at once (R-0981). In a pool
-    /// that reaches several servers straight to Postgres it reads `<n>` on
-    /// the connection before any call runs on it, R-0981's read at open, and
-    /// the open fails if that read does. One that fails or is dropped counts
-    /// as a connection that closed then: its place, and the extra on it, are
-    /// kept until its server process has ended, at most `wait_timeout`.
-    pub(crate) async fn open_slot(
-        &self,
-        retry: Option<tokio::time::Instant>,
-        place: SlotPlace,
-    ) -> Result<Slot> {
+    /// Opens a connection in `place`, with `retry` for "too many clients". In
+    /// a pool that reaches several servers straight to Postgres it reads
+    /// `<n>` on the connection before any call runs on it, R-0981's read at
+    /// open, and the open fails if that read does. One that fails or is
+    /// dropped counts as a connection that closed then: its place, and the
+    /// extra on it, are kept until its server process has ended, at most
+    /// `wait_timeout`.
+    pub(crate) async fn open_slot(&self, retry: Retry, place: SlotPlace) -> Result<Slot> {
+        let (until, checkout) = match retry {
+            Retry::No => (None, false),
+            Retry::Until(until) => (Some(until), false),
+            Retry::Checkout(until) => (Some(until), true),
+        };
         let mut pause = FIRST_PAUSE;
         let link = loop {
             match self.connector.open_in(place.place()).await {
                 Ok(link) => break link,
                 Err(e)
                     if too_many_clients(&e)
-                        && retry
+                        && until
                             .is_some_and(|until| tokio::time::Instant::now() + pause < until) =>
                 {
                     tokio::time::sleep(pause).await;
+                    let mut idle = std::iter::from_fn(|| checkout.then(|| self.idle())?);
+                    if let Some(slot) = idle.find_map(|free| self.take_over(free)) {
+                        return Ok(slot);
+                    }
                     pause = (pause * 2).min(MAX_PAUSE);
                 }
                 Err(e) => return Err(e),
