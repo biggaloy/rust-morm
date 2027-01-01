@@ -10,3 +10,7 @@
 - probe36.rs = probes, run.sh tree ver filter; out-base-*.txt / out-proto-*.txt results
 - PROTOTYPE WORKS (18.6/1.26.1): pooled == direct in every probe. tree .claude/scratch/proto; also pushed to branch wip/cached-types-design (on top of 2f623d95)
 - b probes (race, evict, big, off, stress) done on 15-18; stress 0 wrong in proto vs ~1300 base
+- suites on base vs proto: suite-pooler-{s15,proto}.txt; then direct suites; then casts.sql, bench
+- Fix 4 landed on step-15-reads (b834826c): raw runs are unnamed via wire.rs `unname`, run through query_typed, wire always on behind pooler -> S15-28..31 closed there. My design then only needs cached named runs (prepared_run). Port prototype to tree `proto4` from b834826c and rerun probes.
+- casts: index-only scan kept; ORDER BY "n" sorts by cast output when type differs (index lost); explicit casts silently round (2.5::int4=3), timestamptz::date. Guard `(ARRAY[n]=NULL::int4[]) IS NOT TRUE` folds away at plan, 42883 at parse, works on 15-18; only own select lists.
+- suites: pooler suites pass on proto (18). d_big cap -> SchemaChanged once, then right.

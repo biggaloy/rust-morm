@@ -1,0 +1,25 @@
+warning: unused macro definition: `model_all`
+   --> tests/tests/probe36b.rs:102:14
+    |
+102 | macro_rules! model_all {
+    |              ^^^^^^^^^
+    |
+    = note: `#[warn(unused_macros)]` (part of `#[warn(unused)]`) on by default
+
+
+running 6 tests
+race None | before 2x [v=float8:7.0] | held run [v=int8:7] | next [v=int8:7]
+race Statement | before 2x [v=float8:7.0] | held run [v=float8:3.5e-323] | next [v=float8:3.5e-323]
+.S15-29 after 900 raw | before 18x 7.0 | after 36x error deserializing column 1
+.big 8 MB | before [v=float8:7.0,id=int8:1]*8000 [v=float8:7.0,pad=tet:]*8000 | after 3x [v=float8:3.5e-323,pad=tet:]*8000
+big 40 MB | before [v=float8:7.0,id=int8:1]*40000 [v=float8:7.0,pad=tet:]*40000 | after 3x [v=int8:7,pad=tet:]*40000
+.sessions still holding it | before 9x [v=float8:7.0] | after 12x [v=int8:7]
+.off | raw float->bigint | before 3x [v=float8:7.0] | after 6x [v=int8:7]
+off | model get float->bigint | before 6x 7.0 | after 6x error deserializing column 1
+.   WRONG SELECT * FROM q36_x WHERE id < 50 Statement [("id", Int8), ("a", Int4), ("v", Int8)] int8:1
+   WRONG SELECT * FROM q36_x WHERE id < 50 Statement [("id", Int8), ("a", Int4), ("v", Int8)] int8:1
+   WRONG SELECT * FROM q36_x WHERE id < 50 Statement [("id", Int8), ("a", Int4), ("v", Int8)] int8:1
+stress chop 0 | 49 changes | right 34548 | WRONG 4497 | errors {} | inserts answered 9760 rows 9760
+.
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.11s
+

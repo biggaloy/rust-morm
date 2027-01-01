@@ -13,6 +13,12 @@ use tokio_postgres::Statement;
 /// The most a run whose types changed keeps in memory.
 pub(crate) const CAP: usize = 16 << 20;
 
+/// For the prototype's tests: another bound.
+fn cap() -> usize {
+    static C: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *C.get_or_init(|| std::env::var("P36_CAP").ok().and_then(|c| c.parse().ok()).unwrap_or(CAP))
+}
+
 /// Follows one direction's messages by their headers.
 #[derive(Default)]
 struct Track {
@@ -93,7 +99,6 @@ enum Run {
     Answer(Changed, u32),
 }
 
-impl Run { fn name(&self) -> &str { match self { Run::Off=>"off",Run::Armed(_)=>"armed",Run::Binding(..)=>"binding",Run::Sent(..)=>"sent",Run::Capture(_)=>"capture",Run::Done(_)=>"done",Run::Replay(_)=>"replay",Run::Swallow(_)=>"swallow",Run::Answer(..)=>"answer" } } }
 
 #[derive(Default)]
 struct State {
@@ -217,7 +222,6 @@ impl State {
             let (now, rest) = buf.split_at(n);
             buf = rest;
             if let Step::Head(tag) = step {
-                if std::env::var_os("HOOKLOG").is_some() { eprintln!("  send {} due {} run {}", tag as char, self.due, self.run.name()); }
                 self.run = match std::mem::take(&mut self.run) {
                     Run::Armed(s) if tag == b'B' => Run::Binding(s, self.due),
                     Run::Replay(c) if tag == b'P' => Run::Swallow(c),
@@ -251,7 +255,9 @@ impl State {
         while !buf.is_empty() {
             let (n, step) = self.inn.step(buf);
             buf = &buf[n..];
-            if let Step::Head(b'Z') = step {
+            // Counted once whole: its last byte may come later, when the
+            // next run is armed.
+            if self.inn.tag == b'Z' && self.inn.left == 0 && !matches!(step, Step::More) {
                 self.due = self.due.saturating_sub(1);
             }
         }
@@ -274,7 +280,6 @@ impl State {
             }
             // A whole message.
             let tag = self.inn.tag;
-            if std::env::var_os("HOOKLOG").is_some() { eprintln!("  got {} due {} run {}", tag as char, self.due, self.run.name()); }
             let mut pass = true;
             if tag == b'Z' {
                 self.due = self.due.saturating_sub(1);
@@ -303,7 +308,7 @@ impl State {
                 Run::Capture(mut c) => match tag {
                     b'D' => {
                         pass = false;
-                        if c.over || c.raw.len() + self.hold.len() > CAP {
+                        if c.over || c.raw.len() + self.hold.len() > cap() {
                             c.over = true;
                             c.raw = BytesMut::new();
                         } else {
