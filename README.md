@@ -211,6 +211,8 @@ What a statement costs on an open connection, in round trips:
 
 The second round trip of an uncached run is a prepare: the driver learns every result type from it before any row arrives. If a column's type changes between the two, morm does both once more.
 
+Behind a PgBouncer that keeps no prepared statements, 1.20.1 and older or any with `max_prepared_statements = 0`, set both `statement_cache` and `shape_cache` to `0`. With them on, cached statements and raw SQL alike fail there with `26000`, `prepared statement "s1" does not exist`.
+
 > **`[lint] accept` silences a `lint` finding.** `mgr lint` leaves out each finding whose key, `<rule>:<subject>` as it prints them, `[lint] accept` in `morm.toml` lists, such as `"redundant-index:public.orders.orders_customer"`.
 >
 > - **When it's right:** when you've looked at the finding and the risk is one you mean to take, such as a rewrite of a table you know is quiet when it runs.
