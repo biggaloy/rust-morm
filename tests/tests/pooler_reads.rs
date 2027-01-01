@@ -13,7 +13,8 @@
 
 use std::collections::BTreeSet;
 
-use morm::{Conn, Db, PgComposite, PgDomain, PgEnum, model};
+use morm::{Cache, Conn, Db, PgComposite, PgDomain, PgEnum, model};
+use morm_tests::proxy::Proxy;
 use morm_tests::session;
 use morm_tests::{connect_to, simple_rows, target};
 use tokio::sync::Mutex;
@@ -97,6 +98,52 @@ fn no_prepared() -> (String, String, &'static str) {
     )
 }
 
+/// A PgBouncer, and how morm's caches are set behind it.
+struct Setup {
+    host: String,
+    port: String,
+    caches: bool,
+    which: &'static str,
+}
+
+impl Setup {
+    /// Every one this run can reach: 1.20.1 with the caches off; or 1.26.1,
+    /// keeping no prepared statements with the caches off, and keeping them
+    /// with the caches off and on.
+    fn all() -> Vec<Setup> {
+        let (host, port, which) = no_prepared();
+        let mut all = vec![Setup {
+            host,
+            port,
+            caches: false,
+            which,
+        }];
+        if !caches_off() {
+            let (host, port) = target_address();
+            for (caches, which) in [(false, "1.26.1, caches off"), (true, "1.26.1, caches on")] {
+                all.push(Setup {
+                    host: host.clone(),
+                    port: port.clone(),
+                    caches,
+                    which,
+                });
+            }
+        }
+        all
+    }
+
+    async fn pool(&self) -> Db {
+        pool(&self.host, &self.port, self.caches, 1).await
+    }
+
+    /// A pool of one connection through a proxy to it.
+    async fn proxied(&self) -> (Proxy, Db) {
+        let proxy = Proxy::to(&self.host, self.port.parse().unwrap()).await;
+        let db = pool("127.0.0.1", &proxy.port.to_string(), self.caches, 1).await;
+        (proxy, db)
+    }
+}
+
 /// The host and port of `MORM_TEST_DSN`.
 fn target_address() -> (String, String) {
     let dsn = &target().dsn;
@@ -141,6 +188,16 @@ impl Held {
         let out = call.await;
         *pid = Held::take(client).await;
         (out, free)
+    }
+
+    /// Gives session `i` back.
+    async fn free(&self, i: usize) {
+        simple_rows(&self.0[i].0, "COMMIT").await;
+    }
+
+    /// Takes the one free session back, which must be `i`'s.
+    async fn retake(&self, i: usize) {
+        assert_eq!(Held::take(&self.0[i].0).await, self.0[i].1, "session {i}");
     }
 
     /// Gives every session back as it is. A client that just left would have
@@ -721,4 +778,290 @@ async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
         }
     }
     simple_rows(&d, "DROP TABLE p15_tagged; DROP TYPE p15_label").await;
+}
+
+/// How many times the server said a prepared statement isn't there.
+fn missing_statements() -> usize {
+    let log = morm_tests::server_log();
+    let missing = |l: &&str| l.contains("prepared statement") && l.contains("does not exist");
+    log.lines().filter(missing).count()
+}
+
+// Raw SQL through each PgBouncer, the caches off and on, before and after a
+// column is added and another changes type: every run is right, on every
+// server session and from a pool opened after, `SELECT *` and a write's
+// `RETURNING *` alike, though 1.26.1 still has the statement it planned for
+// an earlier run of a cached read. Each takes the round trips the README
+// says, and the server never reports a missing statement. Before S15-28's
+// fix every run after the change failed with `0A000` behind 1.26.1 with the
+// caches off, and each took six round trips there.
+// covers: T-0350, R-0716
+#[tokio::test]
+async fn raw_sql_survives_a_schema_change_behind_every_pgbouncer() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    for setup in Setup::all() {
+        let which = setup.which;
+        simple_rows(
+            &d,
+            "DROP TABLE IF EXISTS p15_raw;
+             CREATE TABLE p15_raw (id int8, n int4 NOT NULL DEFAULT 7);
+             INSERT INTO p15_raw VALUES (1)",
+        )
+        .await;
+        let missing = missing_statements();
+        let (proxy, db) = setup.proxied().await;
+        let trips = if setup.caches { 2 } else { 4 };
+        let read = "SELECT * FROM p15_raw WHERE id = 1";
+        let write = "INSERT INTO p15_raw(id) VALUES (2) RETURNING *";
+        let check = async |db: &Db, columns: usize, n: &str| {
+            let mut held = Held::all(&setup.host, &setup.port).await;
+            for i in 0..6 {
+                for sql in [read, write] {
+                    let (rows, _) = held.only(i, proxy.trips(raw_rows(db, sql, which))).await;
+                    let (rows, took) = rows;
+                    assert_eq!(rows.len(), 1, "{which}: {sql}");
+                    assert_eq!(rows[0].columns().len(), columns, "{which}: {sql}");
+                    assert_eq!(rows[0].columns()[1].type_().name(), n, "{which}: {sql}");
+                    assert_eq!(took, trips, "{which}: {sql}");
+                }
+            }
+            held.let_go().await;
+        };
+        check(&db, 2, "int4").await;
+        simple_rows(&d, "ALTER TABLE p15_raw ADD more text").await;
+        check(&db, 3, "int4").await;
+        simple_rows(&d, "ALTER TABLE p15_raw ALTER n TYPE int8").await;
+        check(&db, 3, "int8").await;
+        db.close().await;
+        let later = pool("127.0.0.1", &proxy.port.to_string(), setup.caches, 1).await;
+        check(&later, 3, "int8").await;
+        later.close().await;
+        assert_eq!(missing_statements(), missing, "{which}");
+    }
+    simple_rows(&d, "DROP TABLE p15_raw").await;
+}
+
+/// Two numbers whose columns change type under a cached read.
+#[model(table = "p15_num")]
+pub struct P15Num {
+    #[col(pk)]
+    pub id: i64,
+    pub n: i32,
+    pub x: f64,
+}
+
+// An app's cached statement keeps its place on every server session through
+// 900 raw statements, all different, and as many unnamed runs of morm's own:
+// PgBouncer keeps 200 on a session, and none of these takes one. So a type
+// changed after them is still met as `0A000`, which has the statement
+// prepared again: an integer widened is read right every time, and a number
+// that's no longer a float is an error every time, never another number.
+// Before S15-29's fix the raw runs pushed the statement out, PgBouncer
+// prepared it afresh, and every read decoded by the old type.
+// covers: T-0350, R-0716
+#[tokio::test]
+async fn raw_sql_pushes_no_cached_statement_out_of_pgbouncer() {
+    if caches_off() {
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    let setup = Setup::all().pop().unwrap();
+    assert!(setup.caches);
+    for change in ["n TYPE int8", "x TYPE int8"] {
+        simple_rows(
+            &d,
+            "DROP TABLE IF EXISTS p15_num;
+             CREATE TABLE p15_num (id int8 PRIMARY KEY, n int4 NOT NULL, x float8 NOT NULL);
+             INSERT INTO p15_num VALUES (1, 5, 7)",
+        )
+        .await;
+        let db = setup.pool().await;
+        let mut held = Held::all(&setup.host, &setup.port).await;
+        for i in 0..SERVER_POOL {
+            for _ in 0..2 {
+                let (one, _) = held.only(i, db.get::<P15Num>(1)).await;
+                assert_eq!(one.unwrap().unwrap().n, 5);
+            }
+        }
+        held.let_go().await;
+        for i in 0..900 {
+            assert_eq!(
+                session::one(&db, &format!("SELECT {i} AS a{i}")).await,
+                i.to_string()
+            );
+            if i % 10 == 0 {
+                let q = db.select::<P15Num>().filter().custom_plan();
+                assert_eq!(q.all().fetch().await.unwrap()[0].n, 5);
+            }
+        }
+        // Each session has it, and nothing of the runs above.
+        let mut held = Held::all(&setup.host, &setup.port).await;
+        for i in 0..SERVER_POOL {
+            let sql = "SELECT count(*) FILTER (WHERE statement LIKE '%\"p15_num\"%'),
+                              count(*) FILTER (WHERE statement LIKE 'SELECT % AS a%')
+                       FROM pg_prepared_statements";
+            let (rows, _) = held.only(i, raw_rows(&db, sql, setup.which)).await;
+            let found: (i64, i64) = (rows[0].get(0), rows[0].get(1));
+            assert_eq!(found, (1, 0), "{change}: session {i}");
+        }
+        held.let_go().await;
+        simple_rows(&d, &format!("ALTER TABLE p15_num ALTER {change}")).await;
+        for _ in 0..40 {
+            match (change, db.get::<P15Num>(1).await) {
+                ("n TYPE int8", Ok(Some(one))) => assert_eq!((one.n, one.x), (5, 7.0)),
+                ("x TYPE int8", Err(morm::Error::Postgres(e))) => {
+                    assert!(e.to_string().contains("column"), "{e}");
+                }
+                (_, other) => panic!("{change}: {:?}", other.map(|o| o.map(|r| (r.n, r.x)))),
+            }
+        }
+        db.close().await;
+    }
+    simple_rows(&d, "DROP TABLE p15_num").await;
+}
+
+// A type changed between an unnamed run's describe and its run, which then
+// reaches another server session: with the caches on, each value is read by
+// the type it has now, and a type this connection has never met is an error
+// naming the column, after which the same call reads it. With them off both
+// are on one session in one transaction, whose lock has the change wait.
+// Before S15-30's fix the second session prepared the text afresh, and the
+// bytes of a `bigint` were read as a `double precision`.
+// covers: T-0350, R-0716
+#[tokio::test]
+async fn a_type_changed_while_a_run_moves_to_another_session_is_read_by_the_new_one() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    simple_rows(
+        &d,
+        "CREATE EXTENSION IF NOT EXISTS citext SCHEMA public; SET lock_timeout = '300ms'",
+    )
+    .await;
+    for setup in Setup::all() {
+        let (proxy, db) = setup.proxied().await;
+        for (from, value, to, using) in [
+            ("float8", "42", "int8", "a::int8"),
+            (
+                "time",
+                "'03:04:05'",
+                "timestamptz",
+                "'2001-02-03 04:05:06+00'",
+            ),
+            ("text", "'x'", "public.citext", "a::public.citext"),
+        ] {
+            let which = format!("{}, {from} to {to}", setup.which);
+            simple_rows(
+                &d,
+                &format!(
+                    "DROP TABLE IF EXISTS p15_moved; CREATE TABLE p15_moved (a {from});
+                     INSERT INTO p15_moved VALUES ({value})"
+                ),
+            )
+            .await;
+            let sql = "SELECT a, pg_backend_pid() FROM p15_moved";
+            let held = Held::all(&setup.host, &setup.port).await;
+            held.free(0).await;
+            let alter = format!("ALTER TABLE p15_moved ALTER a TYPE {to} USING {using}");
+            let meanwhile = async {
+                let altered = d.simple_query(&alter).await.map(drop);
+                if setup.caches {
+                    // The run finds only the second session free.
+                    held.retake(0).await;
+                    held.free(1).await;
+                }
+                altered
+            };
+            let call = proxy.between(session::rows(&db, sql), meanwhile);
+            let (rows, altered) = tokio::time::timeout(morm_tests::binary::BOUND, call)
+                .await
+                .unwrap_or_else(|_| panic!("{which}: hung"));
+            if !setup.caches {
+                let e = altered.expect_err("the run's lock holds it");
+                assert_eq!(e.code().unwrap().code(), "55P03", "{which}");
+                let rows = rows.unwrap();
+                assert_eq!(rows[0].columns()[0].type_().name(), from, "{which}");
+                held.let_go().await;
+                continue;
+            }
+            altered.unwrap();
+            let rows = match (to, rows) {
+                ("public.citext", Err(morm::Error::SchemaMismatch(found))) => {
+                    assert_eq!(found[0].column.as_deref(), Some("a"), "{which}");
+                    assert!(found[0].problem.contains("its type changed"), "{which}");
+                    raw_rows(&db, sql, &which).await
+                }
+                (_, rows) => rows.unwrap_or_else(|e| panic!("{which}: {e}")),
+            };
+            assert_eq!(rows[0].get::<_, i32>(1), held.0[1].1, "{which}");
+            let ty = rows[0].columns()[0].type_();
+            assert_eq!(ty.name(), to.trim_start_matches("public."), "{which}");
+            match to {
+                "int8" => assert_eq!(rows[0].get::<_, i64>(0), 42, "{which}"),
+                "timestamptz" => {
+                    let at: std::time::SystemTime = rows[0].get(0);
+                    let secs = at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                    assert_eq!(secs, 981_173_106, "{which}");
+                }
+                _ => assert_eq!(rows[0].get::<_, String>(0), "x", "{which}"),
+            }
+            held.let_go().await;
+        }
+        db.close().await;
+    }
+    simple_rows(&d, "DROP TABLE p15_moved").await;
+}
+
+// A `CALL` or a `DO` that commits a row and then fails runs once behind each
+// PgBouncer, the caches off and on, whether its error is its own statement's
+// `0A000` or one other statements are run again after.
+// covers: T-0350, R-0716, R-0718
+#[tokio::test]
+async fn a_call_that_committed_is_never_run_again_behind_pgbouncer() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    simple_rows(
+        &d,
+        "DROP TABLE IF EXISTS p15_done, p15_alt;
+         CREATE TABLE p15_done (a int); CREATE TABLE p15_alt (a int)",
+    )
+    .await;
+    let raise = |m: &str| format!("RAISE '{m}' USING ERRCODE = 'XX000';");
+    let bodies = [
+        "EXECUTE 'PREPARE p15_q AS SELECT * FROM p15_alt'; ALTER TABLE p15_alt ADD b int;
+         BEGIN EXECUTE 'EXECUTE p15_q';
+         EXCEPTION WHEN feature_not_supported THEN
+             DEALLOCATE p15_q; ALTER TABLE p15_alt DROP b; RAISE;
+         END;"
+            .to_owned(),
+        raise("could not open relation with OID 1"),
+        raise("cache lookup failed for type 1"),
+    ]
+    .map(|fails| format!("BEGIN INSERT INTO p15_done VALUES (1); COMMIT; {fails} END"));
+    for setup in Setup::all() {
+        let db = setup.pool().await;
+        for body in &bodies {
+            simple_rows(
+                &d,
+                &format!("CREATE OR REPLACE PROCEDURE p15_once() LANGUAGE plpgsql AS $$ {body} $$"),
+            )
+            .await;
+            for sql in ["CALL p15_once()", &format!("DO $$ {body} $$")] {
+                for cache in [Cache::None, Cache::Statement] {
+                    let what = format!("{}, {cache:?}: {sql}", setup.which);
+                    simple_rows(&d, "TRUNCATE p15_done").await;
+                    let run = session::query(&db, sql, &(), cache).await;
+                    assert!(
+                        matches!(run, Err(morm::Error::Postgres(_))),
+                        "{what}: {run:?}"
+                    );
+                    let n = simple_rows(&d, "SELECT count(*) FROM p15_done").await;
+                    assert_eq!(n[0].get(0), Some("1"), "{what}");
+                }
+            }
+        }
+        db.close().await;
+    }
+    simple_rows(&d, "DROP PROCEDURE p15_once; DROP TABLE p15_done, p15_alt").await;
 }
