@@ -103,6 +103,14 @@ fn no_prepared() -> (String, String, &'static str) {
     )
 }
 
+/// A plain client of the same PgBouncer, which takes one turn in each pass
+/// of a loop that must reach several server sessions: PgBouncer goes round
+/// them, so a pass taking as many turns as there are sessions would reach
+/// the same one each time.
+fn plain_dsn(host: &str, port: &str) -> String {
+    format!("host={host} port={port} user=postgres dbname=postgres")
+}
+
 /// A pool on `host:port` in transaction mode, its caches off or on.
 async fn pool(host: &str, port: &str, caches: bool, max: u32) -> Db {
     let caches = if caches {
@@ -477,6 +485,7 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
     simple_rows(&d, &morm_tests::binary::big_table(20_000)).await;
     let (host, port, which) = no_prepared();
     let db = pool(&host, &port, false, 1).await;
+    let plain = connect_to(&plain_dsn(&host, &port)).await;
     let mut pids = BTreeSet::new();
     for (sql, ty) in [
         (
@@ -489,6 +498,7 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
         ),
     ] {
         for _ in 0..4 {
+            simple_rows(&plain, "SELECT 1").await;
             let rows = raw_rows(&db, sql, which).await;
             assert_eq!(rows.len(), 20_000, "{which}");
             assert_eq!(rows[0].columns()[1].type_().name(), ty, "{which}");
@@ -630,14 +640,11 @@ async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
             let mut pids = BTreeSet::new();
             // PgBouncer ends a server session whose client left in the middle
             // of a result, as the errors above do, and opens another within
-            // a second, so it's asked until two sessions have answered. A
-            // plain client takes one turn in each pass, or a pass could take
-            // as many as there are sessions and reach the same one each time.
+            // a second, so it's asked until two sessions have answered.
             let plain = if caches {
                 connect_to(&target().dsn).await
             } else {
-                let at = format!("host={host} port={port} user=postgres dbname=postgres");
-                connect_to(&at).await
+                connect_to(&plain_dsn(&host, &port)).await
             };
             for i in 0..100 {
                 if i >= 6 && pids.len() >= 2 {
