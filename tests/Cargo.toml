@@ -49,7 +49,7 @@ serde = "1"
 serde_json = "1.0.157"
 # test-util: a test stops tokio's clock and moves it, so a wait ends when the
 # test says, however slow the machine.
-tokio = { version = "1", features = ["macros", "rt", "sync", "test-util", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 tokio-postgres = "0.7"
 trybuild = { version = "1", optional = true }
 # The time crate's types, morm's default timestamps (R-0049, R-0186); already
