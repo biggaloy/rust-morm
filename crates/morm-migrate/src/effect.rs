@@ -3,12 +3,13 @@
 //! read by its tokens against what is known to lose nothing. It's a list of
 //! what's safe, not of what isn't: a statement, an action or a form that
 //! isn't on it is taken to lose rows, since an unneeded `lossy` costs a
-//! flag at rollback and a missing one costs the rows.
+//! flag at rollback and a missing one costs the rows, and the run prints each
+//! statement behind a `lossy` ([`losses`]).
 
 use std::collections::BTreeSet;
 
 use crate::error::Result;
-use crate::features::{Token, tokens};
+use crate::features::{Token, tokens_at};
 
 /// `CREATE`'s kinds that run nothing over a table's rows but what
 /// [`calls`] finds, and drop nothing.
@@ -64,6 +65,18 @@ const ALTERS: &[&[&str]] = &[
     &["role"],
     &["default", "privileges"],
     &["domain"],
+];
+
+/// The kinds whose `CREATE` and `ALTER` run nothing: a function's name with
+/// its arguments in one names the function, and isn't a call of it, as in
+/// `ALTER FUNCTION touch() SET search_path = ''` (S32-46).
+const NAMES_ONLY: &[&[&str]] = &[
+    &["function"],
+    &["procedure"],
+    &["routine"],
+    &["aggregate"],
+    &["operator"],
+    &["cast"],
 ];
 
 /// `DROP`'s kinds that take no rows with them.
@@ -191,22 +204,53 @@ pub async fn standard_strings(client: &tokio_postgres::Client) -> Result<bool> {
         .get(0))
 }
 
-/// Whether `sql` holds a statement that isn't known to keep every row and
-/// value; `volatile` as [`volatile()`] reads it, beside which each function
-/// `sql` makes counts too.
-pub fn can_lose(sql: &str, volatile: &BTreeSet<String>) -> bool {
+/// Why `sql` may lose a row or a value, each statement of it that isn't
+/// known to keep every one, as the run says it (S32-46); none when each is.
+/// `volatile` as [`volatile()`] reads it, beside which each function `sql`
+/// makes counts too.
+pub fn losses(sql: &str, volatile: &BTreeSet<String>) -> Vec<String> {
     // A name in Unicode escapes, `U&"..."`, isn't read, so it could be any.
     if sql.to_ascii_lowercase().contains("u&\"") {
-        return true;
+        return vec!["it holds a name in Unicode escapes, U&\"...\", which isn't read".to_owned()];
     }
-    let all = tokens(sql);
-    if changes_strings(&all) {
-        return true;
-    }
+    let (at, all): (Vec<usize>, Vec<Token>) = tokens_at(sql).into_iter().unzip();
     let mut volatile = volatile.clone();
     volatile.extend(all.split(|t| *t == Token::Semi).filter_map(made));
-    all.split(|t| *t == Token::Semi)
-        .any(|s| !s.is_empty() && !safe(s, &volatile))
+    let mut out = Vec::new();
+    let mut from = 0;
+    for t in all.split(|t| *t == Token::Semi) {
+        let to = from + t.len();
+        if !t.is_empty() {
+            let end = at.get(to).copied().unwrap_or(sql.len());
+            let statement = shown(&sql[at[from]..end]);
+            if changes_strings(t) {
+                out.push(format!(
+                    "`{statement}` may change how Postgres reads the strings after it"
+                ));
+            } else if !safe(t, &volatile) {
+                out.push(match called(t, &volatile) {
+                    Some(f) if safe(t, &BTreeSet::new()) => format!(
+                        "`{statement}` calls {f}(), and a function of that name isn't known to \
+                         change no row"
+                    ),
+                    _ => format!("`{statement}` isn't known to keep every row and value"),
+                });
+            }
+        }
+        from = to + 1;
+    }
+    out
+}
+
+/// A statement on one line, its end cut off when it's long.
+fn shown(statement: &str) -> String {
+    const LONG: usize = 100;
+    let line = statement.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= LONG {
+        return line;
+    }
+    let start: String = line.chars().take(LONG).collect();
+    format!("{} ...", start.trim_end())
 }
 
 /// Whether `t` may change how Postgres reads the strings after it: it names
@@ -318,12 +362,19 @@ fn cascades(t: &[Token]) -> bool {
     })
 }
 
+/// The first function `t` calls that can change rows.
+fn called<'a>(t: &'a [Token], volatile: &BTreeSet<String>) -> Option<&'a str> {
+    t.windows(2).find_map(|w| match (&w[0], &w[1]) {
+        (Token::Word(n) | Token::Quoted(n), Token::Open) => {
+            Some(cut(n)).filter(|n| volatile.contains(*n))
+        }
+        _ => None,
+    })
+}
+
 /// Whether `t` calls a function that can change rows.
 fn calls(t: &[Token], volatile: &BTreeSet<String>) -> bool {
-    t.windows(2).any(|w| {
-        w[1] == Token::Open
-            && matches!(&w[0], Token::Word(n) | Token::Quoted(n) if volatile.contains(cut(n)))
-    })
+    called(t, volatile).is_some()
 }
 
 fn safe(t: &[Token], volatile: &BTreeSet<String>) -> bool {
@@ -341,8 +392,11 @@ fn safe(t: &[Token], volatile: &BTreeSet<String>) -> bool {
                 return false;
             }
             // A body or a definition that runs later, not now.
-            let later = ["function", "procedure", "view", "trigger", "rule", "policy"];
-            if later.iter().any(|w| is(rest.first(), w)) || is(rest.get(1), "trigger") {
+            let later = ["view", "trigger", "rule", "policy"];
+            if later.iter().any(|w| is(rest.first(), w))
+                || is(rest.get(1), "trigger")
+                || any(rest, NAMES_ONLY)
+            {
                 return true;
             }
             // `CREATE TABLE ... AS` and `CREATE MATERIALIZED VIEW ... AS`
@@ -395,7 +449,7 @@ fn safe(t: &[Token], volatile: &BTreeSet<String>) -> bool {
             if starts(rest, &["materialized", "view"]) {
                 return true;
             }
-            any(rest, ALTERS) && !calls(rest, volatile)
+            any(rest, ALTERS) && (any(rest, NAMES_ONLY) || !calls(rest, volatile))
         }
         "drop" => any(rest, DROPS) && !cascades(rest),
         _ => false,
@@ -460,8 +514,14 @@ mod tests {
             "ALTER EXTENSION x SET SCHEMA y",
             "COMMENT ON TABLE t IS 'a'\n'b'; -- x\rCOMMENT ON TABLE t IS 'it''s'",
             "CREATE FUNCTION g() RETURNS int LANGUAGE sql AS 'SELECT 1'; RESET lock_timeout",
+            // S32-46: a function named, not called.
+            "ALTER FUNCTION public.wipe() SET search_path = ''; ALTER FUNCTION wipe() OWNER TO r",
+            "CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; \
+             ALTER FUNCTION g() SECURITY DEFINER",
+            "ALTER ROUTINE wipe(int) RENAME TO wiped",
+            "CREATE CAST (a AS b) WITH FUNCTION wipe(a)",
         ] {
-            assert!(!can_lose(sql, &volatile), "{sql}");
+            assert!(losses(sql, &volatile).is_empty(), "{sql}");
         }
         for sql in [
             "DELETE FROM t",
@@ -524,14 +584,38 @@ mod tests {
             "ALTER TABLE t ALTER COLUMN a DROP IDENTITY IF EXISTS, ALTER a ADD GENERATED \
              ALWAYS AS IDENTITY",
         ] {
-            assert!(can_lose(sql, &volatile), "{sql}");
+            assert!(!losses(sql, &volatile).is_empty(), "{sql}");
         }
+        // S32-46: the run names each statement behind it, and why.
+        let sql = "COMMENT ON TABLE t IS 'x;y'; -- a note\nDELETE\n  FROM t; ALTER FUNCTION wipe() \
+                   STABLE; ALTER TABLE t ADD b int DEFAULT \"wipe\"(); \
+                   SET standard_conforming_strings = off";
+        assert_eq!(
+            losses(sql, &volatile),
+            [
+                "`DELETE FROM t` isn't known to keep every row and value",
+                "`ALTER TABLE t ADD b int DEFAULT \"wipe\"()` calls wipe(), and a function of that \
+                 name isn't known to change no row",
+                "`SET standard_conforming_strings = off` may change how Postgres reads the strings \
+                 after it",
+            ]
+        );
+        let long = format!("DELETE FROM t WHERE a = E'{}';", "é".repeat(200));
+        assert!(
+            losses(&long, &volatile)[0].starts_with(&format!(
+                "`DELETE FROM t WHERE a = E'{} ...` isn't",
+                "é".repeat(74)
+            )),
+            "{:?}",
+            losses(&long, &volatile)
+        );
         // A name Postgres cuts to 63 bytes is the one the catalog holds.
         let long = "w".repeat(70);
         let volatile = BTreeSet::from(["w".repeat(63)]);
-        assert!(can_lose(
+        assert!(!losses(
             &format!("CREATE INDEX i ON t (({long}()))"),
             &volatile
-        ));
+        )
+        .is_empty());
     }
 }

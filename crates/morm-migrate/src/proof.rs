@@ -3,7 +3,8 @@
 //! checksums of the columns the up keeps must match after up and down.
 //! Rows are inserted and updated after the up too, so a broken trigger
 //! fails on scratch and not in production. A row a constraint the up adds
-//! refuses is left out (`rows`). Rows come from [`VALUES`], a
+//! refuses by itself is left out, and one a trigger breaks it with fails the
+//! proof (`rows`). Rows come from [`VALUES`], a
 //! table keyed by column type, so a later step adds a type with a line
 //! there, and an op says which values must or must not appear
 //! ([`RowRule`], through [`Op::with_rows`](crate::Op::with_rows)). An enum
@@ -391,7 +392,7 @@ async fn columns(
 
 /// The `INSERT`s that fill `table`: as many rows as its longest list of
 /// values, row `i` taking each column's value `i`, wrapping round.
-fn inserts(name: &QualifiedName, cols: &[ColumnRows]) -> Vec<String> {
+fn inserts(name: &QualifiedName, cols: &[ColumnRows]) -> Vec<Row> {
     let rows = cols.iter().map(|c| c.values.len()).max().unwrap_or(0);
     let names: Vec<String> = cols.iter().map(|c| quote(&c.name)).collect();
     (0..rows)
@@ -400,12 +401,20 @@ fn inserts(name: &QualifiedName, cols: &[ColumnRows]) -> Vec<String> {
                 .iter()
                 .map(|c| c.values[i % c.values.len()].as_str())
                 .collect();
-            format!(
-                "INSERT INTO {} ({}) VALUES ({})",
-                qualified(name),
-                names.join(", "),
-                values.join(", ")
-            )
+            Row {
+                table: name.clone(),
+                sql: format!(
+                    "INSERT INTO {} ({}) VALUES ({})",
+                    qualified(name),
+                    names.join(", "),
+                    values.join(", ")
+                ),
+                values: cols
+                    .iter()
+                    .zip(&values)
+                    .map(|(c, v)| (c.name.clone(), (*v).to_owned()))
+                    .collect(),
+            }
         })
         .collect()
 }
@@ -417,6 +426,8 @@ pub struct Row {
     pub table: QualifiedName,
     /// The `INSERT`.
     pub sql: String,
+    /// Each column it sets, with its value as SQL.
+    pub values: Vec<(String, String)>,
 }
 
 /// The synthetic rows of every table of `schema` but those in `skip`, each
@@ -433,10 +444,7 @@ pub async fn rows(
             continue;
         }
         let cols = columns(client, name, table, fill).await;
-        out.extend(inserts(name, &cols).into_iter().map(|sql| Row {
-            table: name.clone(),
-            sql,
-        }));
+        out.extend(inserts(name, &cols));
     }
     out
 }
@@ -484,47 +492,82 @@ impl From<tokio_postgres::Error> for WriteError {
     }
 }
 
+/// What [`write_after`] wrote, before it took it back.
+#[derive(Debug, Default)]
+pub struct Wrote {
+    /// The rows, in the order they were put in.
+    pub rows: Vec<Row>,
+    /// The places of those that went in.
+    pub went: BTreeSet<usize>,
+    /// Each one a constraint refused, by its place, with the server's error.
+    pub refused: Vec<(usize, Box<DbError>)>,
+}
+
 /// Inserts rows into every table of `schema`, the up's, and updates every
 /// row, in one transaction that's rolled back, so a broken trigger or
-/// constraint fails here: a row a unique, foreign key, CHECK or NOT NULL
-/// constraint refuses is left out, and any other error is the proof's
-/// failure, naming the table. An update a constraint the migration adds as
-/// `NOT VALID` refuses fails too, with the server's error, for the caller
-/// to leave out the rows it refuses.
+/// constraint fails here. An insert a unique, foreign key, CHECK or NOT NULL
+/// constraint refuses is left out, and given back for the caller to tell a
+/// row the constraint refuses itself from one a trigger broke it with; any
+/// other error is the proof's failure, naming the table. An update a
+/// constraint refuses fails too, with the server's error.
 pub async fn write_after(
     client: &Client,
     schema: &Schema,
     fill: &Fill<'_>,
-) -> Result<(), WriteError> {
+) -> Result<Wrote, WriteError> {
     // Each column's values are checked before the transaction, where a
     // value a type refuses would abort it.
     let rows = rows(client, schema, fill, &[]).await;
+    past_made_up(client).await?;
     client.batch_execute("BEGIN").await?;
-    let result = write_after_in(client, schema, &rows).await;
+    let result = write_after_in(client, schema, rows).await;
     let _ = client.batch_execute("ROLLBACK").await;
     result
 }
 
-async fn write_after_in(client: &Client, schema: &Schema, rows: &[Row]) -> Result<(), WriteError> {
+/// Moves each sequence past the numbers the made-up rows hold, so a key a
+/// trigger's own insert takes from one never meets a made-up row's: that
+/// would be the rows' doing, and not the trigger's.
+pub(crate) async fn past_made_up(client: &Client) -> Result<(), tokio_postgres::Error> {
+    client
+        .batch_execute(
+            "SELECT pg_catalog.setval(s.seqrelid::pg_catalog.regclass, 1000) \
+             FROM pg_catalog.pg_sequence s \
+             JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid \
+             WHERE s.seqincrement > 0 AND s.seqmin <= 1000 AND s.seqmax >= 10000 \
+             AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace) \
+             AND pg_catalog.has_sequence_privilege(c.oid, 'USAGE, SELECT') \
+             AND pg_catalog.has_sequence_privilege(c.oid, 'UPDATE') \
+             AND COALESCE(pg_catalog.pg_sequence_last_value(c.oid), s.seqstart) < 1000",
+        )
+        .await
+}
+
+async fn write_after_in(
+    client: &Client,
+    schema: &Schema,
+    rows: Vec<Row>,
+) -> Result<Wrote, WriteError> {
+    let mut went = BTreeSet::new();
+    let mut refused = Vec::new();
     for (name, table) in &schema.tables {
-        for row in rows.iter().filter(|r| r.table == *name) {
-            let sql = format!(
-                "SAVEPOINT morm_row; {}; RELEASE SAVEPOINT morm_row",
-                row.sql
-            );
-            if let Err(e) = client.batch_execute(&sql).await {
-                if !integrity(e.code()) {
-                    return Err(WriteError {
-                        message: format!(
-                            "inserting a row into {name} after the up failed: {}",
-                            crate::error::db_text(&e)
-                        ),
-                        update: None,
-                    });
+        for (i, row) in rows.iter().enumerate().filter(|(_, r)| r.table == *name) {
+            match in_savepoint(client, &row.sql).await? {
+                None => {
+                    went.insert(i);
                 }
-                client
-                    .batch_execute("ROLLBACK TO SAVEPOINT morm_row")
-                    .await?;
+                Some(e) => match e.as_db_error() {
+                    Some(d) if integrity(e.code()) => refused.push((i, Box::new(d.clone()))),
+                    _ => {
+                        return Err(WriteError {
+                            message: format!(
+                                "inserting a row into {name} after the up failed: {}",
+                                crate::error::db_text(&e)
+                            ),
+                            update: None,
+                        });
+                    }
+                },
             }
         }
         if let Some(sql) = update(name, table)
@@ -539,7 +582,27 @@ async fn write_after_in(client: &Client, schema: &Schema, rows: &[Row]) -> Resul
             });
         }
     }
-    Ok(())
+    Ok(Wrote {
+        rows,
+        went,
+        refused,
+    })
+}
+
+/// Runs `sql` in the transaction `client` is in, and takes it back alone
+/// when it fails, giving why.
+pub(crate) async fn in_savepoint(
+    client: &Client,
+    sql: &str,
+) -> Result<Option<tokio_postgres::Error>, tokio_postgres::Error> {
+    let sql = format!("SAVEPOINT morm_row; {sql}; RELEASE SAVEPOINT morm_row");
+    let Err(e) = client.batch_execute(&sql).await else {
+        return Ok(None);
+    };
+    client
+        .batch_execute("ROLLBACK TO SAVEPOINT morm_row; RELEASE SAVEPOINT morm_row")
+        .await?;
+    Ok(Some(e))
 }
 
 /// Whether `code` is one of a constraint's refusals.
@@ -694,6 +757,8 @@ mod tests {
             },
         ];
         let rows = inserts(&QualifiedName::new("public", "t"), &cols);
+        assert_eq!(rows[1].values[1], ("b".to_owned(), "'x'".to_owned()));
+        let rows: Vec<String> = rows.into_iter().map(|r| r.sql).collect();
         assert_eq!(
             rows,
             [

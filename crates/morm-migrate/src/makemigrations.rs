@@ -35,6 +35,7 @@ use crate::decision::{Answers, Decision, Declared, Direction, Object, Resolved, 
 use crate::error::{Error, Result};
 pub use crate::features::{FEATURES, Feature, UNTOLD, feature_refusals};
 use crate::files::{self, Meta, Migration, Recorded};
+use crate::fingerprint::managed;
 use crate::lint::{self, Finding};
 use crate::ops::{AttachedTo, DataEffect, Op, OpKind, pg_object_name};
 use crate::plan::{Plan, plan};
@@ -1014,8 +1015,9 @@ pub async fn makemigrations(
             .iter()
             .map(Migration::chain_migration)
             .collect::<Result<_>>()?;
-        let (proven, notes) =
-            prove_hand_written(scratch, &replay, chain.last().expect("checked")).await?;
+        let (last, prior) = chain.split_last().expect("checked");
+        let parents = prior.last().map_or(&[][..], |p| &p.meta.objects);
+        let (proven, notes) = prove_hand_written(scratch, &replay, last, parents).await?;
         left_out = notes;
         match proven {
             Err(refusals) => {
@@ -1040,7 +1042,6 @@ pub async fn makemigrations(
         .iter()
         .map(Migration::chain_migration)
         .collect::<Result<_>>()?;
-    let parent = chain.last().map(|m| m.meta.id.clone());
     let mut outcome = run(
         scratch,
         config,
@@ -1048,7 +1049,6 @@ pub async fn makemigrations(
         dir,
         &chain,
         &replay,
-        parent,
         &mut options,
     )
     .await?;
@@ -1059,18 +1059,20 @@ pub async fn makemigrations(
     Ok(outcome)
 }
 
-/// The `schema_before` of a migration whose up starts from `before`: its
-/// fingerprint, or, for a chain's first, which has no parent, that of a
-/// schema with no objects. The chain manages none then, and R-0600's read
-/// before an up is restricted to what the parent's `objects` list, so a
-/// fresh database's own, the schema `public` and the extension `plpgsql`,
-/// aren't in it (S32-35).
-fn fingerprint_before(before: &Schema, first: bool) -> String {
-    if first {
-        before.restrict(&[]).fingerprint()
-    } else {
-        before.fingerprint()
-    }
+/// The `schema_before`, `schema_after` and `objects` of a migration whose up
+/// takes database A from `before` to `after`, where `parents` are its
+/// parent's `objects`, none for a chain's first: each fingerprint is of what
+/// the chain manages then ([`managed`]), as R-0600's reads before and after
+/// an up are restricted, so a live database's own objects, its schema
+/// `public` and its extension `plpgsql` among them, are in neither (S32-35,
+/// S32-43).
+fn prints(before: &Schema, after: &Schema, parents: &[String]) -> (String, String, Vec<String>) {
+    let objects = managed(before, after, parents);
+    (
+        before.restrict(parents).fingerprint(),
+        after.restrict(&objects).fingerprint(),
+        objects,
+    )
 }
 
 /// Each column's rows' checksum ([`proof::checksums`] of that column
@@ -1102,13 +1104,15 @@ async fn column_sums(
 /// ([`crate::effect::can_lose`]), or where it changed the rows of a column
 /// it kept: the up's with rows of the schema before in place, the down's
 /// with rows of the schema after, its own enum labels among them (S32-22).
-/// Lint doesn't read hand-written SQL. Gives its new `meta.json`, with its
+/// Lint doesn't read hand-written SQL. `parents` are its parent's
+/// `objects`. Gives its new `meta.json`, with its
 /// fingerprints, `objects`, `pg_major`, data effects and checksum, or the
 /// refusals, and what was left out of its rows ([`MadeUp::notes`]).
 async fn prove_hand_written(
     scratch: &Scratch,
     replay: &[ChainMigration],
     m: &Migration,
+    parents: &[String],
 ) -> Result<(std::result::Result<Meta, Vec<String>>, Vec<String>)> {
     let name = m.dir.display().to_string();
     let split = |file: &str, sql: &str| {
@@ -1124,7 +1128,8 @@ async fn prove_hand_written(
     let proven = async {
         loop {
             let mut db = ground.start().await?;
-            let round = prove_hand_written_on(&mut db, &name, &up, &down, m, &mut made).await;
+            let round = 
+                prove_hand_written_on(&mut db, &name, &up, &down, m, parents, &mut made).await;
             let dropped = db.drop().await;
             let round = round?;
             dropped?;
@@ -1177,6 +1182,7 @@ async fn prove_hand_written_on(
     up: &[crate::scratch::ChainStep],
     down: &[crate::scratch::ChainStep],
     m: &Migration,
+    parents: &[String],
     made: &mut MadeUp,
 ) -> Result<std::result::Result<Meta, (Vec<String>, Option<Blocked>)>> {
     let before = db.read().await?;
@@ -1331,9 +1337,7 @@ async fn prove_hand_written_on(
     };
     let mut meta = m.meta.clone();
     meta.pg_major = version.parse::<u32>().unwrap_or(0) / 10000;
-    meta.schema_before = fingerprint_before(&before, m.meta.parent.is_none());
-    meta.schema_after = after.fingerprint();
-    meta.objects = after.objects();
+    (meta.schema_before, meta.schema_after, meta.objects) = prints(&before, &after, parents);
     meta.data_effect = effect(&before, &after, &m.up, changed);
     meta.down_data_effect = effect(&after, &before, &m.down, down_changed);
     meta.checksum = files::checksum(&m.up, &m.down, &meta);
@@ -1387,9 +1391,10 @@ async fn run(
     dir: &Path,
     chain: &[Migration],
     replay: &[ChainMigration],
-    parent: Option<String>,
     options: &mut Options,
 ) -> Result<Outcome> {
+    let parent = chain.last().map(|m| m.meta.id.clone());
+    let parents = chain.last().map_or(&[][..], |m| &m.meta.objects);
     let mut a = scratch.create().await?;
     let first = async {
         a.replay(replay).await?;
@@ -1427,7 +1432,7 @@ async fn run(
         out.folder = folder;
         return Ok(out);
     }
-    let before_fp = fingerprint_before(&before, parent.is_none());
+    let before_fp = before.restrict(parents).fingerprint();
     if options.empty {
         a.drop().await?;
         let id = hash16(&format!(
@@ -1436,15 +1441,16 @@ async fn run(
         ));
         let empty = Plan { steps: Vec::new() };
         let up = files::render(&empty);
+        let (schema_before, schema_after, objects) = prints(&before, &before, parents);
         let mut meta = Meta {
             format: files::FORMAT,
             id,
             parent,
             phase: None,
             pg_major: major,
-            schema_before: before_fp,
-            schema_after: before.fingerprint(),
-            objects: before.objects(),
+            schema_before,
+            schema_after,
+            objects,
             checksum: String::new(),
             decisions: Vec::new(),
             data_effect: DataEffect::None.as_str().to_owned(),
@@ -1600,7 +1606,10 @@ async fn run(
     decisions.sort();
     decisions.dedup();
     let (schema_after, objects) = match &after {
-        Some(s) => (s.fingerprint(), s.objects()),
+        Some(after) => {
+            let (_, print, objects) = prints(&before, after, parents);
+            (print, objects)
+        }
         None => (String::new(), Vec::new()),
     };
     let mut meta = Meta {
@@ -2516,11 +2525,14 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
     // Replay it: the fingerprints each moved migration moves between.
     let mut db = scratch.create().await?;
     let replayed = async {
-        let mut prints = Vec::new();
-        let mut before = String::new();
+        // Each moved migration's schema before it, and what its
+        // `meta.json` records.
+        let mut moved = Vec::new();
+        let mut before = Schema::default();
+        let mut parents = order[first_moved - 1].meta.objects.clone();
         for (i, m) in order.iter().enumerate() {
             if i == first_moved {
-                before = db.read().await?.fingerprint();
+                before = db.read().await?;
             }
             if let Err(e) = db.replay(&[m.chain_migration()?]).await {
                 return Ok(Err(format!(
@@ -2531,16 +2543,13 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
             }
             if i >= first_moved {
                 let after = db.read().await?;
-                let fp = after.fingerprint();
-                prints.push((
-                    std::mem::replace(&mut before, fp.clone()),
-                    fp,
-                    after.objects(),
-                ));
+                let printed = prints(&before, &after, &parents);
+                parents.clone_from(&printed.2);
+                moved.push((std::mem::replace(&mut before, after), printed));
             }
         }
         // Each moved down, last first, returns to its schema_before.
-        for (m, (before, _, _)) in order[first_moved..].iter().zip(&prints).rev() {
+        for (m, (before, _)) in order[first_moved..].iter().zip(&moved).rev() {
             let down = ChainMigration {
                 id: m.meta.id.clone(),
                 steps: files::split(&m.down).map_err(|e| Error::Chain {
@@ -2553,18 +2562,18 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
                     m.dir.display()
                 )));
             }
-            if db.read().await?.fingerprint() != *before {
+            if db.read().await? != *before {
                 return Ok(Err(format!(
                     "{}'s down doesn't return to the schema before it after the rebase",
                     m.dir.display()
                 )));
             }
         }
-        Ok::<_, Error>(Ok(prints))
+        Ok::<_, Error>(Ok(moved))
     }
     .await;
     let dropped = db.drop().await;
-    let prints = match replayed? {
+    let printed = match replayed? {
         Ok(p) => p,
         Err(why) => {
             dropped?;
@@ -2577,8 +2586,8 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
     dropped?;
     let mut moves = remove_moves(&removed);
     let mut out = Vec::new();
-    for ((m, (before, after, objects)), target) in
-        order[first_moved..].iter_mut().zip(prints).zip(targets)
+    for ((m, (_, (before, after, objects))), target) in
+        order[first_moved..].iter_mut().zip(printed).zip(targets)
     {
         m.meta.schema_before = before;
         m.meta.schema_after = after;
