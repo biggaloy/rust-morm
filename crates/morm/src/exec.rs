@@ -523,9 +523,8 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
             Raw::InTransaction => transaction_run(slot, q, sink).await,
             Raw::Alone => {
                 // For its `INOUT` parameters' types only.
-                let (statement, ours) = begin(slot, q).await?;
-                drop(statement);
-                crate::lookup::end(slot.client(), &ours, true)
+                let begun = begin(slot, q).await?;
+                crate::lookup::end(slot.client(), begun, true)
                     .await
                     .map_err(fresh_failed)?;
                 watched_run(slot, q, sink).await
@@ -547,7 +546,7 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
         .prepare_typed(&text, &carriers(q.params))
         .await
         .map_err(fresh_failed)?;
-    statement_run(client, statement, q, sink).await
+    statement_run(client, &statement, q, sink).await
 }
 
 fn fresh_failed(error: tokio_postgres::Error) -> Fail {
@@ -558,11 +557,11 @@ fn fresh_failed(error: tokio_postgres::Error) -> Fail {
     }
 }
 
-/// Runs a statement prepared for this run alone. It's closed as it drops,
-/// once its rows are taken.
+/// Runs a statement prepared for this run alone. It's closed once it and
+/// its rows have dropped.
 async fn statement_run<P: Params + ?Sized, S: RowSink>(
     client: &Client,
-    statement: Statement,
+    statement: &Statement,
     q: &Query<'_, P>,
     sink: &mut Counted<S>,
 ) -> std::result::Result<u64, Fail> {
@@ -570,10 +569,9 @@ async fn statement_run<P: Params + ?Sized, S: RowSink>(
     sink.sink.chosen(&choice);
     sink.chosen = true;
     let stream = client
-        .query_raw(&statement, q.params.bind().map(|(v, _)| v))
+        .query_raw(statement, q.params.bind().map(|(v, _)| v))
         .await
         .map_err(fresh_failed)?;
-    drop(statement);
     drain(stream, sink, false).await
 }
 
@@ -582,11 +580,12 @@ async fn statement_run<P: Params + ?Sized, S: RowSink>(
 async fn begin<P: Params + ?Sized>(
     slot: &mut Slot,
     q: &Query<'_, P>,
-) -> std::result::Result<(Statement, Vec<String>), Fail> {
+) -> std::result::Result<crate::lookup::Begun, Fail> {
     use crate::lookup::Failed;
     let client = slot.client.as_ref().expect("open until it retires");
+    let wire = slot.wire.as_ref().expect("watched in this mode");
     slot.types
-        .begin(client, q.text, &carriers(q.params))
+        .begin(client, wire, q.text, &carriers(q.params))
         .await
         .map_err(|e| match e {
             Failed::Pg(error) => fresh_failed(error),
@@ -602,13 +601,13 @@ async fn transaction_run<P: Params + ?Sized, S: RowSink>(
     q: &Query<'_, P>,
     sink: &mut Counted<S>,
 ) -> std::result::Result<u64, Fail> {
-    let (statement, ours) = begin(slot, q).await?;
+    let begun = begin(slot, q).await?;
     let client = slot.client();
-    let result = statement_run(client, statement, q, sink).await;
+    let result = statement_run(client, &begun.statement, q, sink).await;
     // A sink's own error ends the run's rows, not what it did, as when the
     // statement is its own transaction.
     let commit = !matches!(result, Err(Fail::Pg { .. }));
-    let ended = crate::lookup::end(client, &ours, commit).await;
+    let ended = crate::lookup::end(client, begun, commit).await;
     match (result, ended) {
         // Such as a deferred constraint, checked at the commit.
         (Ok(_), Err(error)) => Err(Fail::Pg {

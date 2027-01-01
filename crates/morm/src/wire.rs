@@ -1,7 +1,9 @@
 //! Watches what the driver sends on a connection behind a pooler with the
-//! caches off, to spot its own type lookup (S15-19, R-0716).
+//! caches off, to spot its own type lookups (S15-19, R-0716).
 //!
-//! In that mode a read through morm's select lists runs unnamed and isn't
+//! Two runs need it there. Raw SQL is prepared, and the driver's lookup
+//! statements, prepared on the same server session, are then known by name
+//! ([`Wire::record`]), at no round trip. And a read through morm's select lists runs unnamed and isn't
 //! described first, which would cost round trips on every read. When one of
 //! its columns comes back as a type the driver doesn't know, `query_typed`
 //! looks the type up through statements of its own while the run's rows fill
@@ -48,6 +50,17 @@ struct State {
     fields: Option<Vec<u8>>,
     /// The lookup caught: the type it asked for, when the message says.
     caught: Option<Option<u32>>,
+    /// The statements prepared by name since [`Wire::record`].
+    prepared: Option<Vec<Prepared>>,
+    /// A `Parse` being kept for it, as far as it has been sent.
+    parse: Option<Vec<u8>>,
+}
+
+/// A statement the driver prepared under a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Prepared {
+    pub(crate) name: String,
+    pub(crate) text: String,
 }
 
 /// A column the driver would have looked up.
@@ -75,14 +88,22 @@ const SSL_REQUEST: u32 = 80_877_103;
 
 impl Sent {
     /// Follows `buf`; `on` gets each message's tag, the two bytes its body
-    /// starts with, and its offset in `buf` just past them. `ssl` is set by
-    /// an `SSLRequest`.
-    fn follow(&mut self, mut buf: &[u8], ssl: &mut bool, mut on: impl FnMut(u8, [u8; 2], usize)) {
+    /// starts with, and its offset in `buf` just past them, and `rest` what
+    /// follows, with whether that ends the message. `ssl` is set by an
+    /// `SSLRequest`.
+    fn follow(
+        &mut self,
+        mut buf: &[u8],
+        ssl: &mut bool,
+        mut on: impl FnMut(u8, [u8; 2], usize),
+        mut rest: impl FnMut(&[u8], bool),
+    ) {
         let whole = buf.len();
         while !buf.is_empty() {
             if self.skip > 0 {
                 let n = self.skip.min(buf.len());
                 self.skip -= n;
+                rest(&buf[..n], self.skip == 0);
                 buf = &buf[n..];
                 continue;
             }
@@ -124,6 +145,17 @@ fn is_lookup(tag: u8, body: [u8; 2]) -> bool {
         b'B' => body[0] == 0 && body[1] != 0,
         _ => false,
     }
+}
+
+/// The statement a `Parse` names, from its body: two strings, each ended by
+/// a zero byte, then its parameters' types.
+fn prepared(body: &[u8]) -> Option<Prepared> {
+    let mut parts = body.split(|&b| b == 0);
+    let mut next = || Some(std::str::from_utf8(parts.next()?).ok()?.to_owned());
+    Some(Prepared {
+        name: next()?,
+        text: next()?,
+    })
 }
 
 /// The type a lookup's `Bind` asks for, its one parameter, read from the
@@ -224,6 +256,18 @@ impl Wire {
         (layer != Layer::Socket) == self.tls.load(Ordering::Acquire)
     }
 
+    /// Keeps each statement the driver prepares under a name from here on,
+    /// until [`recorded`](Self::recorded).
+    pub(crate) fn record(&self) {
+        self.state().prepared = Some(Vec::new());
+    }
+
+    /// What [`record`](Self::record) kept, in the order it was sent, whether
+    /// or not the server took it.
+    pub(crate) fn recorded(&self) -> Vec<Prepared> {
+        self.state().prepared.take().unwrap_or_default()
+    }
+
     /// Catches the driver's type lookup from here on, until
     /// [`disarm`](Self::disarm).
     pub(crate) fn arm(&self) {
@@ -263,13 +307,14 @@ impl Wire {
             // On a copy: the write may take only part of `buf`.
             let mut sent = state.sent;
             let mut caught = None;
-            sent.follow(buf, &mut false, |tag, body, at| {
+            let look = |tag, body, at: usize| {
                 if caught.is_none() && is_lookup(tag, body) {
                     // The statement's name starts at the body's second byte.
                     let named = (tag == b'B').then(|| asked(&buf[at.saturating_sub(1)..]));
                     caught = Some(named.flatten());
                 }
-            });
+            };
+            sent.follow(buf, &mut false, look, |_, _| {});
             state.caught = caught;
         }
         if state.caught.is_some() {
@@ -286,7 +331,27 @@ impl Wire {
         if self.watches(layer) {
             let state = &mut *self.state();
             let mut ssl = false;
-            state.sent.follow(buf, &mut ssl, |_, _, _| {});
+            let recording = state.prepared.is_some();
+            let parse = std::cell::RefCell::new(state.parse.take());
+            let on = |tag, body: [u8; 2], _| {
+                if recording && tag == b'P' && body[0] != 0 {
+                    *parse.borrow_mut() = Some(body.to_vec());
+                }
+            };
+            let rest = |bytes: &[u8], ends| {
+                let mut parse = parse.borrow_mut();
+                if let Some(kept) = parse.as_mut() {
+                    kept.extend_from_slice(bytes);
+                    if ends {
+                        let statement = parse.take().as_deref().and_then(prepared);
+                        if let (Some(all), Some(new)) = (&mut state.prepared, statement) {
+                            all.push(new);
+                        }
+                    }
+                }
+            };
+            state.sent.follow(buf, &mut ssl, on, rest);
+            state.parse = parse.into_inner();
             state.got.answer |= ssl;
         }
     }
@@ -400,6 +465,29 @@ mod tests {
                 };
                 assert_eq!(w.disarm(), Some(vec![want]), "{n} {asked:?}");
             }
+        }
+    }
+
+    // covers: R-0716
+    #[test]
+    fn the_statements_prepared_by_name_are_recorded() {
+        for n in [1, 2, 3, 7, 4096] {
+            let w = Wire::default();
+            send(&w, &start()[8..], n).unwrap();
+            send(&w, &tagged(b'P', b"s1\0SELECT 1\0\0\0"), n).unwrap();
+            w.record();
+            send(&w, &run(), n).unwrap();
+            send(&w, &tagged(b'P', b"s2\0SELECT 2\0\0\0"), n).unwrap();
+            send(&w, &lookup_bind(1), n).unwrap();
+            send(&w, &tagged(b'P', b"s3\0SELECT $1\0\0\x01\0\0\0\x1a"), n).unwrap();
+            let statement = |name: &str, text: &str| Prepared {
+                name: name.to_owned(),
+                text: text.to_owned(),
+            };
+            let want = [statement("s2", "SELECT 2"), statement("s3", "SELECT $1")];
+            assert_eq!(w.recorded(), want, "{n}");
+            send(&w, &tagged(b'P', b"s4\0SELECT 4\0\0\0"), n).unwrap();
+            assert_eq!(w.recorded(), []);
         }
     }
 

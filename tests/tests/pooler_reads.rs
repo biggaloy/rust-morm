@@ -149,15 +149,17 @@ fn server_pids(seen: &BTreeSet<(i32, i64)>) -> usize {
         .len()
 }
 
-/// Each answering server session's pid, and whether it holds a statement
-/// the driver prepared: through `db`, `rounds` times from `clients` clients.
+/// Each answering server session's pid, and how many prepared statements it
+/// holds besides the one that asks: through `db`, `rounds` times from
+/// `clients` clients.
 async fn sessions(db: &Db, clients: usize, rounds: usize) -> BTreeSet<(i32, i64)> {
     let mut seen = BTreeSet::new();
     for _ in 0..rounds {
         let r = futures_util::future::join_all((0..clients).map(|_| async {
             let rows = session::rows(
                 db,
-                "SELECT pg_backend_pid(), (SELECT count(*) FROM pg_prepared_statements)",
+                "SELECT pg_backend_pid(), (SELECT count(*) FROM pg_prepared_statements \
+                 WHERE statement NOT LIKE '%pg_prepared_statements%')",
             )
             .await
             .unwrap();
@@ -453,9 +455,9 @@ async fn raw_rows(db: &Db, sql: &str, which: &str) -> Vec<tokio_postgres::Row> {
 // An unnamed run whose result has a type the connection never looked up
 // returns behind PgBouncer, over 20,000 rows. With the caches off (1.20.1,
 // or 1.26.1's instance with max_prepared_statements = 0), raw SQL with a
-// column of an enum no model reads is described in a transaction of its
-// own, and a second enum's describe on a later server session finds the
-// driver's lookup statements put back; no server session keeps a statement
+// column of an enum no model reads is prepared and run in a transaction of
+// its own, and a second enum's on a later server session finds the driver's
+// lookup statements put back; no server session keeps a statement
 // afterwards; and a model with a hand-written type read in binary is refused
 // with a config error naming the type before anything is sent. With the
 // caches on (1.26.1), both the raw read and the model's `.custom_plan()`
@@ -542,4 +544,129 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
     assert_eq!(big.len(), 20_000);
     assert_eq!(big[0].mood.0, "glad");
     db.close().await;
+}
+
+/// A `String` on a column that isn't `text` by the time it's read.
+#[model(table = "p15_tagged")]
+pub struct P15Tagged {
+    #[col(pk)]
+    pub id: i64,
+    pub tag: String,
+}
+
+// A `text` column that becomes `citext` or an enum under a running build,
+// through each PgBouncer, over 20,000 rows, for a read already run and a
+// `.custom_plan()` one, and raw SQL. With the caches on (1.26.1) a list
+// returns the rows, or the decoder's error for an enum; with them off
+// (1.20.1, or max_prepared_statements = 0) each list is an error naming the
+// column, and the client's next call gets a new connection. Raw SQL returns
+// either way, a wrong statement keeps its own error and position, and no
+// server session of a caches-off PgBouncer keeps a statement.
+// covers: T-0350, R-0716
+#[tokio::test]
+async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    let (host, port, which) = no_prepared();
+    let mut modes = vec![(false, which)];
+    if !caches_off() {
+        modes.push((true, "1.26.1"));
+    }
+    let bound = morm_tests::binary::BOUND;
+    for (caches, which) in modes {
+        for to in ["public.citext", "p15_label"] {
+            simple_rows(
+                &d,
+                "CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
+                 DROP TABLE IF EXISTS p15_tagged; DROP TYPE IF EXISTS p15_label;
+                 CREATE TYPE p15_label AS ENUM ('new', 'old');
+                 CREATE TABLE p15_tagged (id int8 PRIMARY KEY, tag text NOT NULL);
+                 INSERT INTO p15_tagged SELECT i, CASE i % 2 WHEN 0 THEN 'new' ELSE 'old' END
+                     FROM generate_series(1, 20000) i",
+            )
+            .await;
+            let db = if caches {
+                pool_on_target(true).await
+            } else {
+                pool(&host, &port, false, 2).await
+            };
+            let list = async |custom: bool| {
+                let q = db.select::<P15Tagged>().filter();
+                let read = async {
+                    if custom {
+                        q.custom_plan().order().all().fetch().await
+                    } else {
+                        q.order().all().fetch().await
+                    }
+                };
+                tokio::time::timeout(bound, read)
+                    .await
+                    .unwrap_or_else(|_| panic!("{which}, to {to}: the read hung"))
+            };
+            for _ in 0..6 {
+                assert_eq!(list(false).await.unwrap().len(), 20_000, "{which}");
+            }
+            simple_rows(
+                &d,
+                &format!("ALTER TABLE p15_tagged ALTER tag TYPE {to} USING tag::{to}"),
+            )
+            .await;
+            for custom in [false, true, false, true] {
+                let what = format!("{which}, to {to}, custom plan: {custom}");
+                match (caches, to, list(custom).await) {
+                    (false, _, Err(morm::Error::SchemaMismatch(found))) => {
+                        assert_eq!(found[0].column.as_deref(), Some("tag"), "{what}");
+                    }
+                    (true, "public.citext", Ok(rows)) => {
+                        assert_eq!((rows.len(), &*rows[1].tag), (20_000, "new"), "{what}");
+                    }
+                    (true, "p15_label", Err(morm::Error::Postgres(e))) => {
+                        assert!(e.to_string().contains("column"), "{what}: {e}");
+                    }
+                    (.., other) => panic!("{what}: {:?}", other.map(|r| r.len())),
+                }
+            }
+            let mut pids = BTreeSet::new();
+            // PgBouncer ends a server session whose client left in the middle
+            // of a result, as the errors above do, and opens another within
+            // a second, so it's asked until two sessions have answered.
+            for i in 0..100 {
+                if i >= 6 && pids.len() >= 2 {
+                    break;
+                }
+                let _ = session::pid(&db).await;
+                let sql = "/* a /* b */ c */ SELECT tag, pg_backend_pid() FROM p15_tagged";
+                let rows = raw_rows(&db, sql, which).await;
+                assert_eq!(rows.len(), 20_000, "{which}");
+                pids.insert(rows[0].get::<_, i32>(1));
+            }
+            assert!(pids.len() >= 2, "{which}: {pids:?}");
+            let wrong = session::rows(&db, "SELECT nosuch FROM p15_tagged").await;
+            let Err(morm::Error::Postgres(e)) = wrong else {
+                panic!("{which}: {wrong:?}");
+            };
+            let e = e.as_db_error().unwrap();
+            assert_eq!(e.code().code(), "42703", "{which}");
+            assert_eq!(
+                e.position(),
+                Some(&tokio_postgres::error::ErrorPosition::Original(8)),
+                "{which}"
+            );
+            if !caches {
+                let mut seen = BTreeSet::new();
+                for _ in 0..20 {
+                    seen.extend(sessions(&db, 1, 5).await);
+                    if server_pids(&seen) >= SERVER_POOL {
+                        break;
+                    }
+                }
+                assert!(
+                    seen.iter().all(|(_, prepared)| *prepared == 0),
+                    "{which}: a server session keeps a statement: {seen:?}"
+                );
+            }
+            db.close().await;
+        }
+    }
+    simple_rows(&d, "DROP TABLE p15_tagged; DROP TYPE p15_label").await;
 }
