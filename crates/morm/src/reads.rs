@@ -1271,12 +1271,12 @@ impl RowSink for Raw {
     }
 }
 
-/// A sink with the types its model's result columns may need the driver to
-/// know before an unnamed run reads rows (S15-14): every read through
-/// morm's select lists has its model's.
+/// A read through morm's select lists, which says so to the run path, with
+/// its model's `__LOOKUPS` and table (S15-14, S15-19).
 struct Typed<K> {
     sink: K,
     lookups: Option<&'static [&'static str]>,
+    table: &'static str,
 }
 
 impl<K> Typed<K> {
@@ -1284,6 +1284,7 @@ impl<K> Typed<K> {
         Typed {
             sink,
             lookups: M::__LOOKUPS,
+            table: M::TABLE,
         }
     }
 }
@@ -1304,6 +1305,9 @@ impl<K: RowSink> RowSink for Typed<K> {
     }
     fn lookups(&self) -> Option<&'static [&'static str]> {
         self.lookups
+    }
+    fn table(&self) -> &'static str {
+        self.table
     }
 }
 

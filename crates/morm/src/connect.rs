@@ -17,6 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
+use crate::wire::{Layer, Wire};
 use crate::{Error, Result};
 
 /// The README notice every TLS refusal names.
@@ -30,6 +31,9 @@ pub(crate) struct Connector {
     /// How long a connection's task waits for the server to close its
     /// socket once the session has ended ([`CLOSE_LIMIT`]).
     close_limit: Duration,
+    /// Whether each connection's messages are watched for the driver's own
+    /// type lookups ([`Wire`]).
+    watched: bool,
     #[cfg(feature = "tls")]
     tls: Option<crate::tls::Tls>,
 }
@@ -69,6 +73,7 @@ impl Connector {
             Ok(Connector {
                 connection,
                 close_limit: CLOSE_LIMIT,
+                watched: false,
             })
         }
         #[cfg(feature = "tls")]
@@ -81,6 +86,7 @@ impl Connector {
             Ok(Connector {
                 connection,
                 close_limit: CLOSE_LIMIT,
+                watched: false,
                 tls,
             })
         }
@@ -91,6 +97,13 @@ impl Connector {
     /// pool's, whose replacements wait on that close (R-0981).
     pub(crate) fn waiting_up_to(mut self, wait_timeout: Duration) -> Connector {
         self.close_limit = wait_timeout.max(CLOSE_LIMIT);
+        self
+    }
+
+    /// Watches each connection's messages for the driver's own type
+    /// lookups: for a pool behind a pooler with the caches off (S15-19).
+    pub(crate) fn watching(mut self, watched: bool) -> Connector {
+        self.watched = watched;
         self
     }
 
@@ -189,27 +202,29 @@ impl Connector {
             Err(e) => return Err(connect_error(e).await),
         };
         let limit = self.close_limit;
-        let (stream, back) = Tracked::new(sock);
+        let wire = self.watched.then(Arc::<Wire>::default);
+        let (stream, back) = Tracked::new(sock, wire.clone());
+        let ending = wire.clone();
         let (client, version, task, tls) = async {
             #[cfg(feature = "tls")]
             if mode != SslMode::Disable
                 && let Some(tls) = &self.tls
                 && let HostKind::Tcp(name) = &host.kind
             {
-                let connect = match tls.connect_for(name) {
+                let connect = match tls.connect_for(name, wire.clone()) {
                     Ok(connect) => connect,
                     Err(e) => return Err(io_error(e).await),
                 };
                 let (client, connection) = config.connect_raw(stream, connect).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
-                let task = tokio::spawn(drive(connection, kept, back, limit));
+                let task = tokio::spawn(drive(connection, kept, back, limit, ending));
                 return Ok::<_, tokio_postgres::Error>((client, version, task, true));
             }
             #[cfg(not(feature = "tls"))]
             let _ = mode;
             let (client, connection) = config.connect_raw(stream, NoTls).await?;
             let version = connection.parameter("server_version").and_then(version_num);
-            let task = tokio::spawn(drive(connection, kept, back, limit));
+            let task = tokio::spawn(drive(connection, kept, back, limit, ending));
             Ok((client, version, task, false))
         }
         .await?;
@@ -251,6 +266,7 @@ impl Connector {
             tcp: !host.is_socket(),
             peer: Arc::new(peer),
             watch,
+            wire,
         }))
     }
 }
@@ -356,6 +372,9 @@ pub(crate) struct Link {
     /// What its socket task shares with the client's side: the error that
     /// closed it, and where a hold's notifications go.
     pub(crate) watch: Arc<Watch>,
+    /// What its messages are watched for, behind a pooler with the caches
+    /// off.
+    pub(crate) wire: Option<Arc<Wire>>,
 }
 
 /// What a connection's socket task shares with the client's side.
@@ -463,6 +482,7 @@ async fn drive<T>(
     watch: Arc<Watch>,
     back: oneshot::Receiver<Sock>,
     limit: Duration,
+    wire: Option<Arc<Wire>>,
 ) where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -492,7 +512,14 @@ async fn drive<T>(
     }
     // Dropping the driver's side hands the socket back.
     drop(connection);
-    if let Ok(sock) = back.await {
+    if let Ok(mut sock) = back.await {
+        // A connection morm ended itself over a type lookup sent no
+        // `Terminate`: closing the write side has the server end it, once
+        // it has sent the run's rows, which the read below takes.
+        if wire.is_some_and(|w| w.caught()) {
+            use tokio::io::AsyncWriteExt;
+            let _ = sock.shutdown().await;
+        }
         drain(sock, limit).await;
     }
 }
@@ -567,15 +594,17 @@ impl AsyncWrite for Sock {
 pub(crate) struct Tracked {
     sock: Option<Sock>,
     back: Option<oneshot::Sender<Sock>>,
+    wire: Option<Arc<Wire>>,
 }
 
 impl Tracked {
-    fn new(sock: Sock) -> (Tracked, oneshot::Receiver<Sock>) {
+    fn new(sock: Sock, wire: Option<Arc<Wire>>) -> (Tracked, oneshot::Receiver<Sock>) {
         let (tx, rx) = oneshot::channel();
         (
             Tracked {
                 sock: Some(sock),
                 back: Some(tx),
+                wire,
             },
             rx,
         )
@@ -601,7 +630,13 @@ impl AsyncRead for Tracked {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        self.get_mut().sock().poll_read(cx, buf)
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let read = this.sock().poll_read(cx, buf);
+        if let (Some(wire), Poll::Ready(Ok(()))) = (&this.wire, &read) {
+            wire.got(Layer::Socket, &buf.filled()[before..]);
+        }
+        read
     }
 }
 
@@ -611,7 +646,15 @@ impl AsyncWrite for Tracked {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.get_mut().sock().poll_write(cx, buf)
+        let this = self.get_mut();
+        if let Some(wire) = &this.wire {
+            wire.sending(Layer::Socket, buf)?;
+        }
+        let written = this.sock().poll_write(cx, buf);
+        if let (Some(wire), Poll::Ready(Ok(n))) = (&this.wire, &written) {
+            wire.sent(Layer::Socket, &buf[..*n]);
+        }
+        written
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -826,7 +869,7 @@ impl Connector {
                 && let Some(maker) = &self.tls
                 && let Some(name) = &peer.name
             {
-                let Ok(connect) = maker.connect_for(name) else {
+                let Ok(connect) = maker.connect_for(name, None) else {
                     return false;
                 };
                 return token.cancel_query_raw(sock, connect).await.is_ok();

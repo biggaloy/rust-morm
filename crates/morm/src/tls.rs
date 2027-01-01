@@ -29,6 +29,7 @@ use rustls::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_postgres::tls::{ChannelBinding, TlsConnect, TlsStream};
 
+use crate::wire::{Layer, Wire};
 use crate::{Error, Result};
 
 /// A connection's TLS settings, loaded once.
@@ -124,13 +125,19 @@ impl Tls {
         })
     }
 
-    /// The handshake for one connection to the TCP host `domain`.
-    pub(crate) fn connect_for(&self, domain: &str) -> io::Result<Connect> {
+    /// The handshake for one connection to the TCP host `domain`; `wire`
+    /// then watches the messages inside the stream.
+    pub(crate) fn connect_for(
+        &self,
+        domain: &str,
+        wire: Option<Arc<Wire>>,
+    ) -> io::Result<Connect> {
         let name = ServerName::try_from(domain.to_owned())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         Ok(Connect {
             config: self.config.clone(),
             name,
+            wire,
         })
     }
 }
@@ -236,6 +243,7 @@ impl ServerCertVerifier for ChainOnly {
 pub(crate) struct Connect {
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
+    wire: Option<Arc<Wire>>,
 }
 
 impl<S> TlsConnect<S> for Connect
@@ -249,17 +257,27 @@ where
 
     fn connect(self, socket: S) -> Self::Future {
         Box::pin(async move {
+            // The handshake isn't the driver's messages.
+            if let Some(wire) = &self.wire {
+                wire.encrypted();
+            }
             let stream = tokio_rustls::TlsConnector::from(self.config)
                 .connect(self.name, socket)
                 .await?;
-            Ok(Stream(stream))
+            Ok(Stream {
+                inner: stream,
+                wire: self.wire,
+            })
         })
     }
 }
 
 /// A TLS stream to the server, over the socket morm opened (review 3's
 /// S14-22).
-pub(crate) struct Stream<S>(tokio_rustls::client::TlsStream<S>);
+pub(crate) struct Stream<S> {
+    inner: tokio_rustls::client::TlsStream<S>,
+    wire: Option<Arc<Wire>>,
+}
 
 impl<S> fmt::Debug for Stream<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -273,7 +291,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<S> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_read(cx, buf)
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if let (Some(wire), Poll::Ready(Ok(()))) = (&self.wire, &read) {
+            wire.got(Layer::Tls, &buf.filled()[before..]);
+        }
+        read
     }
 }
 
@@ -283,15 +306,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Stream<S> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0).poll_write(cx, buf)
+        if let Some(wire) = &self.wire {
+            wire.sending(Layer::Tls, buf)?;
+        }
+        let written = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if let (Some(wire), Poll::Ready(Ok(n))) = (&self.wire, &written) {
+            wire.sent(Layer::Tls, &buf[..*n]);
+        }
+        written
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(cx)
+        Pin::new(&mut self.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(cx)
+        Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
