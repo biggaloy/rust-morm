@@ -4,7 +4,7 @@ Read this first when resuming. It's what the coordinating session needs that isn
 
 **Last updated:** 2027-01-01: steps 01–14, 28–31, 55 and 56 done; step 15 needs fix 3 after an owner choice on S15-19 (head `ffb7e93`); step 32 needs a last fix after owner choices (head `5c199f64`).
 
-**Running since 2027-01-01, after the owner took every recommendation (INDEX "Owner answers (2027-01-01)"):** step 15 fix 3 (`briefs/step-15-fix-3.md`, holds the new IDs), step 32 fix round 3 (`briefs/step-32-fix-3.md`), and the connection bound fix (`briefs/connection-bound-fix.md`, branch `fix-connection-bound`, stacked on #48). "Waiting on the owner" below on those points is answered. **Still with the owner:** the go-ahead to merge, in order, #47, #48, #36, #45, #43, #44, #46; rotating an exposed `CARGO_REGISTRY_TOKEN`.
+**Running since 2027-01-01, after the owner took every recommendation (INDEX "Owner answers (2027-01-01)"):** step 15 fix 3 (`briefs/step-15-fix-3.md`, holds the new IDs), step 32 focused check 4 (`briefs/step-32-check-4.md`; fix round 3 done at head `67b729813fc6360a64abbbcef7b27549411a7c75`, CI green), and the connection bound fix (`briefs/connection-bound-fix.md`, branch `fix-connection-bound`, stacked on #48). "Waiting on the owner" below on those points is answered. **Still with the owner:** the go-ahead to merge, in order, #47, #48, #36, #45, #43, #44, #46; rotating an exposed `CARGO_REGISTRY_TOKEN`.
 
 ## Where things stand
 

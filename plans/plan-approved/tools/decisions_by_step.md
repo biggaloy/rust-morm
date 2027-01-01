@@ -967,7 +967,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-47 Decisions; 0 read, 47 in text.
+48 Decisions; 0 read, 48 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -1006,6 +1006,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix round 2 (2026-12-31) (IDs here: R-0591, R-0595, R-0596, R-0602, R-0949)
 - in text: Step 32's review 3 (2027-01-01) (names the step)
 - in text: Owner answers (2027-01-01) (names the step)
+- in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0591, R-0593, R-0595, R-0602, R-0949)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
@@ -1019,7 +1020,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 33: Migration execution and recovery
 
-26 Decisions; 0 read, 26 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1045,6 +1046,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's review 2 (2026-12-31) (IDs here: R-0600)
 - in text: Step 32's fix round 2 (2026-12-31) (IDs here: R-0600)
 - in text: Step 32's review 3 (2027-01-01) (IDs here: R-0600)
+- in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0600)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's review 1 choices (2026-12-27) (names the step)
 
@@ -1101,7 +1103,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 38: Retire, purge and down with data
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: Online column swap carries views (IDs here: R-0571; spans: 2 here)
 - in text: The source search covers every schema (IDs here: R-0572)
@@ -1117,6 +1119,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0586, R-0995, R-1062; spans: 8 here; `SET standard_conforming_strings = off` in 14, 20, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
 - in text: The EZ fix round's five open questions (2026-11-25) (IDs here: R-0995, T-0309; spans: 4 here)
 - in text: Owner answers (2027-01-01) (names the step)
+- in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0576)
 
 ## Step 39: Safe forms
 
