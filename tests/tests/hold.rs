@@ -505,7 +505,7 @@ async fn on_connect_and_listen_are_applied_again_after_a_lost_connection() {
 #[tokio::test]
 async fn pool_stats_lists_each_hold_with_its_age_and_where_it_was_made_and_old_ones_warn() {
     let mut s = scene().await;
-    let db = s.db("max = 8\nhold_warn_after = \"1h\"\n").await;
+    let db = s.db("max = 8\nhold_warn_after = \"3h\"\n").await;
     let capture = Capture::start();
     let (first, line) = (db.hold().await.unwrap(), line!());
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -522,9 +522,15 @@ async fn pool_stats_lists_each_hold_with_its_age_and_where_it_was_made_and_old_o
     );
     assert_eq!(holds[1].created_at.line(), second_line);
     second.release().await;
-    // Past hold_warn_after, on tokio's clock moved there: one warning,
-    // naming where it was taken, and none for the one released before. It
-    // only warns: the hold still works.
+    // On tokio's clock, moved: nothing before hold_warn_after, which isn't
+    // its default of an hour here. Past it, one warning, naming where it was
+    // taken, and none for the one released before. It only warns: the hold
+    // still works.
+    wait::pass(Duration::from_hours(2)).await;
+    pid(&first).await;
+    let early = capture.finish();
+    assert!(early.is_empty(), "{early:?}");
+    let capture = Capture::start();
     wait::pass(Duration::from_hours(2)).await;
     pid(&first).await;
     let warnings = capture.finish();

@@ -211,11 +211,24 @@ async fn budget(processes: u32) -> (u32, String) {
 
 /// Waits for `done` to hold of the pool's stats.
 async fn until(db: &Db, done: impl Fn(&morm::PoolStats) -> bool) {
+    until_in(HANG, db, done).await;
+}
+
+/// How long idle connections may take to close, past an idle time of about a
+/// second at most. It's part of what these tests prove, not only a guard
+/// against hanging: the task that closes them looks every quarter of the
+/// shorter idle time, and every 30 s at the slowest, so one that looked that
+/// seldom whatever the settings say must fail. A slow machine has seconds to
+/// spare.
+const IDLE_CLOSED: Duration = Duration::from_secs(10);
+
+/// [`until`], for `limit` at most.
+async fn until_in(limit: Duration, db: &Db, done: impl Fn(&morm::PoolStats) -> bool) {
     let start = Instant::now();
     while !done(&db.pool_stats()) {
         assert!(
-            start.elapsed() < HANG,
-            "the pool didn't get there in {HANG:?}: {:?}",
+            start.elapsed() < limit,
+            "the pool didn't get there in {limit:?}: {:?}",
             db.pool_stats()
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -285,8 +298,8 @@ async fn select_1_through_every_pool_type_grows_shrinks_survives_a_restart_and_k
     }
     // Idle, each shrinks to 1, then to 0, and opens again on demand.
     for (name, db, _) in &pools {
-        until(db, |s| s.size <= 1).await;
-        until(db, |s| s.size == 0).await;
+        until_in(IDLE_CLOSED, db, |s| s.size <= 1).await;
+        until_in(IDLE_CLOSED, db, |s| s.size == 0).await;
         select_1(db).await.unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(db.pool_stats().size, 1, "{name}");
     }
@@ -354,7 +367,7 @@ async fn the_pool_starts_warm_grows_on_demand_and_shrinks_to_1_then_0_when_idle(
     let seven = busy(&db, 7).await;
     let released = Instant::now();
     seven.end().await;
-    until(&db, |s| s.size == 1).await;
+    until_in(IDLE_CLOSED, &db, |s| s.size == 1).await;
     let to_one = released.elapsed();
     assert!(to_one >= Duration::from_millis(300), "{to_one:?}");
     tokio::time::sleep(Duration::from_millis(900)).await;
@@ -369,7 +382,7 @@ async fn the_pool_starts_warm_grows_on_demand_and_shrinks_to_1_then_0_when_idle(
     let opening = Instant::now();
     let db = Db::connect().await.unwrap();
     let warm = pid(&db).await;
-    until(&db, |s| s.size == 0).await;
+    until_in(IDLE_CLOSED, &db, |s| s.size == 0).await;
     let to_zero = opening.elapsed();
     assert!(to_zero >= Duration::from_secs(1), "{to_zero:?}");
     wait::until("the last backend gone", async || {
@@ -566,8 +579,11 @@ async fn a_wait_past_wait_timeout_is_pool_busy_and_pool_stats_shows_the_wait() {
     ));
     let db = Arc::new(Db::connect().await.unwrap());
     let held = busy(&db, 1).await;
+    // Nothing else ends this wait or the next, so each has a limit here: one
+    // that never ended fails.
     let start = Instant::now();
-    assert!(matches!(run(&db, "SELECT 1").await, Err(Error::PoolBusy)));
+    let r = wait::within("a wait past wait_timeout", run(&db, "SELECT 1")).await;
+    assert!(matches!(r, Err(Error::PoolBusy)), "{r:?}");
     let waited = start.elapsed();
     assert!(waited >= Duration::from_millis(300), "{waited:?}");
     let after_busy = db.pool_stats().wait_time;
@@ -576,7 +592,8 @@ async fn a_wait_past_wait_timeout_is_pool_busy_and_pool_stats_shows_the_wait() {
     // nothing can run, to the next timer, so a slow machine adds nothing.
     tokio::time::pause();
     let start = tokio::time::Instant::now();
-    assert!(matches!(run(&db, "SELECT 1").await, Err(Error::PoolBusy)));
+    let r = wait::within("a wait past wait_timeout", run(&db, "SELECT 1")).await;
+    assert!(matches!(r, Err(Error::PoolBusy)), "{r:?}");
     let waited = start.elapsed();
     tokio::time::resume();
     assert!(
@@ -1461,27 +1478,6 @@ async fn a_closed_connection_is_replaced_at_checkout_without_an_error() {
 // ---------------------------------------------------------------------------
 // The statement generation.
 
-/// Each backend's last state change and query, as `pg_stat_activity` shows
-/// them, which a round trip would change.
-async fn activity(admin: &Client, pids: &[i32]) -> Vec<String> {
-    let list = pids
-        .iter()
-        .map(i32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    simple_rows(
-        admin,
-        &format!(
-            "select pid || ' ' || state || ' ' || state_change || ' ' || query
-               from pg_stat_activity where pid in ({list}) order by pid"
-        ),
-    )
-    .await
-    .iter()
-    .map(|r| r.get(0).unwrap().to_owned())
-    .collect()
-}
-
 // covers: T-0147, R-0975, R-0626
 #[tokio::test]
 async fn raising_the_generation_replaces_each_older_connection_once_at_checkout() {
@@ -1498,22 +1494,37 @@ async fn raising_the_generation_replaces_each_older_connection_once_at_checkout(
     // Once each: the new ones stay.
     assert_eq!(pids(&db, 3).await, new);
     assert_eq!(db.pool_stats().replaced_stale_generation, 3);
-    // A checkout with no change runs nothing on the server: after 150
-    // checkouts, each running one statement through Conn::run, every
-    // backend's last statement is that one, and the pool's connections are
-    // the same three.
-    let sql = &format!("SELECT 'morm_t0147' FROM {}", Gate::WAIT);
+    // A checkout with no change runs nothing on the server: over 150
+    // checkouts, each running one statement through Conn::run, the server
+    // logs that statement 50 times on each of the same three connections and
+    // nothing else. Each session first turns on the log of every message that
+    // parses, binds or runs a statement, an empty one too.
     let gate = Gate::new(connect().await);
+    let on = &format!(
+        "SELECT set_config('log_min_duration_statement', '0', false), 'morm_t0147 on' FROM {}",
+        Gate::WAIT
+    );
+    let three = futures_util::future::join_all((0..3).map(|_| run(&db, on)));
+    for r in gate.together(3, three).await {
+        r.unwrap();
+    }
+    let sql = &format!("SELECT 'morm_t0147' FROM {}", Gate::WAIT);
     for _ in 0..50 {
         let three = futures_util::future::join_all((0..3).map(|_| run(&db, sql)));
         for r in gate.together(3, three).await {
             r.unwrap();
         }
     }
-    let after = activity(&admin, &new).await;
-    assert_eq!(after.len(), 3, "{after:?}");
-    for a in &after {
-        assert!(a.ends_with(sql), "{a}");
+    let log = wait::log_so_far(&admin).await;
+    for pid in &new {
+        let tag = format!("[{pid}]");
+        let lines: Vec<&str> = log.lines().filter(|l| l.contains(&tag)).collect();
+        let on = lines.iter().rposition(|l| l.contains("'morm_t0147 on'"));
+        let lines = &lines[on.expect("its log on") + 1..];
+        let other: Vec<_> = lines.iter().filter(|l| !l.ends_with(sql)).collect();
+        assert!(other.is_empty(), "{pid}: {other:?}");
+        let runs = lines.iter().filter(|l| l.contains(" execute ")).count();
+        assert_eq!(runs, 50, "{pid}: {lines:?}");
     }
     assert_eq!(db.pool_stats().replaced_stale_generation, 3);
     drop(db);

@@ -897,7 +897,9 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
     // The one that gets the momentary extra stops before it opens it, until
     // the other three are replaced. They open in their slots, each once its
     // old connection's server process has ended, so no process that is only
-    // on its way out is ever counted.
+    // on its way out is ever counted. So this order doesn't cover R-0981's
+    // open question: server processes past max + 1 when the extra's old
+    // connection exits slowly and the next replacement takes the extra.
     let pause = morm::__private::pause_extra_open(&db);
     let peak = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
     let watch = {
@@ -931,7 +933,7 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
         );
         let (r, ()) = tokio::join!(calls, async {
             if !in_last_ms {
-                pause.reached().await;
+                wait::within("the extra about to open", pause.reached()).await;
                 wait::until("the other three replaced", async || {
                     db.pool_stats().stale_replacements == 3
                 })
@@ -1010,7 +1012,9 @@ const F_SLOW_EXIT: &str = "CREATE FUNCTION slow_exit(n int) RETURNS int LANGUAGE
 // covers: R-0981, T-0311
 #[tokio::test]
 async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_opens_in_the_slot() {
+    let _disconnections = DISCONNECTIONS.lock().await;
     morm_tests::log_connections().await;
+    wait::set_on_server("log_disconnections", "on").await;
     let role = limited_role(4).await;
     // A replacement whose open beside its old connection gets 53300: the old
     // connection is closed, the new one opens in its slot, the call succeeds
@@ -1023,19 +1027,25 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     .await;
     let db = db_as(&s, role, "max = 4\nmin = 4\n").await;
     let f = "SELECT f_declare('a')";
-    warm(&s, &db, 4, f).await;
-    // The server refuses an open only once its process is counted against
-    // the limit, and that process is counted until it has ended, so the next
-    // open may be refused too, and is tried again. So what's counted is the
-    // opens that succeeded, and whether any was refused.
+    let old = warm(&s, &db, 4, f).await;
+    // The open beside the old connection is refused, once, before that old
+    // connection's end is logged. The server refuses an open only once its
+    // process is counted against the limit, and that process is counted until
+    // it has ended, so the open in the slot that follows may be refused too,
+    // and is tried again. So what's counted is the refusals before the old
+    // connection's end, exactly one, and the opens that succeeded.
     let refused = format!("too many connections for role \"{role}\"");
     let authorized = format!("connection authorized: user={role} database=");
     let attempts = async || (logged(&refused).await, logged(&authorized).await);
     let (r0, a0) = attempts().await;
     swap(&s.client().await, true, true, false).await;
     assert_eq!(call(&db, f).await.unwrap(), "a");
+    assert_eq!(
+        before_end(&old, &refused).await - r0,
+        1,
+        "the extra, tried once beside its old connection and refused"
+    );
     let (r1, a1) = attempts().await;
-    assert!(r1 > r0, "the extra was refused");
     assert_eq!((a1 - a0) - (r1 - r0), 1, "one open succeeded");
     assert_eq!(db.pool_stats().stale_replacements, 1);
     assert_eq!(db.pool_stats().size, 4);
@@ -1052,8 +1062,9 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     drop((db, s));
     // Stored text holding _morm_retired_x on each of the four connections
     // open at the epoch's start, one after another: four replacements, the
-    // first tried beside its old connection and refused with 53300, the
-    // other three in their slots, with no attempt beside the old one.
+    // first tried once beside its old connection and refused with 53300,
+    // then in its slot, the other three in their slots, with no attempt
+    // beside the old one.
     // Each of the four makes 400 temporary tables first, so its server
     // process exits slowly once closed: an open in its slot waits for that
     // exit, and the role limit never refuses it (review 3's S14-22).
@@ -1071,7 +1082,7 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
         "max = 4\nmin = 4\nstale_cooldown = \"1s\"\nwait_timeout = \"60s\"\n",
     )
     .await;
-    warm(&s, &db, 4, "SELECT slow_exit(400)").await;
+    let old = warm(&s, &db, 4, "SELECT slow_exit(400)").await;
     // Four calls on those four connections at once, each stopped at a gate
     // of its own and let through once the one before has its answer, all
     // inside the epoch the first starts, on the stopped clock, which moves
@@ -1104,9 +1115,14 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
         assert!(r.is_err(), "{k}: {r:?}");
         let after = attempts().await;
         let (r, a) = (after.0 - before.0, after.1 - before.1);
+        let refused_before = before.0;
         before = after;
         if k == 0 {
-            assert!(r > 0, "the first beside its old connection, refused");
+            assert_eq!(
+                before_end(&old, &refused).await - refused_before,
+                1,
+                "the first, tried once beside its old connection and refused"
+            );
             last_ms(&clock, Duration::from_secs(1));
         } else {
             // The first's open succeeded, so no refused process was still
@@ -1119,15 +1135,23 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     assert_eq!(db.pool_stats().stale_replacements, 4);
     assert_eq!(db.pool_stats().stale_epochs, epochs + 1, "one epoch");
     // Once the epoch has ended, the next replacement tries beside its old
-    // connection first again.
+    // connection first again, once.
+    let old = warm(&s, &db, 4, "SELECT 1").await;
     window_ends(&clock);
     call(&db, "SELECT f_bad()").await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 5);
+    assert_eq!(
+        before_end(&old, &refused).await - before.0,
+        1,
+        "tried once beside its old connection again and refused"
+    );
     let after = attempts().await;
     let (r, a) = (after.0 - before.0, after.1 - before.1);
-    assert!(r > 0, "beside its old connection again, refused");
     assert_eq!(a - r, 1, "one open succeeded");
     assert_eq!(db.pool_stats().size, 4);
+    let admin = morm_tests::connect().await;
+    morm_tests::simple_rows(&admin, "ALTER SYSTEM RESET log_disconnections").await;
+    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
 }
 
 // covers: R-0981, R-0982, T-0311
@@ -1152,8 +1176,10 @@ async fn the_new_connections_run_decides_what_a_replacement_requests() {
     .await;
     assert_eq!(warm(&s, &db, 3, "SELECT f_slow('a')").await, pids);
     swap(&s.client().await, true, true, false).await;
-    // For the connections opened from now on: long enough for what morm
-    // itself runs on a new one, and far from the function's sleep.
+    // For the connections opened from now on. It's an upper limit on what
+    // morm itself runs on a new one too, each a read of a few catalog rows:
+    // 2 s is far more than one takes, and the call sleeps that long here on
+    // every run, so it isn't made longer.
     s.sql(&format!(
         "ALTER DATABASE {} SET statement_timeout = '2s'",
         s.name
@@ -1808,6 +1834,26 @@ async fn start_and_end(new: i32, old: i32) -> (usize, usize) {
     lines.unwrap()
 }
 
+/// The lines with `what` in the server's log before the first of `pids` to
+/// disconnect did, once one of them has.
+async fn before_end(pids: &[i32], what: &str) -> usize {
+    let mut lines = None;
+    wait::until(
+        &format!("the log of the end of one of {pids:?}"),
+        async || {
+            let log = morm_tests::server_log();
+            let end = pids
+                .iter()
+                .filter_map(|pid| log_at(&log, *pid, "disconnection"))
+                .min();
+            lines = end.map(|end| log.lines().take(end).filter(|l| l.contains(what)).count());
+            lines.is_some()
+        },
+    )
+    .await;
+    lines.unwrap()
+}
+
 /// Held by each test that turns `log_disconnections` on and resets it, so
 /// one's reset never lands inside another's wait for its log lines.
 static DISCONNECTIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -2002,7 +2048,7 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     pause.release();
     last_ms(&clock, Duration::from_secs(60));
     let answer = call(&a, f).await.unwrap();
-    pause.reached().await;
+    wait::within("the extra opened again", pause.reached()).await;
     let (label, new) = answer.split_once(':').unwrap();
     let new: i32 = new.parse().unwrap();
     assert_eq!(label, "a");
@@ -2053,9 +2099,8 @@ async fn a_pool_started_while_an_extra_fills_the_budget_waits_for_it_then_opens_
             "c waits while a's extra fills the budget"
         );
         morm::__private::give_extra(&a);
-        tokio::time::timeout(Duration::from_secs(10), c)
+        wait::within("c starting once the extra is given back", c)
             .await
-            .expect("c starts once the extra is given back")
             .unwrap()
     };
     assert_eq!(c.__limits().1, 1);

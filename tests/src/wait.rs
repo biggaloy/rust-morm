@@ -22,6 +22,14 @@ pub async fn until(what: &str, mut done: impl AsyncFnMut() -> bool) {
     }
 }
 
+/// What `done` gives; fails after [`HANG`], naming `what` it waited for.
+pub async fn within<F: Future>(what: &str, done: F) -> F::Output {
+    match tokio::time::timeout(HANG, done).await {
+        Ok(out) => out,
+        Err(_) => panic!("after {HANG:?}, still not: {what}"),
+    }
+}
+
 /// Whether the count `sql` returns on `client` is `n` or more.
 async fn at_least(client: &Client, n: usize, sql: &str) -> bool {
     let count: usize = simple_rows(client, sql).await[0]
@@ -174,11 +182,8 @@ impl Gate {
 
     /// Closes it, once every statement let through has ended.
     pub async fn close(&self) {
-        simple_rows(
-            &self.client,
-            &format!("SELECT pg_advisory_lock({})", self.key),
-        )
-        .await;
+        let lock = format!("SELECT pg_advisory_lock({})", self.key);
+        within("the gate closed", simple_rows(&self.client, &lock)).await;
     }
 
     /// Lets through those at the gate and those that come later.
@@ -218,7 +223,7 @@ impl Gate {
         self.open().await;
         match early {
             Some(out) => out,
-            None => calls.await,
+            None => within("the calls let through the gate", calls).await,
         }
     }
 }
