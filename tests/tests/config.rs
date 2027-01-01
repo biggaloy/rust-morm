@@ -1288,7 +1288,8 @@ pub struct TlsTagged {
 // Behind a pooler with the caches off, a read whose column's type changed is
 // an error naming the column over TLS too, whatever the number of rows,
 // where morm follows the driver's messages inside the encrypted stream; the
-// next call gets a new connection.
+// next call gets a new connection. The name of a statement morm describes is
+// taken out inside it too, with the caches off and on.
 // covers: T-0350, R-0716
 #[cfg(feature = "tls")]
 #[tokio::test]
@@ -1336,6 +1337,19 @@ async fn with_tls_and_the_caches_off_a_changed_column_is_an_error() {
         let raw = morm_tests::session::rows(&db, "SELECT tag FROM morm_tls_tagged").await;
         assert_eq!(raw.unwrap().len(), rows);
         assert!(ssl(&db).await);
+        // What morm describes has no name there, its own text's included.
+        let named = "SELECT count(*) FROM pg_prepared_statements";
+        assert_eq!(morm_tests::session::one(&db, named).await, "0");
+        db.close().await;
+        s.file(&format!(
+            "{}pooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = 1\n",
+            tcp(e, "")
+        ));
+        let db = Db::connect().await.unwrap();
+        assert!(ssl(&db).await);
+        let ids = morm_tests::session::rows(&db, "SELECT id FROM morm_tls_tagged").await;
+        assert_eq!(ids.unwrap().len(), rows);
+        assert_eq!(morm_tests::session::one(&db, named).await, "0");
         db.close().await;
     }
     simple_rows(&admin, "DROP TABLE morm_tls_tagged").await;
