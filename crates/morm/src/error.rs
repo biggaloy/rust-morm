@@ -77,6 +77,11 @@ pub enum Error {
     /// No connection was free: the pool stayed at `max` for its whole
     /// `wait_timeout`, or `db.hold()` was past `max_holds`, which is
     /// refused at once.
+    ///
+    /// Connections that have closed count against `max` until their server
+    /// processes have ended, at most `wait_timeout`, though `pool_stats()`
+    /// no longer shows them: a `size` below `max` with this error means the
+    /// pool was waiting for old processes to end.
     PoolBusy,
     /// `db.close()` has closed the pool: no checkout or hold will succeed
     /// again, so don't retry it.
