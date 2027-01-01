@@ -332,3 +332,30 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S32-19** (decisions): a list's lines recorded with any answer.
 - **S32-20** (PR #41's body): stale lines; choice numbers differ from the brief's.
 
+### From step 15's focused check 3 (`reviews/step-15-check-3.md`, 2026-12-31), nits (S15-26 to be fixed in fix 3)
+
+- **S15-24** (README): with the caches off, `.count()`, `.exists()` and `.filter_cols(..)` are refused too on a model with a `READ_AS = ""` column; the notice doesn't say so.
+- **S15-25** (`Types::at_open`): one type missing from a database fails the whole lookup and logs a server error at each open; goes away if by-name lookups go.
+- **S15-26** (step 20's text): inside a transaction behind a pooler, step 20 must pass `Route::Direct`, or the describe's COMMIT commits the user's transaction.
+- **S15-27** (`DESCRIBES`): a leftover `_morm_describe_<n>` on a PgBouncer session can make another process's describe fail with 42P05.
+
+### From step 32's review 2 (`reviews/step-32-review-2.md`, 2026-12-31), nits (all fixed in fix round 2)
+
+- **S32-27** (`min_postgres`): a call to a user's own function, such as `app.uuidv7()`, is taken for Postgres's.
+- **S32-28** (makemigrations): `integer` to `serial` is refused with only Postgres's raw error.
+- **S32-29** (PR #41's body): the CI line is missing; one test comment is wrong.
+- **S32-30** (fingerprint test): the pinned hash covers only a few object kinds.
+- **S32-31** (messages): cite plan steps 51 and 57; `rebase-chain` says "nothing to do" after finishing a stopped rebase.
+- **S32-32** (down): unrestored column options are named only in a code comment.
+
+### From step 32's review 3 (`reviews/step-32-review-3.md`, 2027-01-01), nits (S32-37 recommended for the last fix, the cheap ones with it)
+
+- **S32-37** (`tokens`, `effect.rs`): a carriage return ending a comment, an `E''` string continued on the next line, a non-ASCII dollar tag, `standard_conforming_strings = off`, or a `STABLE` function calling a deleting one can hide a loss when no made-up row fits the table.
+- **S32-38** (R-0949): a down that swaps two names of one type, or drops and adds an identity, is sealed `none`; the README names neither.
+- **S32-39** (README): `pg_attver` is stock Postgres's own option, not "some server builds'".
+- **S32-40** (`features.rs`): false hits on `json_object(keys, value)` and `json(format)`.
+- **S32-41** (PR #41's body): says no open question; Q8 is open.
+
+### From PR #48's focused check (`reviews/pr-48-check.md`, 2027-01-01), nit
+
+- **P48-10** (T-0147's test, `raising_the_generation…`): passes with a bare `Sync` at every checkout; compare the three backends' `state_change` before and after a `db.hold()` (about seven lines, tried).
