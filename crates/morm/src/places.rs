@@ -30,22 +30,17 @@ use crate::exec::ExtraHeld;
 use crate::{Error, Result};
 
 tokio::task_local! {
-    /// When a checkout gives up, so its wait for a slot and its wait for a
-    /// place are one `wait_timeout` together.
+    /// When a checkout that has had to wait gives up, so its wait for a
+    /// slot and its wait for a place are one `wait_timeout` together.
     pub(crate) static DEADLINE: Instant;
-}
-
-/// `limit` after `start`, on tokio's clock.
-pub(crate) fn until(start: Instant, limit: Duration) -> Instant {
-    // A limit too long to add never ends in practice.
-    start
-        .checked_add(limit)
-        .unwrap_or_else(|| start + Duration::from_secs(60 * 60 * 24 * 365 * 30))
 }
 
 /// `limit` from now, on tokio's clock.
 pub(crate) fn after(limit: Duration) -> Instant {
-    until(Instant::now(), limit)
+    let now = Instant::now();
+    // A limit too long to add never ends in practice.
+    now.checked_add(limit)
+        .unwrap_or_else(|| now + Duration::from_secs(60 * 60 * 24 * 365 * 30))
 }
 
 /// A pool's places, and the calls waiting for one. `T` is a connection that

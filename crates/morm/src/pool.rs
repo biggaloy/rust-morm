@@ -958,6 +958,13 @@ impl Drop for Pool {
 /// How often `db.close()` looks whether every connection has come back.
 const CLOSE_POLL: Duration = Duration::from_millis(5);
 
+/// A checkout that waits for no slot.
+const AT_ONCE: managed::Timeouts = managed::Timeouts {
+    wait: Some(Duration::ZERO),
+    create: None,
+    recycle: None,
+};
+
 /// Takes one connection out of the pool, waiting up to `wait_timeout` for
 /// it, then `PoolBusy` (R-0629, R-0643, R-0627), and counts the wait. After
 /// `db.close()` has started, nothing is taken: `PoolClosed` (R-1304).
@@ -968,9 +975,14 @@ pub(crate) async fn take(
     if shared.closing() {
         return Err(Error::PoolClosed);
     }
-    let start = tokio::time::Instant::now();
-    let deadline = places::until(start, deadpool.manager().wait_timeout);
-    let got = DEADLINE.scope(deadline, deadpool.get()).await;
+    let start = Instant::now();
+    // With a slot free, which is the usual case, no timer is set. A call that
+    // waits for one has one deadline for that and for what follows.
+    let mut got = deadpool.timeout_get(&AT_ONCE).await;
+    if let Err(PoolError::Timeout(TimeoutType::Wait)) = got {
+        let deadline = places::after(deadpool.manager().wait_timeout);
+        got = DEADLINE.scope(deadline, deadpool.get()).await;
+    }
     let waited = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     deadpool
         .manager()
@@ -1811,14 +1823,9 @@ impl crate::exec::Hand for Pooled<'_> {
         if Some(got.watch.id) == gave && self.pool.deadpool.status().available > 0 {
             // Another is idle: take it without waiting, and give this one
             // back.
-            let now = managed::Timeouts {
-                wait: Some(Duration::ZERO),
-                create: None,
-                recycle: None,
-            };
             // Nor for a server process to end, when that one must be
             // replaced.
-            let other = self.pool.deadpool.timeout_get(&now);
+            let other = self.pool.deadpool.timeout_get(&AT_ONCE);
             if let Ok(other) = DEADLINE.scope(places::after(Duration::ZERO), other).await {
                 give(&self.pool.deadpool, got);
                 self.object = Some(other);

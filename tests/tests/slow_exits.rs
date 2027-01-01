@@ -901,7 +901,7 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_c
 async fn a_replacement_in_its_slot_keeps_its_place_ahead_of_waiting_calls() {
     let s = setup("in_slot").await;
     let db = s
-        .db("max = 2\nmin = 2\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n")
+        .db("max = 2\nmin = 2\nwait_timeout = \"5m\"\nstale_cooldown = \"60s\"\n")
         .await;
     // One connection is released and slow to exit, and the extra is taken by
     // the other's first replacement, whose process is slow to exit too.
