@@ -107,6 +107,20 @@ impl Peak {
     }
 }
 
+/// The room the process's budget has for momentary extras now. An extra goes
+/// back once the old connection's socket closes, a moment after its process
+/// has left `pg_stat_activity`, so a count of processes doesn't show it.
+fn room(db: &Db) -> usize {
+    let mut n = 0;
+    while morm::__private::take_extra(db) {
+        n += 1;
+    }
+    for _ in 0..n {
+        morm::__private::give_extra(db);
+    }
+    n
+}
+
 /// Runs `call` for a while: it must still be waiting after it.
 async fn still_waits<F: Future>(what: &str, call: Pin<&mut F>) {
     let r = tokio::time::timeout(Duration::from_millis(200), call).await;
@@ -137,6 +151,7 @@ async fn replacements_one_after_another_never_pass_max_plus_one_however_slow_the
         .db("max = 4\nmin = 4\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n")
         .await;
     let mut old = held(&s, &db, 4).await;
+    let free = room(&db);
     let peak = Peak::watch(&s).await;
     // Four calls, one on each of the four connections, each let through by a
     // gate of its own.
@@ -189,10 +204,8 @@ async fn replacements_one_after_another_never_pass_max_plus_one_however_slow_the
     // Once the first's process has ended, the extra is free again.
     assert!(first.has_begun().await, "the first is still on its way out");
     first.let_go().await;
-    wait::until("the extra given back", async || {
-        count(&s, &counter).await == 4
-    })
-    .await;
+    wait::until("the extra given back", async || room(&db) == free).await;
+    assert_eq!(count(&s, &counter).await, 4);
     let mut call = calls.remove(0);
     gates[2].open().await;
     wait::within("the third call, not delayed", &mut call)
@@ -396,27 +409,13 @@ async fn an_exit_longer_than_wait_timeout_is_waited_for_no_longer() {
         .db("max = 1\nwait_timeout = \"500ms\"\nstale_cooldown = \"60s\"\nprocesses = 1\n")
         .await;
     let exit = held(&s, &db, 1).await.pop().unwrap();
+    let free = room(&db);
     let start = Instant::now();
     session::query(&db, "SELECT f_bad()", &(), Cache::Statement)
         .await
         .unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 1);
-    let extras = async || {
-        // The room the budget has for extras: all of it, while none is taken.
-        let mut n = 0;
-        while morm::__private::take_extra(&db) {
-            n += 1;
-        }
-        for _ in 0..n {
-            morm::__private::give_extra(&db);
-        }
-        n
-    };
-    let during = extras().await;
-    wait::until("the extra given back", async || {
-        extras().await == during + 1
-    })
-    .await;
+    wait::until("the extra given back", async || room(&db) == free).await;
     assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
     assert!(exit.has_begun().await, "its process still on its way out");
     exit.let_go().await;
