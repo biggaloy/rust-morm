@@ -5,7 +5,7 @@ for f in describe connect tls pool exec lookup lib; do cp .claude/scratch/proto/
 cp .claude/scratch/proto/tests/tests/probe36*.rs tests/tests/
 mkdir -p wip-notes; cp .claude/scratch/NOTES.md .claude/scratch/*.sh .claude/scratch/out-*.txt wip-notes/ 2>/dev/null || true
 [ -f .claude/scratch/cached-types-design.md ] && cp .claude/scratch/cached-types-design.md wip-notes/
-for t in s15f4 proto4; do :; done; diff -ru .claude/scratch/s15f4/crates .claude/scratch/proto4/crates > wip-notes/onto-b834826c.patch || true
+for p in proto4 proto5; do diff -ruN .claude/scratch/s15f4/crates .claude/scratch/$p/crates > wip-notes/$p-onto-b834826c.patch || true; done; rm -f wip-notes/onto-b834826c.patch
 cp .claude/scratch/probe36*.rs .claude/scratch/casts.sql .claude/scratch/casts-18.txt .claude/scratch/bench-*.txt wip-notes/ 2>/dev/null || true
 git add -A crates tests wip-notes
 git -c user.name="Biggo Dev" -c user.email=biggodev@gmail.com commit -q -m "WIP: prototype for S15-36, each run describes its result

@@ -34,7 +34,8 @@ async fn reconnect() {
 async fn pool(port: &str, pooled: bool, caches: bool, max: u32) -> Db {
     let c = if caches { "" } else { "statement_cache = 0\nshape_cache = 0\n" };
     let pl = if pooled { "pooler = \"transaction\"\n" } else { "" };
-    let text = format!("[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"postgres\"\nname = \"postgres\"\nsslmode = \"disable\"\n{pl}\n[pool]\nmin = 1\nmax = {max}\n{c}");
+    let ssl = match std::env::var("P36_TLS") { Ok(ca) if pooled => format!("sslmode = \"verify-ca\"\nsslrootcert = \"{ca}\""), _ => "sslmode = \"disable\"".to_owned() };
+    let text = format!("[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"postgres\"\nname = \"postgres\"\n{ssl}\n{pl}\n[pool]\nmin = 1\nmax = {max}\n{c}");
     let dir = std::env::temp_dir().join(format!("p36-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("morm.toml");
@@ -267,7 +268,11 @@ async fn g_stress() {
                     _ => { k = key.fetch_add(1, Ordering::Relaxed); format!("INSERT INTO q36_log(k, v) VALUES ({}, 7) RETURNING v", k) }
                 };
                 // The insert's text is its own, so bind nothing and vary through a shared text half the time.
-                match query(&*db, &sql, &(), cache).await {
+                let done = if std::env::var_os("P36_CANCEL").is_some() {
+                    let us = 100 + (i * 7919) % 6000;
+                    match tokio::time::timeout(std::time::Duration::from_micros(us), query(&*db, &sql, &(), cache)).await { Ok(r) => r, Err(_) => { *err.lock().unwrap().entry("cut off".into()).or_default() += 1; continue } }
+                } else { query(&*db, &sql, &(), cache).await };
+                match done {
                     Ok(rows) => {
                         if i % 4 == 3 { inserted.fetch_add(1, Ordering::Relaxed); }
                         let want = match i % 4 { 0 => 300, 1 => 49, _ => 1 };
@@ -298,6 +303,9 @@ async fn g_stress() {
     for t in tasks { t.await.unwrap(); }
     let n = simple_rows(&d, "SELECT count(*) FROM q36_log").await;
     println!("stress chop {chop} | {changes} changes | right {} | WRONG {} | errors {:?} | inserts answered {} rows {}", ok.load(Ordering::Relaxed), wrong.load(Ordering::Relaxed), err.lock().unwrap(), inserted.load(Ordering::Relaxed), n[0].get(0).unwrap());
+    let after = raw(&db, "SELECT v::int4 FROM q36_x WHERE id = 1", Cache::Statement).await;
+    let left = simple_rows(&d, "SELECT count(*) FROM pg_stat_activity WHERE datname = 'postgres' AND state LIKE 'idle in tr%'").await;
+    println!("   after the stress {after}, sessions left in a transaction {}, {:?}", left[0].get(0).unwrap(), db.pool_stats());
     db.close().await;
 }
 
@@ -321,4 +329,32 @@ async fn h_params() {
             db.close().await;
         }
     }
+}
+
+/// An error among a changed result's rows, and a never-met type over the cap.
+#[tokio::test]
+async fn i_errors() {
+    let _s = SERIAL.lock().await; let d = direct().await;
+    simple_rows(&d, "CREATE EXTENSION IF NOT EXISTS citext").await;
+    for (to, using) in [("bigint", "v::bigint"), ("citext", "v::text::citext")] {
+        for (name, sql) in [("read", "SELECT v, 10 / (id - 3000) AS x FROM q36_r ORDER BY id"), ("write", "INSERT INTO q36_r SELECT id + 100000, v, 1 FROM q36_r RETURNING v, 10 / (id - 103000)")] {
+            simple_rows(&d, "DROP TABLE IF EXISTS q36_r; CREATE TABLE q36_r(id int8 primary key, v float8, k int4 DEFAULT 1); INSERT INTO q36_r SELECT g, 7 FROM generate_series(1, 2999) g").await;
+            let db = pool(var("P36_POOL"), true, true, 1).await;
+            let b = raw(&db, sql, Cache::Statement).await;
+            simple_rows(&d, &format!("DELETE FROM q36_r WHERE id > 3000; INSERT INTO q36_r VALUES (3000, 7); ALTER TABLE q36_r ALTER v TYPE {to} USING {using}")).await; reconnect().await;
+            let mut a = vec![]; for _ in 0..2 { a.push(raw(&db, sql, Cache::Statement).await); }
+            let n = simple_rows(&d, "SELECT count(*) FROM q36_r").await;
+            println!("error among rows {name} -> {to} | before {b} | after {} | rows {} | next {}", show(a), n[0].get(0).unwrap(), raw(&db, "SELECT v FROM q36_r WHERE id = 1", Cache::Statement).await);
+            db.close().await;
+        }
+    }
+    simple_rows(&d, "DROP TABLE IF EXISTS q36_r; CREATE TABLE q36_r(id int8 primary key, v text); INSERT INTO q36_r SELECT g, 'x' FROM generate_series(1, 2000) g").await;
+    let db = pool(var("P36_POOL"), true, true, 1).await;
+    let sql = "INSERT INTO q36_r SELECT id + 100000 * (SELECT 1 + max(id) / 100000 FROM q36_r), v FROM q36_r WHERE id <= 2000 RETURNING v";
+    let b = raw(&db, sql, Cache::Statement).await;
+    simple_rows(&d, "ALTER TABLE q36_r ALTER v TYPE citext").await; reconnect().await;
+    let mut a = vec![]; for _ in 0..3 { a.push(raw(&db, sql, Cache::Statement).await); }
+    let n = simple_rows(&d, "SELECT count(*) FROM q36_r").await;
+    println!("cap {:?} citext write | before {b} | after {} | rows {}", std::env::var("P36_CAP").ok(), show(a), n[0].get(0).unwrap());
+    db.close().await;
 }

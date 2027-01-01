@@ -1,0 +1,66 @@
+warning: field `0` is never read
+  --> crates/morm/src/describe.rs:36:10
+   |
+36 |     Body(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+36 -     Body(bool),
+36 +     Body(()),
+   |
+
+warning: field `1` is never read
+   --> crates/morm/src/describe.rs:102:21
+    |
+102 |     Answer(Changed, u32),
+    |     ------          ^^^
+    |     |
+    |     field in this variant
+    |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+102 -     Answer(Changed, u32),
+102 +     Answer(Changed, ()),
+    |
+
+
+running 1 test
+raw pooled cached | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw pooled unnamed | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw pooled cached | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw pooled unnamed | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw pooled cached | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw pooled unnamed | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw pooled cached | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw pooled unnamed | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw pooled cached | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw pooled unnamed | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw pooled cached | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw pooled unnamed | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw pooled cached | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw pooled unnamed | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw pooled cached | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+raw pooled unnamed | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+raw direct cached | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw direct unnamed | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw direct cached | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw direct unnamed | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw direct cached | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw direct unnamed | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw direct cached | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw direct unnamed | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw direct cached | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw direct unnamed | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw direct cached | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw direct unnamed | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw direct cached | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw direct unnamed | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw direct cached | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+raw direct unnamed | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 7.20s
+

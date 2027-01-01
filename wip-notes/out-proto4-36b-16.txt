@@ -1,0 +1,59 @@
+warning: field `0` is never read
+  --> crates/morm/src/describe.rs:36:10
+   |
+36 |     Body(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+36 -     Body(bool),
+36 +     Body(()),
+   |
+
+warning: field `1` is never read
+  --> crates/morm/src/describe.rs:99:21
+   |
+99 |     Answer(Changed, u32),
+   |     ------          ^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+99 -     Answer(Changed, u32),
+99 +     Answer(Changed, ()),
+   |
+
+warning: unused macro definition: `model_all`
+   --> tests/tests/probe36b.rs:103:14
+    |
+103 | macro_rules! model_all {
+    |              ^^^^^^^^^
+    |
+    = note: `#[warn(unused_macros)]` (part of `#[warn(unused)]`) on by default
+
+
+running 7 tests
+race None | before 2x [v=float8:7.0] | held run [v=int8:7] | next [v=int8:7]
+race Statement | before 2x [v=float8:7.0] | held run [v=int8:7] | next [v=int8:7]
+.S15-29 after 900 raw | before 18x 7.0 | after 36x error deserializing column 1
+.big 8 MB | before [v=float8:7.0,id=int8:1]*8000 [v=float8:7.0,pad=tet:]*8000 | after 3x [v=int8:7,pad=tet:]*8000
+big 40 MB | before [v=float8:7.0,id=int8:1]*40000 [v=float8:7.0,pad=tet:]*40000 | after 3x [v=int8:7,pad=tet:]*40000
+.sessions still holding it | before 9x [v=float8:7.0] | after 12x [v=int8:7]
+.off | raw float->bigint | before 3x [v=float8:7.0] | after 6x [v=int8:7]
+off | model get float->bigint | before 6x 7.0 | after 6x error deserializing column 1
+.stress chop 0 | 49 changes | right 24132 | WRONG 0 | errors {} | inserts answered 6036 rows 6036
+.param pooled | float8 -> bigint | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 1x insert 9 / found 4; 1x insert 9 / found 5; 1x insert 9 / found 6
+param pooled | float8 -> numeric | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 1x insert 9 / found 4; 1x insert 9 / found 5; 1x insert 9 / found 6
+param pooled | float8 -> text | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 3x insert 9 / found "operator does not exist: text = double precision", detail: 
+param pooled | float8 -> timestamptz | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 3x insert "column \"v\" is of type timestamp with time zone but expres / found "operator does not exist: timestamp with time zone = double 
+param direct | float8 -> bigint | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 1x insert 9 / found 4; 1x insert 9 / found 5; 1x insert 9 / found 6
+param direct | float8 -> numeric | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 1x insert 9 / found 4; 1x insert 9 / found 5; 1x insert 9 / found 6
+param direct | float8 -> text | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 3x insert 9 / found "operator does not exist: text = double precision", detail: 
+param direct | float8 -> timestamptz | 1x insert 9 / found 1; 1x insert 9 / found 2; 1x insert 9 / found 3; 3x insert "column \"v\" is of type timestamp with time zone but expres / found "operator does not exist: timestamp with time zone = double 
+.
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.52s
+

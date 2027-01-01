@@ -14,3 +14,12 @@
 - Fix 4 landed on step-15-reads (b834826c): raw runs are unnamed via wire.rs `unname`, run through query_typed, wire always on behind pooler -> S15-28..31 closed there. My design then only needs cached named runs (prepared_run). Port prototype to tree `proto4` from b834826c and rerun probes.
 - casts: index-only scan kept; ORDER BY "n" sorts by cast output when type differs (index lost); explicit casts silently round (2.5::int4=3), timestamptz::date. Guard `(ARRAY[n]=NULL::int4[]) IS NOT TRUE` folds away at plan, 42883 at parse, works on 15-18; only own select lists.
 - suites: pooler suites pass on proto (18). d_big cap -> SchemaChanged once, then right.
+- bench-18-*.txt: described +4..7us on 1 row (74->78, 80->87), +2..8us 50 rows, none at 200k; +7 bytes sent, +217 received for 10 cols; allocs same. casts: same-type casts 20->40ms server time on 200k x10 col scan when a varchar column is among them, guard 20->24.
+- params: identical pooled/direct -> safe.
+- batch.sh running -> batch.txt (15-17, chop, tls, pgbouncer 1.21/1.22)
+- proto5 = live variant: known types stream straight through (no cap/memory); capture only when an OID isn't built in
+- two batch.sh copies collided: batch-collided.txt is void; rerun alone -> batch.txt
+- coordinator: compare against b834826c (already ported there: s15f4/proto4/proto5) and say what's shared with wire.rs
+- INTERMITTENT STALL found: chop 7 (also 1), proto4 and proto5, ~1 in 5 runs; s15f4 never. finding cause. proto5: abandoned paused run fixed with discard
+- stall cause: PgBouncer server_login_retry=15s after RECONNECT hits a server mid-login (rig, not prototype); set 0 and rerun
+- suites on proto5: pooler suites pass (18.6/1.26.1), unit 189 pass; direct via own server: suite5-direct-*.txt, sockets dir ~/.claude/scratch/p36s (delete)

@@ -34,7 +34,8 @@ async fn reconnect() {
 async fn pool(port: &str, pooled: bool, caches: bool, max: u32) -> Db {
     let c = if caches { "" } else { "statement_cache = 0\nshape_cache = 0\n" };
     let pl = if pooled { "pooler = \"transaction\"\n" } else { "" };
-    let text = format!("[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"postgres\"\nname = \"postgres\"\nsslmode = \"disable\"\n{pl}\n[pool]\nmin = 1\nmax = {max}\n{c}");
+    let ssl = match std::env::var("P36_TLS") { Ok(ca) if pooled => format!("sslmode = \"verify-ca\"\nsslrootcert = \"{ca}\""), _ => "sslmode = \"disable\"".to_owned() };
+    let text = format!("[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"postgres\"\nname = \"postgres\"\n{ssl}\n{pl}\n[pool]\nmin = 1\nmax = {max}\n{c}");
     let dir = std::env::temp_dir().join(format!("p36-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("morm.toml");
