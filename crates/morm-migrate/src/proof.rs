@@ -2,9 +2,9 @@
 //! boundaries, empties) go into database A before the up, and the
 //! checksums of the columns the up keeps must match after up and down.
 //! Rows are inserted and updated after the up too, so a broken trigger
-//! fails on scratch and not in production. A row a constraint the up adds
-//! refuses by itself is left out, and one a trigger breaks it with fails the
-//! proof (`rows`). Rows come from [`VALUES`], a
+//! fails on scratch and not in production (`writes`). A row a constraint the
+//! up adds or a trigger refuses is left out and named, and one that leaves a
+//! table no row to write fails the proof (`rows`). Rows come from [`VALUES`], a
 //! table keyed by column type, so a later step adds a type with a line
 //! there, and an op says which values must or must not appear
 //! ([`RowRule`], through [`Op::with_rows`](crate::Op::with_rows)). An enum
@@ -261,7 +261,7 @@ fn fillers(type_name: &str) -> Vec<String> {
 }
 
 /// A string literal, under `standard_conforming_strings = on`.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
@@ -409,11 +409,6 @@ fn inserts(name: &QualifiedName, cols: &[ColumnRows]) -> Vec<Row> {
                     names.join(", "),
                     values.join(", ")
                 ),
-                values: cols
-                    .iter()
-                    .zip(&values)
-                    .map(|(c, v)| (c.name.clone(), (*v).to_owned()))
-                    .collect(),
             }
         })
         .collect()
@@ -426,8 +421,6 @@ pub struct Row {
     pub table: QualifiedName,
     /// The `INSERT`.
     pub sql: String,
-    /// Each column it sets, with its value as SQL.
-    pub values: Vec<(String, String)>,
 }
 
 /// The synthetic rows of every table of `schema` but those in `skip`, each
@@ -451,100 +444,86 @@ pub async fn rows(
 
 /// Puts in each of `rows` whose place `wanted` takes, and gives the places
 /// of those that went in: one the table's own constraints or triggers
-/// refuse is left out.
+/// refuse is left out. One refused is tried again once others are in, since
+/// its table's trigger or its key may need a row of a later table.
 pub async fn insert(
     client: &Client,
     rows: &[Row],
     wanted: impl Fn(usize) -> bool,
 ) -> BTreeSet<usize> {
     let mut went = BTreeSet::new();
-    for (i, row) in rows.iter().enumerate() {
-        if wanted(i) && client.batch_execute(&row.sql).await.is_ok() {
-            went.insert(i);
+    let mut left: Vec<usize> = (0..rows.len()).filter(|i| wanted(*i)).collect();
+    loop {
+        let mut again = Vec::new();
+        for i in &left {
+            if client.batch_execute(&rows[*i].sql).await.is_ok() {
+                went.insert(*i);
+            } else {
+                again.push(*i);
+            }
         }
+        if again.is_empty() || again.len() == left.len() {
+            return went;
+        }
+        left = again;
     }
-    went
 }
+
+/// Why a row was refused, the first time it was tried and the last.
+#[derive(Clone, Debug)]
+pub(crate) struct Refused {
+    pub(crate) first: Box<DbError>,
+    pub(crate) last: Box<DbError>,
+}
+
+/// [`insert`] in the transaction `client` is in, of the rows `order` names,
+/// in that order, with each one's deferred checks made at once when `now`:
+/// each row still refused.
+pub(crate) async fn place(
+    client: &Client,
+    rows: &[Row],
+    order: &[usize],
+    now: bool,
+) -> Result<BTreeMap<usize, Refused>, tokio_postgres::Error> {
+    let mut left = order.to_vec();
+    let mut before: BTreeMap<usize, Refused> = BTreeMap::new();
+    loop {
+        let mut refused = BTreeMap::new();
+        let mut again = Vec::new();
+        for i in &left {
+            let sql = &rows[*i].sql;
+            let e = if now {
+                in_savepoint(client, &format!("{sql}; {CHECK_NOW}")).await?
+            } else {
+                in_savepoint(client, sql).await?
+            };
+            if let Some(e) = e {
+                let Some(d) = e.as_db_error() else {
+                    return Err(e);
+                };
+                let last = Box::new(d.clone());
+                let first = before.remove(i).map_or_else(|| last.clone(), |r| r.first);
+                refused.insert(*i, Refused { first, last });
+                again.push(*i);
+            }
+        }
+        if again.is_empty() || again.len() == left.len() {
+            return Ok(refused);
+        }
+        left = again;
+        before = refused;
+    }
+}
+
+/// Makes every check a transaction would make only when it commits, a
+/// deferred constraint's or a deferred trigger's (S32-53).
+pub(crate) const CHECK_NOW: &str = "SET CONSTRAINTS ALL IMMEDIATE";
 
 /// Fills every table of `schema` with its synthetic rows ([`rows`],
 /// [`insert`]) on `client`.
 pub async fn fill(client: &Client, schema: &Schema, fill: &Fill<'_>) {
     let rows = rows(client, schema, fill, &[]).await;
     insert(client, &rows, |_| true).await;
-}
-
-/// Why [`write_after`] failed.
-#[derive(Debug)]
-pub struct WriteError {
-    /// What failed, naming the table.
-    pub message: String,
-    /// The server's error, when it's the update of the rows that were in
-    /// the table before the up that failed.
-    pub update: Option<Box<DbError>>,
-}
-
-impl From<tokio_postgres::Error> for WriteError {
-    fn from(e: tokio_postgres::Error) -> Self {
-        WriteError {
-            message: crate::error::db_text(&e),
-            update: None,
-        }
-    }
-}
-
-/// What [`insert_after`] put in, before it took it back.
-#[derive(Debug, Default)]
-pub(crate) struct Wrote {
-    /// The rows, in the order they were put in.
-    pub rows: Vec<Row>,
-    /// The places of those that went in.
-    pub went: BTreeSet<usize>,
-    /// Each one a constraint refused, by its place, with the server's error.
-    pub refused: Vec<(usize, Box<DbError>)>,
-}
-
-/// Inserts rows into every table of `schema`, the up's, and updates every
-/// row, in one transaction that's rolled back, so a broken trigger or
-/// constraint fails here: a row a unique, foreign key, CHECK or NOT NULL
-/// constraint refuses is left out (`insert_after` says what of that is a
-/// trigger's doing), and any other error is the proof's failure, naming the
-/// table. An update a constraint refuses fails too, with the server's error.
-pub async fn write_after(
-    client: &Client,
-    schema: &Schema,
-    fill: &Fill<'_>,
-) -> Result<(), WriteError> {
-    written(client, schema, fill, true).await.map(|_| ())
-}
-
-/// Inserts rows into every table of `schema`, the up's, in one transaction
-/// that's rolled back, on a database no made-up row is in, so none is refused
-/// for a key a row there has already. A row a constraint refuses is left
-/// out, and given back for the caller to tell one the constraint refuses
-/// itself from one a trigger broke it with; any other error is the proof's
-/// failure, naming the table.
-pub(crate) async fn insert_after(
-    client: &Client,
-    schema: &Schema,
-    fill: &Fill<'_>,
-) -> Result<Wrote, WriteError> {
-    written(client, schema, fill, false).await
-}
-
-async fn written(
-    client: &Client,
-    schema: &Schema,
-    fill: &Fill<'_>,
-    updates: bool,
-) -> Result<Wrote, WriteError> {
-    // Each column's values are checked before the transaction, where a
-    // value a type refuses would abort it.
-    let rows = rows(client, schema, fill, &[]).await;
-    past_made_up(client).await?;
-    client.batch_execute("BEGIN").await?;
-    let result = written_in(client, schema, rows, updates).await;
-    let _ = client.batch_execute("ROLLBACK").await;
-    result
 }
 
 /// Moves each sequence past the numbers the made-up rows hold, so a key a
@@ -561,54 +540,6 @@ pub(crate) async fn past_made_up(client: &Client) -> Result<(), tokio_postgres::
              AND COALESCE(pg_catalog.pg_sequence_last_value(s.seqrelid), s.seqstart) < 1000",
         )
         .await
-}
-
-async fn written_in(
-    client: &Client,
-    schema: &Schema,
-    rows: Vec<Row>,
-    updates: bool,
-) -> Result<Wrote, WriteError> {
-    let mut went = BTreeSet::new();
-    let mut refused = Vec::new();
-    for (name, table) in &schema.tables {
-        for (i, row) in rows.iter().enumerate().filter(|(_, r)| r.table == *name) {
-            match in_savepoint(client, &row.sql).await? {
-                None => {
-                    went.insert(i);
-                }
-                Some(e) => match e.as_db_error() {
-                    Some(d) if integrity(e.code()) => refused.push((i, Box::new(d.clone()))),
-                    _ => {
-                        return Err(WriteError {
-                            message: format!(
-                                "inserting a row into {name} after the up failed: {}",
-                                crate::error::db_text(&e)
-                            ),
-                            update: None,
-                        });
-                    }
-                },
-            }
-        }
-        if updates
-            && let Some(sql) = update(name, table)
-            && let Err(e) = client.batch_execute(&sql).await
-        {
-            return Err(WriteError {
-                message: format!(
-                    "updating {name}'s rows after the up failed: {}",
-                    crate::error::db_text(&e)
-                ),
-                update: e.as_db_error().map(|d| Box::new(d.clone())),
-            });
-        }
-    }
-    Ok(Wrote {
-        rows,
-        went,
-        refused,
-    })
 }
 
 /// Runs `sql` in the transaction `client` is in, and takes it back alone
@@ -634,7 +565,7 @@ pub(crate) fn integrity(code: Option<&SqlState>) -> bool {
 
 /// The `UPDATE` that sets a column of every row of `table` to itself, when
 /// one can be set.
-fn update(name: &QualifiedName, table: &Table) -> Option<String> {
+pub(crate) fn update(name: &QualifiedName, table: &Table) -> Option<String> {
     let (column, _) = table
         .columns
         .iter()
@@ -644,26 +575,6 @@ fn update(name: &QualifiedName, table: &Table) -> Option<String> {
         "UPDATE {} SET {column} = {column}",
         qualified(name)
     ))
-}
-
-/// Updates every row of every table of `schema` in a transaction that's
-/// rolled back.
-pub(crate) async fn update_all(
-    client: &Client,
-    schema: &Schema,
-) -> Result<(), tokio_postgres::Error> {
-    client.batch_execute("BEGIN").await?;
-    let result = updates(client, schema).await;
-    let _ = client.batch_execute("ROLLBACK").await;
-    result
-}
-
-/// [`update_all`]'s updates, in the transaction `client` is in.
-pub(crate) async fn updates(client: &Client, schema: &Schema) -> Result<(), tokio_postgres::Error> {
-    for sql in schema.tables.iter().filter_map(|(n, t)| update(n, t)) {
-        client.batch_execute(&sql).await?;
-    }
-    Ok(())
 }
 
 /// Each table's checksum over `keep`'s columns, by table: its row count
@@ -781,7 +692,6 @@ mod tests {
             },
         ];
         let rows = inserts(&QualifiedName::new("public", "t"), &cols);
-        assert_eq!(rows[1].values[1], ("b".to_owned(), "'x'".to_owned()));
         let rows: Vec<String> = rows.into_iter().map(|r| r.sql).collect();
         assert_eq!(
             rows,

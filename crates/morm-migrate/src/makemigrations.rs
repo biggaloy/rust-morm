@@ -1156,9 +1156,17 @@ async fn prove_hand_written(
     let proven = async {
         loop {
             let mut db = ground.start().await?;
-            let round =
-                prove_hand_written_on(&mut db, &ground, &name, &up, &down, m, parents, &mut made)
-                    .await;
+            let round = prove_hand_written_on(
+                &mut db,
+                &mut ground,
+                &name,
+                &up,
+                &down,
+                m,
+                parents,
+                &mut made,
+            )
+            .await;
             let dropped = db.drop().await;
             let round = round?;
             dropped?;
@@ -1167,18 +1175,15 @@ async fn prove_hand_written(
                 Err(refused) => refused,
             };
             let way = match &blocked {
-                Some(Blocked::Up(e) | Blocked::Update(e)) => {
-                    match ground.blame(&mut made, e).await? {
-                        Verdict::Again => continue,
-                        Verdict::Stays(Some(way)) => way,
-                        Verdict::Stays(None) if matches!(blocked, Some(Blocked::Up(_))) => made_up(
-                            e,
-                            "a database whose rows hold such a value fails the same way, so change \
+                Some(Blocked::Up(e)) => match ground.blame(&mut made, e).await? {
+                    Verdict::Again => continue,
+                    Verdict::Stays(Some(way)) => way,
+                    Verdict::Stays(None) => made_up(
+                        e,
+                        "a database whose rows hold such a value fails the same way, so change \
                          what the up makes of it",
-                        ),
-                        Verdict::Stays(None) => String::new(),
-                    }
-                }
+                    ),
+                },
                 Some(Blocked::Down(e)) => match ground.undone(e).await? {
                     Undone::Key(way) => {
                         format!("{way}; or have down.sql put those rows back before the key")
@@ -1202,12 +1207,10 @@ async fn prove_hand_written(
     Ok((proven, made.notes()))
 }
 
-/// A constraint that refused the proof's rows: in the up, or in the update
-/// after it, or in the down. The last refusal of its round says so, without
+/// What refused the proof's rows: in the up, or in the down. The last refusal of its round says so, without
 /// how to go on ([`advise`]).
 enum Blocked {
     Up(Box<DbError>),
-    Update(Box<DbError>),
     Down(Box<DbError>),
 }
 
@@ -1245,7 +1248,7 @@ fn made_up(e: &DbError, way: &str) -> String {
 #[allow(clippy::too_many_arguments, reason = "one round's inputs, passed once")]
 async fn prove_hand_written_on(
     db: &mut crate::scratch::ScratchDb,
-    ground: &Ground<'_>,
+    ground: &mut Ground<'_>,
     name: &str,
     up: &[crate::scratch::ChainStep],
     down: &[crate::scratch::ChainStep],
@@ -1316,16 +1319,10 @@ async fn prove_hand_written_on(
         rules: Vec::new(),
         changes: BTreeMap::new(),
     };
-    if let Err(e) = proof::write_after(db.session().client(), &after, &fill_after).await {
-        refusals.push(format!("{name}: {}", e.message));
-        if let Some(e) = e.update {
-            return Ok(Err((refusals, Some(Blocked::Update(e)))));
-        }
-    }
-    if Ground::watched(db.session().client()).await? {
-        let broken = ground.writes(made, &fill_after).await?;
-        refusals.extend(broken.into_iter().map(|r| format!("{name}: {r}")));
-    }
+    let broken = ground
+        .writes(db.session().client(), made, &after, &fill_after)
+        .await?;
+    refusals.extend(broken.into_iter().map(|r| format!("{name}: {r}")));
     if let Err(e) = db.replay(&[run("down", down)]).await {
         refusals.push(format!("{name}'s hand-written down fails on scratch: {e}"));
         return Ok(Err((refusals, replay_error(&e).map(Blocked::Down))));
@@ -1648,7 +1645,7 @@ async fn run(
             let mut round_book = book.clone();
             let proven = prove(
                 &mut db,
-                &ground,
+                &mut ground,
                 &before,
                 &models,
                 manifest,
@@ -1665,20 +1662,17 @@ async fn run(
             let (mut refusals, after, blocked) = proven?;
             dropped?;
             let way = match &blocked {
-                Some(Blocked::Up(e) | Blocked::Update(e)) => {
-                    match ground.blame(&mut made, e).await? {
-                        Verdict::Again => continue,
-                        Verdict::Stays(Some(way)) => way,
-                        Verdict::Stays(None) if matches!(blocked, Some(Blocked::Up(_))) => made_up(
-                            e,
-                            "a database whose rows hold such a value fails the same way: change \
+                Some(Blocked::Up(e)) => match ground.blame(&mut made, e).await? {
+                    Verdict::Again => continue,
+                    Verdict::Stays(Some(way)) => way,
+                    Verdict::Stays(None) => made_up(
+                        e,
+                        "a database whose rows hold such a value fails the same way: change \
                              the model so the migration takes it, or change the rows first, in a \
                              migration of your own, written with makemigrations --empty, and run \
                              makemigrations again",
-                        ),
-                        Verdict::Stays(None) => String::new(),
-                    }
-                }
+                    ),
+                },
                 Some(Blocked::Down(e)) => match ground.undone(e).await? {
                     Undone::Columns(table, columns) if made.empty(&table, &columns) => {
                         continue;
@@ -2249,7 +2243,7 @@ fn way_on(e: &tokio_postgres::Error) -> &'static str {
 #[allow(clippy::too_many_arguments, reason = "one run's inputs, passed once")]
 async fn prove(
     db: &mut crate::scratch::ScratchDb,
-    ground: &Ground<'_>,
+    ground: &mut Ground<'_>,
     before: &Schema,
     models: &Schema,
     manifest: &Manifest,
@@ -2379,17 +2373,11 @@ async fn prove(
             }
         }
     }
-    if let Err(e) = proof::write_after(db.session().client(), &after, &fill).await {
-        refusals.push(e.message);
-        if let Some(e) = e.update {
-            return Ok((refusals, Some(after), Some(Blocked::Update(e))));
-        }
-    }
-    // A trigger that breaks an insert, told apart from a row a constraint
-    // refuses itself (S32-42).
-    if Ground::watched(db.session().client()).await? {
-        refusals.extend(ground.writes(made, &fill).await?);
-    }
+    refusals.extend(
+        ground
+            .writes(db.session().client(), made, &after, &fill)
+            .await?,
+    );
     for op in down.ops() {
         for check in op.preflight() {
             if let Err(e) = check.check(db.session().client()).await {
