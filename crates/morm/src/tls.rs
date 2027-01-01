@@ -15,7 +15,7 @@ use std::io;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 
 use morm_core::config::{Connection, SslMode};
 use rustls::client::WebPkiServerVerifier;
@@ -29,7 +29,7 @@ use rustls::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_postgres::tls::{ChannelBinding, TlsConnect, TlsStream};
 
-use crate::wire::{Layer, Wire};
+use crate::wire::{Layer, Wire, Writer};
 use crate::{Error, Result};
 
 /// A connection's TLS settings, loaded once.
@@ -263,6 +263,7 @@ where
             Ok(Stream {
                 inner: stream,
                 wire: self.wire,
+                writer: Writer::default(),
             })
         })
     }
@@ -273,6 +274,7 @@ where
 pub(crate) struct Stream<S> {
     inner: tokio_rustls::client::TlsStream<S>,
     wire: Option<Arc<Wire>>,
+    writer: Writer,
 }
 
 impl<S> fmt::Debug for Stream<S> {
@@ -302,22 +304,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Stream<S> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        if let Some(wire) = &self.wire {
-            wire.sending(Layer::Tls, buf)?;
-        }
-        let written = Pin::new(&mut self.inner).poll_write(cx, buf);
-        if let (Some(wire), Poll::Ready(Ok(n))) = (&self.wire, &written) {
-            wire.sent(Layer::Tls, &buf[..*n]);
-        }
-        written
+        let this = &mut *self;
+        let inner = Pin::new(&mut this.inner);
+        this.writer
+            .poll_write(this.wire.as_deref(), Layer::Tls, inner, cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+        let this = &mut *self;
+        let mut inner = Pin::new(&mut this.inner);
+        ready!(this.writer.poll_out(inner.as_mut(), cx))?;
+        inner.poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
+        let this = &mut *self;
+        let mut inner = Pin::new(&mut this.inner);
+        ready!(this.writer.poll_out(inner.as_mut(), cx))?;
+        inner.poll_shutdown(cx)
     }
 }
 

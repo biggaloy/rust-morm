@@ -1,6 +1,6 @@
 //! How a statement runs: the two statement caches on each connection, the
-//! shape table, prepare on second use, unnamed runs through `query_typed`, and
-//! the stale-session machine's decisions carried out (R-0703 to R-0709,
+//! shape table, prepare on second use, unnamed runs, each described first
+//! ([`fresh_run`]), and the stale-session machine's decisions carried out (R-0703 to R-0709,
 //! R-0716, R-1220, R-0718, R-0981, R-1246).
 //!
 //! The decisions are [`crate::stale`]'s; this module does the I/O between
@@ -215,7 +215,7 @@ pub(crate) enum Fail {
 enum Mode {
     /// Through the caches, as the query says.
     Cached,
-    /// Unnamed, through `query_typed`.
+    /// Through no cache ([`fresh_run`]).
     Unnamed,
     /// R-0718's fresh run: straight to Postgres the statement evicted and
     /// prepared again; behind PgBouncer unnamed.
@@ -469,19 +469,28 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
 /// up in the middle of a result, where the run would never return (S15-14,
 /// S15-19). `own` is a read through morm's select lists.
 ///
-/// - Straight to Postgres, and behind a pooler with the caches on, the text
-///   is prepared through the driver and that same statement is run, then
-///   closed: one more round trip.
-/// - Behind a pooler with the caches off, raw SQL is prepared and run in a
+/// - Straight to Postgres, the text is prepared through the driver and that
+///   same statement is run, then closed: one more round trip.
+/// - Behind a pooler with the caches on, the text is described, then run
+///   through `query_typed`, for the same round trips. The two can reach two
+///   server sessions, so the rows are decoded by what the run's own answer
+///   describes (S15-30), and the run is watched: a type changed in between
+///   to one the connection has never met is an error, never a hang.
+/// - Behind a pooler with the caches off, raw SQL is described and run in a
 ///   transaction of its own, and morm's own reads run through `query_typed`
 ///   in one round trip, watched for a lookup.
 ///
+/// Behind a pooler nothing it describes or runs has a name there
+/// ([`crate::wire::Wire::unname`]), so no PgBouncer answers from a shared
+/// statement or keeps one for it (S15-28, S15-29).
+///
 /// Its errors are the run's own, each position counted in the caller's text.
 ///
-/// A result type changed between the prepare and the run, as by a migration
-/// whose lock the run waited for, is `0A000` with nothing run, so it's all
-/// done once more. In the caller's own transaction the second try can't
-/// run, and the first error is the one to return.
+/// A result type changed between the prepare and the run of one statement,
+/// as by a migration whose lock the run waited for, is `0A000` with nothing
+/// run, so it's all done once more, unless the statement may have committed
+/// before its error (S15-31). In the caller's own transaction the second try
+/// can't run, and the first error is the one to return.
 async fn fresh_run<P: Params + ?Sized, S: RowSink>(
     slot: &mut Slot,
     machine: &Machine,
@@ -497,7 +506,7 @@ async fn fresh_run<P: Params + ?Sized, S: RowSink>(
             .is_some_and(|db| Signal::from_db(db).stale_0a000()),
         _ => false,
     };
-    if !changed || sink.delivered > delivered {
+    if !changed || sink.delivered > delivered || !crate::lookup::rerunnable(q.text) {
         return first;
     }
     sink.chosen = false;
@@ -517,36 +526,37 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
     own: bool,
 ) -> std::result::Result<u64, Fail> {
     use crate::lookup::{Raw, raw};
-    if machine.cfg.pooled && !machine.cfg.marker {
-        return match raw(q.text) {
-            _ if own => watched_run(slot, q, sink).await,
-            Raw::InTransaction => transaction_run(slot, q, sink).await,
-            Raw::Alone => {
-                // For its `INOUT` parameters' types only.
-                let begun = begin(slot, q).await?;
-                crate::lookup::end(slot.client(), begun, true)
-                    .await
-                    .map_err(fresh_failed)?;
-                watched_run(slot, q, sink).await
-            }
-            Raw::Utility => watched_run(slot, q, sink).await,
-        };
+    if !machine.cfg.pooled {
+        let client = slot.client();
+        let statement = client
+            .prepare_typed(q.text, &carriers(q.params))
+            .await
+            .map_err(fresh_failed)?;
+        return statement_run(client, &statement, q, sink).await;
     }
-    // Behind PgBouncer, which shares a server statement among clients by
-    // its text, a comment no other text has makes it a fresh parse. It goes
-    // after the text, on a line of its own, so the text may end in a `--`
-    // comment and an error's position is the caller's.
-    let text = if machine.cfg.pooled {
-        std::borrow::Cow::Owned(format!("{}\n/* morm {:032x} */", q.text, stale::unique()))
-    } else {
-        std::borrow::Cow::Borrowed(q.text)
-    };
-    let client = slot.client();
-    let statement = client
-        .prepare_typed(&text, &carriers(q.params))
-        .await
-        .map_err(fresh_failed)?;
-    statement_run(client, &statement, q, sink).await
+    if machine.cfg.marker {
+        slot.wire.as_ref().expect("behind a pooler").unname(q.text);
+        // Held to the run's end, so its close is sent after the run.
+        let _described = slot
+            .client()
+            .prepare_typed(q.text, &carriers(q.params))
+            .await
+            .map_err(fresh_failed)?;
+        return watched_run(slot, q, sink, true).await;
+    }
+    match raw(q.text) {
+        _ if own => watched_run(slot, q, sink, false).await,
+        Raw::InTransaction => transaction_run(slot, q, sink).await,
+        Raw::Alone => {
+            // For its `INOUT` parameters' types only.
+            let begun = begin(slot, q).await?;
+            crate::lookup::end(slot.client(), begun, true)
+                .await
+                .map_err(fresh_failed)?;
+            watched_run(slot, q, sink, true).await
+        }
+        Raw::Utility => watched_run(slot, q, sink, false).await,
+    }
 }
 
 fn fresh_failed(error: tokio_postgres::Error) -> Fail {
@@ -557,7 +567,8 @@ fn fresh_failed(error: tokio_postgres::Error) -> Fail {
     }
 }
 
-/// Runs a statement prepared for this run alone. It's closed once it and
+/// Runs a statement prepared for this run alone, on the session that
+/// prepared it. It's closed once it and
 /// its rows have dropped.
 async fn statement_run<P: Params + ?Sized, S: RowSink>(
     client: &Client,
@@ -575,7 +586,7 @@ async fn statement_run<P: Params + ?Sized, S: RowSink>(
     drain(stream, sink, false).await
 }
 
-/// Starts a transaction behind a pooler with the caches off and prepares
+/// Starts a transaction behind a pooler with the caches off and describes
 /// the run's text in it.
 async fn begin<P: Params + ?Sized>(
     slot: &mut Slot,
@@ -583,7 +594,7 @@ async fn begin<P: Params + ?Sized>(
 ) -> std::result::Result<crate::lookup::Begun, Fail> {
     use crate::lookup::Failed;
     let client = slot.client.as_ref().expect("open until it retires");
-    let wire = slot.wire.as_ref().expect("watched in this mode");
+    let wire = slot.wire.as_ref().expect("behind a pooler");
     slot.types
         .begin(client, wire, q.text, &carriers(q.params))
         .await
@@ -593,7 +604,7 @@ async fn begin<P: Params + ?Sized>(
         })
 }
 
-/// Raw SQL behind a pooler with the caches off: prepared and run in one
+/// Raw SQL behind a pooler with the caches off: described and run in one
 /// transaction, so both reach one server session, and the lock the prepare
 /// takes has an `ALTER` of a table it reads wait for the rows.
 async fn transaction_run<P: Params + ?Sized, S: RowSink>(
@@ -619,15 +630,18 @@ async fn transaction_run<P: Params + ?Sized, S: RowSink>(
     }
 }
 
-/// An unnamed run behind a pooler with the caches off, in one round trip,
-/// watched for the driver's type lookup, which ends the connection and
-/// becomes an error naming the column (S15-19).
+/// An unnamed run behind a pooler in one round trip, decoded by what its own
+/// answer describes, and watched for the driver's type lookup, which ends
+/// the connection and becomes an error naming the column (S15-19).
+/// `described` is a run described just before, so the connection has met
+/// every type it had then.
 async fn watched_run<P: Params + ?Sized, S: RowSink>(
     slot: &mut Slot,
     q: &Query<'_, P>,
     sink: &mut Counted<S>,
+    described: bool,
 ) -> std::result::Result<u64, Fail> {
-    let wire = slot.wire.clone().expect("watched in this mode");
+    let wire = slot.wire.clone().expect("behind a pooler");
     wire.arm();
     // The driver looks types up before it returns the stream, never after.
     let stream = slot.client().query_typed_raw(q.text, q.params.bind()).await;
@@ -636,6 +650,7 @@ async fn watched_run<P: Params + ?Sized, S: RowSink>(
         return Err(Fail::Sink(crate::lookup::mismatch(
             sink.sink.table(),
             columns,
+            described,
         )));
     }
     drain(stream.map_err(fresh_failed)?, sink, false).await
@@ -805,8 +820,21 @@ async fn on_error<H: Hand, P: Params + ?Sized, S: RowSink>(
         cached,
         delivered: 0,
     });
+    // Never run again when it may have committed before its error (S15-31).
+    let rerunnable = crate::lookup::rerunnable(q.text);
     match stale::first(&sig, &ctx) {
         First::AsIs => original,
+        First::RetrySame if !rerunnable => original,
+        First::Fresh if !rerunnable => {
+            // The next call prepares it again.
+            stale::Counters::add(&machine.counters.stale_statements);
+            if let Some(lru) = h.slot().caches.lru(q.cache) {
+                lru.remove(hash);
+            }
+            let (req, _) = stale::after_fresh(&machine.cfg, &sig, &outcome(&original), &ctx);
+            fresh_request(h, machine, req).await;
+            original
+        }
         First::RetrySame => {
             let r = exec(h, machine, q, sink, Mode::Unnamed, hash).await;
             if outcome(&r).is_25p02() { original } else { r }
@@ -819,17 +847,7 @@ async fn on_error<H: Hand, P: Params + ?Sized, S: RowSink>(
             }
             let o = outcome(&r);
             let (req, after) = stale::after_fresh(&machine.cfg, &sig, &o, &ctx);
-            match req {
-                FreshRequest::None => {}
-                FreshRequest::Clear { unread } => request(h, machine, Action::Clear, unread).await,
-                FreshRequest::ReadThenSalt => {
-                    let t = machine.ticket();
-                    let read = read_n(h.slot().client()).await;
-                    if !machine.arrive(t, read.as_ref()) {
-                        request(h, machine, Action::Salt, false).await;
-                    }
-                }
-            }
+            fresh_request(h, machine, req).await;
             match after {
                 AfterFresh::Fresh => r,
                 AfterFresh::Original => original,
@@ -842,6 +860,21 @@ async fn on_error<H: Hand, P: Params + ?Sized, S: RowSink>(
             }
         }
         First::Session => session(h, machine, q, sink, hash, &sig, &ctx, original).await,
+    }
+}
+
+/// What a fresh run's outcome asks for, rows A1 and C1.
+async fn fresh_request<H: Hand>(h: &mut H, machine: &Machine, req: FreshRequest) {
+    match req {
+        FreshRequest::None => {}
+        FreshRequest::Clear { unread } => request(h, machine, Action::Clear, unread).await,
+        FreshRequest::ReadThenSalt => {
+            let t = machine.ticket();
+            let read = read_n(h.slot().client()).await;
+            if !machine.arrive(t, read.as_ref()) {
+                request(h, machine, Action::Salt, false).await;
+            }
+        }
     }
 }
 
@@ -858,9 +891,13 @@ async fn session<H: Hand, P: Params + ?Sized, S: RowSink>(
     ctx: &Ctx,
     err: std::result::Result<u64, Fail>,
 ) -> std::result::Result<u64, Fail> {
+    let rerunnable = crate::lookup::rerunnable(q.text);
     if machine.cfg.pooled {
         // C2.
         machine.remove_entry(hash);
+        if !rerunnable {
+            return err;
+        }
         if machine.in_cooldown(hash) {
             return err;
         }
@@ -892,6 +929,11 @@ async fn session<H: Hand, P: Params + ?Sized, S: RowSink>(
         SessionDecision::Replace { sure } => {
             if sure {
                 request(h, machine, Action::Replace, false).await;
+            }
+            if !rerunnable {
+                // The next call gets the new connection.
+                h.slot().discard = true;
+                return err;
             }
             let Some(r) = replace(h, machine, q, sink, hash, epoch).await else {
                 return err;

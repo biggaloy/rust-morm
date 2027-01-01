@@ -7,23 +7,26 @@
 //! channel; past about 200 rows the lookup's answer is never read and the
 //! run never returns. Its `prepare` looks each type up before it returns,
 //! from the statement itself, so it needs no type's name and no privilege on
-//! its schema. So `exec.rs` runs no statement through `query_typed` straight
-//! to Postgres, or behind a pooler with the caches on: it prepares the text
-//! and runs that statement, which is closed after.
+//! its schema. So `exec.rs` describes each text through `prepare` before it
+//! runs it, and straight to Postgres runs that very statement.
 //!
-//! Behind a pooler with the caches off, a statement the driver prepares is
-//! on one server session only, and so are its lookup statements:
+//! Behind a pooler the two can reach two server sessions, so the run is a
+//! `query_typed` of its own, decoded by what its own answer describes, and
+//! [`crate::wire`] catches a lookup in the middle of it: a type that changed
+//! since the describe, to one the connection has never met. With the caches
+//! off, a statement the driver prepares is on one server session only, and so
+//! are its lookup statements:
 //!
-//! - raw SQL is prepared and run inside one transaction ([`Types::begin`],
+//! - raw SQL is described and run inside one transaction ([`Types::begin`],
 //!   [`end`]), which keeps one session, and whose lock has an `ALTER` of a
 //!   table it reads wait until the rows are read. The driver's lookup
 //!   statements are put back when a session lacks them, and removed before
 //!   the transaction ends;
 //! - a read through morm's select lists, which cast every type the driver
-//!   doesn't know to `text`, runs unnamed in one round trip, watched
-//!   ([`crate::wire`]): a column whose type isn't the one the model was
-//!   built with ends it in [`mismatch`]'s error instead. A model with a type
-//!   that has no text form is refused before anything is sent ([`refuse`]).
+//!   doesn't know to `text`, isn't described: a column whose type isn't the
+//!   one the model was built with ends it in [`mismatch`]'s error instead. A
+//!   model with a type that has no text form is refused before anything is
+//!   sent ([`refuse`]).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -65,10 +68,29 @@ pub(crate) fn refuse(list: &'static [&'static str]) -> Result<(), Error> {
     }
 }
 
-/// The error of a run that met a type the driver doesn't know behind a
-/// pooler with the caches off: one finding for each such column, or one for
-/// the whole result when the columns can't be told.
-pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>) -> Error {
+/// The error of a run behind a pooler that met a type the driver doesn't
+/// know: one finding for each such column, or one for the whole result when
+/// the columns can't be told. `described` is a run that was described first,
+/// so the type changed in between.
+pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>, described: bool) -> Error {
+    let (expected, problem) = if described {
+        (
+            "the type it had when the statement was described",
+            "its type changed while the statement was on its way, as a migration does, so morm \
+             closed the connection rather than decode it by the old one, and a write may have \
+             taken effect: run a read again, and check a write first",
+        )
+    } else {
+        (
+            "a built-in type, or one it casts to text",
+            "its type isn't the one this binary was built with, or its `expr` returns a \
+             type that isn't built in, and behind `pooler = \"transaction\"` with \
+             `statement_cache` and `shape_cache` at 0 such a column can't be read, so morm \
+             closed the connection, and a write may have taken effect: build with the \
+             column's new type, cast the `expr` to text, or turn the caches on behind a \
+             PgBouncer that keeps prepared statements",
+        )
+    };
     let finding = |column: Option<String>, found: String| SchemaFinding {
         table: if table.is_empty() {
             "the statement's result".to_owned()
@@ -76,15 +98,9 @@ pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>) -> Error {
             table.to_owned()
         },
         column,
-        expected: "a built-in type, or one it casts to text".to_owned(),
+        expected: expected.to_owned(),
         found,
-        problem: "its type isn't the one this binary was built with, or its `expr` returns a \
-                  type that isn't built in, and behind `pooler = \"transaction\"` with \
-                  `statement_cache` and `shape_cache` at 0 such a column can't be read, so morm \
-                  closed the connection, and a write may have taken effect: build with the \
-                  column's new type, cast the `expr` to text, or turn the caches on behind a \
-                  PgBouncer that keeps prepared statements"
-            .to_owned(),
+        problem: problem.to_owned(),
     };
     let findings: Vec<_> = if columns.is_empty() {
         vec![finding(None, "a type that isn't built in".to_owned())]
@@ -100,11 +116,11 @@ pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>) -> Error {
 /// How a statement behind a pooler with the caches off runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Raw {
-    /// Prepared and run in one transaction: it can return any type, and
+    /// Described and run in one transaction: it can return any type, and
     /// Postgres takes it in a transaction block.
     InTransaction,
     /// `CALL`, whose procedure may end transactions, which it can't inside
-    /// one: prepared in a transaction of its own, for its `INOUT`
+    /// one: described in a transaction of its own, for its `INOUT`
     /// parameters' types, then run alone, watched.
     Alone,
     /// Anything else: a utility, whose result, if any, is of built-in
@@ -113,8 +129,16 @@ pub(crate) enum Raw {
     Utility,
 }
 
+/// Whether `text` may be run once more after an error: it's of a kind
+/// Postgres always runs in one transaction, so the error undid all of it. A
+/// `CALL` or a `DO` may have committed first, as its body says, and so may a
+/// utility such as `VACUUM` or `CREATE INDEX CONCURRENTLY` (S15-31).
+pub(crate) fn rerunnable(text: &str) -> bool {
+    raw(text) == Raw::InTransaction
+}
+
 /// How `text` runs, by its first word, after white space, comments, nested
-/// ones too, and opening parentheses.
+/// ones too, empty statements and opening parentheses.
 pub(crate) fn raw(text: &str) -> Raw {
     let word = first_word(text);
     let is = |words: &[&str]| words.iter().any(|w| word.eq_ignore_ascii_case(w));
@@ -133,8 +157,9 @@ pub(crate) fn raw(text: &str) -> Raw {
 fn first_word(text: &str) -> &str {
     let mut rest = text;
     loop {
-        rest =
-            rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}' || c == '(');
+        rest = rest.trim_start_matches(|c: char| {
+            c.is_ascii_whitespace() || matches!(c, '\u{b}' | '(' | ';')
+        });
         if let Some(line) = rest.strip_prefix("--") {
             rest = line.split_once(['\n', '\r']).map_or("", |(_, r)| r);
         } else if rest.starts_with("/*") {
@@ -193,21 +218,17 @@ pub(crate) struct Types {
     kept: Vec<Prepared>,
 }
 
-/// A statement prepared in a transaction of its own.
+/// A text described in a transaction of its own.
 pub(crate) struct Begun {
-    /// Dropped only after [`end`], which removes it by name: a row keeps its
-    /// statement, so the driver may close it long after the session is
-    /// another client's. Closing a name that isn't there does nothing.
+    /// Sent with no name ([`Wire::unname`]), so the session's unnamed
+    /// statement until its next simple query or unnamed `Parse`.
     pub(crate) statement: Statement,
-    /// Every statement the session must not keep.
+    /// The driver's lookup statements made or put back in the transaction,
+    /// which the session must not keep.
     names: Vec<String>,
 }
 
-/// The savepoint a failed prepare rolls back to, so the transaction can
-/// still list and remove what the driver prepared.
-const SAVEPOINT: &str = "morm_prepare";
-/// The savepoint the end of the transaction falls back to.
-const END: &str = "morm_end";
+const LIST: &str = "SELECT name FROM pg_catalog.pg_prepared_statements";
 
 impl Types {
     /// Starts a transaction and prepares `text` in it through the driver,
@@ -220,12 +241,9 @@ impl Types {
         text: &str,
         params: &[Type],
     ) -> Result<Begun, Failed> {
-        let start = format!(
-            "BEGIN; SAVEPOINT {SAVEPOINT}; \
-             SELECT name, statement FROM pg_catalog.pg_prepared_statements"
-        );
+        let start = "BEGIN; SELECT name, statement FROM pg_catalog.pg_prepared_statements";
         let mut before = HashMap::new();
-        let rows = match simple_rows(client, &start).await {
+        let rows = match simple_rows(client, start).await {
             Ok(rows) => rows,
             Err(e) => {
                 // It may have failed after the `BEGIN`.
@@ -283,24 +301,30 @@ impl Types {
         let mut taken = before.len();
         let mut put_back = false;
         loop {
+            wire.unname(text);
             wire.record();
             let result = client.prepare_typed(text, params).await;
             let mut sent = wire.recorded();
+            // `text`'s own, which goes first, with no name.
+            sent.drain(..sent.len().min(1));
             let error = match result {
                 Ok(statement) => {
                     names.extend(sent.iter().map(|p| p.name.clone()));
-                    // The first is `text`'s own.
-                    self.kept.extend(sent.drain(..).skip(1));
+                    self.kept.extend(sent);
                     return Ok(statement);
                 }
                 Err(e) => e,
             };
+            let code = error.code();
+            let missing = code == Some(&SqlState::INVALID_SQL_STATEMENT_NAME) && !put_back;
+            if sent.is_empty() && !missing {
+                // The text's own error, or the connection's.
+                return Err(Failed::Pg(error));
+            }
             // What the server took of them is on the session still: a
-            // rollback doesn't remove a statement.
-            let list = format!(
-                "ROLLBACK TO SAVEPOINT {SAVEPOINT}; \
-                 SELECT name FROM pg_catalog.pg_prepared_statements"
-            );
+            // rollback doesn't remove a statement. The chained transaction
+            // keeps the session, so they can be removed.
+            let list = format!("ROLLBACK AND CHAIN; {LIST}");
             let Ok(there) = simple_rows(client, &list).await else {
                 return Err(Failed::Pg(error));
             };
@@ -308,13 +332,8 @@ impl Types {
                 !before.contains_key(&p.name) && there.iter().any(|r| r.get(0) == Some(&*p.name))
             });
             names.extend(sent.iter().map(|p| p.name.clone()));
-            self.kept
-                .extend(sent.into_iter().filter(|p| p.text != text));
-            let code = error.code();
-            if code == Some(&SqlState::INVALID_SQL_STATEMENT_NAME)
-                && !put_back
-                && !self.kept.is_empty()
-            {
+            self.kept.extend(sent);
+            if missing && !self.kept.is_empty() {
                 put_back = true;
                 let mut sql = String::new();
                 for k in &self.kept {
@@ -341,10 +360,10 @@ fn is(text: &str, k: &Prepared) -> bool {
     text == k.text || (text.starts_with("PREPARE ") && text.ends_with(&*k.text))
 }
 
-/// Ends a transaction [`Types::begin`] started, removing every statement it
-/// left on the session in the same message, so the pooler can't hand the
-/// session on between: with `COMMIT` when `commit`, else with `ROLLBACK`.
-/// The transaction is over whatever this returns.
+/// Ends a transaction [`Types::begin`] started, with `COMMIT` when `commit`,
+/// else with `ROLLBACK`, removing every statement it left on the session
+/// first, so the pooler can't hand the session on between. The transaction
+/// is over whatever this returns.
 pub(crate) async fn end(
     client: &Client,
     begun: Begun,
@@ -356,46 +375,39 @@ pub(crate) async fn end(
 async fn remove(
     client: &Client,
     names: &[String],
-    commit: bool,
+    mut commit: bool,
 ) -> Result<(), tokio_postgres::Error> {
-    let (savepoint, start, last) = if commit {
-        (END, format!("SAVEPOINT {END}"), "COMMIT")
-    } else {
-        let start = format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}");
-        (SAVEPOINT, start, "ROLLBACK")
-    };
-    let sql = |start: &str, names: &mut dyn Iterator<Item = &String>| {
-        let mut sql = start.to_owned();
+    let mut failed = None;
+    let mut sql = String::new();
+    // Only when the driver looked a type up in the transaction.
+    if !names.is_empty() {
+        // Only what the session lists is removed, so a `DEALLOCATE` never
+        // fails: the SQL may have dropped the statements itself, as a
+        // function can, and a PgBouncer that keeps prepared statements has
+        // them there under names of its own, for it to remove.
+        let list = async |commit: bool| {
+            let chain = if commit { "" } else { "ROLLBACK AND CHAIN; " };
+            simple_rows(client, &format!("{chain}{LIST}")).await
+        };
+        let mut there = list(commit).await;
+        if commit && let Err(e) = there {
+            // The run failed on the server after its caller left its rows.
+            (commit, failed) = (false, Some(e));
+            there = list(false).await;
+        }
         for name in names {
-            let _ = write!(sql, "; DEALLOCATE {}", quote_ident(name));
+            let listed = |row: &tokio_postgres::SimpleQueryRow| row.get(0) == Some(&**name);
+            if there.iter().flatten().any(listed) {
+                let _ = write!(sql, "DEALLOCATE {}; ", quote_ident(name));
+            }
         }
-        let _ = write!(sql, "; {last}");
-        sql
-    };
-    let Err(error) = client.simple_query(&sql(&start, &mut names.iter())).await else {
-        return Ok(());
-    };
-    // Still in the transaction, so a `DEALLOCATE` failed, not the `COMMIT`:
-    // the SQL dropped the statements itself, as a function can. Only what's
-    // there is removed, and what the run did is kept.
-    let list = format!(
-        "ROLLBACK TO SAVEPOINT {savepoint}; SELECT name FROM pg_catalog.pg_prepared_statements"
-    );
-    let result = match simple_rows(client, &list).await {
-        Ok(there) => {
-            let mut left = names
-                .iter()
-                .filter(|n| there.iter().any(|row| row.get(0) == Some(&***n)));
-            let start = format!("RELEASE SAVEPOINT {savepoint}");
-            client.simple_query(&sql(&start, &mut left)).await.map(drop)
-        }
-        Err(_) => Err(error),
-    };
-    if result.is_err() {
-        // Nothing to end when the `COMMIT` failed: a warning.
-        let _ = client.simple_query("ROLLBACK").await;
     }
-    result
+    sql.push_str(if commit { "COMMIT" } else { "ROLLBACK" });
+    let ended = client.simple_query(&sql).await;
+    match failed {
+        Some(e) => Err(e),
+        None => ended.map(drop),
+    }
 }
 
 async fn simple_rows(
@@ -416,7 +428,7 @@ async fn simple_rows(
 mod tests {
     use super::*;
 
-    // covers: R-0716
+    // covers: R-0716, R-0718
     #[test]
     fn a_statement_runs_by_its_first_word() {
         for text in [
@@ -434,16 +446,22 @@ mod tests {
             "TABLE t",
             "FETCH 100 FROM c",
             "execute p(1)",
+            ";; SELECT 1",
+            "; /* a */ ; (VALUES (1))",
         ] {
             assert_eq!(raw(text), Raw::InTransaction, "{text}");
+            assert!(rerunnable(text), "{text}");
         }
         assert_eq!(raw("/* x */ call p(1)"), Raw::Alone);
+        assert!(!rerunnable("/* x */ call p(1)"));
         for text in [
             "BEGIN",
             "ROLLBACK",
             "LOCK TABLE r",
             "SET x = 1",
             "VACUUM t",
+            "DO $$ BEGIN COMMIT; END $$",
+            "CREATE INDEX CONCURRENTLY i ON t (a)",
             "EXPLAIN SELECT 1",
             "SHOW x",
             "",
@@ -453,6 +471,7 @@ mod tests {
             "SELECTED",
         ] {
             assert_eq!(raw(text), Raw::Utility, "{text}");
+            assert!(!rerunnable(text), "{text}");
         }
     }
 }

@@ -415,15 +415,6 @@ pub(crate) fn hash(bytes: &[u8]) -> u64 {
     h.finish().max(1)
 }
 
-/// A number no other call gets, in this process or another, for an unnamed
-/// run's comment behind PgBouncer (R-0716): random, with a counter.
-pub(crate) fn unique() -> u128 {
-    static PROCESS: std::sync::LazyLock<u64> = std::sync::LazyLock::new(fresh_salt);
-    static NEXT: StdAtomicU64 = StdAtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    (u128::from(*PROCESS) << 64) | u128::from(n)
-}
-
 /// A fresh random 64-bit salt, never 0: the standard library's per-process
 /// random hasher keys, a counter and the time.
 fn fresh_salt() -> u64 {

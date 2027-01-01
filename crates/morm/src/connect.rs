@@ -7,7 +7,7 @@ use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
-use crate::wire::{Layer, Wire};
+use crate::wire::{Layer, Wire, Writer};
 use crate::{Error, Result};
 
 /// The README notice every TLS refusal names.
@@ -31,8 +31,7 @@ pub(crate) struct Connector {
     /// How long a connection's task waits for the server to close its
     /// socket once the session has ended ([`CLOSE_LIMIT`]).
     close_limit: Duration,
-    /// Whether each connection's messages are watched for the driver's own
-    /// type lookups ([`Wire`]).
+    /// Whether each connection's messages go by way of a [`Wire`].
     watched: bool,
     #[cfg(feature = "tls")]
     tls: Option<crate::tls::Tls>,
@@ -372,8 +371,7 @@ pub(crate) struct Link {
     /// What its socket task shares with the client's side: the error that
     /// closed it, and where a hold's notifications go.
     pub(crate) watch: Arc<Watch>,
-    /// What its messages are watched for, behind a pooler with the caches
-    /// off.
+    /// What its messages go by way of, behind a pooler.
     pub(crate) wire: Option<Arc<Wire>>,
 }
 
@@ -595,6 +593,7 @@ pub(crate) struct Tracked {
     sock: Option<Sock>,
     back: Option<oneshot::Sender<Sock>>,
     wire: Option<Arc<Wire>>,
+    writer: Writer,
 }
 
 impl Tracked {
@@ -605,13 +604,19 @@ impl Tracked {
                 sock: Some(sock),
                 back: Some(tx),
                 wire,
+                writer: Writer::default(),
             },
             rx,
         )
     }
 
     fn sock(&mut self) -> Pin<&mut Sock> {
-        Pin::new(self.sock.as_mut().expect("held until it drops"))
+        self.parts().0
+    }
+
+    fn parts(&mut self) -> (Pin<&mut Sock>, &mut Writer, Option<&Wire>) {
+        let sock = Pin::new(self.sock.as_mut().expect("held until it drops"));
+        (sock, &mut self.writer, self.wire.as_deref())
     }
 }
 
@@ -646,23 +651,20 @@ impl AsyncWrite for Tracked {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        if let Some(wire) = &this.wire {
-            wire.sending(Layer::Socket, buf)?;
-        }
-        let written = this.sock().poll_write(cx, buf);
-        if let (Some(wire), Poll::Ready(Ok(n))) = (&this.wire, &written) {
-            wire.sent(Layer::Socket, &buf[..*n]);
-        }
-        written
+        let (sock, writer, wire) = self.get_mut().parts();
+        writer.poll_write(wire, Layer::Socket, sock, cx, buf)
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().sock().poll_flush(cx)
+        let (mut sock, writer, _) = self.get_mut().parts();
+        ready!(writer.poll_out(sock.as_mut(), cx))?;
+        sock.poll_flush(cx)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().sock().poll_shutdown(cx)
+        let (mut sock, writer, _) = self.get_mut().parts();
+        ready!(writer.poll_out(sock.as_mut(), cx))?;
+        sock.poll_shutdown(cx)
     }
 }
 

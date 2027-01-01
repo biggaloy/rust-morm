@@ -68,10 +68,10 @@ pub(crate) struct Slot {
     _entry: TaskEntry,
     /// Its two statement caches and shape table (R-0703, R-0707).
     pub(crate) caches: crate::exec::Caches,
-    /// What its messages are watched for, behind a pooler with the caches
-    /// off: the driver's own type lookup (S15-19).
+    /// What its messages go by way of, behind a pooler (R-0716).
     pub(crate) wire: Option<Arc<crate::wire::Wire>>,
-    /// The result types the driver has looked up on it, in that mode.
+    /// The driver's lookup statements on it, behind a pooler with the caches
+    /// off.
     pub(crate) types: crate::lookup::Types,
     /// What the stale-session machine keeps for it: when it opened, what
     /// it opened under, and the two generations it last saw (R-1270).
@@ -508,7 +508,7 @@ impl Pool {
         let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
         let connector = Connector::new(opened.connection.clone())?
             .waiting_up_to(opened.pool.wait_timeout)
-            .watching(pooled && !caches_on);
+            .watching(pooled);
         let machine = Arc::new(Machine::new(stale::Cfg {
             pooled,
             marker: pooled && caches_on,
