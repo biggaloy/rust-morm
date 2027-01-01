@@ -17,8 +17,7 @@ use tokio_postgres::{Client, SimpleQueryMessage, Statement};
 
 use crate::conn::{Cache, Query, RowSink};
 use crate::param::Params;
-use crate::places::SlotPlace;
-use crate::pool::{Manager, Retry, Slot};
+use crate::pool::{Manager, Slot};
 use crate::stale::{
     self, Action, AfterFresh, Ctx, First, FreshRequest, Machine, Opened, Outcome, Read,
     Replacement, Req, SessionDecision, Signal,
@@ -697,6 +696,8 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     hash: u64,
     epoch: u64,
 ) -> Option<std::result::Result<u64, Fail>> {
+    use crate::places::SlotPlace;
+    use crate::pool::Retry;
     // The pool's extra bit, then the process's budget, in the machine's
     // step; both are given back together once the server process beside the
     // pool's `max` has ended: the old connection's, or the new one's when
