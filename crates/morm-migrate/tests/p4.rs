@@ -1,0 +1,4306 @@
+//! `makemigrations` on a real Postgres (step 32): the five-part proof,
+//! decisions and their IDs, the files, exit codes, and the `min_postgres`
+//! and extension checks.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{run, user};
+use morm_core::config::{Config, File};
+use morm_core::manifest::Manifest;
+use morm_core::meta::{ColumnMeta, ConstraintKind, ConstraintMeta, IndexMeta, ModelMeta};
+use morm_migrate::decision::{Answers, Declared, Direction, Object};
+use morm_migrate::files::{self, Meta};
+use morm_migrate::makemigrations::{Options, Outcome, Status, Stopped, guarded, makemigrations};
+use morm_migrate::ops::{CommentTarget, Op, OpKind};
+use morm_migrate::proof::{ProofCheck, RowRule};
+use morm_migrate::schema::{QualifiedName, Schema};
+use morm_migrate::scratch::Scratch;
+
+fn leak(s: impl Into<String>) -> &'static str {
+    Box::leak(s.into().into_boxed_str())
+}
+
+fn col(name: &str, sql_type: &str, nullable: bool) -> ColumnMeta {
+    ColumnMeta {
+        name: leak(name),
+        field: leak(name),
+        sql_type: leak(sql_type),
+        nullable,
+        default: None,
+        identity: false,
+        generated: None,
+        was: &[],
+        comment: None,
+        labels: &[],
+        secret: false,
+        decimal: false,
+    }
+}
+
+fn identity(mut c: ColumnMeta) -> ColumnMeta {
+    c.identity = true;
+    c
+}
+
+fn was(mut c: ColumnMeta, old: &str) -> ColumnMeta {
+    c.was = Box::leak(vec![leak(old)].into_boxed_slice());
+    c
+}
+
+fn labels(mut c: ColumnMeta, l: &[&str]) -> ColumnMeta {
+    c.labels = Box::leak(
+        l.iter()
+            .map(|s| leak(*s))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    c
+}
+
+fn default(mut c: ColumnMeta, d: &str) -> ColumnMeta {
+    c.default = Some(leak(d));
+    c
+}
+
+struct M {
+    meta: ModelMeta,
+}
+
+fn model(table: &str, columns: Vec<ColumnMeta>) -> M {
+    M {
+        meta: ModelMeta {
+            rust_name: leak(table),
+            schema: None,
+            table: leak(table),
+            columns: Box::leak(columns.into_boxed_slice()),
+            primary_key: &["id"],
+            indexes: &[],
+            constraints: &[],
+            was: &[],
+            comment: None,
+            extensions: &[],
+            storage: None,
+        },
+    }
+}
+
+impl M {
+    fn schema(mut self, s: &str) -> M {
+        self.meta.schema = Some(leak(s));
+        self
+    }
+    fn extension(mut self, e: &str) -> M {
+        self.meta.extensions = Box::leak(vec![leak(e)].into_boxed_slice());
+        self
+    }
+    fn index(mut self, i: IndexMeta) -> M {
+        self.meta.indexes = Box::leak(vec![i].into_boxed_slice());
+        self
+    }
+    fn check(mut self, name: &str, definition: &str) -> M {
+        self.meta.constraints = Box::leak(
+            vec![ConstraintMeta {
+                name: leak(name),
+                kind: ConstraintKind::Check,
+                definition: leak(definition),
+            }]
+            .into_boxed_slice(),
+        );
+        self
+    }
+    fn was(mut self, old: &str) -> M {
+        self.meta.was = Box::leak(vec![leak(old)].into_boxed_slice());
+        self
+    }
+}
+
+fn manifest(models: Vec<M>) -> Manifest {
+    let metas: Vec<&'static ModelMeta> = models
+        .into_iter()
+        .map(|m| &*Box::leak(Box::new(m.meta)))
+        .collect();
+    Manifest::new("/m", &metas, &[])
+}
+
+fn config_as(role: &str, toml: &str) -> Config {
+    let text = format!(
+        "[migrations]\nscratch_url = \"{}\"\n{toml}",
+        common::socket_url(role)
+    );
+    let file = File {
+        path: "morm.toml",
+        text: &text,
+    };
+    morm_migrate::load_config_from(Some(file), &|_| None).unwrap()
+}
+
+fn config(toml: &str) -> Config {
+    config_as(user(), toml)
+}
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("morm-mm-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+async fn mm(config: &Config, dir: &Path, manifest: &Manifest, options: Options) -> Outcome {
+    let scratch = Scratch::from_config(config).unwrap();
+    let out = makemigrations(&scratch, config, manifest, dir, options).await;
+    scratch.finish().await.unwrap();
+    out.unwrap()
+}
+
+fn answered(list: &[&str]) -> Options {
+    let mut answers = Answers::new();
+    for a in list {
+        answers.add(a).unwrap();
+    }
+    Options {
+        answers,
+        ..Options::default()
+    }
+}
+
+fn plan(mut o: Options) -> Options {
+    o.plan_only = true;
+    o
+}
+
+/// A chain migration written by hand, with a valid checksum.
+fn hand(dir: &Path, folder: &str, id: &str, parent: Option<&str>, up: &str, down: &str) {
+    let mut meta = Meta {
+        format: files::FORMAT,
+        id: id.to_owned(),
+        parent: parent.map(str::to_owned),
+        phase: None,
+        pg_major: 15,
+        schema_before: String::new(),
+        schema_after: String::new(),
+        objects: Vec::new(),
+        checksum: String::new(),
+        decisions: Vec::new(),
+        data_effect: "none".to_owned(),
+        down_data_effect: "none".to_owned(),
+        hand_written: false,
+        op_data: morm_core::json::parse("{\"up\": [], \"down\": []}").unwrap(),
+    };
+    let up = format!("-- morm:step tx\n{up}\n");
+    let down = format!("-- morm:step tx\n{down}\n");
+    meta.checksum = files::checksum(&up, &down, &meta);
+    files::write(dir, folder, &up, &down, &meta).unwrap();
+}
+
+fn read(dir: &Path) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for m in files::read_chain(dir).unwrap() {
+        let f = |n: &str| std::fs::read_to_string(m.dir.join(n)).unwrap();
+        out.push((f("up.sql"), f("down.sql"), f("meta.json")));
+    }
+    out
+}
+
+fn ids_of(o: &Outcome) -> Vec<String> {
+    o.decisions.iter().map(|(d, _)| d.id.clone()).collect()
+}
+
+fn open_of(o: &Outcome, kind: &str) -> String {
+    o.open()
+        .find(|d| d.kind == kind)
+        .unwrap_or_else(|| panic!("no open {kind} decision in {o:#?}"))
+        .id
+        .clone()
+}
+
+fn id_col() -> ColumnMeta {
+    col("id", "bigint", false)
+}
+
+// The end-to-end check: a changed model writes byte-identical files on
+// repeat runs, and a run whose proof fails writes nothing.
+// covers: R-0589, R-0590, R-0591, R-0592, R-0595, R-0596, R-0949
+#[tokio::test]
+async fn a_changed_model_writes_the_same_files_and_a_failed_proof_none() {
+    let cfg = config("");
+    let dir = temp("e2e");
+    let v1 = manifest(vec![model(
+        "item",
+        vec![identity(id_col()), col("name", "text", false)],
+    )]);
+    let first = mm(&cfg, &dir, &v1, Options::default()).await;
+    assert!(matches!(first.status, Status::Written(_)), "{first:#?}");
+    assert_eq!(first.exit_code(), 0);
+    let again = mm(&cfg, &dir, &v1, Options::default()).await;
+    assert_eq!(again.status, Status::NoChanges, "{again:#?}");
+
+    let v2 = manifest(vec![model(
+        "item",
+        vec![
+            identity(id_col()),
+            col("name", "text", false),
+            col("price", "numeric(12,2)", true),
+            col("note", "character varying(20)", true),
+        ],
+    )]);
+    let copy = temp("e2e-copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    let only = files::read_chain(&dir).unwrap();
+    let folder = only[0].dir.file_name().unwrap().to_owned();
+    std::fs::create_dir(copy.join(&folder)).unwrap();
+    for f in ["up.sql", "down.sql", "meta.json"] {
+        std::fs::copy(only[0].dir.join(f), copy.join(&folder).join(f)).unwrap();
+    }
+    let named = |n: &str| Options {
+        name: Some(n.to_owned()),
+        ..Options::default()
+    };
+    // --plan proves and writes nothing.
+    let planned = mm(&cfg, &dir, &v2, plan(named("add_price"))).await;
+    assert_eq!(planned.status, Status::Planned, "{planned:#?}");
+    assert_eq!(files::read_chain(&dir).unwrap().len(), 1);
+    let a = mm(&cfg, &dir, &v2, named("add_price")).await;
+    let b = mm(&cfg, &copy, &v2, named("add_price")).await;
+    assert!(
+        matches!(&a.status, Status::Written(p) if p.ends_with("0002_add_price")),
+        "{a:#?}"
+    );
+    assert!(matches!(b.status, Status::Written(_)), "{b:#?}");
+    let (ra, rb) = (read(&dir), read(&copy));
+    assert_eq!(ra, rb, "byte-identical on a repeat run");
+    assert!(
+        ra[1].0.contains("ADD COLUMN \"price\" numeric(12,2)"),
+        "{}",
+        ra[1].0
+    );
+    assert!(ra[1].1.contains("DROP COLUMN"), "{}", ra[1].1);
+    let chain = files::read_chain(&dir).unwrap();
+    assert_eq!(
+        chain[1].meta.parent.as_deref(),
+        Some(chain[0].meta.id.as_str())
+    );
+    assert_eq!(chain[1].meta.schema_before, chain[0].meta.schema_after);
+    assert_ne!(chain[1].meta.schema_before, chain[1].meta.schema_after);
+    assert_eq!(chain[1].meta.format, 1);
+    assert_eq!(chain[1].meta.data_effect, "none");
+    // Its down drops the columns it added, with their values: lossy, as the
+    // first one's, which drops the table (step 32's question 6).
+    assert_eq!(chain[1].meta.down_data_effect, "lossy");
+    assert_eq!(chain[0].meta.down_data_effect, "lossy");
+    std::fs::remove_dir_all(&copy).unwrap();
+
+    // A proof that fails: an op whose down doesn't put back what its up
+    // changed, so the down doesn't return to the previous schema.
+    let v3 = manifest(vec![model(
+        "item",
+        vec![
+            identity(id_col()),
+            col("name", "text", false),
+            col("price", "numeric(12,2)", true),
+            col("note", "character varying(20)", true),
+            col("extra", "integer", true),
+        ],
+    )]);
+    let broken = Options {
+        extra_ops: Some(Arc::new(|_: &Schema| {
+            vec![Op::new(OpKind::SetComment {
+                target: CommentTarget::Table(QualifiedName::new("public", "item")),
+                from: Some("not what it was".to_owned()),
+                to: None,
+            })]
+        })),
+        ..Options::default()
+    };
+    let failed = mm(&cfg, &dir, &v3, broken).await;
+    assert_eq!(failed.status, Status::Refused, "{failed:#?}");
+    assert_eq!(failed.exit_code(), 2);
+    assert!(
+        failed
+            .refusals
+            .iter()
+            .any(|r| r.contains("the down doesn't return")),
+        "{failed:#?}"
+    );
+    assert_eq!(files::read_chain(&dir).unwrap().len(), 2, "nothing written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Rows go in before the up and come back after up and down; a trigger the
+// up breaks fails on the rows written after the up.
+// covers: R-0593
+#[tokio::test]
+async fn rows_are_kept_through_up_and_down_and_a_broken_trigger_fails() {
+    // R-0594: the widening's rewrite is a lint finding, accepted here.
+    let cfg = config("[lint]\naccept = [\"table-rewrite:set_type public.t.n\"]\n");
+    let dir = temp("rows");
+    hand(
+        &dir,
+        "0001_init",
+        "c0",
+        None,
+        "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');
+         CREATE TABLE t (id bigint PRIMARY KEY, n integer, m mood, s text NOT NULL);",
+        "DROP TABLE t; DROP TYPE mood;",
+    );
+    // A widening keeps every value: the rows' checksums match.
+    let wide = || {
+        manifest(vec![model(
+            "t",
+            vec![
+                id_col(),
+                col("n", "bigint", true),
+                labels(col("m", "public.mood", true), &["sad", "ok", "happy"]),
+                col("s", "text", false),
+            ],
+        )])
+    };
+    // An op's own rows and checks: a value that must not appear, and an
+    // enum column's rows hold its labels.
+    let mut opts = plan(Options::default());
+    opts.extra_ops = Some(Arc::new(|_: &Schema| {
+        vec![
+            Op::new(OpKind::SetComment {
+                target: CommentTarget::Table(QualifiedName::new("public", "t")),
+                from: None,
+                to: None,
+            })
+            .with_rows(RowRule {
+                table: QualifiedName::new("public", "t"),
+                column: "s".to_owned(),
+                must: vec!["'marked'".to_owned()],
+                must_not: vec!["''".to_owned()],
+            })
+            .with_check(ProofCheck {
+                sql:
+                    "SELECT 'no marked row' WHERE NOT EXISTS (SELECT 1 FROM t WHERE s = 'marked') \
+                      UNION ALL SELECT 'an empty s' WHERE EXISTS (SELECT 1 FROM t WHERE s = '') \
+                      UNION ALL SELECT 'no happy row' WHERE NOT EXISTS \
+                      (SELECT 1 FROM t WHERE m = 'happy') \
+                      UNION ALL SELECT 'no big n' WHERE NOT EXISTS \
+                      (SELECT 1 FROM t WHERE n = 2147483647)"
+                        .to_owned(),
+                subject: "the rows".to_owned(),
+                opens: None,
+            }),
+        ]
+    }));
+    let out = mm(&cfg, &dir, &wide(), opts).await;
+    assert_eq!(out.status, Status::Planned, "{out:#?}");
+
+    // A check of an op's own that fails refuses, and one that opens a
+    // decision leaves it open until it's answered.
+    let failing = |opens: Option<Declared>| {
+        let mut o = plan(Options::default());
+        o.extra_ops = Some(Arc::new(move |_: &Schema| {
+            vec![
+                Op::new(OpKind::SetComment {
+                    target: CommentTarget::Table(QualifiedName::new("public", "t")),
+                    from: None,
+                    to: None,
+                })
+                .with_check(ProofCheck {
+                    sql: "SELECT 'always'".to_owned(),
+                    subject: "an op's check".to_owned(),
+                    opens: opens.clone(),
+                }),
+            ]
+        }));
+        o
+    };
+    let refused = mm(&cfg, &dir, &wide(), failing(None)).await;
+    assert_eq!(refused.exit_code(), 2, "{refused:#?}");
+    assert!(
+        refused
+            .refusals
+            .iter()
+            .any(|r| r.contains("an op's check: always"))
+    );
+    let decl = Declared {
+        kind: "check".into(),
+        object: Object::Table(QualifiedName::new("public", "t")),
+        direction: Direction::Up,
+        question: "go on?".into(),
+        evidence: Vec::new(),
+        options: vec!["yes".into(), "no".into()],
+        refusing: vec!["no".into()],
+    };
+    let open = mm(&cfg, &dir, &wide(), failing(Some(decl.clone()))).await;
+    assert_eq!(open.exit_code(), 3, "{open:#?}");
+    let id = open_of(&open, "check");
+    let mut o = failing(Some(decl.clone()));
+    o.answers.add(&format!("{id}=yes")).unwrap();
+    assert_eq!(mm(&cfg, &dir, &wide(), o).await.exit_code(), 0);
+    let mut o = failing(Some(decl));
+    o.answers.add(&format!("{id}=no")).unwrap();
+    assert_eq!(mm(&cfg, &dir, &wide(), o).await.exit_code(), 2);
+
+    // A narrowing that changes stored values: the rows don't come back.
+    // A trigger that reads the column the up drops fails after the up.
+    let dir2 = temp("rows-trigger");
+    hand(
+        &dir2,
+        "0001_init",
+        "c1",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, a integer);
+         CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN IF NEW.a IS NULL THEN NEW.a := 0; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER g BEFORE INSERT OR UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f();",
+        "DROP TABLE t; DROP FUNCTION f();",
+    );
+    let dropped = manifest(vec![model("t", vec![id_col()])]);
+    let open = mm(&cfg, &dir2, &dropped, plan(Options::default())).await;
+    let lossy = open_of(&open, "lossy");
+    let out = mm(
+        &cfg,
+        &dir2,
+        &dropped,
+        plan(answered(&[&format!("{lossy}=accept")])),
+    )
+    .await;
+    assert_eq!(out.status, Status::Refused, "{out:#?}");
+    assert!(
+        out.refusals
+            .iter()
+            .any(|r| r.contains("after the up failed") && r.contains("public.t")),
+        "{out:#?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+// T-0209: a refusal beside an open decision exits 2, answering the decision
+// alone still exits 2, with the refusal fixed and the decision open it
+// exits 3, and answered it exits 0. Step 30's checks hold too.
+// covers: T-0209, R-0549, R-0588, R-0989, R-0587
+#[tokio::test]
+async fn a_refusal_and_an_open_decision_together() {
+    // R-0594: giving a key identity reads the table under its lock, a lint
+    // finding accepted here.
+    let cfg =
+        config("[lint]\naccept = [\"table-scan:replace_default_with_identity public.s.id\"]\n");
+    let dir = temp("t0209");
+    hand(
+        &dir,
+        "0001_init",
+        "d0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, gone text);",
+        "DROP TABLE t;",
+    );
+    let missing = || {
+        manifest(vec![
+            model("t", vec![id_col()]).extension("morm_no_such_ext"),
+        ])
+    };
+    let fixed = || manifest(vec![model("t", vec![id_col()])]);
+    // The run has both a refusal and an open decision, the drop of `gone`,
+    // and exits 2. The refusal comes first: the models can't be built
+    // without the extension, so the decision isn't built either, and the
+    // user meets it once the extension is there, as the next run shows
+    // (S32-12).
+    let both = mm(&cfg, &dir, &missing(), Options::default()).await;
+    assert_eq!(both.exit_code(), 2, "{both:#?}");
+    assert!(
+        both.refusals[0].contains("morm_no_such_ext") && both.refusals[0].contains("t need"),
+        "{both:#?}"
+    );
+    assert!(both.decisions.is_empty(), "{both:#?}");
+    let open = mm(&cfg, &dir, &fixed(), Options::default()).await;
+    assert_eq!(open.exit_code(), 3, "{open:#?}");
+    let lossy = open_of(&open, "lossy");
+    let answer = format!("{lossy}=accept");
+    let still = mm(&cfg, &dir, &missing(), answered(&[&answer])).await;
+    assert_eq!(still.exit_code(), 2, "{still:#?}");
+    assert_eq!(files::read_chain(&dir).unwrap().len(), 1, "nothing written");
+    let done = mm(&cfg, &dir, &fixed(), answered(&[&answer])).await;
+    assert_eq!(done.exit_code(), 0, "{done:#?}");
+    let chain = files::read_chain(&dir).unwrap();
+    assert_eq!(chain[1].meta.data_effect, "lossy");
+    assert_eq!(chain[1].meta.down_data_effect, "none");
+    assert_eq!(chain[1].meta.decisions[0].id, lossy);
+    assert_eq!(chain[1].meta.decisions[0].direction, "up");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // Step 30's checks: another table's default on a serial key's
+    // sequence refuses the migration giving the key identity.
+    let dir2 = temp("t0209-seq");
+    hand(
+        &dir2,
+        "0001_init",
+        "e0",
+        None,
+        "CREATE TABLE s (id serial PRIMARY KEY);
+         CREATE TABLE u (id bigint PRIMARY KEY, n integer DEFAULT nextval('s_id_seq'));",
+        "DROP TABLE u; DROP TABLE s;",
+    );
+    let ident = manifest(vec![
+        model("s", vec![identity(col("id", "integer", false))]),
+        model(
+            "u",
+            vec![
+                id_col(),
+                default(col("n", "integer", true), "nextval('s_id_seq'::regclass)"),
+            ],
+        ),
+    ]);
+    let refused = mm(&cfg, &dir2, &ident, Options::default()).await;
+    assert_eq!(refused.exit_code(), 2, "{refused:#?}");
+    let r = refused.refusals.join("\n");
+    assert!(
+        r.contains("s_id_seq") && r.contains("\"s\".\"id\"") && r.contains("column n of table u"),
+        "{r}"
+    );
+    assert_eq!(files::read_chain(&dir2).unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir2).unwrap();
+
+    // A migration that passes holds each op's checks under op_data, both
+    // ways: serial to identity, and back is the down.
+    let dir3 = temp("t0209-opdata");
+    hand(
+        &dir3,
+        "0001_init",
+        "f0",
+        None,
+        "CREATE TABLE s (id serial PRIMARY KEY);",
+        "DROP TABLE s;",
+    );
+    let ident = manifest(vec![model(
+        "s",
+        vec![identity(col("id", "integer", false))],
+    )]);
+    let out = mm(&cfg, &dir3, &ident, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let m = &files::read_chain(&dir3).unwrap()[1].meta;
+    let up = m.op_data.get("up").unwrap().as_array().unwrap();
+    let down = m.op_data.get("down").unwrap().as_array().unwrap();
+    for side in [up, down] {
+        let checks = side[0].get("preflight").unwrap().as_array().unwrap();
+        assert!(!checks.is_empty(), "{:?}", m.op_data);
+        let text = morm_core::json::parse(&files_value(&checks[0])).unwrap();
+        assert!(text.get("check").is_some());
+    }
+    std::fs::remove_dir_all(&dir3).unwrap();
+
+    // Taking identity off a column holds its setting under op_data, and the
+    // proof's down, which gives it back, passes.
+    let dir4 = temp("t0209-drop-identity");
+    hand(
+        &dir4,
+        "0001_init",
+        "g0",
+        None,
+        "CREATE TABLE v (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY);",
+        "DROP TABLE v;",
+    );
+    let plain = manifest(vec![model("v", vec![id_col()])]);
+    let out = mm(&cfg, &dir4, &plain, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let m = &files::read_chain(&dir4).unwrap()[1].meta;
+    let up = m.op_data.get("up").unwrap().as_array().unwrap();
+    let op = up
+        .iter()
+        .find(|o| o.get("name").unwrap().as_str() == Some("drop_identity"))
+        .unwrap();
+    let setting = op.get("stored_value").unwrap().as_str().unwrap();
+    assert!(setting.starts_with("morm.next_"), "{setting}");
+    let down = m.op_data.get("down").unwrap().as_array().unwrap();
+    assert!(
+        down.iter()
+            .any(|o| o.get("given_value").unwrap().as_str() == Some(setting)),
+        "{:?}",
+        m.op_data
+    );
+    std::fs::remove_dir_all(&dir4).unwrap();
+}
+
+fn files_value(v: &morm_core::json::Value) -> String {
+    let mut out = String::new();
+    files::write_value(&mut out, v, 0);
+    out
+}
+
+/// The chain T-0210 reads its objects from, with `body` for the plpgsql
+/// function's body, `atomic` for the `BEGIN ATOMIC` one's, `ret` for the
+/// `RETURN` one's, `view`, `def`, `chk` and `dchk` for the view, the
+/// default, the table's check and the domain's.
+fn objects_chain(dir: &Path, parts: [&str; 7]) {
+    let [body, atomic, ret, view, def, chk, dchk] = parts;
+    let _ = std::fs::remove_dir_all(dir);
+    hand(
+        dir,
+        "0001_init",
+        "h0",
+        None,
+        &format!(
+            "CREATE SCHEMA app;
+             CREATE TYPE app.ty AS (a integer);
+             CREATE FUNCTION app.sf(app.ty, integer) RETURNS integer LANGUAGE plpgsql AS
+             $f$ BEGIN {body}
+             END $f$;
+             CREATE FUNCTION public.\"a =b\"(integer) RETURNS integer LANGUAGE sql
+             BEGIN ATOMIC SELECT $1 + {atomic}; END;
+             CREATE FUNCTION app.r(integer) RETURNS integer LANGUAGE sql RETURN $1 * {ret};
+             CREATE TABLE app.t (id bigint PRIMARY KEY, n integer DEFAULT {def},
+               CONSTRAINT t_n CHECK (n > {chk}));
+             CREATE VIEW app.v AS SELECT id, n + {view} AS m FROM app.t;
+             CREATE DOMAIN app.d AS integer CONSTRAINT d_c CHECK (VALUE > {dchk});"
+        ),
+        "DROP SCHEMA app CASCADE; DROP FUNCTION public.\"a =b\"(integer);",
+    );
+}
+
+fn objects_models() -> Manifest {
+    let t = model("t", vec![id_col(), default(col("n", "integer", true), "0")])
+        .schema("app")
+        .check("t_n", "CHECK (n > 0)");
+    manifest(vec![t, model("marker", vec![id_col()])])
+}
+
+fn t(name: &str) -> QualifiedName {
+    QualifiedName::new("app", name)
+}
+
+/// The decisions T-0210's test-only op declares, in that order: the
+/// plpgsql, BEGIN ATOMIC and RETURN functions, the view, the default, the
+/// check and the domain's check, a list of two, the same list the other
+/// way round, a list of three, and one on the down only.
+fn declared() -> Vec<Declared> {
+    let d = |kind: &'static str, object: Object, direction: Direction| Declared {
+        kind: kind.into(),
+        object,
+        direction,
+        question: "accept it?".into(),
+        evidence: vec![("why".into(), "a test".to_owned())],
+        options: vec!["accept".into(), "other".into()],
+        refusing: Vec::new(),
+    };
+    let f = |schema: &str, name: &str, args: &str| Object::Function {
+        schema: schema.to_owned(),
+        name: name.to_owned(),
+        arguments: args.to_owned(),
+    };
+    let sf = f("app", "sf", "app.ty, integer");
+    let atomic = f("public", "a =b", "integer");
+    let view = Object::View(t("v"));
+    vec![
+        d("fn", sf.clone(), Direction::Up),
+        d("atomic", atomic.clone(), Direction::Up),
+        d("ret", f("app", "r", "integer"), Direction::Up),
+        d("view", view.clone(), Direction::Up),
+        d(
+            "default",
+            Object::Default {
+                table: t("t"),
+                column: "n".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "check",
+            Object::Check {
+                table: t("t"),
+                name: "t_n".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "domain",
+            Object::DomainCheck {
+                domain: t("d"),
+                name: "d_c".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "list2",
+            Object::List(vec![sf.clone(), view.clone()]),
+            Direction::Up,
+        ),
+        d(
+            "list2r",
+            Object::List(vec![view.clone(), sf.clone()]),
+            Direction::Up,
+        ),
+        d("list3", Object::List(vec![sf, view, atomic]), Direction::Up),
+        d("downonly", Object::Table(t("t")), Direction::Down),
+    ]
+}
+
+fn with_declared(mut o: Options) -> Options {
+    o.extra_ops = Some(Arc::new(|_: &Schema| {
+        let mut op = Op::new(OpKind::SetComment {
+            target: CommentTarget::Schema("app".to_owned()),
+            from: None,
+            to: None,
+        });
+        for d in declared() {
+            op = op.with_decision(d);
+        }
+        vec![op]
+    }));
+    o
+}
+
+/// Each declared decision's ID, by kind, from a `--plan` run on `dir`.
+async fn ids(cfg: &Config, dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let out = mm(
+        cfg,
+        dir,
+        &objects_models(),
+        with_declared(plan(Options::default())),
+    )
+    .await;
+    assert_eq!(out.exit_code(), 3, "{out:#?}");
+    out.decisions
+        .iter()
+        .map(|(d, _)| (d.kind.clone(), d.id.clone()))
+        .collect()
+}
+
+fn hash(id: &str) -> &str {
+    id.rsplit('/').next().unwrap()
+}
+
+const BASE: [&str; 7] = ["RETURN $1; -- note", "1", "2", "1", "0", "0", "0"];
+
+// T-0210: decision IDs hold across runs and search_path settings, change
+// with the object's source, and are answered by pasting what morm printed.
+// covers: T-0210, R-1095, R-0587
+#[tokio::test]
+async fn decision_ids_hold_across_runs_and_change_with_their_source() {
+    common::role("morm_mm_path", "LOGIN CREATEDB").await;
+    run(
+        &common::admin().await,
+        "ALTER ROLE morm_mm_path SET search_path = app, public",
+    )
+    .await;
+    // An edit to the check makes the models add it again, a lint finding
+    // accepted here, so the run stops only on its open decisions.
+    let accept = "[lint]\naccept = [\"table-scan:add_constraint app.t.t_n\"]\n";
+    let cfg = config(accept);
+    let other = config_as("morm_mm_path", accept);
+    let dir = temp("t0210");
+    objects_chain(&dir, BASE);
+    let first = ids(&cfg, &dir).await;
+    assert_eq!(first, ids(&cfg, &dir).await, "the same ID on a rerun");
+    // The migration's id is the same, the decision open or answered.
+    let mid = |m: &str| m.split('/').next().unwrap().to_owned();
+    let migration = mid(&first["fn"]);
+    assert!(first.values().all(|i| mid(i) == migration));
+    assert!(
+        first["fn"].contains("/fn/app.sf(app.ty,integer)/"),
+        "{first:?}"
+    );
+    assert!(first["list2"].contains("/list2/list/"), "{first:?}");
+    assert_eq!(hash(&first["list2"]), hash(&first["list2r"]), "any order");
+    assert_ne!(
+        hash(&first["list2"]),
+        hash(&first["list3"]),
+        "a third joins"
+    );
+    // Under another search_path, set on the scratch role the URL names.
+    let theirs = {
+        let out = mm(
+            &other,
+            &dir,
+            &objects_models(),
+            with_declared(plan(Options::default())),
+        )
+        .await;
+        out.decisions
+            .iter()
+            .map(|(d, _)| (d.kind.clone(), d.id.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    for kind in [
+        "fn", "atomic", "ret", "view", "default", "check", "domain", "list2",
+    ] {
+        assert_eq!(
+            hash(&first[kind]),
+            hash(&theirs[kind]),
+            "{kind}: {} and {}",
+            first[kind],
+            theirs[kind]
+        );
+        let sig = |i: &str| {
+            i.rsplit_once('/')
+                .unwrap()
+                .0
+                .split_once('/')
+                .unwrap()
+                .1
+                .to_owned()
+        };
+        assert_eq!(sig(&first[kind]), sig(&theirs[kind]), "{kind}");
+    }
+    // An edit to each object's source gives it a new hash, and the lists
+    // holding it too; a comment in a plpgsql body counts.
+    let edits: [(usize, &str, &[&str]); 7] = [
+        (0, "RETURN $1; -- another note", &["fn", "list2", "list3"]),
+        (1, "2", &["atomic", "list3"]),
+        (2, "3", &["ret"]),
+        (3, "2", &["view", "list2", "list3"]),
+        (4, "1", &["default"]),
+        (5, "1", &["check"]),
+        (6, "1", &["domain"]),
+    ];
+    for (part, text, changed) in edits {
+        let mut parts = BASE;
+        parts[part] = text;
+        objects_chain(&dir, parts);
+        let now = ids(&cfg, &dir).await;
+        for kind in [
+            "fn", "atomic", "ret", "view", "default", "check", "domain", "list2", "list3",
+        ] {
+            let same = hash(&now[kind]) == hash(&first[kind]);
+            assert_eq!(
+                !same,
+                changed.contains(&kind),
+                "editing part {part}: {kind}"
+            );
+        }
+    }
+    objects_chain(&dir, BASE);
+    // Answered by pasting the IDs morm printed, through a shell, every
+    // one, the function whose name holds a space and an `=` among them.
+    let out = mm(
+        &cfg,
+        &dir,
+        &objects_models(),
+        with_declared(plan(Options::default())),
+    )
+    .await;
+    let mut answers = Answers::new();
+    for d in out.open() {
+        let printed = d.quoted_id();
+        assert!(printed.starts_with('\''), "{printed}");
+        let pasted = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf %s {printed}=accept"))
+            .output()
+            .unwrap();
+        answers
+            .add(&String::from_utf8(pasted.stdout).unwrap())
+            .unwrap();
+    }
+    assert!(answers.get(&first["atomic"]).is_some(), "{first:?}");
+    let written = mm(
+        &cfg,
+        &dir,
+        &objects_models(),
+        with_declared(Options {
+            answers: answers.clone(),
+            ..Options::default()
+        }),
+    )
+    .await;
+    assert_eq!(written.exit_code(), 0, "{written:#?}");
+    let meta = &files::read_chain(&dir).unwrap()[1].meta;
+    assert_eq!(meta.id, migration, "the same id, answered");
+    let downs: Vec<&str> = meta
+        .decisions
+        .iter()
+        .filter(|d| d.direction == "down")
+        .map(|d| d.kind.as_str())
+        .collect();
+    assert_eq!(downs, ["downonly"], "{:#?}", meta.decisions);
+    assert!(
+        meta.decisions
+            .iter()
+            .any(|d| d.kind == "list2" && d.lines.len() == 2)
+    );
+    // Answered another way, the migration's id is still the same.
+    let mut other_way = Answers::new();
+    for id in answers.ids() {
+        other_way.add(&format!("{id}=other")).unwrap();
+    }
+    let dir2 = temp("t0210-other");
+    objects_chain(&dir2, BASE);
+    let out = mm(
+        &cfg,
+        &dir2,
+        &objects_models(),
+        with_declared(Options {
+            answers: other_way,
+            ..Options::default()
+        }),
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert_eq!(files::read_chain(&dir2).unwrap()[1].meta.id, migration);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+    let _ = ids_of(&out);
+}
+
+/// The chain the other kinds' decisions read, with `parts` for the
+/// constraint's columns, the index's, the trigger's condition, the rule's
+/// action, the statistics' kind and the partition method.
+fn kinds_chain(dir: &Path, parts: [&str; 6]) {
+    let [con, idx, trg, rule, stx, part] = parts;
+    let _ = std::fs::remove_dir_all(dir);
+    hand(
+        dir,
+        "0001_init",
+        "k0",
+        None,
+        &format!(
+            "CREATE SCHEMA k;
+             CREATE TABLE k.q (id bigint PRIMARY KEY, a integer, b integer,
+               CONSTRAINT q_u UNIQUE ({con}));
+             CREATE INDEX q_i ON k.q ({idx});
+             CREATE FUNCTION k.tf() RETURNS trigger LANGUAGE plpgsql AS
+             $f$ BEGIN RETURN NEW; END $f$;
+             CREATE TRIGGER q_t BEFORE INSERT ON k.q FOR EACH ROW WHEN ({trg})
+               EXECUTE FUNCTION k.tf();
+             CREATE RULE q_r AS ON DELETE TO k.q DO ALSO NOTIFY {rule};
+             CREATE STATISTICS k.q_s ({stx}) ON a, b FROM k.q;
+             CREATE TABLE k.p (id bigint NOT NULL) PARTITION BY {part} (id);"
+        ),
+        "DROP SCHEMA k CASCADE;",
+    );
+}
+
+/// The models for [`kinds_chain`] with the constraint on `con` and the
+/// index on `idx`, as the chain has them, so the diff has nothing to do.
+fn kinds_models(con: &str, idx: &str) -> Manifest {
+    let mut q = model(
+        "q",
+        vec![
+            id_col(),
+            col("a", "integer", true),
+            col("b", "integer", true),
+        ],
+    )
+    .schema("k")
+    .index(IndexMeta {
+        name: "q_i",
+        key: leak(idx),
+        unique: false,
+        method: "btree",
+        predicate: None,
+        include: None,
+        nulls_not_distinct: false,
+    });
+    q.meta.constraints = Box::leak(Box::new([ConstraintMeta {
+        name: "q_u",
+        kind: ConstraintKind::Unique,
+        definition: leak(format!("UNIQUE ({con})")),
+    }]));
+    let mut p = model("p", vec![id_col()]).schema("k");
+    p.meta.primary_key = &[];
+    manifest(vec![q, p])
+}
+
+/// The decisions of the other kinds, about [`kinds_chain`]'s objects, and
+/// one open in both directions.
+fn kinds_declared() -> Vec<Declared> {
+    let d = |kind: &'static str, object: Object, direction: Direction| Declared {
+        kind: kind.into(),
+        object,
+        direction,
+        question: "accept it?".into(),
+        evidence: Vec::new(),
+        options: vec!["accept".into(), "other".into()],
+        refusing: Vec::new(),
+    };
+    let q = QualifiedName::new("k", "q");
+    vec![
+        d(
+            "trigger",
+            Object::Trigger {
+                table: q.clone(),
+                name: "q_t".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "index",
+            Object::Index(QualifiedName::new("k", "q_i")),
+            Direction::Up,
+        ),
+        d(
+            "constraint",
+            Object::Constraint {
+                table: q.clone(),
+                name: "q_u".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "rule",
+            Object::Rule {
+                table: q.clone(),
+                name: "q_r".to_owned(),
+            },
+            Direction::Up,
+        ),
+        d(
+            "statistics",
+            Object::Statistics(QualifiedName::new("k", "q_s")),
+            Direction::Up,
+        ),
+        d(
+            "partkey",
+            Object::Table(QualifiedName::new("k", "p")),
+            Direction::Up,
+        ),
+        d("both", Object::Table(q.clone()), Direction::Both),
+        // A list `other` refuses: its lines are kept only when accepted.
+        Declared {
+            refusing: vec!["other".into()],
+            ..d(
+                "list",
+                Object::List(vec![
+                    Object::Table(q),
+                    Object::Table(QualifiedName::new("k", "p")),
+                ]),
+                Direction::Up,
+            )
+        },
+    ]
+}
+
+/// Each declared decision's ID, by kind and direction, from a `--plan` run.
+async fn kinds_ids(
+    cfg: &Config,
+    dir: &Path,
+    models: &Manifest,
+    options: Options,
+) -> (
+    Outcome,
+    std::collections::BTreeMap<(String, String), String>,
+) {
+    let mut o = options;
+    o.extra_ops = Some(Arc::new(|_: &Schema| {
+        let mut op = Op::new(OpKind::SetComment {
+            target: CommentTarget::Schema("k".to_owned()),
+            from: None,
+            to: None,
+        });
+        for d in kinds_declared() {
+            op = op.with_decision(d);
+        }
+        vec![op]
+    }));
+    let out = mm(cfg, dir, models, o).await;
+    let ids = out
+        .decisions
+        .iter()
+        .map(|(d, _)| {
+            (
+                (d.kind.clone(), d.direction.as_str().to_owned()),
+                d.id.clone(),
+            )
+        })
+        .collect();
+    (out, ids)
+}
+
+// R-1095's other kinds: a trigger, an index, a constraint, a rule, an
+// extended statistics object and a table's partition key each take
+// `pg_identify_object`'s identity as their signature and their definition
+// as their source, so each ID changes with its own source alone; a
+// decision open in both directions is asked and recorded in each (S32-11).
+// covers: R-1095, T-0210
+#[tokio::test]
+async fn decisions_of_every_kind_and_both_directions() {
+    let cfg = config("");
+    let dir = temp("kinds");
+    let base = ["a", "b", "NEW.a > 0", "q", "ndistinct", "RANGE"];
+    kinds_chain(&dir, base);
+    let (out, first) = kinds_ids(
+        &cfg,
+        &dir,
+        &kinds_models("a", "b"),
+        plan(Options::default()),
+    )
+    .await;
+    assert_eq!(out.exit_code(), 3, "{out:#?}");
+    let up = |k: &str| first[&(k.to_owned(), "up".to_owned())].clone();
+    assert!(up("trigger").contains("/trigger/q_t on k.q/"), "{first:?}");
+    assert!(up("index").contains("/index/k.q_i/"), "{first:?}");
+    assert!(
+        up("constraint").contains("/constraint/q_u on k.q/"),
+        "{first:?}"
+    );
+    assert!(up("rule").contains("/rule/q_r on k.q/"), "{first:?}");
+    assert!(up("statistics").contains("/statistics/k.q_s/"), "{first:?}");
+    assert!(up("partkey").contains("/partkey/k.p/"), "{first:?}");
+    // Both directions: one decision for each, the same ID.
+    let both_down = &first[&("both".to_owned(), "down".to_owned())];
+    assert_eq!(&up("both"), both_down);
+    // Each edit changes its own kind's ID alone.
+    let kinds = [
+        "constraint",
+        "index",
+        "trigger",
+        "rule",
+        "statistics",
+        "partkey",
+    ];
+    let edits = ["a, b", "b, a", "NEW.a > 1", "r", "dependencies", "LIST"];
+    for (i, (kind, edit)) in kinds.iter().zip(edits).enumerate() {
+        let mut parts = base;
+        parts[i] = edit;
+        kinds_chain(&dir, parts);
+        let models = kinds_models(parts[0], parts[1]);
+        let (out, now) = kinds_ids(&cfg, &dir, &models, plan(Options::default())).await;
+        assert_eq!(out.exit_code(), 3, "{kind}: {out:#?}");
+        for k in kinds {
+            let key = (k.to_owned(), "up".to_owned());
+            assert_eq!(
+                hash(&now[&key]) != hash(&first[&key]),
+                k == *kind,
+                "editing the {kind}: {k} is {} and was {}",
+                now[&key],
+                first[&key]
+            );
+        }
+    }
+    // Answered, the decision open both ways is recorded for both.
+    kinds_chain(&dir, base);
+    let mut answers = Answers::new();
+    for id in first.values() {
+        answers.add(&format!("{id}=accept")).unwrap();
+    }
+    let (out, _) = kinds_ids(
+        &cfg,
+        &dir,
+        &kinds_models("a", "b"),
+        Options {
+            answers,
+            ..Options::default()
+        },
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let meta = &files::read_chain(&dir).unwrap()[1].meta;
+    let both: Vec<&str> = meta
+        .decisions
+        .iter()
+        .filter(|d| d.kind == "both")
+        .map(|d| d.direction.as_str())
+        .collect();
+    assert_eq!(both, ["down", "up"], "{:#?}", meta.decisions);
+    let list = meta.decisions.iter().find(|d| d.kind == "list").unwrap();
+    assert_eq!(list.lines.len(), 2, "an accepted list keeps its lines");
+    // Answered with an option that refuses: the run stops, and the lines
+    // aren't kept with that answer (S32-19).
+    let dir2 = temp("kinds-refused");
+    kinds_chain(&dir2, base);
+    let mut answers = Answers::new();
+    for ((kind, _), id) in &first {
+        let option = if kind == "list" { "other" } else { "accept" };
+        answers.add(&format!("{id}={option}")).unwrap();
+    }
+    let (out, _) = kinds_ids(
+        &cfg,
+        &dir2,
+        &kinds_models("a", "b"),
+        Options {
+            answers,
+            ..Options::default()
+        },
+    )
+    .await;
+    assert_eq!(out.exit_code(), 2, "{out:#?}");
+    let recorded = out.meta.as_ref().unwrap();
+    let list = recorded
+        .decisions
+        .iter()
+        .find(|d| d.kind == "list")
+        .unwrap();
+    assert!(list.lines.is_empty(), "{list:?}");
+    std::fs::remove_dir_all(&dir2).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// R-0587: a rename is a decision with evidence, a `was` answers it, and is
+// ignored once the old name is gone; a missing backfill is one too.
+// covers: R-0587
+#[tokio::test]
+async fn renames_and_backfills_are_decisions() {
+    let cfg = config("");
+    let dir = temp("rename");
+    hand(
+        &dir,
+        "0001_init",
+        "r0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
+    let renamed = |hint: bool| {
+        let c = col("new_name", "text", true);
+        let c = if hint { was(c, "old_name") } else { c };
+        manifest(vec![
+            model("t", vec![id_col(), c]),
+            model("a", vec![id_col(), col("x", "integer", true)]),
+        ])
+    };
+    let open = mm(&cfg, &dir, &renamed(false), plan(Options::default())).await;
+    assert_eq!(open.exit_code(), 3, "{open:#?}");
+    let rename = open.open().find(|d| d.kind == "rename").unwrap().clone();
+    let evidence: Vec<&str> = rename.evidence.iter().map(|(k, _)| k.as_str()).collect();
+    for k in [
+        "type match",
+        "name similarity",
+        "row presence",
+        "dependents",
+        "size",
+    ] {
+        assert!(evidence.contains(&k), "{evidence:?}");
+    }
+    assert!(
+        rename.id.contains("/rename/public.t.old_name/"),
+        "{}",
+        rename.id
+    );
+    let out = mm(
+        &cfg,
+        &dir,
+        &renamed(false),
+        answered(&[&format!("{}=rename", rename.id)]),
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.up
+            .contains("RENAME COLUMN \"old_name\" TO \"new_name\""),
+        "{}",
+        out.up
+    );
+    assert!(
+        out.down
+            .contains("RENAME COLUMN \"new_name\" TO \"old_name\""),
+        "{}",
+        out.down
+    );
+    assert!(!out.up.contains("DROP COLUMN"), "{}", out.up);
+
+    // A `was` answers it: nothing is open.
+    let dir2 = temp("rename-was");
+    hand(
+        &dir2,
+        "0001_init",
+        "r1",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
+    let out = mm(&cfg, &dir2, &renamed(true), Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(out.up.contains("RENAME COLUMN"), "{}", out.up);
+    // Once the old name is gone, the `was` is ignored: it's a plain add.
+    let dir3 = temp("rename-gone");
+    hand(
+        &dir3,
+        "0001_init",
+        "r2",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
+    let out = mm(&cfg, &dir3, &renamed(true), Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(out.up.contains("ADD COLUMN \"new_name\""), "{}", out.up);
+
+    // A table renamed by its model's `was`. Its key's name follows it.
+    let dir4 = temp("rename-table");
+    hand(
+        &dir4,
+        "0001_init",
+        "r3",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, old_name text);
+         CREATE TABLE a (id bigint PRIMARY KEY, x integer);",
+        "DROP TABLE t; DROP TABLE a;",
+    );
+    let moved = manifest(vec![
+        model("t", vec![id_col(), col("old_name", "text", true)]),
+        model("b", vec![id_col(), col("x", "integer", true)]).was("a"),
+    ]);
+    let out = mm(&cfg, &dir4, &moved, plan(Options::default())).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.up
+            .contains("ALTER TABLE \"public\".\"a\" RENAME TO \"b\""),
+        "{}",
+        out.up
+    );
+    assert!(
+        out.up
+            .contains("ALTER TABLE \"public\".\"b\" RENAME CONSTRAINT \"a_pkey\" TO \"b_pkey\""),
+        "{}",
+        out.up
+    );
+    assert!(!out.up.contains("PRIMARY KEY"), "{}", out.up);
+
+    // A NOT NULL column with no default is a backfill decision.
+    let filled = manifest(vec![
+        // `dir`'s chain has the rename written by now.
+        model(
+            "t",
+            vec![
+                id_col(),
+                col("new_name", "text", true),
+                col("n", "integer", false),
+            ],
+        ),
+        model("a", vec![id_col(), col("x", "integer", true)]),
+    ]);
+    let open = mm(&cfg, &dir, &filled, plan(Options::default())).await;
+    let backfill = open_of(&open, "backfill");
+    assert!(backfill.contains("/backfill/public.t.n/"), "{backfill}");
+    let ok = mm(
+        &cfg,
+        &dir,
+        &filled,
+        plan(answered(&[&format!("{backfill}=empty-table")])),
+    )
+    .await;
+    assert_eq!(ok.exit_code(), 0, "{ok:#?}");
+    let no = mm(
+        &cfg,
+        &dir,
+        &filled,
+        plan(answered(&[&format!("{backfill}=refuse")])),
+    )
+    .await;
+    assert_eq!(no.exit_code(), 2, "{no:#?}");
+    for d in [dir, dir2, dir3, dir4] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+// Step 32's question 4: a table rename renames the table's key,
+// constraint, index and sequence names that follow morm's naming from the
+// old table name, in the up, and the down names them back; a name written
+// by hand is left alone, even one that starts with the old table's name,
+// and so is another table's foreign key pointing at it. Every Postgres 15
+// to 18 runs it in CI; on 18 the NOT NULL constraints' names follow too.
+// covers: R-0587, R-0590, R-0591
+#[tokio::test]
+async fn a_table_rename_carries_the_names_morm_gave_it() {
+    let cfg = config(
+        "[lint]\naccept = [\"fk-without-index:public.new(self)\", \
+         \"fk-without-index:public.other(o)\"]\n",
+    );
+    let dir = temp("rename-names");
+    hand(
+        &dir,
+        "0001_init",
+        "q0",
+        None,
+        "CREATE TABLE old (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+         n serial, p integer NOT NULL, c integer, h integer, self integer, \
+         CONSTRAINT \"__UNQ_old_p__\" UNIQUE (p), \
+         CONSTRAINT \"__CHK_old_c__\" CHECK (c > 0), \
+         CONSTRAINT old_h_by_hand CHECK (h > 0), \
+         CONSTRAINT \"__FK_old_self__\" FOREIGN KEY (self) REFERENCES old (id));
+         CREATE INDEX \"__IDX_old_c_btree__\" ON old (c);
+         CREATE TABLE other (id bigint PRIMARY KEY, o integer, \
+         CONSTRAINT \"__FK_other_o__\" FOREIGN KEY (o) REFERENCES old (id));",
+        "DROP TABLE other; DROP TABLE old;",
+    );
+    let constraints = |list: Vec<(&str, ConstraintKind, &str)>| -> &'static [ConstraintMeta] {
+        Box::leak(
+            list.into_iter()
+                .map(|(name, kind, definition)| ConstraintMeta {
+                    name: leak(name),
+                    kind,
+                    definition: leak(definition),
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        )
+    };
+    let mut new = model(
+        "new",
+        vec![
+            identity(col("id", "integer", false)),
+            col("n", "serial", false),
+            col("p", "integer", false),
+            col("c", "integer", true),
+            col("h", "integer", true),
+            col("self", "integer", true),
+        ],
+    )
+    .was("old")
+    .index(IndexMeta {
+        name: "__IDX_new_c_btree__",
+        key: "c",
+        unique: false,
+        method: "btree",
+        predicate: None,
+        include: None,
+        nulls_not_distinct: false,
+    });
+    new.meta.constraints = constraints(vec![
+        ("__UNQ_new_p__", ConstraintKind::Unique, "UNIQUE (p)"),
+        ("__CHK_new_c__", ConstraintKind::Check, "CHECK (c > 0)"),
+        ("old_h_by_hand", ConstraintKind::Check, "CHECK (h > 0)"),
+        (
+            "__FK_new_self__",
+            ConstraintKind::ForeignKey,
+            "FOREIGN KEY (self) REFERENCES public.new (id)",
+        ),
+    ]);
+    let mut other = model("other", vec![id_col(), col("o", "integer", true)]);
+    other.meta.constraints = constraints(vec![(
+        "__FK_other_o__",
+        ConstraintKind::ForeignKey,
+        "FOREIGN KEY (o) REFERENCES public.new (id)",
+    )]);
+    let models = manifest(vec![new, other]);
+    let out = mm(&cfg, &dir, &models, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let major = common::major(&common::admin().await).await;
+    let mut carried = vec![
+        ("CONSTRAINT", "old_pkey", "new_pkey"),
+        ("CONSTRAINT", "__UNQ_old_p__", "__UNQ_new_p__"),
+        ("CONSTRAINT", "__CHK_old_c__", "__CHK_new_c__"),
+        ("CONSTRAINT", "__FK_old_self__", "__FK_new_self__"),
+        ("INDEX", "__IDX_old_c_btree__", "__IDX_new_c_btree__"),
+        ("SEQUENCE", "old_id_seq", "new_id_seq"),
+        ("SEQUENCE", "old_n_seq", "new_n_seq"),
+    ];
+    if major >= 18 {
+        for c in ["id", "n", "p"] {
+            carried.push((
+                "CONSTRAINT",
+                leak(format!("old_{c}_not_null")),
+                leak(format!("new_{c}_not_null")),
+            ));
+        }
+    }
+    let sql = |what: &str, from: &str, to: &str| match what {
+        "CONSTRAINT" => {
+            format!("ALTER TABLE \"public\".\"new\" RENAME CONSTRAINT \"{from}\" TO \"{to}\"")
+        }
+        _ => format!("ALTER {what} \"public\".\"{from}\" RENAME TO \"{to}\""),
+    };
+    let table_up = out
+        .up
+        .find("ALTER TABLE \"public\".\"old\" RENAME TO \"new\"")
+        .unwrap_or_else(|| panic!("{}", out.up));
+    let table_down = out
+        .down
+        .find("ALTER TABLE \"public\".\"new\" RENAME TO \"old\"")
+        .unwrap_or_else(|| panic!("{}", out.down));
+    for (what, from, to) in &carried {
+        // In the up after the table's rename, and in the down before it.
+        let up = out
+            .up
+            .find(&sql(what, from, to))
+            .unwrap_or_else(|| panic!("no {what} {from} in {}", out.up));
+        assert!(up > table_up, "{}", out.up);
+        let down = out
+            .down
+            .find(&sql(what, to, from))
+            .unwrap_or_else(|| panic!("no {what} {to} in {}", out.down));
+        assert!(down < table_down, "{}", out.down);
+    }
+    let renames = out.up.matches(" RENAME ").count();
+    assert_eq!(renames, carried.len() + 1, "{}", out.up);
+    // Nothing dropped and added again, and the hand-named check and the
+    // other table's foreign key keep their names.
+    for word in ["DROP ", "ADD ", "CREATE "] {
+        assert!(!out.up.contains(word), "{}", out.up);
+        assert!(!out.down.contains(word), "{}", out.down);
+    }
+    for kept in ["old_h_by_hand", "__FK_other_o__"] {
+        assert!(!out.up.contains(kept), "{}", out.up);
+    }
+    // The written migration runs: up, a row through both sequences and the
+    // foreign keys, and down back to the old names.
+    let db = common::database("").await;
+    let client = db.session().client();
+    for (up, _, _) in read(&dir) {
+        client.batch_execute(&files_sql(&up)).await.unwrap();
+    }
+    client
+        .batch_execute(
+            "INSERT INTO new (p, c, h) VALUES (1, 1, 1); \
+             INSERT INTO other VALUES (1, (SELECT id FROM new))",
+        )
+        .await
+        .unwrap();
+    let row = client
+        .query_one("SELECT id, n FROM new", &[])
+        .await
+        .unwrap();
+    assert_eq!((row.get::<_, i32>(0), row.get::<_, i32>(1)), (1, 1));
+    let last = read(&dir).pop().unwrap();
+    client.batch_execute(&files_sql(&last.1)).await.unwrap();
+    let names: Vec<String> = client
+        .query(
+            "SELECT conname::text FROM pg_constraint WHERE conrelid = 'old'::regclass \
+             UNION ALL SELECT relname::text FROM pg_class WHERE relname LIKE '%old%' \
+             AND relkind IN ('i', 'S') ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    for (_, from, _) in &carried {
+        assert!(
+            names.iter().any(|n| n == from),
+            "{from} not back in {names:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Step 32's question 5: a column rename, by `was` here (a rename decision
+// answered `rename` gives the same ops), alone or with its table's rename,
+// renames the names morm derived from the old column name, in the up, and
+// the down names them back: a `serial` column's and an identity column's
+// sequence (so the default's `nextval` follows), single-column unique,
+// index, foreign key and check names, and on Postgres 18 the NOT NULL
+// names. A hand-written name is left alone, and so is a name of several
+// columns. Every Postgres 15 to 18 runs it in CI.
+// covers: R-0587, R-0590, R-0591
+#[tokio::test]
+async fn a_column_rename_carries_the_names_morm_gave_it() {
+    // The unique key and the index on one column are what's renamed.
+    let cfg = config(
+        "[lint]\naccept = [\"fk-without-index:public.t(b)\", \
+         \"redundant-index:public.t.__IDX_t_b_btree__\"]\n",
+    );
+    let dir = temp("rename-columns");
+    hand(
+        &dir,
+        "0001_init",
+        "c0",
+        None,
+        "CREATE TABLE p (id text PRIMARY KEY);
+         CREATE TABLE t (id bigint PRIMARY KEY, n serial, \
+         g bigint GENERATED BY DEFAULT AS IDENTITY, a text, x text, \
+         CONSTRAINT \"__UNQ_t_a__\" UNIQUE (a), \
+         CONSTRAINT \"__UNQ_t_x_a__\" UNIQUE (x, a), \
+         CONSTRAINT \"__CHK_t_a__\" CHECK (a <> ''), \
+         CONSTRAINT t_a_by_hand CHECK (a <> 'z'), \
+         CONSTRAINT \"__FK_t_a__\" FOREIGN KEY (a) REFERENCES p (id));
+         CREATE INDEX \"__IDX_t_a_btree__\" ON t (a);
+         CREATE TABLE old (id bigint PRIMARY KEY, n serial);",
+        "DROP TABLE old; DROP TABLE t; DROP TABLE p;",
+    );
+    let constraints = |list: Vec<(&str, ConstraintKind, &str)>| -> &'static [ConstraintMeta] {
+        Box::leak(
+            list.into_iter()
+                .map(|(name, kind, definition)| ConstraintMeta {
+                    name: leak(name),
+                    kind,
+                    definition: leak(definition),
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        )
+    };
+    let p = model("p", vec![col("id", "text", false)]);
+    let mut t = model(
+        "t",
+        vec![
+            id_col(),
+            was(col("m", "serial", false), "n"),
+            was(identity(col("k", "bigint", false)), "g"),
+            was(col("b", "text", true), "a"),
+            col("x", "text", true),
+        ],
+    )
+    .index(IndexMeta {
+        name: "__IDX_t_b_btree__",
+        key: "b",
+        unique: false,
+        method: "btree",
+        predicate: None,
+        include: None,
+        nulls_not_distinct: false,
+    });
+    t.meta.constraints = constraints(vec![
+        ("__UNQ_t_b__", ConstraintKind::Unique, "UNIQUE (b)"),
+        ("__UNQ_t_x_a__", ConstraintKind::Unique, "UNIQUE (x, b)"),
+        ("__CHK_t_b__", ConstraintKind::Check, "CHECK (b <> '')"),
+        ("t_a_by_hand", ConstraintKind::Check, "CHECK (b <> 'z')"),
+        (
+            "__FK_t_b__",
+            ConstraintKind::ForeignKey,
+            "FOREIGN KEY (b) REFERENCES public.p (id)",
+        ),
+    ]);
+    // The table's rename and its column's together.
+    let new = model("new", vec![id_col(), was(col("m", "serial", false), "n")]).was("old");
+    let models = manifest(vec![p, t, new]);
+    let out = mm(&cfg, &dir, &models, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    // The decision on a column of a renamed table is about the column on
+    // database A, under the table's old name.
+    assert!(
+        ids_of(&out)
+            .iter()
+            .any(|id| id.contains("/rename/public.old.n/")),
+        "{:?}",
+        ids_of(&out)
+    );
+    let major = common::major(&common::admin().await).await;
+    let mut carried = vec![
+        ("t", "SEQUENCE", "t_n_seq", "t_m_seq"),
+        ("t", "SEQUENCE", "t_g_seq", "t_k_seq"),
+        ("t", "CONSTRAINT", "__UNQ_t_a__", "__UNQ_t_b__"),
+        ("t", "CONSTRAINT", "__CHK_t_a__", "__CHK_t_b__"),
+        ("t", "CONSTRAINT", "__FK_t_a__", "__FK_t_b__"),
+        ("t", "INDEX", "__IDX_t_a_btree__", "__IDX_t_b_btree__"),
+        ("new", "CONSTRAINT", "old_pkey", "new_pkey"),
+        ("new", "SEQUENCE", "old_n_seq", "new_m_seq"),
+    ];
+    if major >= 18 {
+        carried.extend([
+            ("t", "CONSTRAINT", "t_n_not_null", "t_m_not_null"),
+            ("t", "CONSTRAINT", "t_g_not_null", "t_k_not_null"),
+            ("new", "CONSTRAINT", "old_id_not_null", "new_id_not_null"),
+            ("new", "CONSTRAINT", "old_n_not_null", "new_m_not_null"),
+        ]);
+    }
+    let sql = |table: &str, what: &str, from: &str, to: &str| match what {
+        "CONSTRAINT" => {
+            format!("ALTER TABLE \"public\".\"{table}\" RENAME CONSTRAINT \"{from}\" TO \"{to}\"")
+        }
+        _ => format!("ALTER {what} \"public\".\"{from}\" RENAME TO \"{to}\""),
+    };
+    for (table, what, from, to) in &carried {
+        assert!(
+            out.up.contains(&sql(table, what, from, to)),
+            "no {what} {from} in {}",
+            out.up
+        );
+        assert!(
+            out.down.contains(&sql(table, what, to, from)),
+            "no {what} {to} in {}",
+            out.down
+        );
+    }
+    // The table and its three columns, and the other table and its column,
+    // plus the carried names: nothing else is renamed, dropped or added.
+    assert_eq!(
+        out.up.matches(" RENAME ").count(),
+        carried.len() + 5,
+        "{}",
+        out.up
+    );
+    for word in ["DROP ", "ADD ", "CREATE ", "SET DEFAULT"] {
+        assert!(!out.up.contains(word), "{}", out.up);
+        assert!(!out.down.contains(word), "{}", out.down);
+    }
+    for kept in ["t_a_by_hand", "__UNQ_t_x_a__", "t_id_not_null"] {
+        assert!(!out.up.contains(kept), "{}", out.up);
+    }
+    // The written migration runs: up, rows through both sequences and the
+    // identity, and down back to the old names.
+    let db = common::database("").await;
+    let client = db.session().client();
+    for (up, _, _) in read(&dir) {
+        client.batch_execute(&files_sql(&up)).await.unwrap();
+    }
+    client
+        .batch_execute("INSERT INTO p VALUES ('q'); INSERT INTO new (id) VALUES (1)")
+        .await
+        .unwrap();
+    let row = client
+        .query_one(
+            "INSERT INTO t (id, b) VALUES (1, 'q') RETURNING m, k, \
+             pg_get_serial_sequence('public.t', 'm'), pg_get_serial_sequence('public.t', 'k'), \
+             (SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef \
+              WHERE adrelid = 'public.t'::regclass AND adnum = (SELECT attnum FROM pg_attribute \
+              WHERE attrelid = 'public.t'::regclass AND attname = 'm'))",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, i32>(0), 1);
+    assert_eq!(row.get::<_, i64>(1), 1);
+    assert_eq!(row.get::<_, String>(2), "public.t_m_seq");
+    assert_eq!(row.get::<_, String>(3), "public.t_k_seq");
+    assert_eq!(row.get::<_, String>(4), "nextval('t_m_seq'::regclass)");
+    let last = read(&dir).pop().unwrap();
+    client.batch_execute(&files_sql(&last.1)).await.unwrap();
+    let names: Vec<String> = client
+        .query(
+            "SELECT conname::text FROM pg_constraint WHERE conrelid IN \
+             ('public.t'::regclass, 'public.old'::regclass) \
+             UNION ALL SELECT relname::text FROM pg_class \
+             WHERE relnamespace = 'public'::regnamespace AND relkind IN ('i', 'S') ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    for (_, _, from, _) in &carried {
+        assert!(
+            names.iter().any(|n| n == from),
+            "{from} not back in {names:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // S32-1: a check whose own name merely matches a renamed column keeps
+    // it: one on another column, and one on that column the model still
+    // names as it was. The migration is the column's rename alone.
+    for check in ["amount > 0", "price > 0"] {
+        let dir = temp("rename-own-check");
+        hand(
+            &dir,
+            "0001_init",
+            "s0",
+            None,
+            &format!(
+                "CREATE TABLE t (id bigint PRIMARY KEY, price integer, amount integer, \
+                 CONSTRAINT \"__CHK_t_price__\" CHECK ({check}));"
+            ),
+            "DROP TABLE t;",
+        );
+        let renamed = check.replace("price", "cost");
+        let t = model(
+            "t",
+            vec![
+                id_col(),
+                was(col("cost", "integer", true), "price"),
+                col("amount", "integer", true),
+            ],
+        )
+        .check("__CHK_t_price__", leak(format!("CHECK ({renamed})")));
+        let out = mm(
+            &config(""),
+            &dir,
+            &manifest(vec![t]),
+            plan(Options::default()),
+        )
+        .await;
+        assert_eq!(out.exit_code(), 0, "{check}: {out:#?}");
+        assert!(
+            out.up.contains("RENAME COLUMN \"price\" TO \"cost\""),
+            "{}",
+            out.up
+        );
+        assert_eq!(out.up.matches(" RENAME ").count(), 1, "{check}: {}", out.up);
+        for word in ["CONSTRAINT", "DROP ", "ADD "] {
+            assert!(!out.up.contains(word), "{check}: {}", out.up);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+// S32-2: "up reaches the models exactly" compares every object the models
+// build, not only tables: `serial` becoming `bigserial` widens the column's
+// sequence too, to `bigint` and its maximum, and its down narrows it back;
+// an enum's added label, which no op of this step makes, is refused, naming
+// the type, never written or reported as nothing to do.
+// covers: R-0590, R-0589
+#[tokio::test]
+async fn up_reaches_every_object_the_models_declare() {
+    let cfg = config(
+        "[lint]\naccept = [\"table-rewrite:set_type public.t.n\", \
+         \"table-rewrite:add_column public.t.o\"]\n",
+    );
+    let dir = temp("reach");
+    hand(
+        &dir,
+        "0001_init",
+        "r0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, n serial);",
+        "DROP TABLE t;",
+    );
+    let wide = manifest(vec![model(
+        "t",
+        vec![id_col(), col("n", "bigserial", false)],
+    )]);
+    let out = mm(&cfg, &dir, &wide, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.up
+            .contains("ALTER SEQUENCE \"public\".\"t_n_seq\" AS bigint"),
+        "{}",
+        out.up
+    );
+    assert!(
+        out.down
+            .contains("ALTER SEQUENCE \"public\".\"t_n_seq\" AS integer"),
+        "{}",
+        out.down
+    );
+    let db = common::database("").await;
+    let client = db.session().client();
+    for (up, _, _) in read(&dir) {
+        client.batch_execute(&files_sql(&up)).await.unwrap();
+    }
+    let row = client
+        .query_one(
+            "SELECT format_type(seqtypid, NULL), seqmax FROM pg_sequence \
+             WHERE seqrelid = 'public.t_n_seq'::regclass",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "bigint");
+    assert_eq!(row.get::<_, i64>(1), i64::MAX);
+    // Rows go in past 2^31.
+    client
+        .batch_execute("SELECT setval('public.t_n_seq', 2147483647); INSERT INTO t (id) VALUES (1)")
+        .await
+        .unwrap();
+    // A new table with a `serial` column, and a `serial` column added to
+    // one: each sequence is made before its column and owned by it, and
+    // goes with it in the down.
+    let more = manifest(vec![
+        model(
+            "t",
+            vec![
+                id_col(),
+                col("n", "bigserial", false),
+                col("o", "serial", false),
+            ],
+        ),
+        model("s", vec![id_col(), col("k", "serial", false)]),
+    ]);
+    let out = mm(&cfg, &dir, &more, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    for made in [
+        "CREATE SEQUENCE \"public\".\"s_k_seq\" AS integer",
+        "ALTER SEQUENCE \"public\".\"s_k_seq\" OWNED BY \"public\".\"s\".\"k\"",
+        "CREATE SEQUENCE \"public\".\"t_o_seq\" AS integer",
+        "ALTER SEQUENCE \"public\".\"t_o_seq\" OWNED BY \"public\".\"t\".\"o\"",
+    ] {
+        assert!(out.up.contains(made), "no {made:?} in {}", out.up);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // An enum's added label: refused, naming the type and how to go on,
+    // and nothing is written.
+    let dir = temp("reach-enum");
+    hand(
+        &dir,
+        "0001_init",
+        "e0",
+        None,
+        "CREATE TYPE mood AS ENUM ('sad', 'ok');
+         CREATE TABLE t (id bigint PRIMARY KEY, m mood);",
+        "DROP TABLE t; DROP TYPE mood;",
+    );
+    let more = manifest(vec![model(
+        "t",
+        vec![
+            id_col(),
+            labels(col("m", "public.mood", true), &["sad", "ok", "happy"]),
+        ],
+    )]);
+    let out = mm(&cfg, &dir, &more, Options::default()).await;
+    assert_eq!(out.status, Status::Refused, "{out:#?}");
+    assert_eq!(out.exit_code(), 2);
+    assert!(
+        out.refusals
+            .iter()
+            .any(|r| r.contains("enum public.mood differs")
+                && r.contains("this version of morm has no op")
+                && r.contains("makemigrations --empty")
+                && !r.contains("step")),
+        "{out:#?}"
+    );
+    assert_eq!(files::read_chain(&dir).unwrap().len(), 1, "nothing written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// S32-3 (owner: the down restores them): a dropped table's triggers, their
+// comment and state, its policies, rules, extended statistics, grants (an
+// owner's revoke among them), its sequence's grants, a column's settings,
+// its replica identity and its publication, and a dropped column's grant,
+// are made again by the down from what the catalog held, so the proof
+// passes and the migration is written; what the down can't make again, a
+// partition's place under its parent, is refused, naming it and how to go
+// on.
+// covers: R-0591, R-0589
+#[tokio::test]
+async fn a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down() {
+    common::role("morm_mm_reader", "NOLOGIN").await;
+    let cfg = config("");
+    let dir = temp("attached");
+    hand(
+        &dir,
+        "0001_init",
+        "a0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, b text);
+         GRANT SELECT (b) ON t TO morm_mm_reader;
+         CREATE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS
+         $f$ BEGIN RETURN NEW; END $f$;
+         CREATE TABLE u (id bigint PRIMARY KEY, n serial, v integer, w integer);
+         CREATE TRIGGER u_stamp BEFORE UPDATE ON u FOR EACH ROW EXECUTE FUNCTION stamp();
+         CREATE TRIGGER u_off AFTER INSERT ON u FOR EACH ROW EXECUTE FUNCTION stamp();
+         ALTER TABLE u DISABLE TRIGGER u_off;
+         COMMENT ON TRIGGER u_stamp ON u IS 'stamps';
+         GRANT SELECT, INSERT ON u TO morm_mm_reader;
+         GRANT USAGE ON SEQUENCE u_n_seq TO morm_mm_reader;
+         REVOKE TRUNCATE ON u FROM CURRENT_USER;
+         CREATE POLICY u_p ON u FOR SELECT TO morm_mm_reader USING (v > 0);
+         CREATE RULE u_r AS ON DELETE TO u DO ALSO NOTIFY u_gone;
+         CREATE STATISTICS u_s (dependencies) ON v, w FROM u;
+         ALTER TABLE u ALTER COLUMN v SET STATISTICS 500;
+         ALTER TABLE u ALTER COLUMN w SET (n_distinct = 5);
+         ALTER TABLE u REPLICA IDENTITY FULL;
+         CREATE PUBLICATION morm_mm_pub FOR TABLE u;",
+        "DROP PUBLICATION morm_mm_pub; DROP TABLE u; DROP FUNCTION stamp(); DROP TABLE t;",
+    );
+    let models = manifest(vec![model("t", vec![id_col()])]);
+    let first = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    assert_eq!(first.exit_code(), 3, "{first:#?}");
+    let mut answers = Vec::new();
+    for d in first.open() {
+        assert_eq!(d.kind, "lossy", "{d:?}");
+        answers.push(format!("{}=accept", d.id));
+    }
+    let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, &models, answered(&refs)).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    for made in [
+        "CREATE TRIGGER u_stamp BEFORE UPDATE ON public.u",
+        "CREATE TRIGGER u_off AFTER INSERT ON public.u",
+        "ALTER TABLE \"public\".\"u\" DISABLE TRIGGER \"u_off\"",
+        "COMMENT ON TRIGGER \"u_stamp\" ON \"public\".\"u\" IS 'stamps'",
+        "CREATE POLICY \"u_p\" ON \"public\".\"u\" AS PERMISSIVE FOR SELECT TO morm_mm_reader",
+        "CREATE RULE u_r AS",
+        "CREATE STATISTICS public.u_s (dependencies) ON v, w FROM public.u",
+        "ALTER TABLE \"public\".\"u\" ALTER COLUMN \"v\" SET STATISTICS 500",
+        "ALTER TABLE \"public\".\"u\" ALTER COLUMN \"w\" SET (n_distinct=5)",
+        "ALTER TABLE \"public\".\"u\" REPLICA IDENTITY FULL",
+        "ALTER PUBLICATION \"morm_mm_pub\" ADD TABLE \"public\".\"u\"",
+        "REVOKE ALL ON TABLE \"public\".\"u\" FROM CURRENT_USER",
+        "GRANT SELECT ON TABLE \"public\".\"u\" TO morm_mm_reader",
+        "GRANT USAGE ON SEQUENCE public.u_n_seq TO morm_mm_reader",
+        "GRANT SELECT (\"b\") ON TABLE \"public\".\"t\" TO morm_mm_reader",
+    ] {
+        assert!(out.down.contains(made), "no {made:?} in\n{}", out.down);
+    }
+    assert!(
+        out.up
+            .contains("DROP TRIGGER \"u_stamp\" ON \"public\".\"u\""),
+        "{}",
+        out.up
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // A partition the models drop: the down would make it again as a plain
+    // table, so it's refused, naming it.
+    let dir = temp("attached-partition");
+    hand(
+        &dir,
+        "0001_init",
+        "a1",
+        None,
+        "CREATE TABLE pp (id bigint NOT NULL) PARTITION BY RANGE (id);
+         CREATE TABLE pp1 PARTITION OF pp FOR VALUES FROM (0) TO (10);",
+        "DROP TABLE pp;",
+    );
+    let mut pp = model("pp", vec![id_col()]);
+    pp.meta.primary_key = &[];
+    let models = manifest(vec![pp]);
+    let first = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    let answers: Vec<String> = first.open().map(|d| format!("{}=accept", d.id)).collect();
+    let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, &models, plan(answered(&refs))).await;
+    assert_eq!(out.exit_code(), 2, "{out:#?}");
+    assert!(
+        out.refusals.iter().any(|r| r
+            .contains("\"public\".\"pp1\" is a partition or inheritance child")
+            && r.contains("makemigrations --empty")),
+        "{out:#?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a database's tables, columns, indexes, rules and sequences hold,
+/// each property by a line of its own, read with SQL written for this test
+/// alone: neither the list the down's restore reads (`attached`) nor the
+/// proof's own comparison (`snapshot`) is behind it, so a property both
+/// missed would show here (S32-21).
+async fn everything(client: &tokio_postgres::Client) -> Vec<String> {
+    const SQL: &[&str] = &[
+        "SELECT 'rel ' || oid::regclass || ' ' || concat_ws('|', relkind, relpersistence, \
+         relreplident, relrowsecurity, relforcerowsecurity, relowner::regrole, reloptions::text, \
+         reltablespace, reloftype::regtype, relispartition, relacl::text, \
+         obj_description(oid, 'pg_class')) FROM pg_class \
+         WHERE relnamespace = 'public'::regnamespace AND relkind <> 'c'",
+        "SELECT 'toast ' || c.oid::regclass || ' ' || COALESCE(t.reloptions::text, '') \
+         FROM pg_class c JOIN pg_class t ON t.oid = c.reltoastrelid \
+         WHERE c.relnamespace = 'public'::regnamespace",
+        "SELECT 'column ' || c.oid::regclass || '.' || a.attname || ' ' || concat_ws('|', \
+         format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity, a.attgenerated, \
+         a.attstorage, a.attcompression, COALESCE(NULLIF(a.attstattarget, -1)::text, ''), \
+         a.attacl::text, col_description(c.oid, a.attnum), \
+         (SELECT string_agg(o, ',') FROM unnest(a.attoptions) o WHERE o LIKE 'n_distinct%')) \
+         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+         WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped",
+        // A dropped column comes back last, so the order is a whole table's.
+        "SELECT 'order ' || string_agg(a.attname, ',' ORDER BY a.attnum) \
+         FROM pg_attribute a WHERE a.attrelid = to_regclass('public.u') AND a.attnum > 0 \
+         AND NOT a.attisdropped",
+        "SELECT 'index ' || pg_get_indexdef(indexrelid) || concat_ws('|', indisclustered, \
+         indisreplident, indisvalid) FROM pg_index WHERE indrelid IN (SELECT oid FROM pg_class \
+         WHERE relnamespace = 'public'::regnamespace)",
+        "SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' ' || \
+         pg_get_constraintdef(oid, false) || COALESCE(obj_description(oid, 'pg_constraint'), '') \
+         FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0",
+        "SELECT 'rule ' || ev_class::regclass || ' ' || rulename || ev_enabled::text || \
+         pg_get_ruledef(oid) FROM pg_rewrite WHERE ev_class IN (SELECT oid FROM pg_class \
+         WHERE relnamespace = 'public'::regnamespace)",
+        "SELECT 'trigger ' || tgenabled::text || pg_get_triggerdef(oid) FROM pg_trigger \
+         WHERE NOT tgisinternal",
+        "SELECT 'sequence ' || s.seqrelid::regclass || ' ' || concat_ws('|', \
+         s.seqtypid::regtype, s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, \
+         s.seqcycle, (SELECT pg_describe_object(refclassid, refobjid, refobjsubid) FROM pg_depend \
+         WHERE objid = s.seqrelid AND refobjsubid > 0 AND deptype = 'i')) FROM pg_sequence s",
+        "SELECT 'statistics ' || stxname || stxowner::regrole || \
+         COALESCE(NULLIF(stxstattarget, -1)::text, '') || stxkind::text || \
+         (SELECT string_agg(attname, ',' ORDER BY attname) FROM pg_attribute \
+         WHERE attrelid = stxrelid AND attnum = ANY (stxkeys)) FROM pg_statistic_ext",
+    ];
+    let mut out = Vec::new();
+    for sql in SQL {
+        for r in client.query(*sql, &[]).await.unwrap() {
+            out.push(r.get::<_, Option<String>>(0).unwrap_or_default());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Runs makemigrations for `models` on a chain whose one migration is
+/// `sql`, every loss accepted, and gives the outcome; one that's written
+/// is run up and down on a database of its own, and what [`everything`]
+/// reads before and after must be the same.
+async fn there_and_back(name: &str, sql: &str, models: Vec<M>) -> Outcome {
+    let cfg = config("[lint]\naccept = [\"table-scan:set_type public.keep.x\"]\n");
+    let dir = temp(name);
+    let models = manifest(models);
+    // The down of a chain's first migration isn't run here.
+    hand(&dir, "0001_init", "h0", None, sql, "SELECT 1;");
+    let first = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    let answers: Vec<String> = first
+        .open()
+        .map(|d| {
+            assert_eq!(d.kind, "lossy", "{name}: {d:?}");
+            format!("{}=accept", d.id)
+        })
+        .collect();
+    let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, &models, answered(&refs)).await;
+    if out.exit_code() == 0 {
+        assert!(matches!(out.status, Status::Written(_)), "{name}: {out:#?}");
+        let db = common::database("").await;
+        let client = db.session().client();
+        client.batch_execute(sql).await.unwrap();
+        let before = everything(client).await;
+        // One transaction, which keeps the setting a dropped identity's next
+        // value is given to its down in.
+        client.batch_execute("BEGIN").await.unwrap();
+        client.batch_execute(&files_sql(&out.up)).await.unwrap();
+        assert_ne!(
+            everything(client).await,
+            before,
+            "{name}: the up did something"
+        );
+        client.batch_execute(&files_sql(&out.down)).await.unwrap();
+        client.batch_execute("COMMIT").await.unwrap();
+        let after = everything(client).await;
+        let lost: Vec<_> = before.iter().filter(|l| !after.contains(l)).collect();
+        let new: Vec<_> = after.iter().filter(|l| !before.contains(l)).collect();
+        assert!(
+            lost.is_empty() && new.is_empty(),
+            "{name}: lost {lost:#?}, new {new:#?}, in\n{}",
+            out.down
+        );
+    } else {
+        assert_eq!(out.exit_code(), 2, "{name}: {out:#?}");
+        assert_eq!(files::read_chain(&dir).unwrap().len(), 1, "nothing written");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    out
+}
+
+// S32-21: whatever a dropped table, column, index, constraint or identity
+// had comes back in the down, compared with SQL that shares nothing with
+// what morm restores or compares.
+// covers: R-0591
+#[tokio::test]
+async fn a_down_puts_back_everything_what_it_dropped_had() {
+    common::role("morm_mm_reader", "NOLOGIN").await;
+    let major = common::major(common::database("").await.session().client()).await;
+    let keep = || model("keep", vec![id_col()]);
+    const KEEP: &str = "CREATE TABLE keep (id bigint PRIMARY KEY);";
+    let k = |sql: &str| format!("{KEEP} {sql}");
+    // A whole table: its form, its indexes, its identity's sequence, its
+    // rules' states.
+    let not_null = if major >= 18 {
+        "ALTER TABLE u RENAME CONSTRAINT \"u_Req_not_null\" TO req_there;
+         COMMENT ON CONSTRAINT req_there ON u IS 'must';
+         ALTER TABLE u ALTER CONSTRAINT req_there NO INHERIT;"
+    } else {
+        ""
+    };
+    let out = there_and_back(
+        "back-table",
+        &k(&format!(
+            "CREATE UNLOGGED TABLE u (z text, id bigint GENERATED ALWAYS AS IDENTITY \
+             (SEQUENCE NAME u_ids START 7) PRIMARY KEY WITH (fillfactor = 70), \"Req\" text NOT \
+             NULL, a integer, n serial) WITH (fillfactor = 80, toast.autovacuum_enabled = false);
+             CREATE INDEX u_expr ON u ((a + 1), a);
+             ALTER INDEX u_expr ALTER COLUMN 1 SET STATISTICS 300;
+             ALTER TABLE u CLUSTER ON u_expr;
+             COMMENT ON INDEX u_pkey IS 'the key';
+             COMMENT ON SEQUENCE u_ids IS 'ids';
+             GRANT USAGE ON SEQUENCE u_ids TO morm_mm_reader;
+             GRANT SELECT ON SEQUENCE u_n_seq TO morm_mm_reader;
+             ALTER SEQUENCE u_ids SET LOGGED;
+             ALTER SEQUENCE u_n_seq SET UNLOGGED;
+             CREATE UNIQUE INDEX u_req ON u (\"Req\");
+             ALTER TABLE u REPLICA IDENTITY USING INDEX u_req;
+             CREATE RULE u_off AS ON INSERT TO u DO INSTEAD NOTHING;
+             ALTER TABLE u DISABLE RULE u_off;
+             CREATE RULE u_always AS ON DELETE TO u DO ALSO NOTIFY gone;
+             ALTER TABLE u ENABLE ALWAYS RULE u_always;
+             CREATE STATISTICS u_s (ndistinct) ON z, a FROM u;
+             ALTER STATISTICS u_s SET STATISTICS 50;
+             {not_null}"
+        )),
+        vec![keep()],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.down.contains("CREATE UNLOGGED TABLE") && out.down.contains("DISABLE RULE \"u_off\""),
+        "{}",
+        out.down
+    );
+    // Its columns are in the order they were in.
+    let at = |c: &str| out.down.find(&format!("\"{c}\" ")).unwrap();
+    assert!(at("z") < at("id") && at("id") < at("Req") && at("Req") < at("a"));
+
+    // Names that need quoting, in a statement, a literal and a `DO` block.
+    let named = if major >= 18 {
+        "ALTER TABLE \"U %I 'q'\" RENAME CONSTRAINT \"U %I 'q'_select_not_null\" TO \"n '%I'\";
+         COMMENT ON CONSTRAINT \"n '%I'\" ON \"U %I 'q'\" IS 'a%s''b';"
+    } else {
+        ""
+    };
+    let out = there_and_back(
+        "back-names",
+        &k(&format!(
+            "CREATE TABLE \"U %I 'q'\" (\"i \"\"d %s\" integer GENERATED ALWAYS AS IDENTITY \
+             (SEQUENCE NAME \"S 'q' %I\"), \"select\" integer NOT NULL CONSTRAINT \"k %L\" \
+             UNIQUE WITH (fillfactor = 50));
+             ALTER TABLE \"U %I 'q'\" CLUSTER ON \"k %L\";
+             COMMENT ON SEQUENCE \"S 'q' %I\" IS 'it''s \\ %s';
+             CREATE RULE \"r '%\" AS ON UPDATE TO \"U %I 'q'\" DO INSTEAD NOTHING;
+             ALTER TABLE \"U %I 'q'\" ENABLE REPLICA RULE \"r '%\"; {named}"
+        )),
+        vec![keep()],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+
+    // Another role's table: its owner goes back last, so its grants do too.
+    let out = there_and_back(
+        "back-owner",
+        &k("CREATE TABLE u (id bigint PRIMARY KEY, n serial);
+            GRANT morm_mm_reader TO CURRENT_USER;
+            ALTER TABLE u OWNER TO morm_mm_reader;
+            GRANT SELECT ON u TO PUBLIC;
+            CREATE STATISTICS u_s ON id, n FROM u;"),
+        vec![keep()],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+
+    // Dropped columns: an identity's and a `serial`'s grants, and
+    // statistics that name both a dropped column and one that stays, or two
+    // dropped ones.
+    let out = there_and_back(
+        "back-columns",
+        "CREATE TABLE keep (a integer, b integer, n serial, i integer GENERATED BY DEFAULT AS \
+         IDENTITY (SEQUENCE NAME keep_other), id bigint PRIMARY KEY, c integer, x text);
+         GRANT USAGE ON SEQUENCE keep_n_seq TO morm_mm_reader;
+         GRANT USAGE ON SEQUENCE keep_other TO morm_mm_reader;
+         COMMENT ON SEQUENCE keep_other IS 'other';
+         ALTER TABLE keep ALTER COLUMN x SET STATISTICS 9;
+         ALTER TABLE keep ALTER COLUMN x SET STORAGE MAIN;
+         CREATE STATISTICS k1 (dependencies) ON a, c FROM keep;
+         CREATE STATISTICS k2 (dependencies) ON a, b FROM keep;
+         CREATE INDEX keep_c ON keep ((c + 1));
+         ALTER INDEX keep_c ALTER COLUMN 1 SET STATISTICS 11;
+         ALTER TABLE keep CLUSTER ON keep_c;",
+        vec![model("keep", vec![id_col(), col("c", "integer", true)])],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert_eq!(
+        out.up.matches("DROP STATISTICS public.k2").count(),
+        1,
+        "dropped once: {}",
+        out.up
+    );
+
+    // Not dropped, but changed: a type change sets the storage and
+    // compression back, a dropped identity takes its sequence's name, and
+    // on 18 a dropped NOT NULL has a name.
+    let named = if major >= 18 {
+        "ALTER TABLE keep RENAME CONSTRAINT keep_r_not_null TO r_there;"
+    } else {
+        ""
+    };
+    let out = there_and_back(
+        "back-changed",
+        &format!(
+            "CREATE TABLE keep (id bigint GENERATED BY DEFAULT AS IDENTITY (SEQUENCE NAME ids) \
+             PRIMARY KEY, x varchar(20), r integer NOT NULL, q integer);
+             ALTER TABLE keep ALTER COLUMN x SET STORAGE EXTERNAL;
+             ALTER TABLE keep ALTER COLUMN x SET COMPRESSION pglz;
+             ALTER TABLE keep ADD CONSTRAINT keep_q UNIQUE (q) WITH (fillfactor = 60);
+             ALTER TABLE keep CLUSTER ON keep_q; {named}"
+        ),
+        vec![model(
+            "keep",
+            vec![
+                id_col(),
+                col("x", "text", true),
+                col("r", "integer", true),
+                col("q", "integer", true),
+            ],
+        )],
+    )
+    .await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    assert!(
+        out.up.contains("SET STORAGE EXTERNAL"),
+        "the up keeps it too: {}",
+        out.up
+    );
+}
+
+// S32-21: what the down can't put back is refused, naming the object and
+// the property, and nothing is written, a property no list of morm's holds
+// among them.
+// covers: R-0591, R-0590
+#[tokio::test]
+async fn what_a_down_cant_put_back_is_refused_by_name() {
+    common::role("morm_mm_reader", "NOLOGIN").await;
+    common::role("morm_mm_other", "NOLOGIN").await;
+    let keep = || model("keep", vec![id_col()]);
+    const KEEP: &str = "CREATE TABLE keep (id bigint PRIMARY KEY);";
+    for (name, sql, says) in [
+        (
+            "partitioned",
+            "CREATE TABLE u (id bigint, at date) PARTITION BY RANGE (at);",
+            vec!["\"public\".\"u\" is partitioned by RANGE (at)"],
+        ),
+        (
+            "typed",
+            "CREATE TYPE ty AS (id bigint, a text); CREATE TABLE u OF ty;",
+            vec!["\"public\".\"u\" is a typed table, OF public.ty"],
+        ),
+        (
+            "child",
+            "CREATE TABLE u (a integer) INHERITS (keep);",
+            vec!["\"public\".\"u\" is a partition or inheritance child of"],
+        ),
+        (
+            "row-type",
+            "CREATE TABLE u (id bigint); GRANT USAGE ON TYPE u TO morm_mm_reader;
+             COMMENT ON TYPE u IS 'row';",
+            vec![
+                "table public.u: its grants on its row type",
+                "type public.u: its comment was row",
+            ],
+        ),
+        (
+            "grantor",
+            "CREATE TABLE u (id bigint);
+             GRANT SELECT ON u TO morm_mm_reader WITH GRANT OPTION;
+             SET ROLE morm_mm_reader; GRANT SELECT ON u TO morm_mm_other; RESET ROLE;",
+            vec!["table public.u: its grants was", "by morm_mm_reader"],
+        ),
+        (
+            "key-triggers",
+            "CREATE TABLE u (id bigint, k bigint CONSTRAINT u_k REFERENCES keep);
+             ALTER TABLE u DISABLE TRIGGER ALL;",
+            vec!["constraint u_k on public.u on public.u: its state (tgenabled) was D, and is O"],
+        ),
+        (
+            "extension",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+             CREATE TABLE u (id bigint);
+             CREATE TRIGGER u_t BEFORE INSERT ON u FOR EACH ROW EXECUTE FUNCTION f();
+             ALTER TRIGGER u_t ON u DEPENDS ON EXTENSION plpgsql;",
+            vec![
+                "trigger u_t on table public.u",
+                "depends on extension plpgsql",
+            ],
+        ),
+        (
+            "schema",
+            "CREATE SCHEMA s AUTHORIZATION morm_mm_other; CREATE TABLE s.u (id bigint);",
+            vec!["schema s: its owner was morm_mm_other"],
+        ),
+        (
+            "extension-version",
+            "CREATE EXTENSION citext VERSION '1.4';",
+            vec!["extension citext: its version was 1.4"],
+        ),
+        // S32-34: a publication of every table in the schema goes with it,
+        // and an extension's script doesn't put back what a person changed.
+        (
+            "schema-publication",
+            "CREATE SCHEMA s; CREATE TABLE s.u (id bigint);
+             CREATE PUBLICATION morm_mm_p FOR TABLES IN SCHEMA s;",
+            vec!["publication morm_mm_p of the tables in schema s is gone"],
+        ),
+        (
+            "extension-function",
+            "CREATE EXTENSION citext;
+             REVOKE EXECUTE ON FUNCTION citext_larger(citext, citext) FROM PUBLIC;
+             ALTER FUNCTION citext_smaller(citext, citext) COST 77;",
+            vec![
+                "function public.citext_larger(public.citext,public.citext): its grants was",
+                "function public.citext_smaller(public.citext,public.citext): its procost was 77",
+            ],
+        ),
+        (
+            "extension-type",
+            "CREATE EXTENSION citext; REVOKE USAGE ON TYPE citext FROM PUBLIC;",
+            vec!["type public.citext: its grants was"],
+        ),
+        (
+            "extension-wrapper",
+            "CREATE EXTENSION postgres_fdw;
+             GRANT USAGE ON FOREIGN DATA WRAPPER postgres_fdw TO morm_mm_reader;",
+            vec!["foreign-data wrapper postgres_fdw: its grants was"],
+        ),
+        // S32-28: a statement of Postgres's that fails says how to go on.
+        (
+            "view",
+            "CREATE TABLE u (id bigint); CREATE VIEW v AS SELECT id FROM u;",
+            vec!["other objects depend on it", "makemigrations --empty"],
+        ),
+    ] {
+        let out = there_and_back(
+            &format!("cant-{name}"),
+            &format!("{KEEP} {sql}"),
+            vec![keep()],
+        )
+        .await;
+        assert_eq!(out.exit_code(), 2, "{name}: {out:#?}");
+        for s in says {
+            assert!(
+                out.refusals
+                    .iter()
+                    .any(|r| r.contains(s) && r.contains("makemigrations --empty")),
+                "{name}: no {s:?} in {:#?}",
+                out.refusals
+            );
+        }
+    }
+    // S32-28: an integer column made serial has no sequence, and no op
+    // makes one.
+    let out = there_and_back(
+        "cant-serial",
+        "CREATE TABLE keep (id bigint PRIMARY KEY, n integer NOT NULL);",
+        vec![model("keep", vec![id_col(), col("n", "serial", false)])],
+    )
+    .await;
+    assert!(
+        out.refusals
+            .iter()
+            .any(|r| r.contains("keep_n_seq") && r.contains("OWNED BY")),
+        "{out:#?}"
+    );
+}
+
+/// A foreign key as the model macro writes it (`schema.rs`'s
+/// `constraint_tokens`, pinned by morm's own `schema_tests`): `column`'s, to
+/// `table`'s `id`.
+fn foreign_key(name: &str, column: &str, table: &str) -> ConstraintMeta {
+    ConstraintMeta {
+        name: leak(name),
+        kind: ConstraintKind::ForeignKey,
+        definition: leak(format!(
+            "FOREIGN KEY (\"{column}\") REFERENCES \"{table}\" (\"id\")"
+        )),
+    }
+}
+
+/// Runs makemigrations for `models`, then again with every lint finding it
+/// refused accepted in `morm.toml` and every loss accepted.
+async fn accepting(dir: &Path, models: &Manifest) -> Outcome {
+    accepting_as(user(), dir, models).await
+}
+
+/// [`accepting`], on the scratch server as `role`.
+async fn accepting_as(role: &str, dir: &Path, models: &Manifest) -> Outcome {
+    let first = mm(&config_as(role, ""), dir, models, plan(Options::default())).await;
+    let keys: Vec<String> = first
+        .refusals
+        .iter()
+        .filter_map(|r| {
+            r.strip_prefix("lint: ")?
+                .split_once("accept it by adding ")?
+                .1
+                .split_once(" to [lint]")
+                .map(|(key, _)| key.to_owned())
+        })
+        .collect();
+    let cfg = config_as(role, &format!("[lint]\naccept = [{}]\n", keys.join(", ")));
+    let answers: Vec<String> = first.open().map(|d| format!("{}=accept", d.id)).collect();
+    let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
+    mm(&cfg, dir, models, answered(&answers)).await
+}
+
+// S32-33: a foreign key to a table whose name a newer Postgres has a
+// function of is written at the default min_postgres, and a real call of
+// that function on a column of that name is still refused.
+// covers: R-0602
+#[tokio::test]
+async fn a_foreign_key_to_a_table_named_as_a_function_is_written() {
+    let cfg = config("");
+    let dir = temp("named");
+    let mut account = model(
+        "account",
+        vec![
+            id_col(),
+            col("timezone", "bigint", false),
+            col("gamma", "bigint", false),
+        ],
+    );
+    account.meta.constraints = Box::leak(Box::new([
+        foreign_key("__FK_account_timezone__", "timezone", "timezone"),
+        foreign_key("__FK_account_gamma__", "gamma", "gamma"),
+    ]));
+    let models = manifest(vec![
+        account,
+        model("timezone", vec![id_col()]),
+        model("gamma", vec![id_col()]),
+    ]);
+    let out = accepting(&dir, &models).await;
+    assert!(matches!(out.status, Status::Written(_)), "{out:#?}");
+    for table in ["timezone", "gamma"] {
+        let key = format!("REFERENCES public.{table}(id)");
+        assert!(out.up.contains(&key), "no {key} in {}", out.up);
+    }
+    let called = manifest(vec![
+        model("zone", vec![id_col(), col("timezone", "timestamptz", true)])
+            .check("c", "CHECK (timezone(\"timezone\") > '2000-01-01')"),
+    ]);
+    let out = mm(&cfg, &temp("named-called"), &called, Options::default()).await;
+    assert_eq!(out.exit_code(), 2, "{out:#?}");
+    assert!(
+        out.refusals[0].contains("timezone() with one argument")
+            && out.refusals[0].contains("write its schema before its name"),
+        "{out:#?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Writes an empty migration into `dir` and gives it `up` and `down`, each
+/// with its own markers.
+async fn by_hand(cfg: &Config, dir: &Path, models: &Manifest, up: &str, down: &str) -> PathBuf {
+    let empty = mm(
+        cfg,
+        dir,
+        models,
+        Options {
+            empty: true,
+            ..Options::default()
+        },
+    )
+    .await;
+    let Status::Written(folder) = empty.status else {
+        panic!("{empty:#?}");
+    };
+    std::fs::write(folder.join("up.sql"), format!("{up}\n")).unwrap();
+    std::fs::write(folder.join("down.sql"), format!("{down}\n")).unwrap();
+    folder
+}
+
+// S32-35: what step 33's gate reads, the live database restricted to the
+// parent's `objects` before an up, none for the first, and to its own and
+// its parent's after it, gives each migration's fingerprints, on a database
+// with objects the chain doesn't manage, over a chain that drops a table.
+// S32-34's way on too: a publication's schema taken out by hand first.
+// covers: R-0595, R-0591
+#[tokio::test]
+async fn a_restricted_live_read_matches_every_migration_from_the_first() {
+    let cfg = config("");
+    let dir = temp("gate");
+    let item = || model("item", vec![id_col(), col("name", "text", true)]);
+    let both = manifest(vec![item(), model("log", vec![id_col()]).schema("s")]);
+    let one = manifest(vec![item()]);
+    let first = mm(&cfg, &dir, &both, Options::default()).await;
+    assert_eq!(first.exit_code(), 0, "{first:#?}");
+    by_hand(
+        &cfg,
+        &dir,
+        &both,
+        "-- morm:step tx\nCREATE PUBLICATION morm_mm_gate FOR TABLES IN SCHEMA s;",
+        "-- morm:step tx\nDROP PUBLICATION morm_mm_gate;",
+    )
+    .await;
+    let sealed = mm(&cfg, &dir, &both, Options::default()).await;
+    assert_eq!(sealed.status, Status::NoChanges, "{sealed:#?}");
+    let accept = async || {
+        let open = mm(&cfg, &dir, &one, plan(Options::default())).await;
+        let answers: Vec<String> = open.open().map(|d| format!("{}=accept", d.id)).collect();
+        let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
+        mm(&cfg, &dir, &one, answered(&answers)).await
+    };
+    let refused = accept().await;
+    assert_eq!(refused.exit_code(), 2, "{refused:#?}");
+    assert!(
+        refused.refusals.iter().any(|r| r.contains(
+            "publication morm_mm_gate of the tables in schema s is gone; no op of morm's \
+             restores that, so drop or change it in an earlier migration of your own"
+        )),
+        "{refused:#?}"
+    );
+    by_hand(
+        &cfg,
+        &dir,
+        &both,
+        "-- morm:step tx\nALTER PUBLICATION morm_mm_gate DROP TABLES IN SCHEMA s;",
+        "-- morm:step tx\nALTER PUBLICATION morm_mm_gate ADD TABLES IN SCHEMA s;",
+    )
+    .await;
+    let sealed = mm(&cfg, &dir, &both, Options::default()).await;
+    assert_eq!(sealed.status, Status::NoChanges, "{sealed:#?}");
+    let dropped = accept().await;
+    assert!(matches!(dropped.status, Status::Written(_)), "{dropped:#?}");
+
+    let chain = files::read_chain(&dir).unwrap();
+    assert_eq!(chain.len(), 4);
+    let mut live = common::database(
+        "CREATE SCHEMA other; CREATE TABLE other.mine (a int); CREATE TABLE theirs (b text);",
+    )
+    .await;
+    let mut parent: Vec<String> = Vec::new();
+    for m in &chain {
+        let before = live.read().await.unwrap().restrict(&parent).fingerprint();
+        assert_eq!(before, m.meta.schema_before, "before {}", m.dir.display());
+        live.replay(&[m.chain_migration().unwrap()]).await.unwrap();
+        let mut objects = m.meta.objects.clone();
+        objects.append(&mut parent);
+        let after = live.read().await.unwrap().restrict(&objects).fingerprint();
+        assert_eq!(after, m.meta.schema_after, "after {}", m.dir.display());
+        parent = m.meta.objects.clone();
+    }
+    live.drop().await.unwrap();
+
+    // A chain whose first migration is written by hand.
+    let hand_first = temp("gate-hand");
+    by_hand(
+        &cfg,
+        &hand_first,
+        &one,
+        "-- morm:step tx\nCREATE TABLE item (id bigint PRIMARY KEY, name text);",
+        "-- morm:step tx\nDROP TABLE item;",
+    )
+    .await;
+    let sealed = mm(&cfg, &hand_first, &one, Options::default()).await;
+    assert_eq!(sealed.status, Status::NoChanges, "{sealed:#?}");
+    let m = &files::read_chain(&hand_first).unwrap()[0].meta;
+    assert_eq!(m.schema_before, Schema::default().fingerprint());
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&hand_first).unwrap();
+}
+
+/// A table of prices, the chain's first migration, and a trigger on it when
+/// `trigger` gives its body.
+fn prices(dir: &Path, more: &str, trigger: Option<&str>) {
+    let mut up = format!(
+        "CREATE TABLE item (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2)); {more}"
+    );
+    if let Some(body) = trigger {
+        up.push_str(&format!(
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {body} \
+             RETURN NEW; END $$;
+             CREATE TRIGGER g BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION f();"
+        ));
+    }
+    hand(dir, "0001_init", "p0", None, &up, "SELECT 1;");
+}
+
+fn item_columns() -> Vec<ColumnMeta> {
+    vec![
+        id_col(),
+        col("name", "text", false),
+        col("price", "numeric(10,2)", true),
+    ]
+}
+
+// S32-36 (owner: (a)): a made-up row a constraint the migration adds
+// refuses is left out of the proof, and the run says so; one the rest of
+// the rows still break, such as a broken trigger, and one a constraint the
+// chain had already refuses, are still refused.
+// covers: R-0593, R-0587, R-0589
+#[tokio::test]
+async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
+    const ROLE: &str = "morm_mm_plain";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    let checked = || {
+        manifest(vec![
+            model("item", item_columns()).check("c", "CHECK (price >= 0)"),
+        ])
+    };
+    let unique = || {
+        let mut m = model("item", item_columns());
+        m.meta.constraints = Box::leak(
+            vec![ConstraintMeta {
+                name: "u",
+                kind: ConstraintKind::Unique,
+                definition: "UNIQUE (\"price\")",
+            }]
+            .into_boxed_slice(),
+        );
+        manifest(vec![m])
+    };
+    let dropped = || model("item", vec![id_col(), col("price", "numeric(10,2)", true)]);
+    let line = || {
+        let mut m = model("line", vec![id_col(), col("item", "bigint", false)]);
+        m.meta.constraints =
+            Box::leak(vec![foreign_key("line_item_fkey", "item", "item")].into_boxed_slice());
+        m
+    };
+    // A trigger that breaks on a row the new CHECK takes.
+    let broken = Some("IF NEW.price > 0 THEN PERFORM 1 / 0; END IF;");
+    struct Case {
+        name: &'static str,
+        more: &'static str,
+        trigger: Option<&'static str>,
+        models: Manifest,
+        /// What the refusal says, or `None` when it's written.
+        refused: Option<&'static str>,
+        /// What the run says was left out.
+        left_out: &'static [&'static str],
+    }
+    let cases = [
+        Case {
+            name: "check",
+            more: "",
+            trigger: None,
+            models: checked(),
+            refused: None,
+            left_out: &[
+                "1 of the ",
+                "rows made up for public.item left out of the proof",
+                "the constraint c the migration adds to public.item",
+            ],
+        },
+        // The same name with another condition is another constraint.
+        Case {
+            name: "check-changed",
+            more: "ALTER TABLE item ADD CONSTRAINT c CHECK (price > -10);",
+            trigger: None,
+            models: checked(),
+            refused: None,
+            left_out: &["the constraint c the migration adds to public.item"],
+        },
+        Case {
+            name: "unique",
+            more: "",
+            trigger: None,
+            models: unique(),
+            refused: None,
+            left_out: &["the constraint u the migration adds to public.item"],
+        },
+        // The rows of \"line\" that name no item.
+        Case {
+            name: "foreign-key",
+            more: "CREATE TABLE line (id bigint PRIMARY KEY, item bigint NOT NULL);
+                   ALTER TABLE item ADD CHECK (id <> 1);",
+            trigger: None,
+            models: manifest(vec![
+                model("item", item_columns()).check("item_id_check", "CHECK (id <> 1)"),
+                line(),
+            ]),
+            refused: None,
+            left_out: &[
+                "1 of the 13 rows made up for public.line left out",
+                "the constraint line_item_fkey the migration adds to public.line",
+            ],
+        },
+        Case {
+            name: "required-dropped",
+            more: "CREATE TABLE line (id bigint PRIMARY KEY, item bigint NOT NULL REFERENCES item);",
+            trigger: None,
+            models: manifest(vec![dropped(), line()]),
+            refused: None,
+            left_out: &[
+                "no rows made up for public.item, since the down makes name again",
+                "a rollback fails on a database where public.item holds a row",
+            ],
+        },
+        // A required column made a generated one, which the row with no price
+        // has no value for; the down keeps the others' values.
+        Case {
+            name: "made-generated",
+            more: "",
+            trigger: None,
+            models: manifest(vec![model(
+                "item",
+                vec![
+                    id_col(),
+                    ColumnMeta {
+                        generated: Some("(price)::text"),
+                        ..col("name", "text", false)
+                    },
+                    col("price", "numeric(10,2)", true),
+                ],
+            )]),
+            refused: None,
+            left_out: &[
+                "1 of the 13 rows made up for public.item left out",
+                "the NOT NULL the migration adds to public.item.name",
+            ],
+        },
+        // Constraints on two tables: each refuses rows of its own.
+        Case {
+            name: "two-tables",
+            more: "CREATE TABLE line (id bigint PRIMARY KEY, item bigint NOT NULL);",
+            trigger: None,
+            models: manifest(vec![
+                model("item", item_columns()).check("c", "CHECK (price >= 0)"),
+                model("line", vec![id_col(), col("item", "bigint", false)])
+                    .check("l", "CHECK (item >= 0)"),
+            ]),
+            refused: None,
+            left_out: &[
+                "1 of the 13 rows made up for public.item left out",
+                "the constraint c the migration adds to public.item",
+                "2 of the 13 rows made up for public.line left out",
+                "the constraint l the migration adds to public.line",
+            ],
+        },
+        // A column the down can only make again with one value, where each
+        // row needs its own.
+        Case {
+            name: "unique-dropped",
+            more: "ALTER TABLE item ADD COLUMN code text NOT NULL DEFAULT '' UNIQUE;",
+            trigger: None,
+            models: manifest(vec![model("item", item_columns())]),
+            refused: None,
+            left_out: &["no rows made up for public.item, since the down makes code again"],
+        },
+        Case {
+            name: "broken-trigger",
+            more: "",
+            trigger: broken,
+            models: checked(),
+            refused: Some(
+                "updating public.item's rows after the up failed: ERROR: division by zero",
+            ),
+            left_out: &["the constraint c the migration adds to public.item"],
+        },
+    ];
+    for c in cases {
+        let dir = temp(&format!("left-{}", c.name));
+        prices(&dir, c.more, c.trigger);
+        // A scratch server's role is usually no superuser.
+        let out = accepting_as(ROLE, &dir, &c.models).await;
+        match c.refused {
+            None => assert!(
+                matches!(out.status, Status::Written(_)),
+                "{}: {out:#?}",
+                c.name
+            ),
+            Some(why) => {
+                assert_eq!(out.status, Status::Refused, "{}: {out:#?}", c.name);
+                assert!(
+                    out.refusals.iter().any(|r| r.contains(why)),
+                    "{}: {out:#?}",
+                    c.name
+                );
+            }
+        }
+        for l in c.left_out {
+            assert!(
+                out.left_out.iter().any(|n| n.contains(l)),
+                "{}: no {l:?} in {:#?}",
+                c.name,
+                out.left_out
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+// S32-36 and question 8 (owner: (a)): the same for a migration written by
+// hand, for a constraint added `NOT VALID` too, whose rows only a later
+// update refuses, and for one a concurrent index or an enum's new label
+// puts in steps of their own. What a constraint the chain had already
+// refuses, and what a trigger of the migration's own does, stays refused.
+// covers: R-0593, R-0949
+#[tokio::test]
+async fn a_hand_written_constraints_rows_are_left_out_too() {
+    let cfg = config("");
+    const DROP_C: &str = "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c;";
+    let broken = Some("IF NEW.price > 0 THEN PERFORM 1 / 0; END IF;");
+    for (name, more, trigger, up, down, says) in [
+        (
+            "not-valid",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
+            DROP_C,
+            Ok("1 of the 13 rows made up for public.item left out"),
+        ),
+        // The rows left still run the trigger.
+        (
+            "not-valid-broken",
+            "",
+            broken,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
+            DROP_C,
+            Err("updating public.item's rows after the up failed: ERROR: division by zero"),
+        ),
+        (
+            "check",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Ok("the constraint c the migration adds to public.item"),
+        ),
+        (
+            "validated-later",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;\n\
+             -- morm:step tx\nALTER TABLE item VALIDATE CONSTRAINT c;",
+            DROP_C,
+            Ok("the constraint c the migration adds to public.item"),
+        ),
+        (
+            "concurrently",
+            "",
+            None,
+            "-- morm:step no-tx\nCREATE UNIQUE INDEX CONCURRENTLY u ON item (price);",
+            "-- morm:step no-tx\nDROP INDEX CONCURRENTLY u;",
+            Ok("the constraint u the migration adds to public.item"),
+        ),
+        (
+            "not-null",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ALTER price SET NOT NULL;",
+            "-- morm:step tx\nALTER TABLE item ALTER price DROP NOT NULL;",
+            Ok("the NOT NULL the migration adds to public.item.price"),
+        ),
+        // The label is used in a step after the one that adds it, and the
+        // down loses the column, so only the up's second run breaks it for
+        // some rows.
+        (
+            "label",
+            "CREATE TYPE mood AS ENUM ('sad'); ALTER TABLE item ADD m mood;",
+            None,
+            "-- morm:step no-tx\nALTER TYPE mood ADD VALUE 'ok';\n\
+             -- morm:step tx\nUPDATE item SET m = 'ok' WHERE m IS NULL; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (m <> 'ok' OR price >= 0);",
+            "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c; ALTER TABLE item DROP m; \
+             DROP TYPE mood; CREATE TYPE mood AS ENUM ('sad'); ALTER TABLE item ADD m mood;",
+            Ok("the constraint c the migration adds to public.item"),
+        ),
+        // The rows come through a copy into a table the migration makes.
+        (
+            "copied",
+            "",
+            None,
+            "-- morm:step tx\nCREATE TABLE cheap (p numeric CHECK (p < 2)); \
+             INSERT INTO cheap SELECT price FROM item;",
+            "-- morm:step tx\nDROP TABLE cheap;",
+            Ok("rows made up for public.item left out"),
+        ),
+        // A domain's constraint comes to the table with the column's type.
+        (
+            "domain",
+            "CREATE DOMAIN pos AS numeric CONSTRAINT d CHECK (VALUE >= 0);",
+            None,
+            "-- morm:step tx\nALTER TABLE item ALTER price TYPE pos;",
+            "-- morm:step tx\nALTER TABLE item ALTER price TYPE numeric(10,2);",
+            Ok("the constraint d of public.pos, which the migration gives a column"),
+        ),
+        // A column of a domain holds only NULL, which this refuses.
+        (
+            "domain-check",
+            "CREATE DOMAIN money2 AS numeric; ALTER TABLE item ADD m money2;",
+            None,
+            "-- morm:step tx\nALTER DOMAIN money2 ADD CONSTRAINT d CHECK (VALUE IS NOT NULL);",
+            "-- morm:step tx\nALTER DOMAIN money2 DROP CONSTRAINT d;",
+            Ok("the check the migration adds to the domain of public.item's column m"),
+        ),
+        // No row fits a required column with no value to give it.
+        (
+            "required-added",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD m integer NOT NULL;",
+            "-- morm:step tx\nALTER TABLE item DROP m;",
+            Ok("the NOT NULL the migration adds to public.item.m"),
+        ),
+        // A constraint the chain had already refuses what the up writes.
+        (
+            "own-mistake",
+            "ALTER TABLE item ADD CONSTRAINT old CHECK (price > -100);",
+            None,
+            "-- morm:step tx\nUPDATE item SET price = -500;",
+            "-- morm:step tx\n",
+            Err("violates check constraint \"old\""),
+        ),
+        // Renamed, it's still the one it had.
+        (
+            "own-mistake-renamed",
+            "ALTER TABLE item ADD CONSTRAINT old CHECK (price > -100);",
+            None,
+            "-- morm:step tx\nALTER TABLE item RENAME CONSTRAINT old TO new; \
+             UPDATE item SET price = -500;",
+            "-- morm:step tx\nALTER TABLE item RENAME CONSTRAINT new TO old;",
+            Err("violates check constraint \"new\""),
+        ),
+        // A new constraint the up's own statement breaks, on any row.
+        (
+            "own-row",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (id <> 5); \
+             INSERT INTO item VALUES (5, 'x', 1);",
+            "-- morm:step tx\nDELETE FROM item WHERE id = 5; \
+             ALTER TABLE item DROP CONSTRAINT c;",
+            Err("violates check constraint \"c\""),
+        ),
+        // A trigger that raises what reads as a constraint's refusal.
+        (
+            "own-trigger",
+            "",
+            Some(
+                "RAISE check_violation USING TABLE = 'item', SCHEMA = 'public', \
+                  CONSTRAINT = 'none';",
+            ),
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
+            DROP_C,
+            Err("updating public.item's rows after the up failed"),
+        ),
+        // S32-34: a schema's place in a publication, which a down written by
+        // hand doesn't put back either.
+        (
+            "schema-publication",
+            "CREATE SCHEMA s; CREATE PUBLICATION p FOR TABLES IN SCHEMA s;",
+            None,
+            "-- morm:step tx\nDROP SCHEMA s;",
+            "-- morm:step tx\nCREATE SCHEMA s;",
+            Err("publication p of the tables in schema s"),
+        ),
+        // The down can't fill a column it makes again, and a person can.
+        (
+            "down",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item DROP name;",
+            "-- morm:step tx\nALTER TABLE item ADD name text NOT NULL;",
+            Err("give a column down.sql adds its values before the constraint that needs them"),
+        ),
+    ] {
+        let dir = temp(&format!("by-hand-{name}"));
+        prices(&dir, more, trigger);
+        let none = manifest(vec![]);
+        let folder = by_hand(&cfg, &dir, &none, up, down).await;
+        // The models drop the table, whose decision stays open: the
+        // hand-written migration is sealed all the same.
+        let out = mm(&cfg, &dir, &none, Options::default()).await;
+        match says {
+            Ok(left) => {
+                assert_eq!(out.sealed.as_ref(), Some(&folder), "{name}: {out:#?}");
+                assert!(
+                    out.left_out.iter().any(|n| n.contains(left)),
+                    "{name}: {out:#?}"
+                );
+                assert_eq!(
+                    out.left_out.iter().any(|n| n.contains(
+                        "none is left, so nothing about public.item's rows or its triggers was \
+                         proven"
+                    )),
+                    ["domain-check", "required-added"].contains(&name),
+                    "{name}: {out:#?}"
+                );
+            }
+            Err(why) => {
+                assert_eq!(out.status, Status::Refused, "{name}: {out:#?}");
+                assert!(
+                    out.refusals.iter().any(|r| r.contains(why)),
+                    "{name}: {out:#?}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+// S32-4 (a): a migration `--empty` wrote, given SQL by hand, is proven by
+// the next makemigrations, up, down and up again with rows, and its
+// fingerprints, data effects and checksum are written again: a data fix
+// is lossy, a comment none; a hand-written down that doesn't return is
+// refused, writing nothing; an edit after a later migration is refused.
+// covers: R-0949, R-0589, R-0595
+#[tokio::test]
+async fn a_hand_written_migration_is_proven_and_sealed() {
+    let cfg = config("");
+    let dir = temp("hand-written");
+    let models = manifest(vec![model(
+        "item",
+        vec![id_col(), col("name", "text", true)],
+    )]);
+    assert_eq!(
+        mm(&cfg, &dir, &models, Options::default())
+            .await
+            .exit_code(),
+        0
+    );
+    let empty = mm(
+        &cfg,
+        &dir,
+        &models,
+        Options {
+            empty: true,
+            name: Some("fix".to_owned()),
+            ..Options::default()
+        },
+    )
+    .await;
+    let Status::Written(folder) = &empty.status else {
+        panic!("{empty:#?}");
+    };
+    let meta = files::read_chain(&dir).unwrap()[1].meta.clone();
+    assert!(meta.hand_written);
+    // Before an edit it reads as proven: nothing to prove, nothing to do.
+    let again = mm(&cfg, &dir, &models, Options::default()).await;
+    assert_eq!(again.status, Status::NoChanges, "{again:#?}");
+    assert_eq!(again.sealed, None);
+    let edit = |up: &str, down: &str| {
+        std::fs::write(folder.join("up.sql"), format!("-- morm:step tx\n{up}\n")).unwrap();
+        std::fs::write(
+            folder.join("down.sql"),
+            format!("-- morm:step tx\n{down}\n"),
+        )
+        .unwrap();
+    };
+    // Every other command refuses the edited files, naming makemigrations.
+    edit(
+        "COMMENT ON TABLE item IS 'x';",
+        "COMMENT ON TABLE item IS NULL;",
+    );
+    let e = files::read_chain(&dir).unwrap_err().to_string();
+    assert!(e.contains("run `morm-admin mgr makemigrations`"), "{e}");
+    // --plan proves it and writes nothing.
+    let planned = mm(&cfg, &dir, &models, plan(Options::default())).await;
+    assert_eq!(planned.sealed.as_ref(), Some(folder), "{planned:#?}");
+    assert!(files::read_chain(&dir).is_err(), "not written with --plan");
+    // Proven and sealed; the models have no comment, so the same run writes
+    // the next migration, which takes it off.
+    let sealed = mm(&cfg, &dir, &models, Options::default()).await;
+    assert_eq!(sealed.exit_code(), 0, "{sealed:#?}");
+    assert_eq!(sealed.sealed.as_ref(), Some(folder));
+    assert!(
+        sealed
+            .up
+            .contains("COMMENT ON TABLE \"public\".\"item\" IS NULL"),
+        "{sealed:#?}"
+    );
+    let chain = files::read_chain(&dir).unwrap();
+    let m = &chain[1].meta;
+    assert_eq!(m.id, meta.id, "its id stays");
+    assert_eq!(m.schema_before, chain[0].meta.schema_after);
+    assert_ne!(m.schema_after, m.schema_before, "the comment is in it");
+    assert_eq!(chain[2].meta.schema_before, m.schema_after);
+    assert_eq!(
+        (m.data_effect.as_str(), m.down_data_effect.as_str()),
+        ("none", "none")
+    );
+    assert!(
+        m.objects.iter().any(|o| o == "table \"public\" \"item\""),
+        "{:?}",
+        m.objects
+    );
+
+    // A data fix: the up changes rows, so it's marked lossy, and the down,
+    // which does nothing, isn't.
+    let dir2 = temp("hand-written-fix");
+    assert_eq!(
+        mm(&cfg, &dir2, &models, Options::default())
+            .await
+            .exit_code(),
+        0
+    );
+    let empty = mm(
+        &cfg,
+        &dir2,
+        &models,
+        Options {
+            empty: true,
+            ..Options::default()
+        },
+    )
+    .await;
+    let Status::Written(folder2) = &empty.status else {
+        panic!("{empty:#?}");
+    };
+    std::fs::write(
+        folder2.join("up.sql"),
+        "-- morm:step tx\nUPDATE item SET name = upper(name);\n",
+    )
+    .unwrap();
+    let out = mm(&cfg, &dir2, &models, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let m = &files::read_chain(&dir2).unwrap()[1].meta;
+    assert_eq!(m.data_effect, "lossy");
+    assert_eq!(m.down_data_effect, "none");
+    // A down that doesn't return is refused, and nothing is written.
+    std::fs::write(
+        folder2.join("down.sql"),
+        "-- morm:step tx\nALTER TABLE item ADD COLUMN extra integer;\n",
+    )
+    .unwrap();
+    let refused = mm(&cfg, &dir2, &models, Options::default()).await;
+    assert_eq!(refused.exit_code(), 2, "{refused:#?}");
+    assert!(
+        refused
+            .refusals
+            .iter()
+            .any(|r| r.contains("the down doesn't return") && r.contains("table public.item")),
+        "{refused:#?}"
+    );
+    assert!(files::read_chain(&dir2).is_err(), "still unproven");
+
+    // Edited once a later migration follows it: refused, as any edit is.
+    std::fs::write(
+        folder.join("down.sql"),
+        "-- morm:step tx\nCOMMENT ON TABLE item IS NULL; SELECT 1;\n",
+    )
+    .unwrap();
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let e = makemigrations(&scratch, &cfg, &models, &dir, Options::default())
+        .await
+        .unwrap_err()
+        .to_string();
+    scratch.finish().await.unwrap();
+    assert!(e.contains("a migration follows it"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+// S32-22: a hand-written migration's data effect is never `none` where rows
+// or values are lost, either way: by what its SQL says, for a statement no
+// row of the proof's shows, such as on a table none fits; and by its rows,
+// for one the SQL can't show, such as two tables' names swapped.
+// covers: R-0949, R-0595
+#[tokio::test]
+async fn a_hand_written_migrations_data_effect_never_hides_a_loss() {
+    /// A table no made-up row fits.
+    const NO_ROW: &str = "CREATE TABLE t (a text NOT NULL CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));";
+    let cfg = config("");
+    for (name, before, up, down, effects) in [
+        // The route the refusal of an enum's added label names: no row
+        // before the up has the label the down has no place for.
+        (
+            "enum",
+            "CREATE TYPE mood AS ENUM ('sad', 'ok'); CREATE TABLE t (id bigint, m mood);",
+            "ALTER TYPE mood ADD VALUE 'happy';",
+            "ALTER TYPE mood RENAME TO mood_new; CREATE TYPE mood AS ENUM ('sad', 'ok');
+             ALTER TABLE t ALTER COLUMN m TYPE mood USING
+             (CASE WHEN m::text = 'happy' THEN NULL ELSE m::text END)::mood;
+             DROP TYPE mood_new;",
+            ("none", "lossy"),
+        ),
+        (
+            "table",
+            "CREATE TABLE t (id bigint);",
+            "COMMENT ON TABLE t IS 'x';",
+            "DROP TABLE t; CREATE TABLE t (id bigint);",
+            ("none", "lossy"),
+        ),
+        (
+            "parenthesis",
+            "CREATE TABLE t (id bigint);
+             CREATE FUNCTION wipe() RETURNS void LANGUAGE sql AS 'DELETE FROM t';",
+            "COMMENT ON TABLE t IS 'x';",
+            "COMMENT ON TABLE t IS NULL; (SELECT wipe());",
+            ("none", "lossy"),
+        ),
+        // No synthetic row fits the CHECK, so no row shows the rewrite.
+        (
+            "no-row",
+            "CREATE TABLE t (a text NOT NULL CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));",
+            "ALTER TABLE t ALTER COLUMN a TYPE text USING 'abcde-1234567';",
+            "COMMENT ON TABLE t IS NULL;",
+            ("lossy", "none"),
+        ),
+        // Nor does one show a function called over the rows of a table.
+        (
+            "called",
+            "CREATE TABLE t (a text NOT NULL CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));
+             CREATE FUNCTION wipe() RETURNS int LANGUAGE sql AS 'DELETE FROM t; SELECT 1';",
+            "ALTER TABLE t ADD COLUMN b int DEFAULT wipe();",
+            "ALTER TABLE t DROP COLUMN b;",
+            ("lossy", "lossy"),
+        ),
+        // Every statement keeps its rows, and `t` has other ones after.
+        (
+            "swapped",
+            "CREATE TABLE t (id bigint); CREATE TABLE u (id bigint CHECK (id > 100));",
+            "ALTER TABLE t RENAME TO x; ALTER TABLE u RENAME TO t; ALTER TABLE x RENAME TO u;",
+            "ALTER TABLE t RENAME TO x; ALTER TABLE u RENAME TO t; ALTER TABLE x RENAME TO u;",
+            ("lossy", "lossy"),
+        ),
+        // S32-37: each way the SQL hid a drop, on a table no made-up row
+        // fits, so no row shows it.
+        (
+            "carriage-return",
+            NO_ROW,
+            "COMMENT ON TABLE t IS 'x';",
+            "COMMENT ON TABLE t IS 'y'; -- it's\rDROP TABLE t; CREATE TABLE t (a text NOT NULL \
+             CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));\n-- '\nCOMMENT ON TABLE t IS NULL;",
+            ("none", "lossy"),
+        ),
+        (
+            "continued",
+            NO_ROW,
+            "COMMENT ON TABLE t IS 'x';",
+            "COMMENT ON TABLE t IS E'a'\n'\\''; DROP TABLE t; CREATE TABLE t (a text NOT NULL \
+             CHECK (a ~ '^[a-e]{5}-[0-9]{7}$')); --'\nCOMMENT ON TABLE t IS NULL;",
+            ("none", "lossy"),
+        ),
+        (
+            "dollar-tag",
+            NO_ROW,
+            "COMMENT ON TABLE t IS 'x';",
+            "COMMENT ON TABLE t IS $é$ it's $é$; DROP TABLE t; CREATE TABLE t (a text NOT NULL \
+             CHECK (a ~ '^[a-e]{5}-[0-9]{7}$')); -- '\nCOMMENT ON TABLE t IS NULL;",
+            ("none", "lossy"),
+        ),
+        (
+            "strings-setting",
+            NO_ROW,
+            "COMMENT ON TABLE t IS 'x';",
+            "SET standard_conforming_strings = off;\n-- morm:step tx\n\
+             COMMENT ON TABLE t IS '\\''; DROP TABLE t; CREATE TABLE t (a text NOT NULL \
+             CHECK (a ~ '^[a-e]{5}-[0-9]{7}$')); --'\nRESET standard_conforming_strings;",
+            ("none", "lossy"),
+        ),
+        // A function that isn't volatile calls one that is.
+        (
+            "stable",
+            "CREATE TABLE t (a text NOT NULL CHECK (a ~ '^[a-e]{5}-[0-9]{7}$'));
+             CREATE FUNCTION wipe() RETURNS int LANGUAGE sql VOLATILE AS 'DELETE FROM t; SELECT 1';
+             CREATE FUNCTION calm() RETURNS int LANGUAGE plpgsql STABLE AS
+             'BEGIN RETURN wipe(); END';",
+            "ALTER TABLE t ADD COLUMN b int DEFAULT calm();",
+            "ALTER TABLE t DROP COLUMN b;",
+            ("lossy", "lossy"),
+        ),
+        // S32-38: names that swap, whose made-up rows are the same.
+        (
+            "swapped-columns",
+            "CREATE TABLE t (a int, b int);",
+            "COMMENT ON TABLE t IS 'x';",
+            "ALTER TABLE t RENAME a TO c; ALTER TABLE t RENAME b TO a; ALTER TABLE t RENAME c TO b;
+             COMMENT ON TABLE t IS NULL;",
+            ("none", "lossy"),
+        ),
+        (
+            "swapped-tables",
+            "CREATE TABLE t (a int); CREATE TABLE u (a int);",
+            "ALTER TABLE t RENAME TO x; ALTER TABLE u RENAME TO t; ALTER TABLE x RENAME TO u;",
+            "ALTER TABLE t RENAME TO x; ALTER TABLE u RENAME TO t; ALTER TABLE x RENAME TO u;",
+            ("lossy", "lossy"),
+        ),
+        (
+            "identity",
+            "CREATE TABLE t (a int GENERATED BY DEFAULT AS IDENTITY);",
+            "COMMENT ON TABLE t IS 'x';",
+            "ALTER TABLE t ALTER a DROP IDENTITY;
+             ALTER TABLE t ALTER a ADD GENERATED BY DEFAULT AS IDENTITY;
+             COMMENT ON TABLE t IS NULL;",
+            ("none", "lossy"),
+        ),
+        // What keeps every row stays `none`, so no flag is asked for.
+        (
+            "kept",
+            "CREATE TABLE t (id bigint);",
+            "ALTER TABLE t ADD CONSTRAINT c CHECK (id = id) NOT VALID; CREATE INDEX i ON t (id);",
+            "DROP INDEX i; ALTER TABLE t DROP CONSTRAINT c;",
+            ("none", "none"),
+        ),
+    ] {
+        let dir = temp(&format!("effect-{name}"));
+        hand(&dir, "0001_init", "f0", None, before, "SELECT 1;");
+        let none = manifest(vec![]);
+        let empty = mm(
+            &cfg,
+            &dir,
+            &none,
+            Options {
+                empty: true,
+                ..Options::default()
+            },
+        )
+        .await;
+        let Status::Written(folder) = &empty.status else {
+            panic!("{name}: {empty:#?}");
+        };
+        std::fs::write(folder.join("up.sql"), format!("-- morm:step tx\n{up}\n")).unwrap();
+        std::fs::write(
+            folder.join("down.sql"),
+            format!("-- morm:step tx\n{down}\n"),
+        )
+        .unwrap();
+        // The models drop the tables, which leaves a decision open: the
+        // hand-written migration is sealed all the same.
+        let out = mm(&cfg, &dir, &none, Options::default()).await;
+        assert_eq!(out.sealed.as_ref(), Some(folder), "{name}: {out:#?}");
+        let chain = files::read_chain(&dir).unwrap();
+        let m = &chain[1].meta;
+        assert_eq!(
+            (m.data_effect.as_str(), m.down_data_effect.as_str()),
+            effects,
+            "{name}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+// S32-10 (owner: the fuller table): each function and syntax min_postgres
+// knows runs on the server from the version its entry names and is
+// refused on an older one; CI runs this on Postgres 15 to 18, so each
+// entry is proven both ways.
+// covers: R-0602
+#[tokio::test]
+async fn every_feature_runs_from_its_version_and_not_before() {
+    use morm_migrate::makemigrations::{FEATURES, UNTOLD};
+    let major = common::major(&common::admin().await).await;
+    let db = common::database("").await;
+    let client = db.session().client();
+    let known = FEATURES.iter().map(|f| (f.name, f.needs, f.probe));
+    // What the README says a model's text can't show is as true.
+    for (name, needs, probe) in known.chain(UNTOLD.iter().copied()) {
+        let ran = client
+            .batch_execute(&format!("BEGIN; {probe}; ROLLBACK"))
+            .await;
+        if ran.is_err() {
+            client.batch_execute("ROLLBACK").await.unwrap();
+        }
+        assert_eq!(
+            ran.is_ok(),
+            major >= i32::try_from(needs).unwrap(),
+            "{name} (needs {needs}) on Postgres {major}: {ran:?}"
+        );
+    }
+}
+
+/// Every folder in `dir` and its `meta.json`, to see nothing changed.
+fn snapshot(dir: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            let meta = std::fs::read_to_string(e.path().join("meta.json")).unwrap_or_default();
+            (e.file_name().to_string_lossy().into_owned(), meta)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+// S32-5: the same change made on two branches is one migration in two
+// folders, found as diverged with the way on; when their files match,
+// rebase-chain keeps one, and when they don't (one answered rename, the
+// other drop), it refuses, saying to keep one. S32-6: default folder names
+// renumber without colliding, and a refusal leaves the chain unchanged.
+// covers: R-0596, R-0949
+#[tokio::test]
+async fn the_same_change_on_two_branches_and_default_names_rebase() {
+    use morm_migrate::makemigrations::{Rebased, rebase_chain};
+    let cfg = config("");
+    let base = manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])]);
+    let main = temp("twins-main");
+    assert_eq!(
+        mm(&cfg, &main, &base, Options::default()).await.exit_code(),
+        0
+    );
+    let side = temp("twins-side");
+    copy_dir(&main, &side);
+    let named = |n: &str| Options {
+        name: Some(n.to_owned()),
+        ..Options::default()
+    };
+    let wider = manifest(vec![model(
+        "t",
+        vec![id_col(), col("a", "integer", true), col("b", "text", true)],
+    )]);
+    assert_eq!(mm(&cfg, &main, &wider, named("a")).await.exit_code(), 0);
+    assert_eq!(mm(&cfg, &side, &wider, named("b")).await.exit_code(), 0);
+    let merged = temp("twins-merged");
+    copy_dir(&main, &merged);
+    copy_dir(&side, &merged);
+    let e = files::read_chain(&merged).unwrap_err().to_string();
+    assert!(
+        e.contains("diverged") && e.contains("same migration") && e.contains("rebase-chain"),
+        "{e}"
+    );
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let rebased = rebase_chain(&scratch, &merged).await.unwrap();
+    scratch.finish().await.unwrap();
+    let Rebased::Moved { moved, removed } = &rebased else {
+        panic!("{rebased:?}");
+    };
+    assert!(moved.is_empty(), "{rebased:?}");
+    assert!(
+        removed.len() == 1 && removed[0].0.ends_with("0002_b") && removed[0].1.ends_with("0002_a"),
+        "{rebased:?}"
+    );
+    assert_eq!(files::read_chain(&merged).unwrap().len(), 2);
+
+    // The same change made two ways: a rename on one branch, a drop and an
+    // add on the other. One id, other files: refused, nothing changed.
+    let renamed = manifest(vec![model("t", vec![id_col(), col("c", "integer", true)])]);
+    let one = temp("twins-one");
+    let two = temp("twins-two");
+    copy_dir(&main, &one);
+    std::fs::remove_dir_all(one.join("0002_a")).unwrap();
+    copy_dir(&one, &two);
+    let first = mm(&cfg, &one, &renamed, plan(Options::default())).await;
+    let rename = open_of(&first, "rename");
+    assert_eq!(
+        mm(
+            &cfg,
+            &one,
+            &renamed,
+            answered(&[&format!("{rename}=rename")])
+        )
+        .await
+        .exit_code(),
+        0
+    );
+    let dropped = mm(&cfg, &two, &renamed, answered(&[&format!("{rename}=drop")])).await;
+    let lossy = open_of(&dropped, "lossy");
+    let mut answers = answered(&[&format!("{rename}=drop"), &format!("{lossy}=accept")]);
+    answers.name = Some("other".to_owned());
+    assert_eq!(mm(&cfg, &two, &renamed, answers).await.exit_code(), 0);
+    let clash = temp("twins-clash");
+    copy_dir(&one, &clash);
+    copy_dir(&two, &clash);
+    let e = files::read_chain(&clash).unwrap_err().to_string();
+    assert!(
+        e.contains("made it differently") && e.contains("keep one"),
+        "{e}"
+    );
+    let before = snapshot(&clash);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let refused = rebase_chain(&scratch, &clash).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(
+        matches!(&refused, Rebased::Refused(why) if why.contains("keep one")),
+        "{refused:?}"
+    );
+    assert_eq!(snapshot(&clash), before, "nothing changed");
+
+    // S32-6: default names on the moved branch, 0002_migration and
+    // 0003_migration, after a kept 0002_add_a: renumbered to 0003 and 0004.
+    let kept = temp("names-kept");
+    let moving = temp("names-moving");
+    copy_dir(&main, &kept);
+    std::fs::remove_dir_all(kept.join("0002_a")).unwrap();
+    copy_dir(&kept, &moving);
+    let add_a = manifest(vec![model(
+        "t",
+        vec![
+            id_col(),
+            col("a", "integer", true),
+            col("x", "integer", true),
+        ],
+    )]);
+    assert_eq!(mm(&cfg, &kept, &add_a, named("add_a")).await.exit_code(), 0);
+    let y = |cols: &[&str]| {
+        let mut c = vec![id_col(), col("a", "integer", true)];
+        c.extend(cols.iter().map(|n| col(n, "integer", true)));
+        manifest(vec![model("t", c)])
+    };
+    assert_eq!(
+        mm(&cfg, &moving, &y(&["y"]), Options::default())
+            .await
+            .exit_code(),
+        0
+    );
+    assert_eq!(
+        mm(&cfg, &moving, &y(&["y", "z"]), Options::default())
+            .await
+            .exit_code(),
+        0
+    );
+    let both = temp("names-both");
+    copy_dir(&kept, &both);
+    copy_dir(&moving, &both);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let rebased = rebase_chain(&scratch, &both).await.unwrap();
+    scratch.finish().await.unwrap();
+    let Rebased::Moved { moved, .. } = &rebased else {
+        panic!("{rebased:?}");
+    };
+    let names: Vec<(String, String)> = moved
+        .iter()
+        .map(|(a, b)| {
+            (
+                a.file_name().unwrap().to_string_lossy().into_owned(),
+                b.file_name().unwrap().to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("0002_migration".to_owned(), "0003_migration".to_owned()),
+            ("0003_migration".to_owned(), "0004_migration".to_owned()),
+        ]
+    );
+    let chain = files::read_chain(&both).unwrap();
+    assert_eq!(chain.len(), 4);
+    for w in chain.windows(2) {
+        assert_eq!(w[1].meta.schema_before, w[0].meta.schema_after);
+    }
+    assert!(!both.join(files::REBASE).exists());
+
+    // A target another folder already is: refused before anything is
+    // written, the chain as it was.
+    let blocked = temp("names-blocked");
+    copy_dir(&kept, &blocked);
+    copy_dir(&moving, &blocked);
+    // The kept branch's folder is 0003_m, and the moved branch's first,
+    // 0005_m, would be renumbered to it.
+    std::fs::rename(blocked.join("0002_add_a"), blocked.join("0003_m")).unwrap();
+    std::fs::rename(blocked.join("0002_migration"), blocked.join("0005_m")).unwrap();
+    let before = snapshot(&blocked);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let refused = rebase_chain(&scratch, &blocked).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(
+        matches!(&refused, Rebased::Refused(why) if why.contains("already is")),
+        "{refused:?}"
+    );
+    assert_eq!(snapshot(&blocked), before, "nothing changed");
+    for d in [
+        main, side, merged, one, two, clash, kept, moving, both, blocked,
+    ] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+// Step 32's question 6: `meta.json` records the down's effect on data
+// beside the up's, under the checksum, so `rollback` knows a lossy down
+// with the files gone: a widening's down narrows, and loses what doesn't
+// fit, while its up loses nothing.
+// covers: R-0595
+#[tokio::test]
+async fn a_lossy_down_is_recorded_in_meta_json() {
+    // `lint` reports the up's `set_type` as a table scan.
+    let cfg = config("[lint]\naccept = [\"table-scan:set_type public.t.v\"]\n");
+    let dir = temp("lossy-down");
+    hand(
+        &dir,
+        "0001_init",
+        "w0",
+        None,
+        "CREATE TABLE t (id bigint PRIMARY KEY, v character varying(5));",
+        "DROP TABLE t;",
+    );
+    let wider = manifest(vec![model(
+        "t",
+        vec![id_col(), col("v", "character varying(8)", true)],
+    )]);
+    let out = mm(&cfg, &dir, &wider, Options::default()).await;
+    assert_eq!(out.exit_code(), 0, "{out:#?}");
+    let chain = files::read_chain(&dir).unwrap();
+    let meta = &chain[1].meta;
+    assert_eq!(
+        (meta.data_effect.as_str(), meta.down_data_effect.as_str()),
+        ("none", "lossy")
+    );
+    let text = std::fs::read_to_string(chain[1].dir.join("meta.json")).unwrap();
+    assert!(
+        text.contains("  \"data_effect\": \"none\",\n  \"down_data_effect\": \"lossy\",\n"),
+        "{text}"
+    );
+    // The checksum covers it: an edit to it is refused.
+    std::fs::write(
+        chain[1].dir.join("meta.json"),
+        text.replace(
+            "\"down_data_effect\": \"lossy\"",
+            "\"down_data_effect\": \"none\"",
+        ),
+    )
+    .unwrap();
+    assert!(files::read_chain(&dir).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A migration's SQL without its `-- morm:step` markers, to run as one
+/// batch.
+fn files_sql(sql: &str) -> String {
+    sql.lines()
+        .filter(|l| !l.starts_with("-- morm:step"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// R-0225 and R-0602: Postgres checks an index's filter and expression on
+// scratch, and a feature min_postgres can't run is refused.
+// covers: R-0225, R-0602
+#[tokio::test]
+async fn scratch_checks_filters_and_min_postgres_refuses_new_features() {
+    let cfg = config("");
+    let dir = temp("filter");
+    let bad = |key: &str, predicate: Option<&str>| {
+        manifest(vec![
+            model("t", vec![id_col(), col("n", "integer", true)]).index(IndexMeta {
+                name: leak("t_n"),
+                key: leak(key),
+                unique: false,
+                method: "btree",
+                predicate: predicate.map(leak),
+                include: None,
+                nulls_not_distinct: false,
+            }),
+        ])
+    };
+    for (key, predicate) in [("n", Some("nope > 1")), ("lower(nope)", None)] {
+        let scratch = Scratch::from_config(&cfg).unwrap();
+        let e = makemigrations(
+            &scratch,
+            &cfg,
+            &bad(key, predicate),
+            &dir,
+            Options::default(),
+        )
+        .await
+        .unwrap_err();
+        scratch.finish().await.unwrap();
+        assert_eq!(e.exit_code(), 1);
+        let text = e.to_string();
+        assert!(text.contains("t_n") && text.contains("nope"), "{text}");
+    }
+    assert!(!dir.exists(), "nothing written");
+    let uuid = manifest(vec![model(
+        "u",
+        vec![default(col("id", "uuid", false), "uuidv7()")],
+    )]);
+    let out = mm(&cfg, &dir, &uuid, Options::default()).await;
+    assert_eq!(out.exit_code(), 2, "{out:#?}");
+    assert!(out.refusals[0].contains("uuidv7()"), "{out:#?}");
+    // --empty writes an empty migration, for hand-written steps.
+    let out = mm(
+        &cfg,
+        &dir,
+        &uuid,
+        Options {
+            empty: true,
+            name: Some("by_hand".to_owned()),
+            ..Options::default()
+        },
+    )
+    .await;
+    assert!(
+        matches!(&out.status, Status::Written(p) if p.ends_with("0001_by_hand")),
+        "{out:#?}"
+    );
+    let chain = files::read_chain(&dir).unwrap();
+    assert_eq!(chain[0].up, "-- morm:step tx\n");
+    // The chain's first: before it the chain manages nothing (S32-35), and
+    // after it what a fresh database holds.
+    let m = &chain[0].meta;
+    assert_eq!(m.schema_before, Schema::default().fingerprint());
+    assert_eq!(
+        m.schema_after,
+        common::database("")
+            .await
+            .read()
+            .await
+            .unwrap()
+            .fingerprint()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+async fn scratch_dbs(names: &[String]) -> usize {
+    let admin = common::admin().await;
+    let rows = admin
+        .query(
+            "SELECT 1 FROM pg_database WHERE datname = ANY($1)",
+            &[&names],
+        )
+        .await
+        .unwrap();
+    rows.len()
+}
+
+// R-0595: the work runs in a spawned task, and Scratch::finish runs after
+// it on every path: an error, a timeout, a panic and Ctrl-C, after which
+// none of its temporary databases is left. Ctrl-C comes once the database
+// is made, whatever the server's speed. A timeout is a fixed time, so it
+// runs as a role of its own with a timeout of 0 ms, then 1, 2, 4 and so on:
+// each stops the work wherever it is, before, during or after
+// `CREATE DATABASE`, and leaves the role no database, until one stops it
+// after its database is made, which is then gone too.
+// covers: R-0595
+#[tokio::test]
+async fn every_path_drops_the_runs_temporary_databases() {
+    let cfg = config("");
+    for path in ["error", "panic", "stop"] {
+        let scratch = Arc::new(Scratch::from_config(&cfg).unwrap());
+        let made = Arc::new(std::sync::Mutex::new(Vec::new()));
+        // Ctrl-C comes once the database is made, however slow the server.
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let (s, m, r) = (scratch.clone(), made.clone(), ready.clone());
+        let work = async move {
+            let db = s.create().await?;
+            m.lock().unwrap().push(db.name().to_owned());
+            r.notify_one();
+            match path {
+                "error" => {
+                    drop(db);
+                    Err(morm_migrate::Error::Chain {
+                        message: "stopped".into(),
+                    })
+                }
+                "panic" => panic!("a test panic"),
+                _ => {
+                    let _db = db;
+                    std::future::pending::<()>().await;
+                    Ok(())
+                }
+            }
+        };
+        let stop = async move {
+            if path == "stop" {
+                ready.notified().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        let (result, finished) = guarded(&scratch, work, stop, None).await;
+        finished.unwrap();
+        match (path, result) {
+            ("error", Err(Stopped::Error(_)))
+            | ("panic", Err(Stopped::Panicked(_)))
+            | ("stop", Err(Stopped::Interrupted)) => {}
+            (p, r) => panic!("{p}: {r:?}"),
+        }
+        let names = made.lock().unwrap().clone();
+        assert_eq!(names.len(), 1, "{path}");
+        assert_eq!(scratch_dbs(&names).await, 0, "{path}: {names:?} left");
+    }
+
+    const ROLE: &str = "morm_mm_guard";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    let cfg = config_as(ROLE, "");
+    let owned = || async {
+        let admin = common::admin().await;
+        let n: i64 = admin
+            .query_one(
+                "SELECT count(*) FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba \
+                 WHERE r.rolname = $1",
+                &[&ROLE],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        n
+    };
+    assert_eq!(owned().await, 0);
+    let mut ms = 0;
+    loop {
+        let scratch = Arc::new(Scratch::from_config(&cfg).unwrap());
+        let made = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (s, m) = (scratch.clone(), made.clone());
+        let work = async move {
+            let db = s.create().await?;
+            m.lock().unwrap().push(db.name().to_owned());
+            let _db = db;
+            std::future::pending::<()>().await;
+            Ok(())
+        };
+        let timeout = Some(Duration::from_millis(ms));
+        let (result, finished) = guarded(&scratch, work, std::future::pending(), timeout).await;
+        finished.unwrap();
+        assert!(
+            matches!(result, Err(Stopped::TimedOut)),
+            "{ms} ms: {result:?}"
+        );
+        assert_eq!(owned().await, 0, "{ms} ms: a database is left");
+        if !made.lock().unwrap().is_empty() {
+            break;
+        }
+        assert!(ms < 120_000, "no database was made in 2 minutes");
+        ms = (ms * 2).max(1);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_dir() {
+            copy_dir(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+// R-0596: two branches each adding a migration on the same parent, merged,
+// are found diverged, and rebase-chain puts one after the other; when the
+// moved one can't follow, it's refused and nothing changes.
+// covers: R-0596, R-0949
+#[tokio::test]
+async fn a_diverged_chain_is_found_and_rebased() {
+    use morm_migrate::makemigrations::{Rebased, rebase_chain};
+    let cfg = config("");
+    let main = temp("rebase-main");
+    let base = manifest(vec![model("t", vec![id_col()])]);
+    assert_eq!(
+        mm(&cfg, &main, &base, Options::default()).await.exit_code(),
+        0
+    );
+    let side = temp("rebase-side");
+    copy_dir(&main, &side);
+    let left = || manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])]);
+    let right = || manifest(vec![model("t", vec![id_col()]), model("u", vec![id_col()])]);
+    let named = |n: &str| Options {
+        name: Some(n.to_owned()),
+        ..Options::default()
+    };
+    assert_eq!(mm(&cfg, &main, &left(), named("left")).await.exit_code(), 0);
+    assert_eq!(
+        mm(&cfg, &side, &right(), named("right")).await.exit_code(),
+        0
+    );
+    let merged = temp("rebase-merged");
+    copy_dir(&main, &merged);
+    copy_dir(&side, &merged);
+    let both = manifest(vec![
+        model("t", vec![id_col(), col("a", "integer", true)]),
+        model("u", vec![id_col()]),
+    ]);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let e = makemigrations(&scratch, &cfg, &both, &merged, Options::default())
+        .await
+        .unwrap_err();
+    assert_eq!(e.exit_code(), 1);
+    assert!(e.to_string().contains("diverged"), "{e}");
+    let rebased = rebase_chain(&scratch, &merged).await.unwrap();
+    scratch.finish().await.unwrap();
+    let Rebased::Moved { moved, removed } = rebased else {
+        panic!("{rebased:?}");
+    };
+    assert_eq!(moved.len(), 1);
+    assert!(removed.is_empty());
+    assert!(
+        moved[0].0.ends_with("0002_right") && moved[0].1.ends_with("0003_right"),
+        "{moved:?}"
+    );
+    let chain = files::read_chain(&merged).unwrap();
+    assert_eq!(chain.len(), 3);
+    assert_eq!(
+        chain[2].meta.parent.as_deref(),
+        Some(chain[1].meta.id.as_str())
+    );
+    assert_eq!(chain[2].meta.schema_before, chain[1].meta.schema_after);
+    let again = mm(&cfg, &merged, &both, Options::default()).await;
+    assert_eq!(again.status, Status::NoChanges, "{again:#?}");
+    // A rebase that stopped before its last file went is finished, and said
+    // so, not reported as nothing to do (S32-31).
+    let left = merged.join(files::REBASE);
+    std::fs::create_dir_all(left.join(files::NEW)).unwrap();
+    std::fs::create_dir(left.join(files::OLD)).unwrap();
+    std::fs::write(left.join(files::READY), "0002_right\n").unwrap();
+    copy_dir(&side, &left.join(files::OLD));
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let finished = rebase_chain(&scratch, &merged).await.unwrap();
+    let nothing = rebase_chain(&scratch, &merged).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert_eq!(finished, Rebased::Finished);
+    assert_eq!(nothing, Rebased::NotDiverged);
+    assert!(!left.exists());
+    assert_eq!(files::read_chain(&merged).unwrap().len(), 3);
+
+    // Both branches add the same column: the moved one can't follow.
+    let side2 = temp("rebase-side2");
+    copy_dir(&side, &side2);
+    std::fs::remove_dir_all(side2.join("0002_right")).unwrap();
+    let wider = manifest(vec![model("t", vec![id_col(), col("a", "bigint", true)])]);
+    assert_eq!(mm(&cfg, &side2, &wider, named("same")).await.exit_code(), 0);
+    let clash = temp("rebase-clash");
+    copy_dir(&main, &clash);
+    copy_dir(&side2, &clash);
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let refused = rebase_chain(&scratch, &clash).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(
+        matches!(&refused, Rebased::Refused(why) if why.contains("can't follow")),
+        "{refused:?}"
+    );
+    assert!(clash.join("0002_same").exists() && clash.join("0002_left").exists());
+    for d in [main, side, merged, side2, clash] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+async fn p4_hand(name: &str, cfg: &Config, before: &str, up: &str, down: &str) {
+    let dir = temp(&format!("p4-{name}"));
+    hand(&dir, "0001_init", "p0", None, before, "SELECT 1;");
+    let none = manifest(vec![]);
+    let t = std::time::Instant::now();
+    let empty = mm(cfg, &dir, &none, Options { empty: true, ..Options::default() }).await;
+    let Status::Written(folder) = empty.status else { panic!("{empty:#?}") };
+    std::fs::write(folder.join("up.sql"), format!("{up}\n")).unwrap();
+    std::fs::write(folder.join("down.sql"), format!("{down}\n")).unwrap();
+    let out = mm(cfg, &dir, &none, Options::default()).await;
+    let text = std::fs::read_to_string(folder.join("meta.json")).unwrap();
+    let eff: Vec<&str> = text.lines().filter(|l| l.contains("data_effect")).map(str::trim).collect();
+    println!("=== {name}: sealed={} {} ({:.1}s)", out.sealed.is_some(), if out.sealed.is_some() { eff.join(" ") } else { String::new() }, t.elapsed().as_secs_f32());
+    let all = format!("{out:#?}");
+    for l in all.lines().filter(|l| l.contains("made up for") || l.contains("fails on scratch") || l.contains("rows after the up failed") || l.contains("doesn't put back") || l.contains("another fingerprint") || l.contains("after the up failed")) {
+        println!("    {}", l.trim());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+async fn p4_model(name: &str, role: &str, before: &str, models: &Manifest) -> Outcome {
+    let dir = temp(&format!("p4-{name}"));
+    hand(&dir, "0001_init", "p0", None, before, "SELECT 1;");
+    let t = std::time::Instant::now();
+    let first = mm(&config_as(role, ""), &dir, models, plan(Options::default())).await;
+    let keys: Vec<String> = first.refusals.iter().filter_map(|r| {
+        r.strip_prefix("lint: ")?.split_once("accept it by adding ")?.1.split_once(" to [lint]").map(|(k, _)| k.to_owned())
+    }).collect();
+    let cfg = config_as(role, &format!("[lint]\naccept = [{}]\n", keys.join(", ")));
+    let answers: Vec<String> = first.open().map(|d| format!("{}=accept", d.id)).collect();
+    let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let out = mm(&cfg, &dir, models, answered(&answers)).await;
+    println!("=== {name}: {:?} ({:.1}s)", out.status, t.elapsed().as_secs_f32());
+    for r in &out.refusals { println!("    refused: {r}"); }
+    for d in out.open() { println!("    open: {}", d.id); }
+    let all = format!("{out:#?}");
+    for l in all.lines().filter(|l| l.contains("made up for")) { println!("    {}", l.trim()); }
+    std::fs::remove_dir_all(&dir).unwrap();
+    out
+}
+
+#[tokio::test]
+async fn p4_hides() {
+    let cfg = config("");
+    let item = "CREATE TABLE item (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2));";
+    let audit = |ev: &str, val: &str| format!(
+        "-- morm:step tx\nCREATE TABLE log (item bigint, who text NOT NULL);
+         CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log VALUES (NEW.id, {val}); RETURN NEW; END $$;
+         CREATE TRIGGER a AFTER {ev} ON item FOR EACH ROW EXECUTE FUNCTION audit();");
+    let undo = "-- morm:step tx\nDROP TRIGGER a ON item; DROP FUNCTION audit(); DROP TABLE log;";
+    p4_hand("audit-ok", &cfg, item, &audit("INSERT OR UPDATE", "'x'"), undo).await;
+    p4_hand("audit-iu-null", &cfg, item, &audit("INSERT OR UPDATE", "NULL"), undo).await;
+    p4_hand("audit-u-null", &cfg, item, &audit("UPDATE", "NULL"), undo).await;
+    // own table: trigger sets a value a new CHECK refuses
+    p4_hand("selfcheck-iu", &cfg, item, "-- morm:step tx
+        ALTER TABLE item ADD CONSTRAINT c CHECK (price < 1e7);
+        CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.price := 2e7; RETURN NEW; END $$;
+        CREATE TRIGGER g BEFORE INSERT OR UPDATE ON item FOR EACH ROW EXECUTE FUNCTION f();",
+        "-- morm:step tx\nDROP TRIGGER g ON item; DROP FUNCTION f(); ALTER TABLE item DROP CONSTRAINT c;").await;
+    // updated_at trigger and a NOT NULL: forgot value
+    p4_hand("touch-null", &cfg, item, "-- morm:step tx
+        ALTER TABLE item ADD updated_at timestamptz NOT NULL DEFAULT now();
+        CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at := NULL; RETURN NEW; END $$;
+        CREATE TRIGGER g BEFORE INSERT OR UPDATE ON item FOR EACH ROW EXECUTE FUNCTION touch();",
+        "-- morm:step tx\nDROP TRIGGER g ON item; DROP FUNCTION touch(); ALTER TABLE item DROP updated_at;").await;
+    // wrong backfills
+    p4_hand("backfill-none", &cfg, item, "-- morm:step tx
+        ALTER TABLE item ADD m int; UPDATE item SET m = 1 WHERE name = 'nope'; ALTER TABLE item ALTER m SET NOT NULL;",
+        "-- morm:step tx\nALTER TABLE item DROP m;").await;
+    p4_hand("backfill-sign", &cfg, item, "-- morm:step tx
+        UPDATE item SET price = -abs(price); ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+        "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c;").await;
+    p4_hand("backfill-some", &cfg, item, "-- morm:step tx
+        ALTER TABLE item ADD m int; UPDATE item SET m = length(name) WHERE name <> ''; ALTER TABLE item ALTER m SET NOT NULL;",
+        "-- morm:step tx\nALTER TABLE item DROP m;").await;
+    p4_hand("copy-null", &cfg, item, "-- morm:step tx
+        CREATE TABLE archive (id bigint PRIMARY KEY, label text NOT NULL); INSERT INTO archive SELECT id, NULL FROM item;",
+        "-- morm:step tx\nDROP TABLE archive;").await;
+    p4_hand("insert-select-own-row", &cfg, item, "-- morm:step tx
+        ALTER TABLE item ADD CONSTRAINT c CHECK (price <> 7); INSERT INTO item SELECT max(id)+0-5000, 'x', 7 FROM item WHERE id BETWEEN 2 AND 200 HAVING count(*) > 0;",
+        "-- morm:step tx\nDELETE FROM item WHERE id < 0 AND name = 'x'; ALTER TABLE item DROP CONSTRAINT c;").await;
+    // a trigger the chain has and a CHECK added to its audit table
+    p4_hand("chain-trigger-check", &cfg, &format!("{item} CREATE TABLE log (item bigint, kind text);
+         CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log VALUES (NEW.id, TG_OP); RETURN NEW; END $$;
+         CREATE TRIGGER a AFTER INSERT OR UPDATE ON item FOR EACH ROW EXECUTE FUNCTION audit();"),
+        "-- morm:step tx\nTRUNCATE log; ALTER TABLE log ADD CONSTRAINT k CHECK (kind IN ('I','U'));",
+        "-- morm:step tx\nALTER TABLE log DROP CONSTRAINT k;").await;
+}
+
+// the same through the models: a chain trigger writes a log, the model adds a CHECK its rows break
+#[tokio::test]
+async fn p4_model_trigger() {
+    let before = "CREATE TABLE item (id bigint PRIMARY KEY, name text NOT NULL);
+        CREATE TABLE log (id bigint PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY (START 1000), kind text);
+        CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log(kind) VALUES (TG_OP); RETURN NEW; END $$;
+        CREATE TRIGGER a AFTER INSERT OR UPDATE ON item FOR EACH ROW EXECUTE FUNCTION audit();";
+    let m = |c: bool| { let l = model("log", vec![identity(id_col()), col("kind", "text", true)]);
+        manifest(vec![model("item", vec![id_col(), col("name", "text", false)]), if c { l.check("k", "CHECK (kind IN ('a', 'b', 'c'))") } else { l }]) };
+    p4_model("same", user(), before, &m(false)).await;
+    p4_model("log-check", user(), before, &m(true)).await;
+}
+
+fn p4_fk(name: &str, cols: &str, to: &str) -> ConstraintMeta {
+    ConstraintMeta { name: leak(name), kind: ConstraintKind::ForeignKey, definition: leak(format!("FOREIGN KEY ({cols}) REFERENCES {to}")) }
+}
+fn p4_c(name: &str, kind: ConstraintKind, def: &str) -> ConstraintMeta {
+    ConstraintMeta { name: leak(name), kind, definition: leak(def) }
+}
+fn p4_with(mut m: M, c: Vec<ConstraintMeta>) -> M { m.meta.constraints = Box::leak(c.into_boxed_slice()); m }
+
+#[tokio::test]
+async fn p4b_ordinary() {
+    const ROLE: &str = "morm_mm_plain";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    let item = "CREATE TABLE item (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2));";
+    let it = || model("item", item_columns());
+    use ConstraintKind::*;
+    // refuses every row
+    p4_model("all-refused", ROLE, item, &manifest(vec![it().check("c", "CHECK (name LIKE '%@%')")])).await;
+    // several at once on one table
+    p4_model("several", ROLE, item, &manifest(vec![p4_with(it(), vec![
+        p4_c("c1", Check, "CHECK (price >= 0)"), p4_c("c2", Check, "CHECK (price < 1000)"), p4_c("c3", Check, "CHECK (name <> '')"),
+        p4_c("u1", Unique, "UNIQUE (\"price\")"), p4_c("u2", Unique, "UNIQUE (\"name\")")])])).await;
+    // foreign keys between tables that lose rows
+    let line = || model("line", vec![id_col(), col("item", "bigint", false)]);
+    let part = || model("part", vec![id_col(), col("line", "bigint", false)]);
+    p4_model("fk-web", ROLE, &format!("{item} CREATE TABLE line (id bigint PRIMARY KEY, item bigint NOT NULL REFERENCES item); CREATE TABLE part (id bigint PRIMARY KEY, line bigint NOT NULL);"),
+        &manifest(vec![it().check("c", "CHECK (id > 1)"), p4_with(line(), vec![p4_fk("line_item_fkey", "\"item\"", "\"item\" (\"id\")"), p4_c("lc", Check, "CHECK (id < 105)")]),
+            p4_with(part(), vec![p4_fk("part_line_fkey", "\"line\"", "\"line\" (\"id\")")])])).await;
+    // cyclic fks
+    p4_model("fk-cycle", ROLE, "CREATE TABLE a (id bigint PRIMARY KEY, b bigint); CREATE TABLE b (id bigint PRIMARY KEY, a bigint);",
+        &manifest(vec![p4_with(model("a", vec![id_col(), col("b", "bigint", true)]), vec![p4_fk("a_b_fkey", "\"b\"", "\"b\" (\"id\")"), p4_c("ac", Check, "CHECK (id <> 0)")]),
+            p4_with(model("b", vec![id_col(), col("a", "bigint", true)]), vec![p4_fk("b_a_fkey", "\"a\"", "\"a\" (\"id\")"), p4_c("bc", Check, "CHECK (id <> 101)")])])).await;
+    // self fk
+    p4_model("fk-self", ROLE, "CREATE TABLE t (id bigint PRIMARY KEY, up bigint);",
+        &manifest(vec![p4_with(model("t", vec![id_col(), col("up", "bigint", true)]), vec![p4_fk("t_up_fkey", "\"up\"", "\"t\" (\"id\")"), p4_c("tc", Check, "CHECK (id <> 1)")])])).await;
+    // drop a referenced table, the key's column stays
+    let cat = "CREATE TABLE category (id bigint PRIMARY KEY, name text); CREATE TABLE item (id bigint PRIMARY KEY, category bigint REFERENCES category);";
+    p4_model("drop-referenced-keep-column", ROLE, cat, &manifest(vec![model("item", vec![id_col(), col("category", "bigint", true)])])).await;
+    p4_model("drop-referenced-and-column", ROLE, cat, &manifest(vec![model("item", vec![id_col()])])).await;
+    p4_model("drop-referenced-and-required-column", ROLE, "CREATE TABLE category (id bigint PRIMARY KEY, name text); CREATE TABLE item (id bigint PRIMARY KEY, category bigint NOT NULL REFERENCES category);", &manifest(vec![model("item", vec![id_col()])])).await;
+    // drop a unique key column a foreign key referenced, the other column stays
+    p4_model("drop-code", ROLE, "CREATE TABLE cat (id bigint PRIMARY KEY, code text UNIQUE); CREATE TABLE item (id bigint PRIMARY KEY, code text REFERENCES cat(code));",
+        &manifest(vec![model("cat", vec![id_col()]), model("item", vec![id_col(), col("code", "text", true)])])).await;
+    // drop a field in a check with another
+    p4_model("drop-in-check", ROLE, "CREATE TABLE t (id bigint PRIMARY KEY, a int, b int, CONSTRAINT k CHECK (a IS NOT NULL OR b IS NOT NULL));",
+        &manifest(vec![model("t", vec![id_col(), col("a", "integer", true)])])).await;
+    // required dropped plus a new check elsewhere plus new check in the same table
+    p4_model("dropped-and-check", ROLE, item, &manifest(vec![model("item", vec![id_col(), col("price", "numeric(10,2)", true)]).check("c", "CHECK (price >= 0)")])).await;
+    // type change narrowed with a check
+    p4_model("type-and-check", ROLE, "CREATE TABLE t (id bigint PRIMARY KEY, n integer);", &manifest(vec![model("t", vec![id_col(), col("n", "bigint", true)]).check("c", "CHECK (n > 0)")])).await;
+    // exclusion
+    p4_model("exclude", ROLE, "CREATE TABLE t (id bigint PRIMARY KEY, n inet);", &manifest(vec![p4_with(model("t", vec![id_col(), col("n", "inet", true)]), vec![p4_c("x", Exclude, "EXCLUDE USING gist (n inet_ops WITH &&)")])])).await;
+}
+
+#[tokio::test]
+async fn p4b_byhand() {
+    let cfg = config("");
+    let part = "CREATE TABLE p (id bigint NOT NULL, n int) PARTITION BY RANGE (id);
+        CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (MINVALUE) TO (100); CREATE TABLE p2 PARTITION OF p FOR VALUES FROM (100) TO (MAXVALUE);";
+    p4_hand("partition-check", &cfg, part, "-- morm:step tx\nALTER TABLE p ADD CONSTRAINT c CHECK (n <> 101 AND n <> 1);", "-- morm:step tx\nALTER TABLE p DROP CONSTRAINT c;").await;
+    p4_hand("partition-check-nv", &cfg, part, "-- morm:step tx\nALTER TABLE p ADD CONSTRAINT c CHECK (n <> 101 AND n <> 1) NOT VALID;", "-- morm:step tx\nALTER TABLE p DROP CONSTRAINT c;").await;
+    p4_hand("partition-unique", &cfg, part, "-- morm:step tx\nALTER TABLE p ADD CONSTRAINT c UNIQUE (id);", "-- morm:step tx\nALTER TABLE p DROP CONSTRAINT c;").await;
+    p4_hand("partition-attach", &cfg, "CREATE TABLE p (id bigint NOT NULL, n int) PARTITION BY RANGE (id); CREATE TABLE q (id bigint NOT NULL, n int);",
+        "-- morm:step tx\nALTER TABLE p ATTACH PARTITION q FOR VALUES FROM (0) TO (100);", "-- morm:step tx\nALTER TABLE p DETACH PARTITION q;").await;
+    p4_hand("partition-default", &cfg, "CREATE TABLE p (id bigint NOT NULL, n int) PARTITION BY RANGE (id); CREATE TABLE d PARTITION OF p DEFAULT;",
+        "-- morm:step tx\nCREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (50);", "-- morm:step tx\nDROP TABLE p1;").await;
+    p4_hand("inherit-check", &cfg, "CREATE TABLE p (id bigint NOT NULL, n int); CREATE TABLE c () INHERITS (p);",
+        "-- morm:step tx\nALTER TABLE p ADD CONSTRAINT c CHECK (n <> 1);", "-- morm:step tx\nALTER TABLE p DROP CONSTRAINT c;").await;
+    p4_hand("matview-unique", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int);",
+        "-- morm:step tx\nCREATE MATERIALIZED VIEW m AS SELECT abs(n) n FROM t WHERE n > -5; CREATE UNIQUE INDEX mu ON m (n);", "-- morm:step tx\nDROP MATERIALIZED VIEW m;").await;
+    p4_hand("matview-unique-const", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int);",
+        "-- morm:step tx\nCREATE MATERIALIZED VIEW m AS SELECT n % 5 n FROM t; CREATE UNIQUE INDEX mu ON m (n);", "-- morm:step tx\nDROP MATERIALIZED VIEW m;").await;
+    p4_hand("fk-not-valid", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int); CREATE TABLE u (id bigint PRIMARY KEY, t bigint);",
+        "-- morm:step tx\nALTER TABLE u ADD CONSTRAINT f FOREIGN KEY (t) REFERENCES t NOT VALID;\n-- morm:step tx\nALTER TABLE u VALIDATE CONSTRAINT f;", "-- morm:step tx\nALTER TABLE u DROP CONSTRAINT f;").await;
+    p4_hand("old-not-valid", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int); ALTER TABLE t ADD CONSTRAINT c CHECK (n > 0) NOT VALID;",
+        "-- morm:step tx\nALTER TABLE t VALIDATE CONSTRAINT c;", "-- morm:step tx\nALTER TABLE t DROP CONSTRAINT c; ALTER TABLE t ADD CONSTRAINT c CHECK (n > 0) NOT VALID;").await;
+    p4_hand("old-replaced-other-name", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int, CONSTRAINT c CHECK (n > -3000000000));",
+        "-- morm:step tx\nALTER TABLE t DROP CONSTRAINT c; UPDATE t SET n = NULL; ALTER TABLE t ADD CONSTRAINT c2 CHECK (n IS NOT NULL);", "-- morm:step tx\nALTER TABLE t DROP CONSTRAINT c2; ALTER TABLE t ADD CONSTRAINT c CHECK (n > -3000000000);").await;
+    p4_hand("deferred-fk", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int); CREATE TABLE u (id bigint PRIMARY KEY, t bigint);",
+        "-- morm:step tx\nALTER TABLE u ADD CONSTRAINT f FOREIGN KEY (t) REFERENCES t DEFERRABLE INITIALLY DEFERRED;", "-- morm:step tx\nALTER TABLE u DROP CONSTRAINT f;").await;
+    // the old constraint refuses, a new one too
+    p4_hand("old-fk-delete", &cfg, "CREATE TABLE t (id bigint PRIMARY KEY, n int); CREATE TABLE u (id bigint PRIMARY KEY, t bigint REFERENCES t);",
+        "-- morm:step tx\nDELETE FROM t WHERE id = 1; ALTER TABLE t ADD CONSTRAINT c CHECK (n IS NOT NULL);", "-- morm:step tx\nALTER TABLE t DROP CONSTRAINT c;").await;
+}
+
+#[tokio::test]
+async fn p4c_big() {
+    let n: usize = std::env::var("P4_N").unwrap().parse().unwrap();
+    let k: usize = std::env::var("P4_K").unwrap().parse().unwrap();
+    let mut before = String::new();
+    let mut ms = Vec::new();
+    for i in 0..n {
+        before.push_str(&format!("CREATE TABLE t{i} (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2), a int, b text, c timestamptz);\n"));
+        let m = model(&format!("t{i}"), vec![id_col(), col("name", "text", false), col("price", "numeric(10,2)", true), col("a", "integer", true), col("b", "text", true), col("c", "timestamptz", true)]);
+        ms.push(if i < k { m.check(&format!("c{i}"), "CHECK (price >= 0)") } else { m });
+    }
+    let t = std::time::Instant::now();
+    let out = p4_model(&format!("big-{n}-{k}"), user(), &before, &manifest(ms)).await;
+    println!("n={n} k={k} notes={} total {:.1}s (two runs: plan, write)", out.left_out.len(), t.elapsed().as_secs_f32());
+}
+
+#[tokio::test]
+async fn p4c_ways() {
+    let cfg = config("");
+    let cat = "CREATE TABLE category (id bigint PRIMARY KEY, name text); CREATE TABLE item (id bigint PRIMARY KEY, category bigint REFERENCES category);";
+    let item = || model("item", vec![id_col(), col("category", "bigint", true)]);
+    // what the message says: change the rows first, by hand
+    let dir = temp("p4-way");
+    hand(&dir, "0001_init", "p0", None, cat, "SELECT 1;");
+    let none = manifest(vec![item()]);
+    by_hand(&cfg, &dir, &none, "-- morm:step tx\nUPDATE item SET category = NULL;", "-- morm:step tx\n").await;
+    let run = async |m: &Manifest| {
+        let open = mm(&cfg, &dir, m, plan(Options::default())).await;
+        let a: Vec<String> = open.open().map(|d| format!("{}=accept", d.id)).collect();
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        mm(&cfg, &dir, m, answered(&a)).await
+    };
+    let out = run(&none).await;
+    println!("after the advice: sealed {} {:?} {:?}", out.sealed.is_some(), out.status, out.refusals);
+    // two steps
+    let dir2 = temp("p4-way2");
+    hand(&dir2, "0001_init", "p0", None, cat, "SELECT 1;");
+    let run = async |m: &Manifest| {
+        let open = mm(&cfg, &dir2, m, plan(Options::default())).await;
+        let a: Vec<String> = open.open().map(|d| format!("{}=accept", d.id)).collect();
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        mm(&cfg, &dir2, m, answered(&a)).await
+    };
+    let keep = manifest(vec![item(), model("category", vec![id_col(), col("name", "text", true)])]);
+    let o1 = run(&keep).await;
+    let o2 = run(&none).await;
+    println!("two steps: {:?} {:?} / {:?} {:?}", o1.status, o1.refusals, o2.status, o2.refusals);
+}
+
+#[tokio::test]
+async fn p4d_lossy() {
+    let cfg = config("");
+    let t = "CREATE TABLE t (id bigint PRIMARY KEY, a text, n int);";
+    let c = |n: &'static str, b: &str, up: &'static str, down: &'static str| (n, format!("{t}{b}"), up, down);
+    for (name, before, up, down) in [
+        c("trigger-fn", "", "CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$; CREATE TRIGGER g BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION touch();", "DROP TRIGGER g ON t; DROP FUNCTION touch();"),
+        c("trigger-fn-owner", "", "CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$; ALTER FUNCTION touch() SET search_path = public;", "DROP FUNCTION touch();"),
+        c("index-immutable-fn", "CREATE FUNCTION norm(x text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT lower(x)';", "CREATE INDEX i ON t (norm(a));", "DROP INDEX i;"),
+        c("drop-index-immutable-fn", "CREATE FUNCTION norm(x text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT lower(x)'; CREATE INDEX i ON t (norm(a));", "DROP INDEX i;", "CREATE INDEX i ON t (norm(a));"),
+        c("check-immutable-fn", "CREATE FUNCTION ok(x text) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT true';", "ALTER TABLE t ADD CONSTRAINT c CHECK (ok(a));", "ALTER TABLE t DROP CONSTRAINT c;"),
+        c("citext-replace", "CREATE EXTENSION citext;", "CREATE INDEX i ON t (replace(a, 'x', 'y'));", "DROP INDEX i;"),
+        c("trgm-index", "CREATE EXTENSION pg_trgm;", "CREATE INDEX i ON t USING gin (a gin_trgm_ops);", "DROP INDEX i;"),
+        c("plain-index", "", "CREATE INDEX i ON t (lower(a));", "DROP INDEX i;"),
+        c("table-named-as-fn", "CREATE FUNCTION audit(x int) RETURNS int LANGUAGE sql AS 'SELECT 1';", "CREATE TABLE audit (id int);", "ALTER TABLE t ADD CONSTRAINT x CHECK (n > 0) NOT VALID; ALTER TABLE t DROP CONSTRAINT x; DROP TABLE audit;"),
+        c("index-on-table-named-as-fn", "CREATE TABLE audit (id int); CREATE FUNCTION audit(x int) RETURNS int LANGUAGE sql AS 'SELECT 1';", "CREATE INDEX i ON audit (id);", "DROP INDEX i;"),
+        c("extension", "", "CREATE EXTENSION pgcrypto;", "DROP EXTENSION pgcrypto;"),
+        c("rename-col", "", "ALTER TABLE t RENAME a TO b;", "ALTER TABLE t RENAME b TO a;"),
+        c("string-continued", "", "COMMENT ON TABLE t IS 'a' 'b';".split_at(28).0, "COMMENT ON TABLE t IS NULL;"),
+        c("rename-and-replace", "", "ALTER TABLE t RENAME n TO n_old; ALTER TABLE t ADD n bigint;", "ALTER TABLE t DROP n; ALTER TABLE t RENAME n_old TO n;"),
+        c("set-role", "", "SET LOCAL lock_timeout = '1s'; ALTER TABLE t ADD COLUMN z int DEFAULT 1;", "ALTER TABLE t DROP COLUMN z;"),
+    ] {
+        p4_hand(name, &cfg, &before, &format!("-- morm:step tx\n{up}"), &format!("-- morm:step tx\n{down}")).await;
+    }
+}
+
+/// Extensions dropped by the models and made again by the down, each as the
+/// superuser and as a plain role that may create trusted ones.
+#[tokio::test]
+async fn p4d_extensions() {
+    const ROLE: &str = "morm_mm_plain";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    let admin = common::admin().await;
+    let names: Vec<(String, bool)> = admin.query("SELECT DISTINCT v.name::text, v.trusted FROM pg_available_extension_versions v JOIN pg_available_extensions a ON a.name = v.name AND a.default_version = v.version WHERE v.requires IS NULL AND v.name !~ 'plperl|^plpgsql|plpython|pltcl' ORDER BY 1", &[]).await.unwrap().iter().map(|r| (r.get(0), r.get(1))).collect();
+    let m = || model("item", vec![id_col()]);
+    let (mut ok, mut bad) = (0, 0);
+    for (n, trusted) in names {
+        for role in [user(), ROLE] {
+            if role == ROLE && !trusted { continue; }
+            let dir = temp("p4-ext");
+            let cfg = config_as(role, "");
+            let first = mm(&cfg, &dir, &manifest(vec![m().extension(&n)]), Options::default()).await;
+            if first.exit_code() != 0 { println!("--- {n} as {role}: first {:?} {:?}", first.status, first.refusals); std::fs::remove_dir_all(&dir).ok(); continue; }
+            let open = mm(&cfg, &dir, &manifest(vec![m()]), plan(Options::default())).await;
+            let a: Vec<String> = open.open().map(|d| format!("{}=accept", d.id)).collect();
+            let a: Vec<&str> = a.iter().map(String::as_str).collect();
+            let out = mm(&cfg, &dir, &manifest(vec![m()]), answered(&a)).await;
+            if matches!(out.status, Status::Written(_)) { ok += 1 } else { bad += 1; println!("--- {n} as {role}: {:?} {:?}", out.status, out.refusals); }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+    println!("extensions: {ok} written, {bad} not");
+}
+
+#[tokio::test]
+async fn p4e_gate() {
+    let cfg = config("");
+    let dir = temp("p4-gate");
+    let item = |p: bool| { let mut c = vec![id_col()]; if p { c.push(col("x", "text", true)); } manifest(vec![model("item", c).schema("app")]) };
+    for p in [false, true] { let o = mm(&cfg, &dir, &item(p), Options::default()).await; assert_eq!(o.exit_code(), 0, "{o:#?}"); }
+    let chain = files::read_chain(&dir).unwrap();
+    for m in &chain { println!("objects {:?}", m.meta.objects); }
+    for (n, sql) in [("fresh", ""), ("grant-create", "GRANT CREATE ON SCHEMA public TO morm_mm_reader;"), ("revoke-public", "REVOKE ALL ON SCHEMA public FROM PUBLIC;"),
+        ("revoke-create", "REVOKE CREATE ON SCHEMA public FROM PUBLIC;"), ("no-public", "DROP SCHEMA public;"), ("owner", "ALTER SCHEMA public OWNER TO morm_mm_reader;"),
+        ("comment", "COMMENT ON SCHEMA public IS 'x';"), ("old-acl", "GRANT ALL ON SCHEMA public TO PUBLIC;"), ("no-plpgsql", "DROP EXTENSION plpgsql;"), ("other-ext", "CREATE EXTENSION citext;"),
+        ("def-priv", "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO morm_mm_reader;")] {
+        let mut live = common::database(sql).await;
+        let mut parent: Vec<String> = Vec::new();
+        let mut got = Vec::new();
+        for m in &chain {
+            let b = live.read().await.unwrap().restrict(&parent).fingerprint() == m.meta.schema_before;
+            live.replay(&[m.chain_migration().unwrap()]).await.unwrap();
+            let mut objects = m.meta.objects.clone(); objects.append(&mut parent);
+            let a = live.read().await.unwrap().restrict(&objects).fingerprint() == m.meta.schema_after;
+            got.push((b, a)); parent = m.meta.objects.clone();
+        }
+        println!("{n}: (before, after) matches {got:?}");
+        live.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn p4f_blame() {
+    let cat = "CREATE TABLE category (id bigint PRIMARY KEY, name text); CREATE TABLE item (id bigint PRIMARY KEY, category bigint REFERENCES category, note text);";
+    p4_model("unrelated-drop", user(), cat, &manifest(vec![model("item", vec![id_col(), col("category", "bigint", true)])])).await;
+    // a hand-written matview index, and the trigger case with only some rows
+    let cfg = config("");
+    let item = "CREATE TABLE item (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2));";
+    p4_hand("trigger-some", &cfg, item, "-- morm:step tx
+        CREATE TABLE log (item bigint, was numeric NOT NULL);
+        CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log VALUES (NEW.id, NEW.price); RETURN NEW; END $$;
+        CREATE TRIGGER a AFTER INSERT OR UPDATE ON item FOR EACH ROW EXECUTE FUNCTION audit();",
+        "-- morm:step tx\nDROP TRIGGER a ON item; DROP FUNCTION audit(); DROP TABLE log;").await;
+}
