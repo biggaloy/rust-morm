@@ -30,6 +30,7 @@ pub mod schema;
 pub mod scratch;
 mod snapshot;
 mod tls;
+mod writes;
 
 pub use diff::{check_names, diff};
 pub use error::{Error, Result};
