@@ -1,0 +1,35 @@
+warning: field `0` is never read
+  --> crates/morm/src/describe.rs:36:10
+   |
+36 |     Body(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+36 -     Body(bool),
+36 +     Body(()),
+   |
+
+warning: field `1` is never read
+  --> crates/morm/src/describe.rs:99:21
+   |
+99 |     Answer(Changed, u32),
+   |     ------          ^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+99 -     Answer(Changed, u32),
+99 +     Answer(Changed, ()),
+   |
+
+
+running 1 test
+1 row, 10 columns: best block and lower quartile of block medians, us: described (77.8, 85.4) not (73.9, 84.1) plain (74.1, 77.0)
+1 row, 10 columns: median us described 88.0 not 87.0 plain driver 81.9 | p95 193.5 191.4 192.3 | per read (allocs, alloc bytes, sent, received) described (11.122, 1273.36, 53.0, 354.0) not (11.068, 1124.896, 46.0, 137.0)
+50 rows, 10 columns: best block and lower quartile of block medians, us: described (113.9, 129.4) not (112.2, 121.7) plain (109.9, 116.8)
+50 rows, 10 columns: median us described 147.0 not 130.8 plain driver 134.8 | p95 314.5 282.0 310.0 | per read (allocs, alloc bytes, sent, received) described (69.095, 30661.192, 53.0, 5843.0) not (67.772, 25326.424, 46.0, 5626.0)

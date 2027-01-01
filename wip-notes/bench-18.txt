@@ -1,0 +1,37 @@
+warning: field `0` is never read
+  --> crates/morm/src/describe.rs:36:10
+   |
+36 |     Body(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+36 -     Body(bool),
+36 +     Body(()),
+   |
+
+warning: field `1` is never read
+  --> crates/morm/src/describe.rs:99:21
+   |
+99 |     Answer(Changed, u32),
+   |     ------          ^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+99 -     Answer(Changed, u32),
+99 +     Answer(Changed, ()),
+   |
+
+
+running 1 test
+1 row, 10 columns: median us described 142.4 not 126.3 plain driver 146.0 | p95 309.7 287.9 303.6 | per read (allocs, alloc bytes, sent, received) described (11.122, 1273.36, 53.0, 354.0) not (11.068, 1124.896, 46.0, 137.0)
+50 rows, 10 columns: median us described 161.6 not 141.9 plain driver 160.8 | p95 225.9 209.1 229.6 | per read (allocs, alloc bytes, sent, received) described (68.895, 29788.792, 53.0, 5843.0) not (67.449, 23976.456, 46.0, 5626.0)
+200,000 rows, 10 columns: median us described 95044.1 not 93755.2 plain driver 95569.1 | p95 115122.5 129892.2 118132.6 | per read (allocs, alloc bytes, sent, received) described (219047.93333333332, 115847948.26666667, 53.0, 22400247.0) not (219378.53333333333, 117108449.6, 46.0, 22400030.0)
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.32s
+

@@ -1,0 +1,83 @@
+-- 1. index-only scan, plain / cast to the same type / cast to another
+Index Only Scan using t_n on t
+  Index Cond: (n < 100)
+Index Only Scan using t_n on c36.t
+  Output: id, n
+  Index Cond: (t.n < 100)
+Index Only Scan using t_n on c36.t
+  Output: (id)::integer, (n)::bigint
+  Index Cond: (t.n < 100)
+-- 2. varchar(20) cast to varchar and text; numeric(10,2) to numeric
+Seq Scan on c36.t
+  Output: (s)::character varying, (s)::text, (d)::numeric, ts
+-- 3. ORDER BY / DISTINCT / GROUP BY names: after n became bigint, sort uses the output or input column
+Limit
+  Output: ((n)::integer)
+  ->  Sort
+        Output: ((n)::integer)
+        Sort Key: ((t.n)::integer)
+        ->  Seq Scan on c36.t
+              Output: (n)::integer
+Limit
+  Output: ((n)::integer), n
+  ->  Index Only Scan using t_n on c36.t
+        Output: (n)::integer, n
+-- 4. what explicit casts do to a value (silent loss unless an error)
+numeric 2.5::int4 = 3
+float8 2.5::int4 = 2
+int8 2^53+1 ::float8 = 9007199254740990
+numeric 0.1234567890123456789::float8 = 0.12345678901234568
+timestamptz::date = 2026-01-02
+timestamptz::time = 09:04:05
+timestamptz::timestamp in another zone = false 2026-01-02 12:04:05
+int8 to int2 too big
+psql:casts.sql:29: ERROR:  smallint out of range
+text bytea
+\x61ff
+text abc::varchar(2) = ab
+bool true::int4 = 1
+bigint::timestamptz
+psql:casts.sql:33: ERROR:  cannot cast type bigint to timestamp with time zone
+LINE 1: SELECT (1::int8)::timestamptz;
+                        ^
+uuid::int8
+psql:casts.sql:34: ERROR:  cannot cast type uuid to bigint
+LINE 1: SELECT (gen_random_uuid())::int8;
+                                  ^
+psql:casts.sql:35: ERROR:  operator is not unique: unknown || "char"
+LINE 1: SELECT 'int4 97::"char" = '||(97::int4)::"char";
+                                   ^
+HINT:  Could not choose a best candidate operator. You might need to add explicit type casts.
+interval::time = 02:00:00
+text[] of int = {1,2}
+-- 5. the parse-time check
+-- same types: plan
+Seq Scan on c36.g
+  Output: id, n
+  Filter: (g.id = 1)
+-- other types
+psql:casts.sql:44: ERROR:  operator does not exist: integer[] = bigint[]
+LINE 1: SELECT n FROM g WHERE (ARRAY[n] = NULL::int8[]) IS NOT TRUE;
+                                        ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+psql:casts.sql:45: ERROR:  operator does not exist: character varying[] = text[]
+LINE 1: SELECT v FROM g WHERE (ARRAY[v] = NULL::text[]) IS NOT TRUE;
+                                        ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+psql:casts.sql:46: ERROR:  operator does not exist: double precision[] = bigint[]
+LINE 1: SELECT e FROM g WHERE (ARRAY[e] = NULL::int8[]) IS NOT TRUE;
+                                        ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+psql:casts.sql:47: ERROR:  operator does not exist: citext[] = text[]
+LINE 1: SELECT e FROM g WHERE (ARRAY[c] = NULL::text[]) IS NOT TRUE;
+                                        ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+{1}
+-- json has no equality
+t
+-- in RETURNING
+psql:casts.sql:52: ERROR:  operator does not exist: integer[] = bigint[]
+LINE 1: ...(id,n) VALUES (2,3) RETURNING CASE WHEN (ARRAY[n] = NULL::in...
+                                                             ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+rows after the refused insert: 1
