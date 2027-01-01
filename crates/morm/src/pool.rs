@@ -16,7 +16,6 @@ use std::ops::Deref;
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use deadpool::Runtime;
@@ -29,7 +28,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::connect::{Connector, Watch};
-use crate::places::{self, DEADLINE, Place, Places, SlotPlace};
+use crate::places::{self, DEADLINE, Got, Places, SlotPlace};
 use crate::stale::{self, Checkout, ConnState, Counters, Machine, OpenedUnder, Read};
 use crate::stats::{HoldStat, PoolStats};
 use crate::{Error, Result};
@@ -82,6 +81,9 @@ pub(crate) struct Slot {
     queries: u64,
     /// When it last returned to the pool, or opened, for idle shrinking.
     returned: Instant,
+    /// When it opened, for `max_lifetime`: not `deadpool`'s own time, which
+    /// starts again when a waiting call takes it over ([`Manager::create`]).
+    opened: Instant,
     /// Set by a failover error: closed when it returns, never reused.
     pub(crate) discard: bool,
 }
@@ -102,8 +104,11 @@ pub(crate) struct Manager {
     /// many clients".
     pub(crate) wait_timeout: Duration,
     /// The places of the pool's server processes, those still ending among
-    /// them: a lock taken only when a connection opens or closes.
-    pub(crate) places: Arc<Places>,
+    /// them: a lock taken only when a connection opens or closes, or comes
+    /// back while a call waits for one.
+    pub(crate) places: Places<Free>,
+    /// The pool itself, for a waiting call to look at its idle connections.
+    core: std::sync::OnceLock<managed::WeakPool<Manager>>,
     /// The total time tasks waited for a connection, in nanoseconds.
     wait_nanos: AtomicU64,
     /// Connections replaced at checkout for a stale generation.
@@ -188,15 +193,23 @@ impl managed::Manager for Manager {
     ///
     /// While the pool has `max` server processes, those of connections that
     /// have left it and haven't ended yet among them, it first waits for one
-    /// to end: a connection this checkout found stale, or one that reached a
-    /// limit, closed a moment ago (R-0981). A checkout that had to wait for
-    /// its slot has only what's left of its `wait_timeout` for that.
+    /// to end, such as that of a connection this checkout found stale, or of
+    /// one that reached a limit, closed a moment ago (R-0981), or for a
+    /// connection to come back, which it takes instead of a new one
+    /// (R-0643). It has what's left of the checkout's `wait_timeout` for
+    /// that.
     async fn create(&self) -> Result<Slot> {
         let deadline = DEADLINE
             .try_with(|d| *d)
             .unwrap_or_else(|_| places::after(self.wait_timeout));
-        let place = self.places.take(deadline).await?;
-        self.open_slot(Some(deadline), place).await
+        let usable = |free: Free| {
+            let mut slot = free.slot();
+            self.usable(&mut slot).is_ok().then_some(slot)
+        };
+        match self.places.take(deadline, || self.idle(), usable).await? {
+            Got::Place(place) => self.open_slot(Some(deadline), place).await,
+            Got::Back(slot) => Ok(slot),
+        }
     }
 
     /// The health check at checkout: `client.is_closed()`, with no query, so
@@ -204,23 +217,54 @@ impl managed::Manager for Manager {
     /// pool's statement generation is replaced too, by one atomic read
     /// (R-0975).
     async fn recycle(&self, slot: &mut Slot, _: &Metrics) -> RecycleResult<Error> {
+        self.usable(slot).map_err(RecycleError::message)
+    }
+}
+
+/// A connection that came back to the pool while a call waited for one.
+pub(crate) enum Free {
+    /// As its user gave it back: dropping it puts it with the idle ones.
+    Returned(Object<Manager>),
+    /// Taken from the idle ones.
+    Idle(Box<Slot>),
+}
+
+impl Free {
+    /// Out of the pool, for the waiting call to put in its own slot.
+    fn slot(self) -> Slot {
+        match self {
+            Free::Returned(object) => Object::take(object),
+            Free::Idle(slot) => *slot,
+        }
+    }
+}
+
+impl Manager {
+    /// Takes one of the pool's idle connections, if it has any.
+    fn idle(&self) -> Option<Free> {
+        let pool = self.core.get()?.upgrade()?;
+        let mut found = false;
+        let mut out = pool.retain(|_, _| std::mem::replace(&mut found, true));
+        out.removed.pop().map(|slot| Free::Idle(Box::new(slot)))
+    }
+
+    /// Whether a pooled connection can be handed out, or why it can't.
+    fn usable(&self, slot: &mut Slot) -> std::result::Result<(), &'static str> {
         if slot.client.as_ref().is_none_or(Client::is_closed) {
-            return Err(RecycleError::message("closed"));
+            return Err("closed");
         }
         match self.machine.checkout(&mut slot.stale) {
             Checkout::Replace => {
                 self.replaced_stale_generation
                     .fetch_add(1, Ordering::Relaxed);
-                return Err(RecycleError::message("behind the connection generation"));
+                return Err("behind the connection generation");
             }
             Checkout::Clear => slot.caches.clear(),
             Checkout::Keep => {}
         }
         Ok(())
     }
-}
 
-impl Manager {
     /// Waits until the server has closed a connection whose client was just
     /// dropped, by its socket task's end, at most the pool's
     /// `wait_timeout`: so a connection opened next in its place never
@@ -239,15 +283,17 @@ impl Manager {
     /// beside an old connection, `53300` returns at once (R-0981). In a pool
     /// that reaches several servers straight to Postgres it reads `<n>` on
     /// the connection before any call runs on it, R-0981's read at open, and
-    /// the open fails if that read does.
+    /// the open fails if that read does. One that fails or is dropped counts
+    /// as a connection that closed then: its place, and the extra on it, are
+    /// kept until its server process has ended, at most `wait_timeout`.
     pub(crate) async fn open_slot(
         &self,
         retry: Option<tokio::time::Instant>,
-        place: Arc<Place>,
+        place: SlotPlace,
     ) -> Result<Slot> {
         let mut pause = FIRST_PAUSE;
         let link = loop {
-            match self.connector.open_in(Some(&place)).await {
+            match self.connector.open_in(place.place()).await {
                 Ok(link) => break link,
                 Err(e)
                     if too_many_clients(&e)
@@ -267,6 +313,7 @@ impl Manager {
             None
         };
         let under = open_read.as_ref().map(OpenedUnder::from_read);
+        let now = Instant::now();
         {
             let mut opens = self.opens.lock().unwrap_or_else(|e| e.into_inner());
             if opens.len() == OPENS {
@@ -282,12 +329,13 @@ impl Manager {
             tcp: link.tcp,
             peer: link.peer,
             watch: link.watch,
-            place: SlotPlace::new(place),
+            place,
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
             stale: self.machine.conn_state(under),
             open_read,
             queries: 0,
-            returned: Instant::now(),
+            returned: now,
+            opened: now,
             discard: false,
         })
     }
@@ -419,8 +467,8 @@ pub(crate) struct Pool {
     rule: Option<Rule>,
     /// Its part of the connection budget, given back once it has closed and
     /// so has every connection it was closing: each [`cancel_and_close`]
-    /// task holds a clone (R-0629, R-0650).
-    share: Option<Arc<Share>>,
+    /// task holds a clone (R-0629, R-0650). Taken out as the pool closes.
+    share: Mutex<Option<Arc<Share>>>,
     /// The idle-shrinking task, stopped when the pool closes.
     reaper: Option<tokio::task::AbortHandle>,
     /// What the pool shares with its held connections, which don't borrow
@@ -545,6 +593,7 @@ impl Pool {
             caches: (settings.statement_cache, settings.shape_cache),
             wait_timeout: opened.pool.wait_timeout,
             places: Places::new(1, opened.pool.wait_timeout),
+            core: std::sync::OnceLock::new(),
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
             runs: std::sync::OnceLock::new(),
@@ -569,13 +618,14 @@ impl Pool {
             .runtime(Runtime::Tokio1)
             .build()
             .expect("a runtime is set, the one thing building can need");
+        let _ = deadpool.manager().core.set(deadpool.weak());
         Ok(Pool {
             deadpool,
             opened,
             config,
             limits,
             rule,
-            share: None,
+            share: Mutex::new(None),
             reaper: None,
             shared,
         })
@@ -613,7 +663,7 @@ impl Pool {
             let (min, max) = self.limits;
             let (min, max, share) =
                 fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max).await?;
-            self.share = Some(share);
+            self.share = Mutex::new(Some(share));
             (min, max)
         };
         self.limits = (min, max);
@@ -704,6 +754,17 @@ impl Pool {
         self.deadpool.close();
         self.deadpool.manager().places.close();
         self.deadpool.manager().tasks.end_all();
+        self.give_share();
+    }
+
+    /// Gives its part of the budget back as it closes, which ends once no
+    /// connection still closing holds it either. Until then a pool that
+    /// starts may wait for it.
+    fn give_share(&self) {
+        let share = self.share.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(share) = share {
+            share.closing();
+        }
     }
 
     /// The pool's `deadpool` core, which a held connection keeps to take a
@@ -720,7 +781,7 @@ impl Pool {
     /// Its part of the connection budget, which a held connection keeps until
     /// it has closed.
     pub(crate) fn budget_share(&self) -> Option<Arc<Share>> {
-        self.share.clone()
+        self.share.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Raises the statement generation, so every connection opened before
@@ -833,12 +894,12 @@ impl Pool {
     /// Takes the momentary extra against the process's budget, as a
     /// replacement does: whether there was room.
     pub(crate) fn take_extra(&self) -> bool {
-        self.share.as_ref().is_some_and(|s| s.take_extra())
+        self.budget_share().is_some_and(|s| s.take_extra())
     }
 
     /// Gives back an extra `take_extra` took.
     pub(crate) fn give_extra(&self) {
-        if let Some(s) = self.share.as_ref() {
+        if let Some(s) = self.budget_share() {
             s.give_extra();
         }
     }
@@ -868,6 +929,7 @@ impl Drop for Pool {
         // Drops the idle connections; dropping a client closes it.
         self.deadpool.close();
         self.deadpool.manager().places.close();
+        self.give_share();
     }
 }
 
@@ -884,23 +946,21 @@ pub(crate) async fn take(
     if shared.closing() {
         return Err(Error::PoolClosed);
     }
-    let start = Instant::now();
-    // A checkout that gets a connection at once ends at the first poll. One
-    // that waits has one deadline for the whole wait.
-    let mut get = std::pin::pin!(deadpool.get());
-    let got = match std::future::poll_fn(|cx| Poll::Ready(get.as_mut().poll(cx))).await {
-        Poll::Ready(got) => got,
-        Poll::Pending => {
-            let deadline = places::after(deadpool.manager().wait_timeout);
-            DEADLINE.scope(deadline, get).await
-        }
-    };
+    let start = tokio::time::Instant::now();
+    let deadline = places::until(start, deadpool.manager().wait_timeout);
+    let got = DEADLINE.scope(deadline, deadpool.get()).await;
     let waited = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     deadpool
         .manager()
         .wait_nanos
         .fetch_add(waited, Ordering::Relaxed);
     got.map_err(pool_error)
+}
+
+/// Returns a connection to the pool: to the first call waiting for a server
+/// process to end, which takes it instead of opening one, if any waits.
+fn give(deadpool: &managed::Pool<Manager>, object: Object<Manager>) {
+    deadpool.manager().places.give(Free::Returned(object));
 }
 
 /// A `deadpool` error as morm's: a wait past `wait_timeout` is `PoolBusy`
@@ -1271,7 +1331,7 @@ fn refusal(server: &str, code: &str, [role, text, text_bool]: [Option<String>; 3
 static SHARES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static NEXT_SHARE: AtomicU64 = AtomicU64::new(0);
 /// Woken whenever a momentary extra is given back or a pool's share goes,
-/// for a pool whose start waits for open extras (review 3's S14-23).
+/// for a pool whose start waits for one (review 3's S14-23, P49-4).
 static EXTRAS_BACK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 struct Entry {
@@ -1286,6 +1346,9 @@ struct Entry {
     /// Set on the one pool per server that may keep 1 connection over a
     /// used-up budget: what to call it in a refusal.
     over: Option<String>,
+    /// Set once its pool has closed: the whole entry goes soon, when the last
+    /// of its connections still closing has ended.
+    closing: bool,
 }
 
 /// A pool's part of the budget, given back when it drops.
@@ -1294,6 +1357,14 @@ pub(crate) struct Share {
 }
 
 impl Share {
+    /// Its pool has closed: only connections still closing keep it now.
+    fn closing(&self) {
+        let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(me) = shares.iter_mut().find(|e| e.id == self.id) {
+            me.closing = true;
+        }
+    }
+
     /// Takes R-0981's momentary extra against the process's budget on this
     /// pool's server, when it has room for one more connection beside every
     /// pool's `max` and every extra already open there: whether it did. One
@@ -1386,8 +1457,12 @@ impl Drop for Share {
 /// open now waits for them to be given back, each once the connection it
 /// replaced has ended on the server, and never past its `wait_timeout`, then
 /// is sized as any other: so no pool is marked over the budget for an
-/// extra's moment (review 3's S14-23, the owner's choice (b)). Past
-/// `wait_timeout` it's sized with the extras still open counted.
+/// extra's moment (review 3's S14-23, the owner's choice (b)). It waits the
+/// same for the share of a pool that has closed, which comes back once the
+/// connections still closing have ended, when that share would lower its
+/// `max`: a pool closed and opened again isn't left small for good by one
+/// slow exit (P49-4). Past `wait_timeout` it's sized with what is still
+/// taken counted.
 async fn fit_waiting(
     name: Option<&str>,
     server: &Server,
@@ -1424,7 +1499,8 @@ fn fit(
 
 /// One look at the budget table: the pool's `min`, `max` and share, or,
 /// with `may_wait`, `None` when it would find nothing left only because of
-/// momentary extras open now.
+/// momentary extras open now, or less than its `max` while a closed pool's
+/// share is still to come back.
 fn fit_or_wait(
     name: Option<&str>,
     server: &Server,
@@ -1451,6 +1527,23 @@ fn fit_or_wait(
     if may_wait && left == 0 && extras > 0 && budget.per_process > used.saturating_sub(extras) {
         return Ok(None);
     }
+    let closing = shares
+        .iter()
+        .filter(|e| e.server == server.id && e.closing)
+        .fold(0_u32, |sum, e| {
+            sum.saturating_add(e.max).saturating_add(e.extras)
+        });
+    let left_then = budget
+        .per_process
+        .saturating_sub(used.saturating_sub(closing));
+    // Or for its place as the one pool over the budget.
+    let over_closing = left == 0
+        && shares
+            .iter()
+            .any(|e| e.server == server.id && e.closing && e.over.is_some());
+    if may_wait && left < max && (left_then > left || over_closing) {
+        return Ok(None);
+    }
     // Every pool needs a connection, so one with nothing left keeps 1.
     let new_max = max.min(left).max(1);
     let new_min = min.min(new_max);
@@ -1471,6 +1564,11 @@ fn fit_or_wait(
         if extras > 0 {
             why.push_str(&format!(
                 ", {extras} of them a replacement's momentary extra open now"
+            ));
+        }
+        if closing > 0 {
+            why.push_str(&format!(
+                ", {closing} of them a closed pool's, whose last connections are still closing"
             ));
         }
     }
@@ -1519,6 +1617,7 @@ fn fit_or_wait(
             Some(name) => format!("pool `{name}`"),
             None => "a pool with no name".to_owned(),
         }),
+        closing: false,
     });
     Ok(Some((new_min, new_max, Arc::new(Share { id }))))
 }
@@ -1606,10 +1705,9 @@ impl Pooled<'_> {
             return;
         };
         let pool = self.pool;
-        let created = Object::metrics(&object).created;
         let slot = &mut *object;
         slot.returned = Instant::now();
-        let age = slot.returned.saturating_duration_since(created);
+        let age = slot.returned.saturating_duration_since(slot.opened);
         let settings = &pool.opened.pool;
         let retire = self.in_flight
             || slot.discard
@@ -1623,6 +1721,7 @@ impl Pooled<'_> {
                 })
             });
         if !retire {
+            give(&pool.deadpool, object);
             return;
         }
         if self.in_flight
@@ -1631,7 +1730,7 @@ impl Pooled<'_> {
         {
             runtime.spawn(cancel_and_close(
                 pool.deadpool.clone(),
-                pool.share.clone(),
+                pool.budget_share(),
                 object,
             ));
             return;
@@ -1659,7 +1758,7 @@ impl crate::exec::Hand for Pooled<'_> {
     }
 
     fn take_extra(&self) -> Option<ExtraBudget> {
-        self.pool.share.as_ref().and_then(|s| s.extra())
+        self.pool.budget_share().and_then(|s| s.extra())
     }
 
     fn in_flight(&mut self, on: bool) {
@@ -1699,7 +1798,7 @@ impl crate::exec::Hand for Pooled<'_> {
             // replaced.
             let other = self.pool.deadpool.timeout_get(&now);
             if let Ok(other) = DEADLINE.scope(places::after(Duration::ZERO), other).await {
-                drop(got);
+                give(&self.pool.deadpool, got);
                 self.object = Some(other);
                 return Ok(());
             }
@@ -2090,7 +2189,7 @@ mod tests {
         );
         // The pool over this server's budget doesn't stop one on another
         // server, whose budget here is 0, from going over its own.
-        let (_, max, other) = fit(None, &server(0x7e57_0003, false, 8), &opened, 1, 10).unwrap();
+        let (_, max, other) = fit(None, &server(0x7e57_0008, false, 8), &opened, 1, 10).unwrap();
         assert_eq!(max, 1);
         drop((third, replica, fourth, fifth, seventh, other));
         // processes divides the budget.

@@ -103,8 +103,8 @@ impl Connector {
 
     /// Opens one connection, trying each host in order, and returns the first
     /// that answers and meets `target_session_attrs`, or the last host's
-    /// error. Each connection that logs in, one refused after it too, keeps
-    /// `place` until its server process has ended.
+    /// error. Each connection whose socket opened keeps `place` until its
+    /// server process has ended, one whose login failed or was cut off too.
     pub(crate) async fn open_in(&self, place: Option<&Arc<Place>>) -> Result<Link> {
         let mut last = None;
         for host in &self.connection.hosts {
@@ -199,6 +199,10 @@ impl Connector {
         };
         let limit = self.close_limit;
         let (stream, back) = Tracked::new(sock);
+        let mut login = Login {
+            back: Some(back),
+            place: place.cloned(),
+        };
         let (client, version, task, tls) = async {
             #[cfg(feature = "tls")]
             if mode != SslMode::Disable
@@ -211,14 +215,16 @@ impl Connector {
                 };
                 let (client, connection) = config.connect_raw(stream, connect).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
-                let task = tokio::spawn(drive(connection, kept, back, limit, place.cloned()));
+                let (back, place) = login.done();
+                let task = tokio::spawn(drive(connection, kept, back, limit, place));
                 return Ok::<_, tokio_postgres::Error>((client, version, task, true));
             }
             #[cfg(not(feature = "tls"))]
             let _ = mode;
             let (client, connection) = config.connect_raw(stream, NoTls).await?;
             let version = connection.parameter("server_version").and_then(version_num);
-            let task = tokio::spawn(drive(connection, kept, back, limit, place.cloned()));
+            let (back, place) = login.done();
+            let task = tokio::spawn(drive(connection, kept, back, limit, place));
             Ok((client, version, task, false))
         }
         .await?;
@@ -467,9 +473,9 @@ impl Drop for Ending {
 /// the connection. A backend closes its socket only after it has left the
 /// server's process array, so from then on it counts against neither
 /// `max_connections` nor its role's `CONNECTION LIMIT` (review 3's S14-22).
-/// Until then, or until the pool's `wait_timeout` has passed, it keeps the
-/// connection's `place` in its pool, and with it a replaced connection's
-/// momentary extra (R-0981).
+/// Until then it keeps the connection's `place` in its pool, and with it a
+/// replaced connection's momentary extra, which both end at the pool's
+/// `wait_timeout` by themselves (R-0981).
 async fn drive<T>(
     mut connection: tokio_postgres::Connection<Tracked, T>,
     watch: Arc<Watch>,
@@ -518,20 +524,51 @@ async fn drive<T>(
 const CLOSE_LIMIT: Duration = TCP_USER_TIMEOUT;
 
 /// Reads `sock` until the server closes it, or it fails, discarding what
-/// comes, for at most `limit`, and keeps `place` no longer than its own.
+/// comes, for at most `limit`, and keeps `place` until then.
 async fn drain(mut sock: Sock, limit: Duration, place: Option<Arc<Place>>) {
     use tokio::io::AsyncReadExt;
     let mut buf = [0_u8; 512];
-    let mut end = std::pin::pin!(async { while let Ok(1..) = sock.read(&mut buf).await {} });
-    let mut left = limit;
-    if let Some(place) = place {
-        let keep = place.limit();
-        if tokio::time::timeout(keep, end.as_mut()).await.is_ok() {
-            return;
-        }
-        left = limit.saturating_sub(keep);
+    let end = async { while let Ok(1..) = sock.read(&mut buf).await {} };
+    let _ = tokio::time::timeout(limit, end).await;
+    drop(place);
+}
+
+/// A connection that is logging in. When its login fails or is cut off, by
+/// `connect_timeout` or as its call is dropped, no task drives its socket
+/// yet, and its server process may still be in the login: dropping this has
+/// a task close the socket's write side, so the server ends the process
+/// once it reads on, and keep the place until it has (R-0650).
+struct Login {
+    /// Unset once the login is done.
+    back: Option<oneshot::Receiver<Sock>>,
+    place: Option<Arc<Place>>,
+}
+
+impl Login {
+    /// It has logged in: its socket, once the driver is done with it, and
+    /// its place are now [`drive`]'s.
+    fn done(&mut self) -> (oneshot::Receiver<Sock>, Option<Arc<Place>>) {
+        (self.back.take().expect("done once"), self.place.take())
     }
-    let _ = tokio::time::timeout(left, end).await;
+}
+
+impl Drop for Login {
+    fn drop(&mut self) {
+        // The driver has dropped its side, so the socket is back.
+        if let Some(mut back) = self.back.take()
+            && let Some(place) = self.place.take()
+            && let Ok(mut sock) = back.try_recv()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                use tokio::io::AsyncWriteExt;
+                let _ = sock.shutdown().await;
+                // Past this the place isn't counted, and the socket closes.
+                let limit = place.limit();
+                drain(sock, limit, Some(place)).await;
+            });
+        }
+    }
 }
 
 /// A connection's socket, which morm opens itself (review 3's S14-22).
@@ -608,7 +645,8 @@ impl Tracked {
 impl Drop for Tracked {
     fn drop(&mut self) {
         if let (Some(sock), Some(back)) = (self.sock.take(), self.back.take()) {
-            // No task waiting, as when the login failed: the socket closes.
+            // With none to take it, as when the runtime shuts down, the
+            // socket closes.
             let _ = back.send(sock);
         }
     }

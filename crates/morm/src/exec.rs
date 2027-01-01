@@ -17,6 +17,7 @@ use tokio_postgres::{Client, SimpleQueryMessage, Statement};
 
 use crate::conn::{Cache, Query, RowSink};
 use crate::param::Params;
+use crate::places::SlotPlace;
 use crate::pool::{Manager, Slot};
 use crate::stale::{
     self, Action, AfterFresh, Ctx, First, FreshRequest, Machine, Opened, Outcome, Read,
@@ -718,7 +719,9 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
             }
             // Kept past the step below, so the extra goes back only after it.
             let place = manager.places.beside(extra);
-            let opened = manager.open_slot(None, Arc::clone(&place)).await;
+            let opened = manager
+                .open_slot(None, SlotPlace::new(Arc::clone(&place)))
+                .await;
             let (result, slot) = match opened {
                 Ok(slot) => (Opened::Ok, Some(slot)),
                 Err(e) if crate::pool::too_many_clients(&e) => (Opened::TooMany, None),
@@ -748,9 +751,10 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
             // (review 3's S14-22).
             let slot = h.slot();
             slot.discard = true;
-            drop(slot.client.take());
-            let place = slot.place.take().expect("kept until the slot drops");
+            slot.close();
+            let place = slot.place.take();
             manager.closed(&mut slot.task).await;
+            place.reopen();
             let retry = crate::places::after(manager.wait_timeout);
             match manager.open_slot(Some(retry), place).await {
                 Ok(slot) => {

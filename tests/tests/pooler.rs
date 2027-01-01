@@ -194,12 +194,16 @@ async fn behind_pgbouncer_max_bounds_the_client_connections_not_the_server_proce
     // one: PgBouncer never has more than max of them, and once it has closed
     // a client's connection it keeps the server process for the next.
     let app = "morm_pooler_bound";
-    write_config(
-        &config("postgres", "min = 1\nmax = 2\nmax_queries = 1\n").replace(
-            "pooler = \"transaction\"\n",
-            &format!("pooler = \"transaction\"\napplication_name = \"{app}\"\n"),
-        ),
-    );
+    // 1.20.1 keeps no prepared statements, so the caches are off there.
+    let caches = match std::env::var("MORM_TEST_PGBOUNCER_CACHES").as_deref() {
+        Ok("off") => "statement_cache = 0\nshape_cache = 0\n",
+        _ => "",
+    };
+    let pool = format!("min = 1\nmax = 2\nmax_queries = 1\n{caches}");
+    write_config(&config("postgres", &pool).replace(
+        "pooler = \"transaction\"\n",
+        &format!("pooler = \"transaction\"\napplication_name = \"{app}\"\n"),
+    ));
     let db = Db::connect().await.unwrap();
     let admin = connect_to(&admin_dsn()).await;
     let mut peak = 0;

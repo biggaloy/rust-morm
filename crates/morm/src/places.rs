@@ -1,7 +1,7 @@
 //! Which server processes a pool may have: a place for each, kept from
 //! before its connection opens until the server process has ended, so a
 //! process slow to exit still counts against the pool's `max` after its
-//! connection has left the pool (R-0981, R-0650).
+//! connection has left the pool, or its open was cut off (R-0981, R-0650).
 //!
 //! `deadpool` counts slots, and a slot is free as soon as its connection is
 //! dropped. A new connection takes a place here first, and waits for one
@@ -9,38 +9,77 @@
 //! back when its server process has ended, or `wait_timeout` after its
 //! connection closed, so a server that never answers keeps none for ever.
 //!
-//! Nothing here runs at a checkout that reuses a connection.
+//! A call waiting here has left `deadpool`'s own queue, so a connection that
+//! comes back meanwhile is handed to it ([`Places::give`]), ahead of calls
+//! that came later.
+//!
+//! A checkout that reuses a connection runs nothing here, and its return
+//! only looks whether anyone waits.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use tokio::runtime::Handle;
 use tokio::sync::Notify;
+use tokio::task::AbortHandle;
 use tokio::time::{Instant, timeout_at};
 
 use crate::exec::ExtraHeld;
 use crate::{Error, Result};
 
 tokio::task_local! {
-    /// When a checkout that has had to wait gives up, so its wait for a
-    /// slot and its wait for a place are one `wait_timeout` together.
+    /// When a checkout gives up, so its wait for a slot and its wait for a
+    /// place are one `wait_timeout` together.
     pub(crate) static DEADLINE: Instant;
+}
+
+/// `limit` after `start`, on tokio's clock.
+pub(crate) fn until(start: Instant, limit: Duration) -> Instant {
+    // A limit too long to add never ends in practice.
+    start
+        .checked_add(limit)
+        .unwrap_or_else(|| start + Duration::from_secs(60 * 60 * 24 * 365 * 30))
 }
 
 /// `limit` from now, on tokio's clock.
 pub(crate) fn after(limit: Duration) -> Instant {
-    let now = Instant::now();
-    // A limit too long to add never ends in practice.
-    now.checked_add(limit)
-        .unwrap_or_else(|| now + Duration::from_secs(60 * 60 * 24 * 365 * 30))
+    until(Instant::now(), limit)
 }
 
-/// A pool's places.
-pub(crate) struct Places {
-    state: Mutex<State>,
-    /// Calls waiting for a place take it in the order they came.
+/// A pool's places, and the calls waiting for one. `T` is a connection that
+/// came back to the pool: dropping one puts it with the pool's idle ones.
+pub(crate) struct Places<T> {
+    counts: Arc<Counts>,
+    /// Calls waiting take a place, or a connection that came back, in the
+    /// order they came.
     turn: tokio::sync::Mutex<()>,
-    /// Woken when a place may have come free.
+    /// How many calls wait: [`Back::waiting`], for a connection's return to
+    /// read with no lock.
+    waiting: AtomicUsize,
+    back: Mutex<Back<T>>,
+}
+
+/// The connections handed to the waiting calls and not taken yet, which are
+/// put with the idle ones once no call waits.
+struct Back<T> {
+    waiting: usize,
+    given: VecDeque<T>,
+}
+
+/// What a call that needs a connection gets.
+pub(crate) enum Got<C> {
+    /// A place to open one in.
+    Place(SlotPlace),
+    /// A connection that came back while it waited.
+    Back(C),
+}
+
+/// Which places are taken, shared with each of them.
+struct Counts {
+    state: Mutex<State>,
+    /// Woken when a place may have come free, or a connection come back.
     freed: Notify,
     /// The pool's `wait_timeout`.
     limit: Duration,
@@ -58,8 +97,8 @@ struct State {
 enum Taken {
     /// A connection in the pool, or opening for it.
     Open,
-    /// One that has left the pool, until its server process has ended or
-    /// this time.
+    /// One that has left the pool, or whose open failed or was dropped,
+    /// until its server process has ended or this time.
     Ending(Instant),
     /// The one beside the pool's `max`, as its momentary extra: a
     /// replacement while it opens, then the connection it replaced.
@@ -98,120 +137,253 @@ impl State {
     }
 }
 
-impl Places {
-    pub(crate) fn new(max: usize, limit: Duration) -> Arc<Places> {
-        Arc::new(Places {
-            state: Mutex::new(State {
-                max,
-                closed: false,
-                next: 0,
-                taken: HashMap::new(),
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl<T> Places<T> {
+    pub(crate) fn new(max: usize, limit: Duration) -> Places<T> {
+        Places {
+            counts: Arc::new(Counts {
+                state: Mutex::new(State {
+                    max,
+                    closed: false,
+                    next: 0,
+                    taken: HashMap::new(),
+                }),
+                freed: Notify::new(),
+                limit,
             }),
             turn: tokio::sync::Mutex::new(()),
-            freed: Notify::new(),
-            limit,
-        })
-    }
-
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+            waiting: AtomicUsize::new(0),
+            back: Mutex::new(Back {
+                waiting: 0,
+                given: VecDeque::new(),
+            }),
+        }
     }
 
     /// Sets how many there are, as the pool is sized.
     pub(crate) fn resize(&self, max: usize) {
-        self.lock().max = max;
-        self.freed.notify_one();
+        lock(&self.counts.state).max = max;
+        self.counts.freed.notify_one();
     }
 
     /// Gives no more places: a call waiting for one gets `PoolClosed`
     /// (R-1304).
     pub(crate) fn close(&self) {
-        self.lock().closed = true;
-        self.freed.notify_one();
+        lock(&self.counts.state).closed = true;
+        self.counts.freed.notify_one();
     }
 
-    fn place(self: &Arc<Self>, id: u64, extra: Option<ExtraHeld>) -> Arc<Place> {
+    fn place(&self, id: u64, extra: Option<ExtraHeld>) -> Arc<Place> {
         Arc::new(Place {
-            places: Arc::clone(self),
+            counts: Arc::clone(&self.counts),
             id,
-            extra: Mutex::new(extra),
+            extra: Mutex::new(extra.map(|held| Extra {
+                _held: held,
+                runtime: Handle::current(),
+                timer: None,
+            })),
         })
     }
 
-    /// A place for a connection about to open, waiting until `deadline` for
-    /// a server process to end when the pool has `max` already, then
-    /// `PoolBusy`.
-    pub(crate) async fn take(self: &Arc<Self>, deadline: Instant) -> Result<Arc<Place>> {
+    /// A place for a connection about to open. When the pool has `max`
+    /// already, it waits until `deadline` for a server process to end or a
+    /// connection to come back, then `PoolBusy`. `idle` takes one of the
+    /// pool's idle connections, if it has any: one may have come back just
+    /// before this call began to wait. `usable` takes one out of the pool,
+    /// or closes it when it can't be handed out.
+    pub(crate) async fn take<C>(
+        &self,
+        deadline: Instant,
+        idle: impl Fn() -> Option<T>,
+        usable: impl Fn(T) -> Option<C>,
+    ) -> Result<Got<C>> {
+        let _waiting = Waiting::new(self);
         let waited = timeout_at(deadline, async {
             let _turn = self.turn.lock().await;
             loop {
-                let first = {
-                    let mut state = self.lock();
-                    if state.closed {
-                        return Err(Error::PoolClosed);
-                    }
-                    match state.take() {
-                        Ok(id) => return Ok(id),
-                        Err(first) => first,
-                    }
+                let first = match self.look(&idle, &usable)? {
+                    Ok(got) => return Ok(got),
+                    Err(first) => first,
                 };
                 // Only the call whose turn it is waits here, and a wake
                 // between the look and this wait is kept for it.
+                let freed = self.counts.freed.notified();
                 match first {
-                    Some(at) => drop(timeout_at(at, self.freed.notified()).await),
-                    None => self.freed.notified().await,
+                    Some(at) => drop(timeout_at(at, freed).await),
+                    None => freed.await,
                 }
             }
         })
         .await;
-        let id = match waited {
-            Ok(taken) => taken?,
-            // One that ended, or stopped counting, just now.
-            Err(_) => self.lock().take().map_err(|_| Error::PoolBusy)?,
-        };
-        Ok(self.place(id, None))
+        match waited {
+            Ok(got) => got,
+            // One that ended, stopped counting or came back just now.
+            Err(_) => self.look(&idle, &usable)?.map_err(|_| Error::PoolBusy),
+        }
+    }
+
+    /// What there is now: a connection handed over, a place, or an idle
+    /// connection. Otherwise when the first place still ending stops
+    /// counting.
+    #[expect(clippy::type_complexity, reason = "one caller")]
+    fn look<C>(
+        &self,
+        idle: &impl Fn() -> Option<T>,
+        usable: &impl Fn(T) -> Option<C>,
+    ) -> Result<std::result::Result<Got<C>, Option<Instant>>> {
+        if lock(&self.counts.state).closed {
+            return Err(Error::PoolClosed);
+        }
+        let given = || lock(&self.back).given.pop_front();
+        if let Some(back) = std::iter::from_fn(given).find_map(usable) {
+            return Ok(Ok(Got::Back(back)));
+        }
+        let taken = lock(&self.counts.state).take();
+        Ok(match taken {
+            Ok(id) => Ok(Got::Place(SlotPlace::new(self.place(id, None)))),
+            Err(first) => std::iter::from_fn(idle)
+                .find_map(usable)
+                .map(Got::Back)
+                .ok_or(first),
+        })
+    }
+
+    /// Takes a connection that comes back to the pool: for the first call
+    /// waiting here, if any, otherwise with the idle ones.
+    pub(crate) fn give(&self, back: T) {
+        if self.waiting.load(Ordering::Relaxed) > 0 {
+            let mut to = lock(&self.back);
+            // Under the lock: the last call to leave puts back what it
+            // finds here, so nothing is left behind.
+            if to.waiting > 0 {
+                to.given.push_back(back);
+                drop(to);
+                self.counts.freed.notify_one();
+                return;
+            }
+        }
+        self.put_idle(back);
+    }
+
+    /// Puts a connection with the pool's idle ones, which wakes the calls in
+    /// `deadpool`'s queue, and one that began to wait here meanwhile.
+    fn put_idle(&self, back: T) {
+        drop(back);
+        // Either that call finds it as it looks at the idle ones, under the
+        // lock `deadpool` has them in, or it looked before this took that
+        // lock, and then its count, made before it looked, is seen here.
+        if self.waiting.load(Ordering::Relaxed) > 0 {
+            self.counts.freed.notify_one();
+        }
     }
 
     /// The place beside the pool's `max` that a replacement opens in, which
     /// keeps the pool's extra and its part of the budget.
-    pub(crate) fn beside(self: &Arc<Self>, extra: ExtraHeld) -> Arc<Place> {
-        let id = self.lock().add(Taken::Beside);
+    pub(crate) fn beside(&self, extra: ExtraHeld) -> Arc<Place> {
+        let id = lock(&self.counts.state).add(Taken::Beside);
         self.place(id, Some(extra))
     }
 }
 
-/// One place, kept by its connection's slot and by the task that reads its
-/// socket to the server's end-of-file: free once both have let it go.
+/// A call that waits, counted until it has what it needs or is dropped.
+struct Waiting<'a, T>(&'a Places<T>);
+
+impl<'a, T> Waiting<'a, T> {
+    fn new(places: &'a Places<T>) -> Waiting<'a, T> {
+        let mut back = lock(&places.back);
+        back.waiting += 1;
+        places.waiting.store(back.waiting, Ordering::Relaxed);
+        Waiting(places)
+    }
+}
+
+impl<T> Drop for Waiting<'_, T> {
+    fn drop(&mut self) {
+        let left = {
+            let mut back = lock(&self.0.back);
+            back.waiting -= 1;
+            self.0.waiting.store(back.waiting, Ordering::Relaxed);
+            if back.waiting > 0 {
+                return;
+            }
+            std::mem::take(&mut back.given)
+        };
+        for back in left {
+            self.0.put_idle(back);
+        }
+    }
+}
+
+/// One place, kept by its connection's slot, or the open that is to be one,
+/// and by the task that reads each of its sockets to the server's
+/// end-of-file: free once all have let it go.
 pub(crate) struct Place {
-    places: Arc<Places>,
+    counts: Arc<Counts>,
     id: u64,
     /// The pool's momentary extra, on the place beside its `max`.
-    extra: Mutex<Option<ExtraHeld>>,
+    extra: Mutex<Option<Extra>>,
+}
+
+/// The momentary extra, and what gives it back at the latest.
+struct Extra {
+    _held: ExtraHeld,
+    runtime: Handle,
+    /// Gives it back `wait_timeout` after the connection beside the pool's
+    /// `max` closed, whatever its socket task is waiting for.
+    timer: Option<AbortHandle>,
+}
+
+impl Drop for Extra {
+    fn drop(&mut self) {
+        if let Some(timer) = &self.timer {
+            timer.abort();
+        }
+    }
 }
 
 impl Place {
     /// How long after its connection closed it's kept at most.
     pub(crate) fn limit(&self) -> Duration {
-        self.places.limit
+        self.counts.limit
     }
 
-    /// Its connection has left the pool: it counts until its server process
-    /// has ended, `wait_timeout` from now at the latest.
-    fn ending(&self) {
+    /// Its connection has left the pool, or never got there: it counts until
+    /// its server process has ended, `wait_timeout` from now at the latest,
+    /// and so does the extra, if it has it.
+    fn ending(self: &Arc<Self>) {
+        let limit = self.counts.limit;
         {
-            let mut state = self.places.lock();
+            let mut state = lock(&self.counts.state);
             if let Some(taken @ Taken::Open) = state.taken.get_mut(&self.id) {
-                *taken = Taken::Ending(after(self.places.limit));
+                *taken = Taken::Ending(after(limit));
             }
         }
-        self.places.freed.notify_one();
+        self.counts.freed.notify_one();
+        if let Some(extra) = &mut *lock(&self.extra)
+            && extra.timer.is_none()
+        {
+            let place = Arc::downgrade(self);
+            let _in = extra.runtime.enter();
+            let end = tokio::time::sleep(limit);
+            let timer = extra.runtime.spawn(async move {
+                end.await;
+                if let Some(place) = place.upgrade() {
+                    let extra = lock(&place.extra).take();
+                    drop(extra);
+                }
+            });
+            extra.timer = Some(timer.abort_handle());
+        }
     }
 
     /// A replacement that opened beside `old` takes its place, and `old`
     /// keeps the extra until its server process has ended.
     fn replace(&self, old: &Place) {
         {
-            let mut state = self.places.lock();
+            let mut state = lock(&self.counts.state);
             state.taken.insert(self.id, Taken::Open);
             state.taken.insert(old.id, Taken::Beside);
         }
@@ -220,26 +392,27 @@ impl Place {
     }
 }
 
-fn lock(extra: &Mutex<Option<ExtraHeld>>) -> MutexGuard<'_, Option<ExtraHeld>> {
-    extra.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl Drop for Place {
     /// Its server process has ended, or its time is up. The extra, if it
     /// has it, goes back with it.
     fn drop(&mut self) {
-        self.places.lock().taken.remove(&self.id);
-        self.places.freed.notify_one();
+        lock(&self.counts.state).taken.remove(&self.id);
+        self.counts.freed.notify_one();
     }
 }
 
-/// A slot's place: once the slot drops, the place counts only until the
-/// connection's server process has ended.
+/// A slot's place, or that of an open that is to be one: once this drops,
+/// the place counts only until the connection's server process has ended.
 pub(crate) struct SlotPlace(Option<Arc<Place>>);
 
 impl SlotPlace {
     pub(crate) fn new(place: Arc<Place>) -> SlotPlace {
         SlotPlace(Some(place))
+    }
+
+    /// The place, for the sockets opened in it.
+    pub(crate) fn place(&self) -> Option<&Arc<Place>> {
+        self.0.as_ref()
     }
 
     /// The connection closes now, before its slot drops.
@@ -250,8 +423,17 @@ impl SlotPlace {
     }
 
     /// Takes it out, for the connection that opens in the slot next.
-    pub(crate) fn take(&mut self) -> Option<Arc<Place>> {
-        self.0.take()
+    pub(crate) fn take(&mut self) -> SlotPlace {
+        SlotPlace(self.0.take())
+    }
+
+    /// The next connection opens in it now, the one before having ended or
+    /// run out of time.
+    pub(crate) fn reopen(&self) {
+        if let Some(place) = &self.0 {
+            let mut state = lock(&place.counts.state);
+            state.taken.insert(place.id, Taken::Open);
+        }
     }
 
     /// This slot's connection, opened beside `old`'s, takes its place.
@@ -275,11 +457,37 @@ mod tests {
 
     const W: Duration = Duration::from_secs(5);
 
+    /// A place for a connection, in a pool with none idle and none coming
+    /// back.
+    async fn take(places: &Places<()>, deadline: Instant) -> Result<SlotPlace> {
+        match places.take(deadline, || None, Some).await? {
+            Got::Place(place) => Ok(place),
+            Got::Back(()) => panic!("none came back"),
+        }
+    }
+
     /// A connection in the pool: its slot's hold on its place, and its
     /// socket task's.
-    async fn open(places: &Arc<Places>) -> (SlotPlace, Arc<Place>) {
-        let place = places.take(after(W)).await.expect("a place");
-        (SlotPlace::new(Arc::clone(&place)), place)
+    async fn open(places: &Places<()>) -> (SlotPlace, Arc<Place>) {
+        let place = take(places, after(W)).await.expect("a place");
+        let task = Arc::clone(place.place().expect("taken"));
+        (place, task)
+    }
+
+    /// A pool's stale-session machine, and the epoch a replacement is for.
+    fn machine() -> (Arc<Machine>, u64) {
+        let machine = Arc::new(Machine::new(Cfg {
+            pooled: false,
+            marker: false,
+            several: false,
+            cooldown: Duration::from_secs(60),
+            cooldown_max: 64,
+            pending_expiry: None,
+            pending_max: 0,
+        }));
+        let conn = machine.conn_state(None);
+        let (_, epoch) = machine.old(&conn, None, None);
+        (machine, epoch)
     }
 
     /// Whether `f` is still waiting once everything that can run has.
@@ -293,7 +501,7 @@ mod tests {
         let places = Places::new(2, W);
         let (slot_a, task_a) = open(&places).await;
         let (slot_b, task_b) = open(&places).await;
-        let mut third = std::pin::pin!(places.take(after(W)));
+        let mut third = std::pin::pin!(take(&places, after(W)));
         assert!(waits(third.as_mut()).await, "two of two taken");
         // Out of the pool, but its server process hasn't ended.
         drop(slot_a);
@@ -305,7 +513,7 @@ mod tests {
         assert_eq!(start.elapsed(), Duration::ZERO, "woken, not timed");
         // A slot and its task end in either order.
         drop(task_b);
-        let mut fourth = std::pin::pin!(places.take(after(W)));
+        let mut fourth = std::pin::pin!(take(&places, after(W)));
         assert!(waits(fourth.as_mut()).await, "b's slot is in the pool");
         drop(slot_b);
         let _fourth = fourth.await.expect("b has gone");
@@ -321,7 +529,7 @@ mod tests {
         // own wait_timeout started no earlier, so it opens then.
         drop(slot);
         let start = Instant::now();
-        let opened = places.take(after(W)).await;
+        let opened = take(&places, after(W)).await;
         assert!(opened.is_ok());
         assert_eq!(start.elapsed().as_millis(), W.as_millis());
     }
@@ -337,15 +545,15 @@ mod tests {
         let start = Instant::now();
         // The process still has four of its five seconds left then, so
         // opening beside it would break the bound.
-        let r = places.take(deadline).await;
+        let r = take(&places, deadline).await;
         assert!(matches!(r, Err(Error::PoolBusy)));
         assert_eq!(start.elapsed().as_millis(), 1000);
         // One whose time is already up waits for nothing.
-        let r = places.take(Instant::now()).await;
+        let r = take(&places, Instant::now()).await;
         assert!(matches!(r, Err(Error::PoolBusy)));
         assert_eq!(start.elapsed().as_millis(), 1000);
         drop(task);
-        assert!(places.take(Instant::now()).await.is_ok(), "a free place");
+        assert!(take(&places, Instant::now()).await.is_ok(), "a free place");
     }
 
     // covers: R-0981, R-0643
@@ -353,9 +561,9 @@ mod tests {
     async fn waiting_calls_take_places_in_order_and_a_dropped_one_takes_none() {
         let places = Places::new(1, W);
         let (slot, task) = open(&places).await;
-        let mut first = Box::pin(places.take(after(W)));
-        let mut second = Box::pin(places.take(after(W)));
-        let mut third = Box::pin(places.take(after(W)));
+        let mut first = Box::pin(take(&places, after(W)));
+        let mut second = Box::pin(take(&places, after(W)));
+        let mut third = Box::pin(take(&places, after(W)));
         assert!(waits(first.as_mut()).await);
         assert!(waits(second.as_mut()).await);
         assert!(waits(third.as_mut()).await);
@@ -375,8 +583,8 @@ mod tests {
     async fn a_closed_pool_ends_every_wait_for_a_place() {
         let places = Places::new(1, W);
         let (_slot, _task) = open(&places).await;
-        let mut first = std::pin::pin!(places.take(after(W)));
-        let mut second = std::pin::pin!(places.take(after(W)));
+        let mut first = std::pin::pin!(take(&places, after(W)));
+        let mut second = std::pin::pin!(take(&places, after(W)));
         assert!(waits(first.as_mut()).await);
         assert!(waits(second.as_mut()).await);
         let start = Instant::now();
@@ -389,17 +597,7 @@ mod tests {
     // covers: R-0981, R-0650
     #[tokio::test(start_paused = true)]
     async fn the_replaced_connection_keeps_the_extra_until_its_process_has_ended() {
-        let machine = Arc::new(Machine::new(Cfg {
-            pooled: false,
-            marker: false,
-            several: false,
-            cooldown: Duration::from_secs(60),
-            cooldown_max: 64,
-            pending_expiry: None,
-            pending_max: 0,
-        }));
-        let conn = machine.conn_state(None);
-        let (_, epoch) = machine.old(&conn, None, None);
+        let (machine, epoch) = machine();
         let how = || machine.replacement(epoch, || true);
         let places = Places::new(1, W);
         let (old, old_task) = open(&places).await;
@@ -414,21 +612,347 @@ mod tests {
         assert_eq!(how(), Replacement::InSlot, "the old process is ending");
         // The new one has the pool's one place now.
         assert!(matches!(
-            places.take(Instant::now()).await,
+            take(&places, Instant::now()).await,
             Err(Error::PoolBusy)
         ));
         drop(old_task);
         assert_eq!(how(), Replacement::Extra, "given back as it ended");
-        // A replacement whose call is dropped once its connection has logged
-        // in keeps the extra until that connection's process has ended.
-        let dropped = places.beside(ExtraHeld::unbudgeted(&machine));
-        let dropped_task = Arc::clone(&dropped);
-        drop(dropped);
-        assert_eq!(how(), Replacement::InSlot);
-        drop(dropped_task);
-        assert_eq!(how(), Replacement::Extra);
         machine.extra_ended(|| ());
         drop((new, new_task));
-        assert!(places.take(Instant::now()).await.is_ok());
+        assert!(take(&places, Instant::now()).await.is_ok());
+    }
+    // covers: R-0981, R-0650
+    #[tokio::test(start_paused = true)]
+    async fn an_open_that_ended_keeps_its_place_or_the_extra_for_wait_timeout_at_most() {
+        // Its socket task waits for an answer that never comes, so it never
+        // lets go by itself (P49-1).
+        let places = Places::new(1, W);
+        let (opening, _task) = open(&places).await;
+        // A call already waiting, with much longer to go, is woken to learn
+        // when that place stops counting.
+        let mut next = std::pin::pin!(take(&places, after(W * 3)));
+        assert!(waits(next.as_mut()).await, "still opening");
+        let start = Instant::now();
+        drop(opening);
+        let _next = next.await.expect("counted no longer");
+        assert_eq!(start.elapsed().as_millis(), W.as_millis());
+        // The extra, on tokio's clock, to the millisecond.
+        let (machine, epoch) = machine();
+        let how = || machine.replacement(epoch, || true);
+        assert_eq!(how(), Replacement::Extra);
+        let task = places.beside(ExtraHeld::unbudgeted(&machine));
+        tokio::time::sleep(W * 2).await;
+        assert_eq!(how(), Replacement::InSlot, "no limit on an open itself");
+        drop(SlotPlace::new(Arc::clone(&task)));
+        tokio::time::sleep(W - Duration::from_millis(1)).await;
+        assert_eq!(how(), Replacement::InSlot, "its process hasn't ended");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        assert_eq!(how(), Replacement::Extra, "given back at wait_timeout");
+        // It went back once: the place going too gives back no other.
+        drop(task);
+        assert_eq!(how(), Replacement::InSlot);
+        // Ended before that, it goes back at once, and its timer with it.
+        let task = places.beside(ExtraHeld::unbudgeted(&machine));
+        drop(SlotPlace::new(Arc::clone(&task)));
+        drop(task);
+        assert_eq!(how(), Replacement::Extra);
+        tokio::time::sleep(W * 2).await;
+        assert_eq!(how(), Replacement::InSlot);
+    }
+
+    // covers: R-0981, R-0650
+    #[tokio::test(start_paused = true)]
+    async fn the_process_beside_max_takes_none_of_the_pools_own_places() {
+        let places = Places::new(2, W);
+        let (machine, epoch) = machine();
+        let (old, _old_task) = open(&places).await;
+        assert_eq!(
+            machine.replacement(epoch, || true),
+            Replacement::Extra,
+            "beside it"
+        );
+        let new = SlotPlace::new(places.beside(ExtraHeld::unbudgeted(&machine)));
+        new.replace(&old);
+        drop(old);
+        // The old process is still ending, and the pool has one of its two:
+        // the second opens without waiting.
+        let second = take(&places, Instant::now()).await.expect("below max");
+        assert!(take(&places, Instant::now()).await.is_err(), "two of two");
+        drop((new, second));
+    }
+
+    /// A made-up pool for the calls that wait: its idle connections, and a
+    /// connection that goes back to them as it's dropped, as `deadpool`'s
+    /// does.
+    #[derive(Default)]
+    struct Pool {
+        idle: Mutex<Vec<Conn>>,
+    }
+
+    struct Conn {
+        id: u64,
+        slot: SlotPlace,
+    }
+
+    struct Returned {
+        pool: Arc<Pool>,
+        conn: Option<Conn>,
+    }
+
+    impl Drop for Returned {
+        fn drop(&mut self) {
+            if let Some(conn) = self.conn.take() {
+                lock(&self.pool.idle).push(conn);
+            }
+        }
+    }
+
+    impl Pool {
+        fn returned(self: &Arc<Self>, conn: Conn) -> Returned {
+            Returned {
+                pool: Arc::clone(self),
+                conn: Some(conn),
+            }
+        }
+
+        /// A checkout as the pool's: an idle connection, or what
+        /// [`Places::take`] gives.
+        async fn get(
+            self: &Arc<Self>,
+            places: &Places<Returned>,
+            deadline: Instant,
+        ) -> Result<Conn> {
+            let idle = lock(&self.idle).pop();
+            match idle {
+                Some(conn) => Ok(conn),
+                None => self.wait(places, deadline).await,
+            }
+        }
+
+        /// The same once `deadpool` has found none idle.
+        async fn wait(
+            self: &Arc<Self>,
+            places: &Places<Returned>,
+            deadline: Instant,
+        ) -> Result<Conn> {
+            let idle = || {
+                let conn = lock(&self.idle).pop();
+                conn.map(|c| self.returned(c))
+            };
+            let got = places.take(deadline, idle, |mut r| r.conn.take()).await?;
+            Ok(match got {
+                Got::Back(conn) => conn,
+                Got::Place(slot) => Conn {
+                    id: slot.place().expect("taken").id,
+                    slot,
+                },
+            })
+        }
+    }
+
+    // covers: R-0643, R-0650
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_comes_back_goes_to_the_first_call_waiting_at_once() {
+        let pool = Arc::new(Pool::default());
+        let places = Places::new(2, W);
+        let (a, b) = (
+            pool.get(&places, after(W)).await.unwrap(),
+            pool.get(&places, after(W)).await.unwrap(),
+        );
+        // b leaves the pool, and its process doesn't end.
+        let _b_task = Arc::clone(b.slot.place().unwrap());
+        drop(b);
+        let id = a.id;
+        let mut first = Box::pin(pool.get(&places, after(W)));
+        let mut second = Box::pin(pool.get(&places, after(W)));
+        let mut third = Box::pin(pool.get(&places, after(W)));
+        assert!(waits(first.as_mut()).await);
+        assert!(waits(second.as_mut()).await);
+        assert!(waits(third.as_mut()).await);
+        let start = Instant::now();
+        places.give(pool.returned(a));
+        assert!(lock(&pool.idle).is_empty(), "no later call can take it");
+        assert!(waits(second.as_mut()).await, "the first's turn");
+        // The first is dropped before it looks: the next one gets it.
+        drop(first);
+        let a = second.await.unwrap();
+        assert_eq!((a.id, start.elapsed()), (id, Duration::ZERO));
+        // The only call left is dropped with one handed to it: it goes with
+        // the idle ones, where the next call finds it.
+        assert!(waits(third.as_mut()).await);
+        places.give(pool.returned(a));
+        drop(third);
+        assert_eq!(lock(&pool.idle).len(), 1);
+        // One that came back after `deadpool` looked and before the call
+        // began to wait is found too.
+        let a = pool.wait(&places, after(W)).await.unwrap();
+        assert_eq!((a.id, start.elapsed()), (id, Duration::ZERO));
+        // With nobody waiting it goes with the idle ones.
+        places.give(pool.returned(a));
+        assert_eq!(lock(&pool.idle).len(), 1);
+        // A call at its deadline takes one that is there.
+        let a = pool.wait(&places, Instant::now()).await.unwrap();
+        assert_eq!(a.id, id);
+    }
+
+    /// A small random generator, the same numbers for the same seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % n as u64).unwrap()
+        }
+    }
+
+    // covers: R-0981, R-0650, R-0643
+    #[tokio::test(start_paused = true)]
+    async fn in_any_order_the_bound_holds_no_wake_is_lost_and_nothing_leaks() {
+        type Get<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Conn>> + 'a>>;
+        for seed in 1..=400 {
+            let mut rng = Rng(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
+            let max = 1 + rng.below(4);
+            let pool = Arc::new(Pool::default());
+            let places = Places::new(max, W);
+            // Each call waiting, oldest first, with its deadline; the
+            // connections in use; each old process with when it stops
+            // counting.
+            let mut calls: VecDeque<(Instant, Get<'_>)> = VecDeque::new();
+            let mut used: Vec<Conn> = Vec::new();
+            let mut ending: Vec<(Instant, Arc<Place>)> = Vec::new();
+            for step in 0..120 {
+                let now = Instant::now();
+                match rng.below(8) {
+                    0 | 1 => {
+                        let deadline = after(W / 4 * (1 + rng.below(8) as u32));
+                        let mut get: Get<'_> = Box::pin(pool.get(&places, deadline));
+                        // It takes its place in the queue.
+                        match tokio::time::timeout(Duration::ZERO, get.as_mut()).await {
+                            Ok(got) => used.push(got.unwrap()),
+                            Err(_) => calls.push_back((deadline, get)),
+                        }
+                    }
+                    2 | 3 if !used.is_empty() => {
+                        let conn = used.swap_remove(rng.below(used.len()));
+                        places.give(pool.returned(conn));
+                    }
+                    4 if !used.is_empty() => {
+                        // Out of the pool, its process slow to end.
+                        let conn = used.swap_remove(rng.below(used.len()));
+                        ending.push((now + W, Arc::clone(conn.slot.place().unwrap())));
+                        drop(conn);
+                    }
+                    5 if !ending.is_empty() => {
+                        ending.swap_remove(rng.below(ending.len()));
+                    }
+                    6 if !calls.is_empty() => {
+                        // Dropped, perhaps with something handed to it.
+                        calls.remove(rng.below(calls.len()));
+                    }
+                    _ => tokio::time::advance(W / 8).await,
+                }
+                // Sometimes two things happen before any call runs.
+                if rng.below(3) == 0 {
+                    continue;
+                }
+                // Every call that can go on has, in order: each poll may
+                // wake the next one.
+                let now = Instant::now();
+                let mut served = true;
+                while std::mem::take(&mut served) {
+                    let mut i = 0;
+                    while i < calls.len() {
+                        let (deadline, get) = &mut calls[i];
+                        let got = tokio::time::timeout(Duration::ZERO, get.as_mut()).await;
+                        let Ok(got) = got else {
+                            i += 1;
+                            continue;
+                        };
+                        served = true;
+                        match got {
+                            Ok(conn) => {
+                                assert!(
+                                    i == 0 || *deadline <= now,
+                                    "{seed}/{step}: served before an older call"
+                                );
+                                used.push(conn);
+                            }
+                            Err(e) => {
+                                assert!(matches!(e, Error::PoolBusy), "{seed}/{step}: {e:?}");
+                                assert!(*deadline <= now, "{seed}/{step}: before its deadline");
+                            }
+                        }
+                        calls.remove(i);
+                    }
+                }
+                let idle = lock(&pool.idle).len();
+                let counted = ending.iter().filter(|(until, _)| *until > now).count();
+                let open = used.len() + idle + counted;
+                assert!(open <= max, "{seed}/{step}: {open} of {max}");
+                if let Some((deadline, _)) = calls.front() {
+                    assert!(*deadline > now, "{seed}/{step}: past its deadline");
+                    assert_eq!(open, max, "{seed}/{step}: a place free and a call waiting");
+                    assert_eq!(idle, 0, "{seed}/{step}: one idle and a call waiting");
+                }
+            }
+            drop(calls);
+            assert_eq!(lock(&places.back).waiting, 0);
+            assert!(lock(&places.back).given.is_empty());
+            drop((used, ending));
+            let idle = std::mem::take(&mut *lock(&pool.idle));
+            drop(idle);
+            assert!(
+                lock(&places.counts.state).taken.is_empty(),
+                "{seed}: leaked"
+            );
+        }
+    }
+
+    // covers: R-0643, R-0650
+    #[test]
+    fn a_return_on_another_thread_never_misses_a_call_that_begins_to_wait() {
+        // One connection and four threads: a call that finds it in use goes
+        // on only once it's given back, so with a wake lost it would wait
+        // the whole hour.
+        let hour = Duration::from_secs(3600);
+        let places = Arc::new(Places::new(1, hour));
+        let pool = Arc::new(Pool::default());
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (places, pool) = (Arc::clone(&places), Arc::clone(&pool));
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_time()
+                        .build()
+                        .unwrap();
+                    runtime.block_on(async {
+                        for i in 0..20_000 {
+                            let get = pool.get(&places, after(hour));
+                            if i % 7 == 0 {
+                                // Some are dropped as they wait.
+                                let mut get = std::pin::pin!(get);
+                                let first = std::future::poll_fn(|cx| {
+                                    std::task::Poll::Ready(get.as_mut().poll(cx))
+                                });
+                                if let std::task::Poll::Ready(got) = first.await {
+                                    places.give(pool.returned(got.unwrap()));
+                                }
+                                continue;
+                            }
+                            let got = tokio::time::timeout(Duration::from_secs(60), get).await;
+                            let conn = got.expect("a wake was lost").unwrap();
+                            places.give(pool.returned(conn));
+                        }
+                    });
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(lock(&pool.idle).len(), 1, "the one connection, idle");
+        assert_eq!(lock(&places.counts.state).taken.len(), 1);
     }
 }
