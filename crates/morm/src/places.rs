@@ -789,6 +789,48 @@ mod tests {
         assert_eq!(a.id, id);
     }
 
+    /// Runs its function as it's dropped.
+    struct AsItDrops(Option<Box<dyn FnOnce()>>);
+
+    impl Drop for AsItDrops {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+        }
+    }
+
+    // covers: R-0643, R-0650
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_begins_to_wait_just_as_a_connection_goes_idle_is_woken_for_it() {
+        use std::cell::{Cell, RefCell};
+        use std::task::{Context, Waker};
+        type Call = std::pin::Pin<Box<dyn Future<Output = Result<Got<()>>>>>;
+        // Leaked, since the connection that comes back holds the call.
+        let places: &'static Places<AsItDrops> = Box::leak(Box::new(Places::new(1, W)));
+        let idle: &'static Cell<bool> = Box::leak(Box::default());
+        let look = || idle.take().then(|| AsItDrops(None));
+        let Got::Place(_open) = places.take(after(W), look, |_| Some(())).await.unwrap() else {
+            panic!("a place");
+        };
+        let call: Call = Box::pin(places.take(after(W), look, |_| Some(())));
+        let call: &'static RefCell<Call> = Box::leak(Box::new(RefCell::new(call)));
+        // No call waits as the connection comes back. One begins to, and
+        // finds none idle, just before the connection goes with the idle ones.
+        places.give(AsItDrops(Some(Box::new(|| {
+            let mut call = call.borrow_mut();
+            let first = call.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            assert!(first.is_pending());
+            idle.set(true);
+        }))));
+        let mut call = call.borrow_mut();
+        let got = call.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(
+            matches!(got, std::task::Poll::Ready(Ok(Got::Back(())))),
+            "its wake was lost"
+        );
+    }
+
     /// A small random generator, the same numbers for the same seed.
     struct Rng(u64);
 
