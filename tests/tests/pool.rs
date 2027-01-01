@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use morm::{Db, Error};
 use morm_core::warn::Capture;
 use morm_tests::session;
+use morm_tests::wait::{self, Gate, HANG};
 use morm_tests::{connect, connect_to, endpoints, restart_server, second_socket, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
@@ -134,33 +135,52 @@ async fn select_1(db: &Db) -> morm::Result<()> {
 }
 
 /// The backend pids of `n` connections busy at once, sorted: `n`
-/// statements run together, each holding its connection a while.
+/// statements run together, none ending before all are running.
 async fn pids(db: &Db, n: usize) -> Vec<i32> {
-    let mut pids: Vec<i32> = futures_util::future::join_all(
-        (0..n).map(|_| value(db, "SELECT pg_backend_pid() FROM pg_sleep(0.3)")),
-    )
-    .await
-    .into_iter()
-    .map(|p| p.parse().unwrap())
-    .collect();
+    let sql = format!("SELECT pg_backend_pid() FROM {}", Gate::WAIT);
+    let calls = futures_util::future::join_all((0..n).map(|_| value(db, &sql)));
+    let mut pids: Vec<i32> = Gate::new(connect().await)
+        .together(n, calls)
+        .await
+        .into_iter()
+        .map(|p| p.parse().unwrap())
+        .collect();
     pids.sort_unstable();
     pids
 }
 
-/// Keeps `n` connections busy for `secs` seconds, each in a task of its
-/// own, and waits until the pool counts them busy.
-async fn busy(db: &Arc<Db>, n: usize, secs: f64) -> Vec<tokio::task::JoinHandle<()>> {
-    let before = db.pool_stats().busy;
+/// Connections kept busy until [`Busy::end`].
+struct Busy {
+    gate: Gate,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// Keeps `n` connections busy, each with a statement in a task of its own,
+/// and returns once all `n` statements run.
+async fn busy(db: &Arc<Db>, n: usize) -> Busy {
+    let gate = Gate::new(connect().await);
+    gate.close().await;
     let tasks = (0..n)
         .map(|_| {
             let db = Arc::clone(db);
             tokio::spawn(async move {
-                run(&db, &format!("SELECT pg_sleep({secs})")).await.unwrap();
+                let sql = format!("SELECT 1 FROM {}", Gate::WAIT);
+                run(&db, &sql).await.unwrap();
             })
         })
         .collect();
-    until(db, Duration::from_secs(5), |s| s.busy >= before + n).await;
-    tasks
+    gate.reached(n).await;
+    Busy { gate, tasks }
+}
+
+impl Busy {
+    /// Lets the statements end, and waits until each connection is back.
+    async fn end(self) {
+        self.gate.open().await;
+        for task in self.tasks {
+            task.await.unwrap();
+        }
+    }
 }
 
 async fn one(client: &Client, sql: &str) -> String {
@@ -189,16 +209,13 @@ async fn budget(processes: u32) -> (u32, String) {
     )
 }
 
-/// Waits up to `limit` for `done` to hold of the pool's stats.
-async fn until(db: &Db, limit: Duration, done: impl Fn(&morm::PoolStats) -> bool) -> Duration {
+/// Waits for `done` to hold of the pool's stats.
+async fn until(db: &Db, done: impl Fn(&morm::PoolStats) -> bool) {
     let start = Instant::now();
-    loop {
-        if done(&db.pool_stats()) {
-            return start.elapsed();
-        }
+    while !done(&db.pool_stats()) {
         assert!(
-            start.elapsed() < limit,
-            "the pool didn't get there in {limit:?}: {:?}",
+            start.elapsed() < HANG,
+            "the pool didn't get there in {HANG:?}: {:?}",
             db.pool_stats()
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -206,7 +223,7 @@ async fn until(db: &Db, limit: Duration, done: impl Fn(&morm::PoolStats) -> bool
 }
 
 /// Runs `SELECT 1 FROM pg_sleep(0.02)` from `tasks` tasks at once, `each`
-/// times each, so the pool has to grow.
+/// times each.
 async fn load(db: &Arc<Db>, tasks: usize, each: usize) {
     let mut running = Vec::new();
     for _ in 0..tasks {
@@ -232,48 +249,44 @@ async fn select_1_through_every_pool_type_grows_shrinks_survives_a_restart_and_k
     let mut s = scene().await;
     s.file(&database(
         "\n[server]\ncores = 1\n\n[pool]\nidle_timeout = \"400ms\"\nlast_idle_timeout = \
-         \"1200ms\"\n\n[pools.jobs]\nmax = 6\n\n[pools.replica]\nread_only = true\nmax = 4\n",
+         \"1200ms\"\nwait_timeout = \"60s\"\n\n[pools.jobs]\nmax = 6\n\n[pools.replica]\nread_only = true\nmax = 4\n",
     ));
     // Everything goes through db: the default pool, a named profile, a pool
     // opened beside another, and one set in code.
-    let default = Arc::new(Db::connect().await.unwrap());
-    let jobs = Arc::new(Db::connect_as("jobs").await.unwrap());
-    let replica = Arc::new(default.pool("replica").await.unwrap());
-    let coded = Arc::new(
-        Db::options()
-            .min(1)
-            .max(8)
-            .connect_to(&url())
-            .await
-            .unwrap(),
-    );
+    // Each starts warm, looked at as it opens, before its idle_timeout.
+    let warm = |name: &str, db: Db, limits: (u32, u32)| {
+        assert_eq!(db.__limits(), limits, "{name}");
+        let size = db.pool_stats().size;
+        assert_eq!(size, limits.0 as usize, "{name}: the warm start");
+        Arc::new(db)
+    };
+    let default = warm("default", Db::connect().await.unwrap(), (2, 20));
+    let jobs = warm("jobs", Db::connect_as("jobs").await.unwrap(), (1, 6));
+    let replica = warm("replica", default.pool("replica").await.unwrap(), (1, 4));
+    let options = Db::options().min(1).max(8);
+    let coded = warm("coded", options.connect_to(&url()).await.unwrap(), (1, 8));
     let pools = [
         ("default", &default, (2, 20)),
         ("jobs", &jobs, (1, 6)),
         ("replica", &replica, (1, 4)),
         ("coded", &coded, (1, 8)),
     ];
-    for (name, db, limits) in &pools {
-        assert_eq!(db.__limits(), *limits, "{name}");
-        assert_eq!(
-            db.pool_stats().size,
-            limits.0 as usize,
-            "{name}: the warm start"
-        );
-    }
     // Under load each grows past min, never past max.
     for (name, db, (min, max)) in &pools {
-        load(db, 24, 4).await;
+        let busy = busy(db, *min as usize + 1).await;
         let stats = db.pool_stats();
         assert!(stats.size > *min as usize, "{name} grew: {stats:?}");
+        busy.end().await;
+        load(db, 24, 4).await;
+        let stats = db.pool_stats();
         assert!(stats.size <= *max as usize, "{name}: {stats:?}");
         assert_eq!(stats.busy, 0, "{name}: {stats:?}");
         assert!(stats.wait_time > Duration::ZERO, "{name}: {stats:?}");
     }
     // Idle, each shrinks to 1, then to 0, and opens again on demand.
     for (name, db, _) in &pools {
-        until(db, Duration::from_secs(10), |s| s.size <= 1).await;
-        until(db, Duration::from_secs(10), |s| s.size == 0).await;
+        until(db, |s| s.size <= 1).await;
+        until(db, |s| s.size == 0).await;
         select_1(db).await.unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(db.pool_stats().size, 1, "{name}");
     }
@@ -287,7 +300,7 @@ async fn select_1_through_every_pool_type_grows_shrinks_survives_a_restart_and_k
         while let Err(e) = select_1(db).await {
             failures += 1;
             assert!(
-                start.elapsed() < Duration::from_secs(60),
+                start.elapsed() < HANG,
                 "{name} didn't recover after the restart: {e}"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -320,34 +333,51 @@ async fn select_1_through_every_pool_type_grows_shrinks_survives_a_restart_and_k
 #[tokio::test]
 async fn the_pool_starts_warm_grows_on_demand_and_shrinks_to_1_then_0_when_idle() {
     let mut s = scene().await;
-    s.file(&database(
-        "\n[pool]\nmin = 3\nmax = 10\nidle_timeout = \"300ms\"\nlast_idle_timeout = \"1s\"\n",
-    ));
+    s.file(&database("\n[pool]\nmin = 3\nmax = 10\n"));
     let db = Db::connect().await.unwrap();
     let stats = db.pool_stats();
     assert_eq!((stats.size, stats.idle, stats.busy), (3, 3, 0), "{stats:?}");
-    // Seven at once: it grows to 7.
-    let warm = pids(&db, 3).await;
+    // Seven at once: it grows to 7, and keeps them.
     let db = Arc::new(db);
-    let held = busy(&db, 7, 1.0).await;
+    let seven = busy(&db, 7).await;
     let stats = db.pool_stats();
     assert_eq!((stats.size, stats.busy, stats.idle), (7, 7, 0), "{stats:?}");
-    for task in held {
-        task.await.unwrap();
-    }
-    let released = Instant::now();
+    seven.end().await;
     assert_eq!(db.pool_stats().idle, 7);
-    // Idle connections close down to 1 after idle_timeout, and the last one
-    // after last_idle_timeout: min isn't a floor.
-    until(&db, Duration::from_secs(5), |s| s.size == 1).await;
+    drop(db);
+    // Idle connections close down to 1 after idle_timeout. last_idle_timeout
+    // is far off, so nothing else closes them, and the last one stays.
+    s.file(&database(
+        "\n[pool]\nmin = 3\nmax = 10\nidle_timeout = \"300ms\"\nlast_idle_timeout = \"1h\"\n",
+    ));
+    let db = Arc::new(Db::connect().await.unwrap());
+    let seven = busy(&db, 7).await;
+    let released = Instant::now();
+    seven.end().await;
+    until(&db, |s| s.size == 1).await;
     let to_one = released.elapsed();
-    until(&db, Duration::from_secs(5), |s| s.size == 0).await;
-    let to_zero = released.elapsed();
     assert!(to_one >= Duration::from_millis(300), "{to_one:?}");
-    assert!(to_one < Duration::from_secs(1), "{to_one:?}");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(db.pool_stats().size, 1, "the last one stays");
+    drop(db);
+    // The last one closes after last_idle_timeout: min isn't a floor.
+    s.file(&database(
+        "application_name = \"morm_pool_last\"\n\n[pool]\nmin = 1\nmax = 10\nidle_timeout = \
+         \"300ms\"\nlast_idle_timeout = \"1s\"\n",
+    ));
+    let admin = connect().await;
+    let opening = Instant::now();
+    let db = Db::connect().await.unwrap();
+    let warm = pid(&db).await;
+    until(&db, |s| s.size == 0).await;
+    let to_zero = opening.elapsed();
     assert!(to_zero >= Duration::from_secs(1), "{to_zero:?}");
+    wait::until("the last backend gone", async || {
+        backends(&admin, "morm_pool_last").await.is_empty()
+    })
+    .await;
     // The first query after the idle period opens a new connection.
-    assert!(!warm.contains(&pid(&db).await));
+    assert_ne!(pid(&db).await, warm);
     assert_eq!(db.pool_stats().size, 1);
 }
 
@@ -468,10 +498,11 @@ async fn max_queries_and_max_lifetime_replace_a_connection_only_when_it_returns(
     // max_lifetime: a connection older than it finishes its work and is
     // replaced as it returns.
     s.file(&database(
-        "\n[pool]\nmin = 1\nmax = 1\nmax_lifetime = \"300ms\"\n",
+        "application_name = \"morm_pool_lifetime\"\n\n[pool]\nmin = 1\nmax = 1\nmax_lifetime = \
+         \"300ms\"\n",
     ));
     let db = Db::connect().await.unwrap();
-    let first = pid(&db).await;
+    let first = backends(&connect().await, "morm_pool_lifetime").await[0];
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(pid(&db).await, first, "past its lifetime, still working");
     assert_ne!(pid(&db).await, first);
@@ -498,16 +529,27 @@ async fn recycle_when_replaces_a_connection_as_it_returns() {
     // Its second query isn't interrupted; the rule replaces it as it returns.
     assert_eq!(pid(&db).await, first);
     assert_ne!(pid(&db).await, first);
-    // By age too.
+    // By age too: a young one stays ...
     let db = Db::options()
-        .recycle_when(|c| c.age >= Duration::from_millis(200))
+        .recycle_when(|c| c.age >= Duration::from_hours(1))
         .connect()
         .await
         .unwrap();
     let first = pid(&db).await;
     assert_eq!(pid(&db).await, first);
+    drop(db);
+    // ... and an old one is replaced, checked only as it returns: its first
+    // query, after the wait, still runs on it.
+    s.file(&database(
+        "application_name = \"morm_pool_age\"\n\n[pool]\nmin = 1\nmax = 1\n",
+    ));
+    let db = Db::options()
+        .recycle_when(|c| c.age >= Duration::from_millis(200))
+        .connect()
+        .await
+        .unwrap();
+    let first = backends(&connect().await, "morm_pool_age").await[0];
     tokio::time::sleep(Duration::from_millis(250)).await;
-    // Checked only as it returns: the query after the wait still runs on it.
     assert_eq!(pid(&db).await, first);
     assert_ne!(pid(&db).await, first);
 }
@@ -523,22 +565,39 @@ async fn a_wait_past_wait_timeout_is_pool_busy_and_pool_stats_shows_the_wait() {
         "\n[pool]\nmin = 1\nmax = 1\nwait_timeout = \"300ms\"\n",
     ));
     let db = Arc::new(Db::connect().await.unwrap());
-    let held = busy(&db, 1, 0.55).await;
+    let held = busy(&db, 1).await;
     let start = Instant::now();
     assert!(matches!(run(&db, "SELECT 1").await, Err(Error::PoolBusy)));
     let waited = start.elapsed();
     assert!(waited >= Duration::from_millis(300), "{waited:?}");
-    assert!(waited < Duration::from_secs(3), "{waited:?}");
     let after_busy = db.pool_stats().wait_time;
     assert!(after_busy >= Duration::from_millis(300), "{after_busy:?}");
+    // And no longer than that, on tokio's clock stopped: it only moves when
+    // nothing can run, to the next timer, so a slow machine adds nothing.
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    assert!(matches!(run(&db, "SELECT 1").await, Err(Error::PoolBusy)));
+    let waited = start.elapsed();
+    tokio::time::resume();
+    assert!(
+        (Duration::from_millis(300)..Duration::from_millis(310)).contains(&waited),
+        "{waited:?}"
+    );
+    held.end().await;
+    drop(db);
     // A waiter shows in the stats, and gets the connection when it's freed.
+    s.file(&database(
+        "\n[pool]\nmin = 1\nmax = 1\nwait_timeout = \"60s\"\n",
+    ));
+    let db = Arc::new(Db::connect().await.unwrap());
+    let held = busy(&db, 1).await;
     let waiter = {
         let db = Arc::clone(&db);
         tokio::spawn(async move { pid(&db).await })
     };
     let s1 = db.pool_stats();
     let wait_start = Instant::now();
-    until(&db, Duration::from_secs(2), |s| s.waiting == 1).await;
+    until(&db, |s| s.waiting == 1).await;
     let stats = db.pool_stats();
     assert_eq!(
         (stats.busy, stats.idle, stats.waiting, stats.size),
@@ -546,9 +605,7 @@ async fn a_wait_past_wait_timeout_is_pool_busy_and_pool_stats_shows_the_wait() {
         "{stats:?}"
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
-    for task in held {
-        task.await.unwrap();
-    }
+    held.end().await;
     waiter.await.unwrap();
     let stats = db.pool_stats();
     assert_eq!(
@@ -574,37 +631,32 @@ async fn a_wait_past_wait_timeout_is_pool_busy_and_pool_stats_shows_the_wait() {
 #[tokio::test]
 async fn each_query_holds_only_its_own_connection() {
     let mut s = scene().await;
-    s.file(&database("\n[pool]\nmin = 1\nmax = 3\n"));
+    s.file(&database(
+        "\n[pool]\nmin = 1\nmax = 3\nwait_timeout = \"60s\"\n",
+    ));
     let db = Arc::new(Db::connect().await.unwrap());
     let admin = connect().await;
+    // Far longer than the whole test may take.
+    let sleep = "SELECT pg_sleep(600)";
     // One slow query holds only its own connection: quick ones go on.
     let slow = {
         let db = Arc::clone(&db);
         tokio::spawn(async move {
             let pid = pid(&db).await;
-            (pid, run(&db, "SELECT pg_sleep(30)").await)
+            (pid, run(&db, sleep).await)
         })
     };
-    until(&db, Duration::from_secs(5), |s| s.busy == 1).await;
-    let start = Instant::now();
+    wait::sleeping(&admin, sleep).await;
     for _ in 0..20 {
         select_1(&db).await.unwrap();
     }
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!slow.is_finished(), "the slow one still runs");
     // A dropped connection fails only its own request.
-    let mut slow_pid = String::new();
-    for _ in 0..200 {
-        slow_pid = one(
-            &admin,
-            "select coalesce(max(pid), 0) from pg_stat_activity \
-             where query = 'SELECT pg_sleep(30)' and state = 'active'",
-        )
-        .await;
-        if slow_pid != "0" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let slow_pid = one(
+        &admin,
+        &format!("select pid from pg_stat_activity where query = '{sleep}' and state = 'active'"),
+    )
+    .await;
     simple_rows(&admin, &format!("select pg_terminate_backend({slow_pid})")).await;
     let (seen, result) = slow.await.unwrap();
     assert_eq!(seen.to_string(), slow_pid);
@@ -616,34 +668,23 @@ async fn each_query_holds_only_its_own_connection() {
     for _ in 0..5 {
         select_1(&db).await.unwrap();
     }
-    // A timeout works normally: the request it ends gives up its
+    // A timeout works normally: the request it ends, here as soon as its
+    // statement runs, gives up its
     // connection, which is cancelled and closed, not handed on still running.
     let timed_out = pid(&db).await;
-    let late =
-        tokio::time::timeout(Duration::from_millis(200), run(&db, "SELECT pg_sleep(30)")).await;
-    assert!(late.is_err(), "timed out");
-    let start = Instant::now();
+    wait::dropped_once(run(&db, sleep), wait::sleeping(&admin, sleep)).await;
+    // All three slots come back while the sleep would still run.
     assert!(!pids(&db, 3).await.contains(&timed_out));
-    assert!(start.elapsed() < Duration::from_secs(5));
-    let gone = backend_gone(&admin, timed_out, Duration::from_secs(5)).await;
-    assert!(gone < Duration::from_secs(5), "{gone:?}");
+    backend_gone(&admin, timed_out).await;
 }
 
-/// Waits up to `limit` until the backend `pid` has ended, and returns how
-/// long that took.
-async fn backend_gone(admin: &Client, pid: i32, limit: Duration) -> Duration {
-    let start = Instant::now();
-    loop {
-        let sql = format!("select count(*) from pg_stat_activity where pid = {pid}");
-        if one(admin, &sql).await == "0" {
-            return start.elapsed();
-        }
-        assert!(
-            start.elapsed() < limit,
-            "backend {pid} still there after {limit:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+/// Waits until the backend `pid` has ended.
+async fn backend_gone(admin: &Client, pid: i32) {
+    let sql = format!("select count(*) from pg_stat_activity where pid = {pid}");
+    wait::until(&format!("backend {pid} gone"), async || {
+        one(admin, &sql).await == "0"
+    })
+    .await;
 }
 
 // covers: R-0629, R-0633, R-0650, T-0043
@@ -651,63 +692,56 @@ async fn backend_gone(admin: &Client, pid: i32, limit: Duration) -> Duration {
 async fn requests_dropped_mid_statement_are_cancelled_and_never_put_the_pool_over_max() {
     let mut s = scene().await;
     s.file(&database(
-        "application_name = \"morm_pool_drops\"\n\n[pool]\nmin = 1\nmax = 2\n",
+        "application_name = \"morm_pool_drops\"\n\n[pool]\nmin = 1\nmax = 2\nwait_timeout = \"60s\"\n",
     ));
     let db = Arc::new(Db::connect().await.unwrap());
     let admin = connect().await;
     let ours = "select count(*) from pg_stat_activity where application_name = 'morm_pool_drops'";
-    // Two tasks at once, each dropping four requests inside pg_sleep(30),
-    // as a timeout does.
-    let mut tasks = Vec::new();
-    for _ in 0..2 {
-        let db = Arc::clone(&db);
-        tasks.push(tokio::spawn(async move {
-            for _ in 0..4 {
-                let late = tokio::time::timeout(
-                    Duration::from_millis(300),
-                    run(&db, "SELECT pg_sleep(30)"),
-                )
-                .await;
-                assert!(late.is_err(), "timed out inside pg_sleep");
-            }
-        }));
-    }
+    // Two tasks at once, each dropping four requests inside pg_sleep(600),
+    // as a timeout does, once the backends were counted while it runs.
+    let samples = std::cell::Cell::new(0_u32);
+    let (db_ref, samples_ref) = (&db, &samples);
+    let dropping = futures_util::future::join_all((0..2).map(|task| async move {
+        let watcher = connect().await;
+        for i in 0..4 {
+            let sql = format!("SELECT pg_sleep(600) AS dropped_{task}_{i}");
+            wait::dropped_once(run(db_ref, &sql), async {
+                wait::sleeping(&watcher, &sql).await;
+                let running = samples_ref.get();
+                while samples_ref.get() < running + 2 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await;
+        }
+    }));
+    let mut dropping = std::pin::pin!(dropping);
     // The server never has more of the pool's connections than max, nor
     // does the pool count more, while the dropped ones close.
     let mut most = 0;
-    let mut samples = 0;
-    while !tasks.iter().all(|t| t.is_finished()) {
+    loop {
         let now: u32 = one(&admin, ours).await.parse().unwrap();
         most = most.max(now);
-        samples += 1;
+        samples.set(samples.get() + 1);
         assert!(db.pool_stats().size <= 2, "{:?}", db.pool_stats());
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    for task in tasks {
-        task.await.unwrap();
-    }
-    assert!(most <= 2, "{most} server connections for a pool of max 2");
-    assert!(samples > 10, "{samples} samples");
-    // The cancelled statements end: no pg_sleep(30) is left running, well
-    // before its 30 seconds.
-    let start = Instant::now();
-    loop {
-        let left = one(
-            &admin,
-            "select count(*) from pg_stat_activity where application_name = 'morm_pool_drops' \
-             and query = 'SELECT pg_sleep(30)' and state = 'active'",
-        )
-        .await;
-        if left == "0" {
+        let five_ms = Duration::from_millis(5);
+        if tokio::time::timeout(five_ms, &mut dropping).await.is_ok() {
             break;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "{left} cancelled statements still running"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    until(&db, Duration::from_secs(5), |s| s.busy == 0).await;
+    assert!(most <= 2, "{most} server connections for a pool of max 2");
+    // The cancelled statements end: no pg_sleep(600) is left running.
+    wait::until("the cancelled statements ended", async || {
+        one(
+            &admin,
+            "select count(*) from pg_stat_activity where application_name = 'morm_pool_drops' \
+             and query like 'SELECT pg_sleep(600)%' and state = 'active'",
+        )
+        .await
+            == "0"
+    })
+    .await;
+    until(&db, |s| s.busy == 0).await;
     let now: u32 = one(&admin, ours).await.parse().unwrap();
     assert!(now <= 2, "{now}");
     // The pool works on.
@@ -760,23 +794,17 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
         .unwrap();
     assert_eq!(old.__limits(), (2, per_process));
     let stuck = pid(&old).await;
-    let late =
-        tokio::time::timeout(Duration::from_millis(300), run(&old, &deaf_to_cancels(key))).await;
-    assert!(late.is_err(), "timed out");
-    until(&old, Duration::from_secs(5), |s| s.busy == 1 && s.idle == 1).await;
+    let deaf = deaf_to_cancels(key);
+    wait::dropped_once(run(&old, &deaf), wait::sleeping(&admin, &deaf)).await;
+    until(&old, |s| s.busy == 1 && s.idle == 1).await;
     assert_eq!(backends(&admin, app).await.len(), 2);
     // Closed, its idle connection closes at once; the one still closing
     // stays, and so does the pool's share of the budget.
     drop(old);
-    let start = Instant::now();
-    while backends(&admin, app).await != [stuck] {
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            backends(&admin, app).await
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait::until("only the stuck backend left", async || {
+        backends(&admin, app).await == [stuck]
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(backends(&admin, app).await, [stuck], "still closing");
     // So a pool opened next finds the budget used: it keeps 1 connection over
@@ -810,20 +838,14 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
     // connection closes in the background, and its backend leaves
     // pg_stat_activity only once the server has read the Terminate, so wait
     // for it (review 2's S12-13).
-    let start = Instant::now();
-    while backends(&admin, app).await.len() != 2 {
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            backends(&admin, app).await
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait::until("two backends left", async || {
+        backends(&admin, app).await.len() == 2
+    })
+    .await;
     // Once the statement can end, the connection closes and the share goes
     // back: a pool opened then gets the whole budget but the next pool's 1.
     simple_rows(&admin, &format!("select pg_advisory_unlock({key})")).await;
-    let gone = backend_gone(&admin, stuck, Duration::from_secs(10)).await;
-    assert!(gone < Duration::from_secs(10), "{gone:?}");
+    backend_gone(&admin, stuck).await;
     let start = Instant::now();
     loop {
         let capture = Capture::start();
@@ -842,7 +864,7 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
                 break;
             }
             // The cancel task may not have seen the connection end yet.
-            _ => assert!(start.elapsed() < Duration::from_secs(5), "{warnings:?}"),
+            _ => assert!(start.elapsed() < HANG, "{warnings:?}"),
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -1230,7 +1252,7 @@ async fn too_many_clients_is_retried_with_a_backoff_before_the_error() {
     let e = endpoints();
     s.file(&format!(
         "[database]\nhost = \"{}\"\nport = {}\nuser = \"morm_pool_limited\"\nname = \
-         \"postgres\"\n\n[pool]\nmin = 1\nmax = 2\nwait_timeout = \"3s\"\n",
+         \"postgres\"\n\n[pool]\nmin = 1\nmax = 2\nwait_timeout = \"60s\"\n",
         e.socket.0.display(),
         e.socket.1
     ));
@@ -1283,38 +1305,38 @@ async fn too_many_clients_is_retried_with_a_backoff_before_the_error() {
 // ---------------------------------------------------------------------------
 // Failover and the health check.
 
-/// Sets or resets `default_transaction_read_only` on a server with ALTER
-/// SYSTEM, and waits until a new session sees it.
-async fn read_only(admin: &Client, on: bool) {
+/// Sets or resets `default_transaction_read_only` on the server at `dsn`
+/// with ALTER SYSTEM, and waits until a new session has it: the postmaster
+/// has then read its configuration again and told every session to, which
+/// each does before its next statement.
+async fn read_only(dsn: &str, on: bool) {
     let sql = if on {
         "alter system set default_transaction_read_only = on"
     } else {
         "alter system reset default_transaction_read_only"
     };
-    simple_rows(admin, sql).await;
-    simple_rows(admin, "select pg_reload_conf()").await;
+    let admin = connect_to(dsn).await;
+    simple_rows(&admin, sql).await;
+    simple_rows(&admin, "select pg_reload_conf()").await;
     let want = if on { "on" } else { "off" };
-    for _ in 0..200 {
-        // The reload reaches each session as a signal; a new one reads the
-        // file at start.
-        if one(admin, "show default_transaction_read_only").await == want {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("default_transaction_read_only didn't become {want}");
+    wait::until(
+        &format!("default_transaction_read_only = {want}"),
+        async || {
+            let new = connect_to(dsn).await;
+            one(&new, "show default_transaction_read_only").await == want
+        },
+    )
+    .await;
 }
 
-/// A client on the second server, by its socket.
-async fn second_admin() -> Client {
+/// The second server, by its socket.
+fn second_dsn() -> String {
     let (dir, port) = second_socket();
-    connect_to(&format!(
+    format!(
         "host={} port={port} user={} dbname=postgres",
         dir.display(),
         endpoints().user
-    ))
-    .await
+    )
 }
 
 // covers: T-0065, R-0642
@@ -1352,8 +1374,9 @@ async fn a_connection_that_returns_25006_or_an_admin_shutdown_is_discarded() {
     // An admin shutdown while checked out, under a running statement: the
     // statement fails, and the connection is discarded.
     let first = pid(&db).await;
-    let (slow, ()) = tokio::join!(run(&db, "SELECT pg_sleep(5)"), async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+    let sleep = "SELECT pg_sleep(600)";
+    let (slow, ()) = tokio::join!(run(&db, sleep), async {
+        wait::sleeping(&admin, sleep).await;
         simple_rows(&admin, &format!("select pg_terminate_backend({first})")).await;
     });
     assert!(slow.is_err());
@@ -1377,9 +1400,10 @@ async fn after_a_primary_switch_replacements_find_the_new_primary() {
         e.user
     ));
     let target = connect().await;
-    let second = second_admin().await;
-    read_only(&target, false).await;
-    read_only(&second, true).await;
+    let second = connect_to(&second_dsn()).await;
+    let (target_dsn, second_dsn) = (&morm_tests::target().dsn, &second_dsn());
+    read_only(target_dsn, false).await;
+    read_only(second_dsn, true).await;
     let on_target = one(
         &target,
         "select extract(epoch from pg_postmaster_start_time())::text",
@@ -1401,8 +1425,8 @@ async fn after_a_primary_switch_replacements_find_the_new_primary() {
         on_target
     );
     // The switch: the target becomes read-only and the second writable.
-    read_only(&second, false).await;
-    read_only(&target, true).await;
+    read_only(second_dsn, false).await;
+    read_only(target_dsn, true).await;
     let e = run(&db, "CREATE TEMP TABLE morm_pool_t ()")
         .await
         .unwrap_err();
@@ -1417,8 +1441,8 @@ async fn after_a_primary_switch_replacements_find_the_new_primary() {
         "the replacement opened on the new primary"
     );
     run(&db, "CREATE TEMP TABLE morm_pool_t ()").await.unwrap();
-    read_only(&target, false).await;
-    read_only(&second, false).await;
+    read_only(target_dsn, false).await;
+    read_only(second_dsn, false).await;
 }
 
 // covers: R-0626
@@ -1429,9 +1453,8 @@ async fn a_closed_connection_is_replaced_at_checkout_without_an_error() {
     let db = Db::connect().await.unwrap();
     let admin = connect().await;
     let first = pid(&db).await;
-    simple_rows(&admin, &format!("select pg_terminate_backend({first})")).await;
-    // The driver sees the server close it.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // And the driver sees the server close it.
+    wait::end_backend(&admin, first).await;
     assert_ne!(pid(&db).await, first);
 }
 
