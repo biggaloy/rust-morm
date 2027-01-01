@@ -226,7 +226,7 @@ pub(crate) enum Free {
     /// As its user gave it back: dropping it puts it with the idle ones.
     Returned(Object<Manager>),
     /// Taken from the idle ones.
-    Idle(Box<Slot>),
+    Idle(Slot),
 }
 
 impl Free {
@@ -234,7 +234,7 @@ impl Free {
     fn slot(self) -> Slot {
         match self {
             Free::Returned(object) => Object::take(object),
-            Free::Idle(slot) => *slot,
+            Free::Idle(slot) => slot,
         }
     }
 }
@@ -245,7 +245,7 @@ impl Manager {
         let pool = self.core.get()?.upgrade()?;
         let mut found = false;
         let mut out = pool.retain(|_, _| std::mem::replace(&mut found, true));
-        out.removed.pop().map(|slot| Free::Idle(Box::new(slot)))
+        out.removed.pop().map(Free::Idle)
     }
 
     /// Whether a pooled connection can be handed out, or why it can't.

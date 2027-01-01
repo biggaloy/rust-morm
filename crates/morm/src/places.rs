@@ -228,7 +228,6 @@ impl<T> Places<T> {
     /// What there is now: a connection handed over, a place, or an idle
     /// connection. Otherwise when the first place still ending stops
     /// counting.
-    #[expect(clippy::type_complexity, reason = "one caller")]
     fn look<C>(
         &self,
         idle: &impl Fn() -> Option<T>,

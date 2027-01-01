@@ -824,9 +824,15 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(backends(&admin, app).await, [stuck], "still closing");
-    // So a pool opened next finds the budget used: it keeps 1 connection over
-    // it, loudly, and a further one is refused.
+    // So a pool opened next finds the budget used. It waits for the share to
+    // come back, its wait_timeout at most, then keeps 1 connection over the
+    // budget, loudly, and a further one is refused.
+    s.file(&format!(
+        "{}\n[pool]\nwait_timeout = \"500ms\"\n",
+        database(&format!("application_name = \"{app}\"\n"))
+    ));
     let capture = Capture::start();
+    let start = Instant::now();
     let next = Db::options()
         .min(per_process)
         .max(per_process)
@@ -834,11 +840,13 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
         .await
         .unwrap();
     assert_eq!(next.__limits(), (1, 1));
+    assert!(start.elapsed() >= Duration::from_millis(500));
     let warnings = capture.finish();
     assert!(
         warnings.iter().any(|w| w.starts_with(&format!(
             "pool keeps 1 connection over the connection budget ({why}, {per_process} used by \
-             other pools in this process)"
+             other pools in this process, {per_process} of them a closed pool's, whose last \
+             connections are still closing)"
         ))),
         "{warnings:?}"
     );

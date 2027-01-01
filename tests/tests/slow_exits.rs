@@ -4,11 +4,12 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use morm::{Cache, Db, Error};
+use morm_core::warn::Capture;
 use morm_tests::scene::{PLAIN, Scene, scene};
 use morm_tests::session;
 use morm_tests::wait::{self, Exit, Gate};
@@ -140,6 +141,47 @@ async fn begun(exits: &mut Vec<Exit>) -> Exit {
     })
     .await;
     exits.remove(found.unwrap())
+}
+
+/// Waits until a statement of `db`'s has made its table and stopped at
+/// `gate`, and holds its session's exit: the session is still in use.
+async fn in_use(s: &Scene, gate: &Gate) -> Exit {
+    gate.reached(1).await;
+    let pid = stopped(&s.client().await).await;
+    Exit::held(s.client().await, pid).await
+}
+
+/// The logins stopped at a lock on `pg_authid`, which each one reads.
+async fn logins(client: &Client) -> usize {
+    let sql = "SELECT count(*) FROM pg_locks WHERE relation = 1260 AND NOT granted";
+    morm_tests::simple_rows(client, sql).await[0]
+        .get(0)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// `[database]` and `[pool]` for `s`, with `connect_timeout` at `timeout`.
+fn config(s: &Scene, timeout: &str, pool: &str) -> String {
+    s.config(pool).replace(
+        "sslmode = ",
+        &format!("connect_timeout = \"{timeout}\"\nsslmode = "),
+    )
+}
+
+/// `processes` for a budget of `n` in each process, and the server's whole
+/// one.
+async fn processes(client: &Client, n: i64) -> i64 {
+    let sql = "SELECT current_setting('max_connections')::int \
+         - current_setting('superuser_reserved_connections')::int \
+         - coalesce(current_setting('reserved_connections', true), '0')::int - 5";
+    let whole: i64 = morm_tests::simple_rows(client, sql).await[0]
+        .get(0)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(whole / (whole / n), n, "a budget of {whole}");
+    whole / n
 }
 
 // covers: R-0981, T-0311
@@ -354,29 +396,32 @@ async fn a_connection_retired_at_a_limit_counts_until_its_process_has_ended() {
 #[tokio::test]
 async fn with_quick_exits_the_bound_holds_in_every_branch() {
     let s = setup("quick").await;
-    let db = s
-        .db("max = 4\nmin = 4\nmax_queries = 5\nstale_cooldown = \"60s\"\n")
-        .await;
+    let db = s.db("max = 4\nmin = 4\nmax_queries = 5\n").await;
     // Retired at a limit and by the replace action: never past max.
     let peak = Peak::watch(&s).await;
-    let calls = async |n: usize, sql: &str| {
+    let calls = async |db: &Db, n: usize, sql: &str| {
         futures_util::future::join_all((0..8).map(|_| async {
             for _ in 0..n {
-                let _ = session::query(&db, sql, &(), Cache::Statement).await;
+                let _ = session::query(db, sql, &(), Cache::Statement).await;
             }
         }))
         .await;
     };
     for _ in 0..10 {
-        calls(5, "SELECT 1").await;
+        calls(&db, 5, "SELECT 1").await;
         db.__raise_generation();
     }
     assert!(peak.end() <= 4, "max");
-    // And by stale sessions' replacements: never past max + 1.
+    drop(db);
+    let counter = s.client().await;
+    wait::until("the pool closed", async || count(&s, &counter).await == 0).await;
+    // And by stale sessions' replacements: never past max + 1. None reaches
+    // a limit, so each round finds old connections.
+    let db = s.db("max = 4\nmin = 4\nstale_cooldown = \"60s\"\n").await;
     let peak = Peak::watch(&s).await;
     let clock = session::stop_clock(&db);
     for _ in 0..10 {
-        calls(5, "SELECT f_bad()").await;
+        calls(&db, 5, "SELECT f_bad()").await;
         // The next epoch, in which every connection open now is old.
         clock.advance(Duration::from_secs(60));
     }
@@ -416,7 +461,8 @@ async fn an_exit_longer_than_wait_timeout_is_waited_for_no_longer() {
         .unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 1);
     wait::until("the extra given back", async || room(&db) == free).await;
-    assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
+    let after = start.elapsed();
+    assert!((wait..wait * 40).contains(&after), "{after:?}");
     assert!(exit.has_begun().await, "its process still on its way out");
     exit.let_go().await;
 }
@@ -469,14 +515,7 @@ async fn a_checkouts_waits_for_its_slot_and_for_an_old_process_are_one_wait_time
 async fn a_closed_pool_keeps_the_extra_and_its_share_until_the_old_process_has_ended() {
     let s = setup("closed").await;
     // A budget of 3 for this process.
-    let rows = morm_tests::simple_rows(
-        &s.client().await,
-        "SELECT (current_setting('max_connections')::int \
-         - current_setting('superuser_reserved_connections')::int \
-         - coalesce(current_setting('reserved_connections', true), '0')::int - 5) / 3",
-    )
-    .await;
-    let processes = rows[0].get(0).unwrap();
+    let processes = processes(&s.client().await, 3).await;
     let a = s
         .db(&format!(
             "max = 1\nprocesses = {processes}\nwait_timeout = \"60s\"\n\n[pools.b]\nmax = 1\nmin = 1\n"
@@ -514,6 +553,466 @@ async fn a_closed_pool_keeps_the_extra_and_its_share_until_the_old_process_has_e
     }
     wait::within("db.close()", b.close()).await;
     let r = wait::within("the waiting checkout", next).await;
+    assert!(matches!(r, Err(Error::PoolClosed)), "{r:?}");
+    exit.let_go().await;
+}
+
+// covers: R-0981, R-0650, T-0311
+#[tokio::test]
+async fn an_open_dropped_after_its_login_counts_for_wait_timeout_at_most() {
+    let s = setup("open_dropped").await;
+    let counter = s.client().await;
+    let wait = Duration::from_millis(500);
+    // In a pool that reaches several servers each new connection reads <n>
+    // before its call gets it, which a lock on pg_description stops.
+    let lock = s.client().await;
+    let close = "BEGIN; LOCK TABLE pg_catalog.pg_description IN ACCESS EXCLUSIVE MODE";
+    let db = s
+        .db("max = 1\nservers = \"several\"\nwait_timeout = \"500ms\"\n")
+        .await;
+    let old = pid(&db).await.unwrap();
+    db.__raise_generation();
+    morm_tests::simple_rows(&lock, close).await;
+    wait::dropped_once(pid(&db), wait::blocked(&counter)).await;
+    let start = Instant::now();
+    wait::until("the old process gone", async || {
+        count(&s, &counter).await == 1
+    })
+    .await;
+    // That open's process hasn't answered and doesn't: it still counts, and
+    // then no longer, and a call opens beside it.
+    {
+        let mut next = std::pin::pin!(async {
+            loop {
+                match pid(&db).await {
+                    Err(Error::PoolBusy) => {}
+                    r => break r,
+                }
+            }
+        });
+        tokio::select! {
+            r = &mut next => panic!("its read is stopped too: {r:?}"),
+            () = wait::until("a call past the stuck open", async || {
+                count(&s, &counter).await == 2
+            }) => {}
+        }
+        assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
+        morm_tests::simple_rows(&lock, "COMMIT").await;
+        assert_ne!(next.await.unwrap(), old);
+    }
+    drop(db);
+    // The same with the extra: a replacement's call dropped during that read.
+    let db = s
+        .db("max = 1\nservers = \"several\"\nwait_timeout = \"500ms\"\n\
+             stale_cooldown = \"60s\"\n")
+        .await;
+    let pause = morm::__private::pause_extra_open(&db);
+    let free = room(&db);
+    {
+        let mut call = Box::pin(session::query(&db, "SELECT f_bad()", &(), Cache::Statement));
+        tokio::select! {
+            r = &mut call => panic!("before its replacement opened: {r:?}"),
+            () = pause.reached() => {}
+        }
+        assert_eq!(room(&db), free - 1, "the extra taken");
+        morm_tests::simple_rows(&lock, close).await;
+        pause.release();
+        wait::dropped_once(call, wait::blocked(&counter)).await;
+    }
+    let start = Instant::now();
+    assert_eq!(room(&db), free - 1, "its process hasn't ended");
+    wait::until("the extra given back", async || room(&db) == free).await;
+    let after = start.elapsed();
+    assert!((wait..wait * 40).contains(&after), "{after:?}");
+    wait::blocked(&counter).await;
+    morm_tests::simple_rows(&lock, "COMMIT").await;
+    pid(&db).await.unwrap();
+}
+
+// covers: R-0981, R-0650, T-0311
+#[tokio::test]
+async fn a_login_cut_off_counts_until_its_process_has_ended() {
+    let s = setup("login").await;
+    let counter = s.client().await;
+    let lock = s.client().await;
+    let close = "BEGIN; LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE";
+    s.file(&config(
+        &s,
+        "300ms",
+        "max = 1\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n",
+    ));
+    let db = Db::connect().await.unwrap();
+    db.__raise_generation();
+    morm_tests::simple_rows(&lock, close).await;
+    // Cut off by connect_timeout: its server process is still in the login.
+    let r = pid(&db).await;
+    assert!(matches!(r, Err(Error::Connect(_))), "{r:?}");
+    assert_eq!(logins(&counter).await, 1);
+    // Calls after it wait for that process; none starts another.
+    let mut next = Box::pin(pid(&db));
+    for _ in 0..3 {
+        let r = tokio::time::timeout(Duration::from_millis(400), pid(&db)).await;
+        assert!(r.is_err(), "{r:?}");
+    }
+    still_waits("a call after it", next.as_mut()).await;
+    assert_eq!(logins(&counter).await, 1, "max");
+    // It ends once it can go on, its socket closed on morm's side.
+    morm_tests::simple_rows(&lock, "COMMIT").await;
+    wait::within("the next call", next).await.unwrap();
+    drop(db);
+    // Cut off as its call is dropped: a checkout's, then a replacement's,
+    // which has the extra.
+    s.file(&config(
+        &s,
+        "60s",
+        "max = 1\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n",
+    ));
+    let db = Db::connect().await.unwrap();
+    db.__raise_generation();
+    morm_tests::simple_rows(&lock, close).await;
+    let begun = || wait::until("a login stopped", async || logins(&counter).await == 1);
+    wait::dropped_once(pid(&db), begun()).await;
+    let mut next = Box::pin(pid(&db));
+    still_waits("a call after it", next.as_mut()).await;
+    assert_eq!(logins(&counter).await, 1, "max");
+    morm_tests::simple_rows(&lock, "COMMIT").await;
+    wait::within("the next call", next).await.unwrap();
+    let pause = morm::__private::pause_extra_open(&db);
+    let free = room(&db);
+    {
+        let mut call = Box::pin(session::query(&db, "SELECT f_bad()", &(), Cache::Statement));
+        tokio::select! {
+            r = &mut call => panic!("before its replacement opened: {r:?}"),
+            () = pause.reached() => {}
+        }
+        morm_tests::simple_rows(&lock, close).await;
+        pause.release();
+        wait::dropped_once(call, begun()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(room(&db), free - 1, "the extra's process is in its login");
+    morm_tests::simple_rows(&lock, "COMMIT").await;
+    wait::until("the extra given back", async || room(&db) == free).await;
+}
+
+// covers: R-0643, R-0650, R-0637, T-0311
+#[tokio::test]
+async fn a_checkout_waiting_for_an_old_process_takes_a_connection_that_comes_back() {
+    let s = setup("comes_back").await;
+    // Four old processes slow to exit, one of which ends: its successor
+    // serves all four calls, one after another.
+    let db = s.db("max = 4\nmin = 4\nwait_timeout = \"60s\"\n").await;
+    let mut old = held(&s, &db, 4).await;
+    let peak = Peak::watch(&s).await;
+    db.__raise_generation();
+    let mut four = Box::pin(futures_util::future::join_all((0..4).map(|_| pid(&db))));
+    tokio::select! {
+        r = &mut four => panic!("no old process has ended: {r:?}"),
+        () = async { for exit in &old { exit.begun().await } } => {}
+    }
+    let one = old.pop().unwrap();
+    let (pids, ()) = tokio::join!(
+        wait::within("four calls on one connection", four),
+        one.let_go()
+    );
+    let pids: Vec<i32> = pids.into_iter().map(Result::unwrap).collect();
+    assert!(pids.iter().all(|pid| *pid == pids[0]), "{pids:?}");
+    for exit in old {
+        assert!(exit.has_begun().await, "still on its way out");
+        exit.let_go().await;
+    }
+    assert!(peak.end() <= 4, "never past max");
+    drop(db);
+    // One that comes back while a call waits goes to it at once, in place of
+    // the one it was to open, and keeps its age.
+    s.file(&s.config("max = 2\nmin = 2\nwait_timeout = \"60s\"\n"));
+    let ages = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ages);
+    let db = Db::options()
+        .recycle_when(move |c| {
+            seen.lock().unwrap().push(c.age);
+            false
+        })
+        .connect()
+        .await
+        .unwrap();
+    let exit = {
+        let hold = db.hold().await.unwrap();
+        let pid = session::rows(&hold, "SELECT pg_backend_pid(), hold_exit()")
+            .await
+            .unwrap()[0]
+            .get(0);
+        Exit::held(s.client().await, pid).await
+    };
+    exit.begun().await;
+    let gate = Gate::new(s.client().await);
+    let sql = format!("SELECT pg_backend_pid() FROM {}", Gate::WAIT);
+    let mut used = Vec::new();
+    for stale in [false, true] {
+        gate.close().await;
+        let mut busy = Box::pin(session::rows(&db, &sql));
+        tokio::select! {
+            r = &mut busy => panic!("before the gate: {r:?}"),
+            () = gate.reached(1) => {}
+        }
+        let mut next = Box::pin(pid(&db));
+        still_waits("a call with both in use", next.as_mut()).await;
+        if stale {
+            // Behind the generation as it comes back, it's replaced.
+            db.__raise_generation();
+        }
+        gate.open().await;
+        let came_back: i32 = busy.await.unwrap()[0].get(0);
+        let next = wait::within("the waiting call", next).await.unwrap();
+        assert_eq!(next != came_back, stale);
+        used.push(came_back);
+    }
+    assert_eq!(used[0], used[1]);
+    assert_eq!(db.pool_stats().replaced_stale_generation, 1);
+    assert!(exit.has_begun().await, "still on its way out");
+    exit.let_go().await;
+    let ages = ages.lock().unwrap();
+    assert!(ages.len() >= 3 && ages[..3].is_sorted(), "{ages:?}");
+}
+
+// covers: R-0650, R-0981, R-0652, T-0311
+#[tokio::test]
+async fn a_pool_opened_again_waits_for_the_closed_ones_share_and_gets_its_max() {
+    let s = setup("reopened").await;
+    let counter = s.client().await;
+    let processes = processes(&counter, 6).await;
+    let settings = |wait: &str| {
+        format!(
+            "max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n\
+             stale_cooldown = \"60s\"\n"
+        )
+    };
+    // Four and the extra of a budget of 6: one is left while the old process
+    // is on its way out.
+    let replaced = async |db: &Db| {
+        let exit = held(&s, db, 1).await.pop().unwrap();
+        session::query(db, "SELECT f_bad()", &(), Cache::Statement)
+            .await
+            .unwrap_err();
+        exit.begun().await;
+        exit
+    };
+    for dropped in [true, false] {
+        let old = s.db(&settings("60s")).await;
+        let exit = replaced(&old).await;
+        // db.close() gives the share back too, with the Db still there.
+        old.close().await;
+        let old = (!dropped).then_some(old);
+        let capture = Capture::start();
+        let mut again = Box::pin(Db::connect());
+        still_waits("the pool opened again", again.as_mut()).await;
+        let (db, ()) = tokio::join!(wait::within("its start", again), exit.let_go());
+        assert_eq!(db.unwrap().__limits().1, 4);
+        assert_eq!(capture.finish(), Vec::<String>::new());
+        drop(old);
+    }
+    // An exit longer than the closed pool's wait_timeout is waited for no
+    // longer than that.
+    let old = s.db(&settings("500ms")).await;
+    let exit = replaced(&old).await;
+    drop(old);
+    s.file(&s.config(&settings("60s")));
+    let db = wait::within("its start", Db::connect()).await.unwrap();
+    assert_eq!(db.__limits().1, 4);
+    assert!(exit.has_begun().await, "its process still on its way out");
+    exit.let_go().await;
+}
+
+// covers: R-0643, R-0653, T-0311
+#[tokio::test]
+async fn too_many_clients_is_retried_within_the_same_wait_timeout() {
+    let s = setup("one_wait_53300").await;
+    let admin = s.client().await;
+    let role = "morm_exits_limited";
+    for sql in [
+        format!("DROP ROLE IF EXISTS {role}"),
+        format!("CREATE ROLE {role} LOGIN"),
+    ] {
+        morm_tests::simple_rows(&admin, &sql).await;
+    }
+    let user = morm_tests::endpoints().user.clone();
+    s.file(
+        &s.config("max = 1\nmax_queries = 1\nwait_timeout = \"4s\"\n")
+            .replace(&format!("user = \"{user}\""), &format!("user = \"{role}\"")),
+    );
+    let db = Db::connect().await.unwrap();
+    let gate = Gate::new(s.client().await);
+    gate.close().await;
+    let sql = format!("SELECT 1 FROM {}", Gate::WAIT);
+    let mut busy = Box::pin(session::rows(&db, &sql));
+    tokio::select! {
+        r = &mut busy => panic!("before the gate: {r:?}"),
+        () = gate.reached(1) => {}
+    }
+    let limit = format!("ALTER ROLE {role} CONNECTION LIMIT 0");
+    morm_tests::simple_rows(&admin, &limit).await;
+    // Three of its four seconds go by for its slot, and the server then has
+    // room for none: with four more for that it would take seven.
+    let start = Instant::now();
+    let mut next = Box::pin(pid(&db));
+    let r = tokio::time::timeout(Duration::from_secs(3), next.as_mut()).await;
+    assert!(r.is_err(), "no slot free: {r:?}");
+    gate.open().await;
+    busy.await.unwrap();
+    let r = next.await;
+    let waited = start.elapsed();
+    let Err(Error::Connect(e)) = &r else {
+        panic!("{r:?}");
+    };
+    assert_eq!(e.code().map(|c| c.code()), Some("53300"), "{e}");
+    assert!(waited < Duration::from_millis(5500), "{waited:?}");
+    drop(db);
+    wait::until("the role's sessions gone", async || {
+        count(&s, &admin).await == 0
+    })
+    .await;
+    morm_tests::simple_rows(&admin, &format!("DROP ROLE {role}")).await;
+}
+
+// covers: R-0981, R-0650, T-0311
+#[tokio::test]
+async fn a_replacement_in_its_slot_keeps_its_place_ahead_of_waiting_calls() {
+    let s = setup("in_slot").await;
+    let db = s
+        .db("max = 2\nmin = 2\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n")
+        .await;
+    // One connection is released and slow to exit, and the extra is taken by
+    // the other's first replacement, whose process is slow to exit too.
+    let (hold, released) = {
+        let hold = db.hold().await.unwrap();
+        let pid = session::rows(&hold, "SELECT pg_backend_pid(), hold_exit()")
+            .await
+            .unwrap()[0]
+            .get(0);
+        (hold, Exit::held(s.client().await, pid).await)
+    };
+    let clock = session::stop_clock(&db);
+    let first = held(&s, &db, 1).await.pop().unwrap();
+    let call = || session::query(&db, "SELECT f_bad()", &(), Cache::Statement);
+    call().await.unwrap_err();
+    first.begun().await;
+    drop(hold);
+    released.begun().await;
+    // The next epoch, in which the new connection is old too. Its call stops
+    // at a gate, and another call waits for a place meanwhile.
+    clock.advance(Duration::from_secs(60));
+    let gate = Gate::numbered(s.client().await, 1);
+    gate.close().await;
+    let sql = format!("SELECT f_bad() FROM {}", Gate::wait_at(1));
+    let mut stale = Box::pin(session::query(&db, &sql, &(), Cache::Statement));
+    tokio::select! {
+        r = &mut stale => panic!("before the gate: {r:?}"),
+        () = gate.reached(1) => {}
+    }
+    let second = Gate::numbered(s.client().await, 2);
+    second.close().await;
+    let sql = format!("SELECT 1 FROM {}", Gate::wait_at(2));
+    let mut waiting = Box::pin(session::rows(&db, &sql));
+    still_waits("a call with no place", waiting.as_mut()).await;
+    gate.open().await;
+    // Its old process ends at once and it opens in that place: the other
+    // call, which would stop at its gate, doesn't get it.
+    tokio::select! {
+        r = &mut waiting => panic!("before its gate: {r:?}"),
+        r = wait::within("the replacement in its slot", stale) => drop(r.unwrap_err()),
+    }
+    assert_eq!(db.pool_stats().stale_replacements, 2);
+    second.open().await;
+    wait::within("the waiting call", waiting).await.unwrap();
+    first.let_go().await;
+    released.let_go().await;
+}
+
+// covers: R-0650, R-0692, R-0693, R-0634, R-0629, T-0311
+#[tokio::test]
+async fn a_hold_an_idle_close_and_a_cancelled_statement_count_until_the_process_has_ended() {
+    let s = setup("ways_out").await;
+    let counter = s.client().await;
+    let gate = Gate::new(s.client().await);
+    for way in ["released", "dropped", "idle", "cancelled"] {
+        let idle = if way == "idle" {
+            "idle_timeout = \"50ms\"\nlast_idle_timeout = \"50ms\"\n"
+        } else {
+            ""
+        };
+        let db = s
+            .db(&format!("max = 1\nwait_timeout = \"60s\"\n{idle}"))
+            .await;
+        gate.close().await;
+        let sql = Exit::stopping_at(Gate::WAIT);
+        // Its exit is held while its statement still runs.
+        let exit = if way == "released" || way == "dropped" {
+            let hold = db.hold().await.unwrap();
+            let exit = {
+                let mut busy = Box::pin(session::rows(&hold, &sql));
+                let exit = tokio::select! {
+                    r = &mut busy => panic!("{way}: before the gate: {r:?}"),
+                    exit = in_use(&s, &gate) => exit,
+                };
+                gate.open().await;
+                busy.await.unwrap();
+                exit
+            };
+            if way == "released" {
+                hold.release().await;
+            } else {
+                drop(hold);
+            }
+            exit
+        } else {
+            let mut busy = Box::pin(session::rows(&db, &sql));
+            let exit = tokio::select! {
+                r = &mut busy => panic!("{way}: before the gate: {r:?}"),
+                exit = in_use(&s, &gate) => exit,
+            };
+            if way == "idle" {
+                gate.open().await;
+                busy.await.unwrap();
+            } else {
+                drop(busy);
+            }
+            exit
+        };
+        exit.begun().await;
+        let mut next = Box::pin(pid(&db));
+        still_waits(way, next.as_mut()).await;
+        assert_eq!(count(&s, &counter).await, 1, "{way}: max");
+        let old = exit.pid;
+        let (new, ()) = tokio::join!(wait::within(way, next), exit.let_go());
+        assert_ne!(new.unwrap(), old, "{way}");
+        if way == "cancelled" {
+            gate.open().await;
+        }
+        drop(db);
+        wait::until("the pool closed", async || count(&s, &counter).await == 0).await;
+    }
+}
+
+// covers: R-0981, R-1304, T-0311
+#[tokio::test]
+async fn dropping_the_pool_ends_a_holds_wait_for_an_old_process() {
+    let s = setup("pool_dropped").await;
+    let db = s.db("max = 1\nwait_timeout = \"60s\"\n").await;
+    let hold = db.hold().await.unwrap();
+    let pid: i32 = session::rows(&hold, "SELECT pg_backend_pid(), hold_exit()")
+        .await
+        .unwrap()[0]
+        .get(0);
+    let exit = Exit::held(s.client().await, pid).await;
+    let end = format!("SELECT pg_terminate_backend({pid})");
+    s.sql(&end).await;
+    let r = wait::within("the loss", session::rows(&hold, "SELECT 1")).await;
+    assert!(matches!(r, Err(Error::ConnectionLost { .. })), "{r:?}");
+    // Its next use opens a new one, once the old process has ended.
+    let mut next = Box::pin(session::rows(&hold, "SELECT 1"));
+    still_waits("the hold's next use", next.as_mut()).await;
+    drop(db);
+    let r = wait::within("the hold's next use", next).await;
     assert!(matches!(r, Err(Error::PoolClosed)), "{r:?}");
     exit.let_go().await;
 }
