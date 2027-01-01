@@ -1203,7 +1203,9 @@ async fn a_capped_count_keeps_the_uncapped_counts_plan() {
         let db = &db;
         async move {
             let sql = format!(
-                "SELECT name, statement FROM pg_prepared_statements WHERE statement LIKE '%{tag} %'"
+                "SELECT name, statement FROM pg_prepared_statements \
+                 WHERE statement LIKE '%{tag} %' \
+                 AND statement NOT LIKE '%pg_prepared_statements%'"
             );
             let rows = session::rows(db, &sql).await.unwrap();
             assert_eq!(rows.len(), 1, "{tag}");

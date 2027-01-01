@@ -133,7 +133,8 @@ pub(crate) fn raw(text: &str) -> Raw {
 fn first_word(text: &str) -> &str {
     let mut rest = text;
     loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}' || c == '(');
+        rest =
+            rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}' || c == '(');
         if let Some(line) = rest.strip_prefix("--") {
             rest = line.split_once(['\n', '\r']).map_or("", |(_, r)| r);
         } else if rest.starts_with("/*") {

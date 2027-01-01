@@ -127,11 +127,7 @@ impl Tls {
 
     /// The handshake for one connection to the TCP host `domain`; `wire`
     /// then watches the messages inside the stream.
-    pub(crate) fn connect_for(
-        &self,
-        domain: &str,
-        wire: Option<Arc<Wire>>,
-    ) -> io::Result<Connect> {
+    pub(crate) fn connect_for(&self, domain: &str, wire: Option<Arc<Wire>>) -> io::Result<Connect> {
         let name = ServerName::try_from(domain.to_owned())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         Ok(Connect {

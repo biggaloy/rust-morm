@@ -477,7 +477,39 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
 ///   in one round trip, watched for a lookup.
 ///
 /// Its errors are the run's own, each position counted in the caller's text.
+///
+/// A result type changed between the prepare and the run, as by a migration
+/// whose lock the run waited for, is `0A000` with nothing run, so it's all
+/// done once more. In the caller's own transaction the second try can't
+/// run, and the first error is the one to return.
 async fn fresh_run<P: Params + ?Sized, S: RowSink>(
+    slot: &mut Slot,
+    machine: &Machine,
+    q: &Query<'_, P>,
+    sink: &mut Counted<S>,
+    own: bool,
+) -> std::result::Result<u64, Fail> {
+    let delivered = sink.delivered;
+    let first = fresh_once(slot, machine, q, sink, own).await;
+    let changed = match &first {
+        Err(Fail::Pg { error, .. }) => error
+            .as_db_error()
+            .is_some_and(|db| Signal::from_db(db).stale_0a000()),
+        _ => false,
+    };
+    if !changed || sink.delivered > delivered {
+        return first;
+    }
+    sink.chosen = false;
+    let second = fresh_once(slot, machine, q, sink, own).await;
+    if outcome(&second).is_25p02() {
+        first
+    } else {
+        second
+    }
+}
+
+async fn fresh_once<P: Params + ?Sized, S: RowSink>(
     slot: &mut Slot,
     machine: &Machine,
     q: &Query<'_, P>,
@@ -501,7 +533,6 @@ async fn fresh_run<P: Params + ?Sized, S: RowSink>(
             Raw::Utility => watched_run(slot, q, sink).await,
         };
     }
-    let client = slot.client();
     // Behind PgBouncer, which shares a server statement among clients by
     // its text, a comment no other text has makes it a fresh parse. It goes
     // after the text, on a line of its own, so the text may end in a `--`
@@ -511,29 +542,12 @@ async fn fresh_run<P: Params + ?Sized, S: RowSink>(
     } else {
         std::borrow::Cow::Borrowed(q.text)
     };
-    let first = prepare_and_run(client, &text, q, sink).await;
-    let Err(Fail::Pg { error, .. }) = &first else {
-        return first;
-    };
-    // A type changed between the prepare and the run, such as by a migration
-    // whose lock the run waited for: nothing ran, so it's prepared again,
-    // once. In a transaction the second try can't run, and the first error
-    // is the one to return.
-    if sink.delivered > 0 || !signal(error).is_some_and(|s| s.stale_0a000()) {
-        return first;
-    }
-    sink.chosen = false;
-    let text = if machine.cfg.pooled {
-        std::borrow::Cow::Owned(format!("{}\n/* morm {:032x} */", q.text, stale::unique()))
-    } else {
-        text
-    };
-    let second = prepare_and_run(client, &text, q, sink).await;
-    if outcome(&second).is_25p02() {
-        first
-    } else {
-        second
-    }
+    let client = slot.client();
+    let statement = client
+        .prepare_typed(&text, &carriers(q.params))
+        .await
+        .map_err(fresh_failed)?;
+    statement_run(client, statement, q, sink).await
 }
 
 fn fresh_failed(error: tokio_postgres::Error) -> Fail {
@@ -542,23 +556,6 @@ fn fresh_failed(error: tokio_postgres::Error) -> Fail {
         cached: false,
         delivered: 0,
     }
-}
-
-fn signal(error: &tokio_postgres::Error) -> Option<Signal> {
-    error.as_db_error().map(Signal::from_db)
-}
-
-async fn prepare_and_run<P: Params + ?Sized, S: RowSink>(
-    client: &Client,
-    text: &str,
-    q: &Query<'_, P>,
-    sink: &mut Counted<S>,
-) -> std::result::Result<u64, Fail> {
-    let statement = client
-        .prepare_typed(text, &carriers(q.params))
-        .await
-        .map_err(fresh_failed)?;
-    statement_run(client, statement, q, sink).await
 }
 
 /// Runs a statement prepared for this run alone. It's closed as it drops,
@@ -634,10 +631,7 @@ async fn watched_run<P: Params + ?Sized, S: RowSink>(
     let wire = slot.wire.clone().expect("watched in this mode");
     wire.arm();
     // The driver looks types up before it returns the stream, never after.
-    let stream = slot
-        .client()
-        .query_typed_raw(q.text, q.params.bind())
-        .await;
+    let stream = slot.client().query_typed_raw(q.text, q.params.bind()).await;
     if let Some(columns) = wire.disarm() {
         slot.discard = true;
         return Err(Fail::Sink(crate::lookup::mismatch(
