@@ -227,3 +227,85 @@ impl Gate {
         }
     }
 }
+
+/// A server process that ends only once the test says, where making it slow
+/// to end only makes that likely: as a session ends, its server process drops
+/// the session's temporary tables, which waits for a lock another session has
+/// on one of them. Until then it's in `pg_stat_activity`, and its socket is
+/// open.
+pub struct Exit {
+    client: Client,
+    /// The process.
+    pub pid: i32,
+}
+
+impl Exit {
+    /// Makes the function `hold_exit()`, returning 1, in `client`'s database:
+    /// a session calls it to make the table its exit will wait on.
+    pub async fn setup(client: &Client) {
+        simple_rows(
+            client,
+            "CREATE FUNCTION hold_exit() RETURNS int LANGUAGE plpgsql AS $$ BEGIN \
+             EXECUTE format('CREATE TEMP TABLE morm_exit_%s ()', pg_backend_pid()); \
+             RETURN 1; END $$",
+        )
+        .await;
+    }
+
+    /// A statement that makes that table and then stops at `gate`, a
+    /// [`Gate::WAIT`], in one call: its session is then still in use as its
+    /// exit is held.
+    pub fn stopping_at(gate: &str) -> String {
+        format!("DO $$ BEGIN PERFORM hold_exit(); COMMIT; PERFORM {gate}; END $$")
+    }
+
+    /// Holds the exit of `pid`, whose session has called `hold_exit()`, with
+    /// `client`, a session of its own on the same database.
+    pub async fn held(client: Client, pid: i32) -> Exit {
+        let rows = simple_rows(
+            &client,
+            &format!(
+                "SELECT relnamespace::regnamespace FROM pg_class WHERE relname = 'morm_exit_{pid}'"
+            ),
+        )
+        .await;
+        let schema = rows[0].get(0).expect("hold_exit() was called");
+        simple_rows(
+            &client,
+            &format!("BEGIN; LOCK TABLE {schema}.morm_exit_{pid} IN ACCESS SHARE MODE"),
+        )
+        .await;
+        Exit { client, pid }
+    }
+
+    /// Whether the process is on its way out, stopped at the lock.
+    pub async fn has_begun(&self) -> bool {
+        let sql = format!(
+            "SELECT count(*) FROM pg_stat_activity WHERE pid = {} AND state = 'idle' \
+             AND wait_event_type = 'Lock'",
+            self.pid
+        );
+        at_least(&self.client, 1, &sql).await
+    }
+
+    /// Waits until the process is on its way out, stopped at the lock.
+    pub async fn begun(&self) {
+        until(&format!("{} on its way out", self.pid), async || {
+            self.has_begun().await
+        })
+        .await;
+    }
+
+    /// Lets the process end, and waits until it's gone.
+    pub async fn let_go(self) {
+        simple_rows(&self.client, "COMMIT").await;
+        let gone = format!(
+            "SELECT 1 - count(*) FROM pg_stat_activity WHERE pid = {}",
+            self.pid
+        );
+        until(&format!("{} gone", self.pid), async || {
+            at_least(&self.client, 1, &gone).await
+        })
+        .await;
+    }
+}
