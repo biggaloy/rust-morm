@@ -344,7 +344,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14 built in part (2026-12-25) (names the step)
 - in text: Step 14's questions (2026-12-25) (names the step)
 - in text: Step 14's review 1 (2026-12-25) (names the step)
-- in text: Owner answers (2027-01-01) (IDs here: R-0650; spans: 1 here; `NOT VALID` in 38)
+- in text: Owner answers (2027-01-01) (IDs here: R-0650)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 1 choices (2026-12-17) (names the step)
@@ -586,7 +586,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's review 2 choices (2026-12-27) (names the step)
 - in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0716)
 - in text: Test timing races (2027-01-01) (IDs here: R-0981, T-0311)
-- in text: Owner answers (2027-01-01) (IDs here: R-0981; spans: 1 here; `NOT VALID` in 38)
+- in text: Owner answers (2027-01-01) (IDs here: R-0981)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -625,7 +625,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's review 2 choices (2026-12-27) (names the step)
 - in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0392, R-1314)
 - in text: Step 15's fix 2 question (2026-12-28) (names the step)
-- in text: Owner answers (2027-01-01) (names the step; spans: 0 here; `NOT VALID` in 38; `wait_timeout` in 11, 14, 51)
+- in text: Owner answers (2027-01-01) (names the step)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
@@ -1005,7 +1005,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's review 2 (2026-12-31) (names the step)
 - in text: Step 32's fix round 2 (2026-12-31) (IDs here: R-0591, R-0595, R-0596, R-0602, R-0949)
 - in text: Step 32's review 3 (2027-01-01) (names the step)
-- in text: Owner answers (2027-01-01) (names the step; spans: 0 here; `NOT VALID` in 38; `wait_timeout` in 11, 14, 51)
+- in text: Owner answers (2027-01-01) (names the step)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
@@ -1116,7 +1116,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 third review, EG1 to EG8 (IDs here: R-1062; spans: 7 here; `'...'` in 14, 50, 55, 59; `cfg(test)` in 14, 20, 45; `standard_conforming_strings` in 12, 14, 20, 39, 50, 52, 59; `standard_conforming_strings = on` in 14, 20, 39, 59)
 - in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0586, R-0995, R-1062; spans: 8 here; `SET standard_conforming_strings = off` in 14, 20, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
 - in text: The EZ fix round's five open questions (2026-11-25) (IDs here: R-0995, T-0309; spans: 4 here)
-- in text: Owner answers (2027-01-01) (names the step; spans: 1 here; `wait_timeout` in 11, 14, 51)
+- in text: Owner answers (2027-01-01) (names the step)
 
 ## Step 39: Safe forms
 
@@ -1429,7 +1429,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Online widening of a referenced key, designed (IDs here: R-1025; spans: 1 here; `--fast` in 39, 40, 41, 50, 52, 60; `currval` in 40, 41, 50, 52, 60; `lastval` in 40, 41, 50, 52, 60; `min(cutover_lock_timeout, deadlock_timeout / (2 × locks))` in 39, 40, 41, 52, 60)
 - in text: Unknown `morm.toml` keys are refused (names the step; spans: 6 here; 1 explained below)
 - in text: Step 32's fix round 1 (2026-12-31) (names the step)
-- in text: Owner answers (2027-01-01) (names the step; spans: 1 here; `NOT VALID` in 38)
+- in text: Owner answers (2027-01-01) (names the step)
 
 ## Step 52: Managed enums: online swap
 
