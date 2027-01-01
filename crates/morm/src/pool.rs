@@ -242,6 +242,12 @@ pub(crate) enum Free {
     Idle(Slot),
 }
 
+impl From<Object<Manager>> for Free {
+    fn from(object: Object<Manager>) -> Free {
+        Free::Returned(object)
+    }
+}
+
 impl Manager {
     /// Takes one of the pool's idle connections, if it has any.
     fn idle(&self) -> Option<Free> {
@@ -976,7 +982,7 @@ pub(crate) async fn take(
 /// Returns a connection to the pool: to the first call waiting for a server
 /// process to end, which takes it instead of opening one, if any waits.
 fn give(deadpool: &managed::Pool<Manager>, object: Object<Manager>) {
-    deadpool.manager().places.give(Free::Returned(object));
+    deadpool.manager().places.give(object);
 }
 
 /// A `deadpool` error as morm's: a wait past `wait_timeout` is `PoolBusy`

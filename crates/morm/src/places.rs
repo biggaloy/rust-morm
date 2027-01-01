@@ -252,13 +252,13 @@ impl<T> Places<T> {
 
     /// Takes a connection that comes back to the pool: for the first call
     /// waiting here, if any, otherwise with the idle ones.
-    pub(crate) fn give(&self, back: T) {
+    pub(crate) fn give(&self, back: impl Into<T>) {
         if self.waiting.load(Ordering::Relaxed) > 0 {
             let mut to = lock(&self.back);
             // Under the lock: the last call to leave puts back what it
             // finds here, so nothing is left behind.
             if to.waiting > 0 {
-                to.given.push_back(back);
+                to.given.push_back(back.into());
                 drop(to);
                 self.counts.freed.notify_one();
                 return;
@@ -269,7 +269,7 @@ impl<T> Places<T> {
 
     /// Puts a connection with the pool's idle ones, which wakes the calls in
     /// `deadpool`'s queue, and one that began to wait here meanwhile.
-    fn put_idle(&self, back: T) {
+    fn put_idle(&self, back: impl Into<T>) {
         drop(back);
         // Either that call finds it as it looks at the idle ones, under the
         // lock `deadpool` has them in, or it looked before this took that
