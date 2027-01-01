@@ -127,13 +127,14 @@ impl Tls {
 
     /// The handshake for one connection to the TCP host `domain`; `wire`
     /// then watches the messages inside the stream.
-    pub(crate) fn connect_for(&self, domain: &str, wire: Option<Arc<Wire>>) -> io::Result<Connect> {
+    pub(crate) fn connect_for(&self, domain: &str, wire: Option<Arc<Wire>>, hook: Option<Arc<crate::describe::Hook>>) -> io::Result<Connect> {
         let name = ServerName::try_from(domain.to_owned())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         Ok(Connect {
             config: self.config.clone(),
             name,
             wire,
+            hook,
         })
     }
 }
@@ -240,6 +241,7 @@ pub(crate) struct Connect {
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
     wire: Option<Arc<Wire>>,
+    hook: Option<Arc<crate::describe::Hook>>,
 }
 
 impl<S> TlsConnect<S> for Connect
@@ -261,7 +263,7 @@ where
                 .connect(self.name, socket)
                 .await?;
             Ok(Stream {
-                inner: stream,
+                inner: crate::describe::Tapped::new(stream, self.hook),
                 wire: self.wire,
             })
         })
@@ -271,7 +273,7 @@ where
 /// A TLS stream to the server, over the socket morm opened (review 3's
 /// S14-22).
 pub(crate) struct Stream<S> {
-    inner: tokio_rustls::client::TlsStream<S>,
+    inner: crate::describe::Tapped<tokio_rustls::client::TlsStream<S>>,
     wire: Option<Arc<Wire>>,
 }
 

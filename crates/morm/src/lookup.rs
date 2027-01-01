@@ -130,6 +130,13 @@ pub(crate) fn raw(text: &str) -> Raw {
     }
 }
 
+/// A statement whose result is another's: a cursor's, or an SQL-prepared
+/// statement's.
+pub(crate) fn borrows(text: &str) -> bool {
+    let word = first_word(text);
+    word.eq_ignore_ascii_case("FETCH") || word.eq_ignore_ascii_case("EXECUTE")
+}
+
 fn first_word(text: &str) -> &str {
     let mut rest = text;
     loop {

@@ -71,6 +71,7 @@ pub(crate) struct Slot {
     /// What its messages are watched for, behind a pooler with the caches
     /// off: the driver's own type lookup (S15-19).
     pub(crate) wire: Option<Arc<crate::wire::Wire>>,
+    pub(crate) hook: Option<Arc<crate::describe::Hook>>,
     /// The result types the driver has looked up on it, in that mode.
     pub(crate) types: crate::lookup::Types,
     /// What the stale-session machine keeps for it: when it opened, what
@@ -267,6 +268,7 @@ impl Manager {
             peer: link.peer,
             watch: link.watch,
             wire: link.wire,
+            hook: link.hook,
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
             types: crate::lookup::Types::default(),
             stale: self.machine.conn_state(under),
@@ -508,7 +510,8 @@ impl Pool {
         let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
         let connector = Connector::new(opened.connection.clone())?
             .waiting_up_to(opened.pool.wait_timeout)
-            .watching(pooled && !caches_on);
+            .watching(pooled && !caches_on)
+            .describing(pooled && caches_on && std::env::var_os("MORM_NO_DESCRIBE").is_none());
         let machine = Arc::new(Machine::new(stale::Cfg {
             pooled,
             marker: pooled && caches_on,

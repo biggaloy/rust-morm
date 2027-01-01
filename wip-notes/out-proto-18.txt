@@ -1,0 +1,131 @@
+warning: field `0` is never read
+  --> crates/morm/src/describe.rs:30:10
+   |
+30 |     Body(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+30 -     Body(bool),
+30 +     Body(()),
+   |
+
+warning: field `1` is never read
+  --> crates/morm/src/describe.rs:93:21
+   |
+93 |     Answer(Changed, u32),
+   |     ------          ^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+93 -     Answer(Changed, u32),
+93 +     Answer(Changed, ()),
+   |
+
+
+running 3 tests
+direct | SQL EXECUTE | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+direct | FETCH | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+direct | CALL INOUT | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+direct | function | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+direct | SETOF record plpgsql table | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+direct | search_path | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+pooled | CALL INOUT | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+pooled | function | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+pooled | SETOF record plpgsql table | before 3x [v=float8:7.0] | after 3x [v=int8:7]
+.pooled | get | integer->bigint | before 6x 7 | after 6x 7
+pooled | list | integer->bigint | before 6x 7 | after 6x 7
+pooled | cols | integer->bigint | before 6x 7 | after 6x 7
+pooled | ref | integer->bigint | before 6x 7 | after 6x 7
+pooled | custom_plan | integer->bigint | before 6x 7 | after 6x 7
+pooled | stream | integer->bigint | before 6x 7 | after 6x 7
+pooled | json | integer->bigint | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93]
+pooled | get | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+pooled | list | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+pooled | cols | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 0
+pooled | ref | double precision->bigint | before 6x 7.0 | after 6x row: error deserializing column 1
+pooled | custom_plan | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+pooled | stream | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+pooled | json | double precision->bigint | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93]
+pooled | get | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+pooled | list | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+pooled | cols | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 0
+pooled | ref | bigint->timestamptz | before 6x 7 | after 6x row: error deserializing column 1
+pooled | custom_plan | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+pooled | stream | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+pooled | json | bigint->timestamptz | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 34, 49, 57, 55, 48, 45, 48, 49, 45, 48, 49, 84, 48, 48, 58, 48, 48, 58, 48, 55, 43, 48, 48, 58, 48, 48, 34, 125, 93]
+pooled | get | text->bytea | before 6x "7" | after 6x error deserializing column 1
+pooled | list | text->bytea | before 6x "7" | after 6x error deserializing column 1
+pooled | cols | text->bytea | before 6x "7" | after 6x error deserializing column 0
+pooled | ref | text->bytea | before 6x "7" | after 6x row: error deserializing column 1
+pooled | custom_plan | text->bytea | before 6x "7" | after 6x error deserializing column 1
+pooled | stream | text->bytea | before 6x "7" | after 6x error deserializing column 1
+pooled | json | text->bytea | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 34, 55, 34, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 34, 92, 92, 120, 51, 55, 34, 125, 93]
+direct | get | integer->bigint | before 6x 7 | after 6x 7
+direct | list | integer->bigint | before 6x 7 | after 6x 7
+direct | cols | integer->bigint | before 6x 7 | after 6x 7
+direct | ref | integer->bigint | before 6x 7 | after 6x 7
+direct | custom_plan | integer->bigint | before 6x 7 | after 6x 7
+direct | stream | integer->bigint | before 6x 7 | after 6x 7
+direct | json | integer->bigint | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93]
+direct | get | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+direct | list | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+direct | cols | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 0
+direct | ref | double precision->bigint | before 6x 7.0 | after 6x row: error deserializing column 1
+direct | custom_plan | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+direct | stream | double precision->bigint | before 6x 7.0 | after 6x error deserializing column 1
+direct | json | double precision->bigint | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93]
+direct | get | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+direct | list | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+direct | cols | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 0
+direct | ref | bigint->timestamptz | before 6x 7 | after 6x row: error deserializing column 1
+direct | custom_plan | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+direct | stream | bigint->timestamptz | before 6x 7 | after 6x error deserializing column 1
+direct | json | bigint->timestamptz | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 55, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 34, 49, 57, 55, 48, 45, 48, 49, 45, 48, 49, 84, 48, 48, 58, 48, 48, 58, 48, 55, 43, 48, 48, 58, 48, 48, 34, 125, 93]
+direct | get | text->bytea | before 6x "7" | after 6x error deserializing column 1
+direct | list | text->bytea | before 6x "7" | after 6x error deserializing column 1
+direct | cols | text->bytea | before 6x "7" | after 6x error deserializing column 0
+direct | ref | text->bytea | before 6x "7" | after 6x row: error deserializing column 1
+direct | custom_plan | text->bytea | before 6x "7" | after 6x error deserializing column 1
+direct | stream | text->bytea | before 6x "7" | after 6x error deserializing column 1
+direct | json | text->bytea | before 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 34, 55, 34, 125, 93] | after 6x [91, 123, 34, 105, 100, 34, 58, 49, 44, 34, 118, 34, 58, 34, 92, 92, 120, 51, 55, 34, 125, 93]
+.raw pooled cached | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw pooled unnamed | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw pooled cached | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw pooled unnamed | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw pooled cached | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw pooled unnamed | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw pooled cached | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw pooled unnamed | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw pooled cached | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw pooled unnamed | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw pooled cached | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw pooled unnamed | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw pooled cached | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw pooled unnamed | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw pooled cached | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+raw pooled unnamed | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+raw direct cached | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw direct unnamed | float->bigint | before 3x [v=float8:7.0] | after 5x [v=int8:7] | rows 1
+raw direct cached | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw direct unnamed | RETURNING float->bigint | before 3x [v=float8:42.0] | after 5x [v=int8:42] | rows 9
+raw direct cached | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw direct unnamed | * add column | before 3x [id=int8:1,v=int4:7] | after 5x [id=int8:1,v=int4:7,w=int4:5] | rows 1
+raw direct cached | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw direct unnamed | RETURNING * add column | before 1x [id=int8:2,v=int4:42]; 1x [id=int8:3,v=int4:42]; 1x [id=int8:4,v=int4:42] | after 1x [id=int8:5,v=int4:42,w=int4:5]; 1x [id=int8:6,v=int4:42,w=int4:5]; 1x [id=int8:7,v=int4:42,w=int4:5]; 1x [id=int8:8,v=int4:42,w=int4:5]; 1x [id=int8:9,v=int4:42,w=int4:5] | rows 9
+raw direct cached | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw direct unnamed | * same types, other columns | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8,z=int4:99] | rows 1
+raw direct cached | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw direct unnamed | to an unseen enum | before 3x [v=text:a] | after 5x [v=q36_e:a] | rows 1
+raw direct cached | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw direct unnamed | 5000 rows to citext | before 3x [v=text:a]*5000 | after 5x [v=citext:a]*5000 | rows 5000
+raw direct cached | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+raw direct unnamed | drop column | before 3x [id=int8:1,v=int4:7,w=int4:8] | after 5x [id=int8:1,w=int4:8] | rows 1
+.
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.25s
+

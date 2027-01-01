@@ -1,0 +1,11 @@
+# S15-36 design notes (agent-ad0f85d69e06461e6, branch cached-types-design)
+- step15 tree extracted in .claude/scratch/s15 (2f623d95)
+- Best idea: wire hook injects Describe(portal) after Bind of named stmt, strips RowDescription, compares names+OIDs to prepared description; on mismatch decode by real description (no rerun), evict.
+- Direct leaks to test: raw FETCH/EXECUTE (utility, no 0A000), composite ALTER TYPE (same OID, driver caches Type)
+- casts: explicit casts lossy (numeric::int4 rounds, timestamptz::date), check vs R-1309
+- guard idea: (ARRAY["n"] = NULL::int4[]) parse-time type assertion
+- DESIGN chosen to prototype ("describe+replay"): wire.rs hook, armed per run w/ statement.columns(): inject D P"" (7 bytes) before Execute; strip T; compare names+OIDs in place. Mismatch -> capture T+D*+C (cap), driver sees empty result; morm resolves unknown OIDs via prepare_typed("SELECT $1",[Type::new(oid)]) then replays capture through driver's query_typed_raw("") (hook swallows request, answers 1,2,T,D*,C,Z) so Rows carry real columns; nothing runs twice; evict statement. Only when pooled && marker && columns non-empty.
+- servers: pg15/16 building in scratch (build.sh), 17 = /opt/pgsql-17, 18 = /usr/bin
+- FOUND on base s15: direct connections leak silently too: raw cached `FETCH` and SQL `EXECUTE` (utility stmts, no 0A000): 7.0 -> 3.5e-323. Pooled also: SELECT * with same types but other columns reads by old names (v gets w's value); text->bytea; RETURNING; functions; CALL.
+- probe36.rs = probes, run.sh tree ver filter; out-base-*.txt / out-proto-*.txt results
+- PROTOTYPE WORKS (18.6/1.26.1): pooled == direct in every probe. tree .claude/scratch/proto; also pushed to branch wip/cached-types-design (on top of 2f623d95)

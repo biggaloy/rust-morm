@@ -333,7 +333,10 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
 ) -> std::result::Result<u64, Fail> {
     let pooled = machine.cfg.pooled;
     let slot = h.slot();
-    let cached_in = slot.caches.lru(q.cache).is_some();
+    // A cursor's or an SQL-prepared statement's columns can change with no
+    // error from Postgres, on any connection.
+    let cached_in = slot.caches.lru(q.cache).is_some()
+        && !(sink.sink.lookups().is_none() && crate::lookup::borrows(q.text));
     let prepared = match mode {
         Mode::Unnamed => false,
         Mode::Fresh => cached_in && !pooled,
@@ -456,12 +459,76 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
             s
         }
     };
+    let hook = described(slot, &statement);
     let stream = slot
         .client()
         .query_raw(&statement, q.params.bind().map(|(v, _)| v))
         .await
         .map_err(pg)?;
-    drain(stream, sink, true).await
+    let rows = drain(stream, sink, true).await?;
+    match hook.and_then(|h| Some((h.take()?, h))) {
+        None => Ok(rows),
+        Some((changed, hook)) => {
+            // The statement's columns aren't these any more: its next use
+            // prepares it again.
+            slot.caches.lru(q.cache).expect("on").remove(hash);
+            replay(slot.client(), &hook, changed, sink).await
+        }
+    }
+}
+
+/// Has the run of `statement` describe its own result, behind a pooler that
+/// may run it on a session that prepares it only now.
+fn described(slot: &Slot, statement: &Statement) -> Option<Arc<crate::describe::Hook>> {
+    let hook = slot.hook.as_ref()?;
+    if statement.columns().is_empty() {
+        return None;
+    }
+    hook.arm(statement);
+    Some(Arc::clone(hook))
+}
+
+/// Reads a run's rows by the columns they came with.
+async fn replay<S: RowSink>(
+    client: &Client,
+    hook: &crate::describe::Hook,
+    changed: crate::describe::Changed,
+    sink: &mut Counted<S>,
+) -> std::result::Result<u64, Fail> {
+    if changed.over {
+        return Err(Fail::Sink(Error::SchemaChanged));
+    }
+    // The driver looks each type it doesn't know up now, so the rows below
+    // find it known: no lookup in the middle of a result.
+    let unknown: Vec<Type> = changed
+        .oids
+        .iter()
+        .filter(|oid| Type::from_oid(**oid).is_none())
+        .map(|&oid| {
+            Type::new(
+                String::new(),
+                oid,
+                tokio_postgres::types::Kind::Simple,
+                String::new(),
+            )
+        })
+        .collect();
+    if !unknown.is_empty() {
+        let list: Vec<String> = (1..=unknown.len()).map(|i| format!("${i}")).collect();
+        client
+            .prepare_typed(&format!("SELECT {}", list.join(", ")), &unknown)
+            .await
+            .map_err(fresh_failed)?;
+    }
+    hook.replay(changed);
+    let none: [(&(dyn ToSql + Sync), Type); 0] = [];
+    let stream = client
+        .query_typed_raw("", none)
+        .await
+        .map_err(fresh_failed)?;
+    // The choice is made from the rows' own columns.
+    sink.chosen = false;
+    drain(stream, sink, false).await
 }
 
 /// An unnamed run (R-0716): a fresh parse, kept in no cache, on which the
@@ -546,7 +613,7 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
         .prepare_typed(&text, &carriers(q.params))
         .await
         .map_err(fresh_failed)?;
-    statement_run(client, &statement, q, sink).await
+    statement_run(client, slot.hook.as_ref(), &statement, q, sink).await
 }
 
 fn fresh_failed(error: tokio_postgres::Error) -> Fail {
@@ -561,6 +628,7 @@ fn fresh_failed(error: tokio_postgres::Error) -> Fail {
 /// its rows have dropped.
 async fn statement_run<P: Params + ?Sized, S: RowSink>(
     client: &Client,
+    hook: Option<&Arc<crate::describe::Hook>>,
     statement: &Statement,
     q: &Query<'_, P>,
     sink: &mut Counted<S>,
@@ -568,11 +636,19 @@ async fn statement_run<P: Params + ?Sized, S: RowSink>(
     let choice = sink.sink.choose(statement.columns());
     sink.sink.chosen(&choice);
     sink.chosen = true;
+    let hook = hook.filter(|_| !statement.columns().is_empty());
+    if let Some(h) = hook {
+        h.arm(statement);
+    }
     let stream = client
         .query_raw(statement, q.params.bind().map(|(v, _)| v))
         .await
         .map_err(fresh_failed)?;
-    drain(stream, sink, false).await
+    let rows = drain(stream, sink, false).await?;
+    match hook.and_then(|h| Some((h.take()?, h))) {
+        None => Ok(rows),
+        Some((changed, hook)) => replay(client, hook, changed, sink).await,
+    }
 }
 
 /// Starts a transaction behind a pooler with the caches off and prepares
@@ -603,7 +679,7 @@ async fn transaction_run<P: Params + ?Sized, S: RowSink>(
 ) -> std::result::Result<u64, Fail> {
     let begun = begin(slot, q).await?;
     let client = slot.client();
-    let result = statement_run(client, &begun.statement, q, sink).await;
+    let result = statement_run(client, None, &begun.statement, q, sink).await;
     // A sink's own error ends the run's rows, not what it did, as when the
     // statement is its own transaction.
     let commit = !matches!(result, Err(Fail::Pg { .. }));

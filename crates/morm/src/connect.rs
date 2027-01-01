@@ -34,6 +34,7 @@ pub(crate) struct Connector {
     /// Whether each connection's messages are watched for the driver's own
     /// type lookups ([`Wire`]).
     watched: bool,
+    pub(crate) described: bool,
     #[cfg(feature = "tls")]
     tls: Option<crate::tls::Tls>,
 }
@@ -74,6 +75,7 @@ impl Connector {
                 connection,
                 close_limit: CLOSE_LIMIT,
                 watched: false,
+                described: false,
             })
         }
         #[cfg(feature = "tls")]
@@ -87,6 +89,7 @@ impl Connector {
                 connection,
                 close_limit: CLOSE_LIMIT,
                 watched: false,
+                described: false,
                 tls,
             })
         }
@@ -102,6 +105,11 @@ impl Connector {
 
     /// Watches each connection's messages for the driver's own type
     /// lookups: for a pool behind a pooler with the caches off (S15-19).
+    pub(crate) fn describing(mut self, on: bool) -> Connector {
+        self.described = on;
+        self
+    }
+
     pub(crate) fn watching(mut self, watched: bool) -> Connector {
         self.watched = watched;
         self
@@ -203,6 +211,7 @@ impl Connector {
         };
         let limit = self.close_limit;
         let wire = self.watched.then(Arc::<Wire>::default);
+        let hook = self.described.then(Arc::<crate::describe::Hook>::default);
         let (stream, back) = Tracked::new(sock, wire.clone());
         let ending = wire.clone();
         let (client, version, task, tls) = async {
@@ -211,7 +220,7 @@ impl Connector {
                 && let Some(tls) = &self.tls
                 && let HostKind::Tcp(name) = &host.kind
             {
-                let connect = match tls.connect_for(name, wire.clone()) {
+                let connect = match tls.connect_for(name, wire.clone(), hook.clone()) {
                     Ok(connect) => connect,
                     Err(e) => return Err(io_error(e).await),
                 };
@@ -222,7 +231,7 @@ impl Connector {
             }
             #[cfg(not(feature = "tls"))]
             let _ = mode;
-            let (client, connection) = config.connect_raw(stream, NoTls).await?;
+            let (client, connection) = config.connect_raw(crate::describe::Tapped::new(stream, hook.clone()), NoTls).await?;
             let version = connection.parameter("server_version").and_then(version_num);
             let task = tokio::spawn(drive(connection, kept, back, limit, ending));
             Ok((client, version, task, false))
@@ -267,6 +276,7 @@ impl Connector {
             peer: Arc::new(peer),
             watch,
             wire,
+            hook,
         }))
     }
 }
@@ -375,6 +385,7 @@ pub(crate) struct Link {
     /// What its messages are watched for, behind a pooler with the caches
     /// off.
     pub(crate) wire: Option<Arc<Wire>>,
+    pub(crate) hook: Option<Arc<crate::describe::Hook>>,
 }
 
 /// What a connection's socket task shares with the client's side.
@@ -477,13 +488,14 @@ impl Drop for Ending {
 /// the connection. A backend closes its socket only after it has left the
 /// server's process array, so from then on it counts against neither
 /// `max_connections` nor its role's `CONNECTION LIMIT` (review 3's S14-22).
-async fn drive<T>(
-    mut connection: tokio_postgres::Connection<Tracked, T>,
+async fn drive<S, T>(
+    mut connection: tokio_postgres::Connection<S, T>,
     watch: Arc<Watch>,
     back: oneshot::Receiver<Sock>,
     limit: Duration,
     wire: Option<Arc<Wire>>,
 ) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let ending = Ending(watch);
@@ -869,7 +881,7 @@ impl Connector {
                 && let Some(maker) = &self.tls
                 && let Some(name) = &peer.name
             {
-                let Ok(connect) = maker.connect_for(name, None) else {
+                let Ok(connect) = maker.connect_for(name, None, None) else {
                     return false;
                 };
                 return token.cancel_query_raw(sock, connect).await.is_ok();
