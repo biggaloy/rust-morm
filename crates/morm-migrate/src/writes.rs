@@ -192,11 +192,13 @@ pub(crate) fn way(on_purpose: bool, update: bool) -> String {
                    this migration when it makes or changes the trigger, and otherwise first, in a \
                    migration of your own, written with makemigrations --empty"
         .to_owned();
-    if on_purpose && update {
-        out.push_str(
+    if on_purpose {
+        out.push_str(if update {
             "; if the trigger is there to refuse every update, let one that changes nothing \
-             through, with WHEN (OLD.* IS DISTINCT FROM NEW.*) on the trigger",
-        );
+             through, with WHEN (OLD.* IS DISTINCT FROM NEW.*) on the trigger"
+        } else {
+            "; a trigger that refuses on purpose every row the proof makes up can't be proven"
+        });
     }
     out
 }

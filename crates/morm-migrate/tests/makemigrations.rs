@@ -3695,6 +3695,27 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             hand(&format!("{LOG} {deferred}"), &undo("DROP TABLE log;")),
             Refused(WHO),
         ),
+        (
+            "deferred-trigger-update",
+            String::new(),
+            hand(
+                &format!("{LOG} {deferred}").replace("AFTER INSERT", "AFTER UPDATE"),
+                &undo("DROP TABLE log;"),
+            ),
+            Refused(WHO),
+        ),
+        // One in the chain refuses a row as the up commits.
+        (
+            "deferred-in-up",
+            deferred
+                .replace("INSERT INTO log VALUES (NULL);", NO_PRICE)
+                .replace("AFTER INSERT", "AFTER UPDATE"),
+            hand("UPDATE item SET name = name;", ""),
+            Goes(&[
+                "1 of the 14 rows made up for public.item left out of the proof, refused by an \
+                 error in the trigger function f (ERROR: a price is needed)",
+            ]),
+        ),
         // Rows that satisfy a deferred check only together.
         (
             "deferred-together",

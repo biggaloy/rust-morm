@@ -422,9 +422,9 @@ fn ci_runs_every_check_the_plan_names() {
                 // Its check 4's.
                 "grep -q \"test a_database_whose_own_objects_an_administrator_changed_matches_too ... ok\" \
                  migrate.out",
-                "grep -q \"test a_trigger_that_breaks_a_new_constraint_fails_the_proof ... ok\" \
+                "grep -q \"test every_trigger_case_is_refused_or_written_by_one_rule ... ok\" \
                  migrate.out",
-                "grep -q \"test a_trigger_that_works_is_proven ... ok\" \
+                "grep -q \"test what_a_trigger_refusal_says_to_do_works ... ok\" \
                  migrate.out",
                 "grep -q \"test a_down_a_foreign_key_stops_names_the_key_and_the_way_on ... ok\" \
                  migrate.out",
