@@ -1502,9 +1502,13 @@ async fn raising_the_generation_replaces_each_older_connection_once_at_checkout(
     // checkouts, each running one statement through Conn::run, every
     // backend's last statement is that one, and the pool's connections are
     // the same three.
-    let sql = "SELECT 'morm_t0147' FROM pg_sleep(0.01)";
+    let sql = &format!("SELECT 'morm_t0147' FROM {}", Gate::WAIT);
+    let gate = Gate::new(connect().await);
     for _ in 0..50 {
-        futures_util::future::join_all((0..3).map(|_| run(&db, sql))).await;
+        let three = futures_util::future::join_all((0..3).map(|_| run(&db, sql)));
+        for r in gate.together(3, three).await {
+            r.unwrap();
+        }
     }
     let after = activity(&admin, &new).await;
     assert_eq!(after.len(), 3, "{after:?}");
