@@ -82,14 +82,8 @@ fn caches_off() -> bool {
 /// it's 1.20.1.
 fn no_prepared() -> (String, String, &'static str) {
     if caches_off() {
-        let dsn = &target().dsn;
-        let field = |key: &str| {
-            dsn.split_whitespace()
-                .find_map(|kv| kv.strip_prefix(key))
-                .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
-                .to_owned()
-        };
-        return (field("host="), field("port="), "1.20.1");
+        let (host, port) = target_address();
+        return (host, port, "1.20.1");
     }
     let at = std::env::var("MORM_TEST_PGBOUNCER_NO_PREPARED").expect(
         "this test runs behind 1.20.1 (MORM_TEST_PGBOUNCER_CACHES=off) or 1.26.1 with \
@@ -103,12 +97,59 @@ fn no_prepared() -> (String, String, &'static str) {
     )
 }
 
-/// A plain client of the same PgBouncer, which takes one turn in each pass
-/// of a loop that must reach several server sessions: PgBouncer goes round
-/// them, so a pass taking as many turns as there are sessions would reach
-/// the same one each time.
-fn plain_dsn(host: &str, port: &str) -> String {
-    format!("host={host} port={port} user=postgres dbname=postgres")
+/// The host and port of `MORM_TEST_DSN`.
+fn target_address() -> (String, String) {
+    let dsn = &target().dsn;
+    let field = |key: &str| {
+        dsn.split_whitespace()
+            .find_map(|kv| kv.strip_prefix(key))
+            .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
+            .to_owned()
+    };
+    (field("host="), field("port="))
+}
+
+/// Every server session of the PgBouncer at `host:port`, each held by a
+/// plain client's open transaction, so a test says which one answers.
+struct Held(Vec<(Client, i32)>);
+
+impl Held {
+    async fn all(host: &str, port: &str) -> Held {
+        let dsn = format!("host={host} port={port} user=postgres dbname=postgres");
+        let mut held = Vec::new();
+        for _ in 0..SERVER_POOL {
+            let client = connect_to(&dsn).await;
+            let pid = Held::take(&client).await;
+            held.push((client, pid));
+        }
+        Held(held)
+    }
+
+    async fn take(client: &Client) -> i32 {
+        simple_rows(client, "BEGIN").await;
+        let rows = simple_rows(client, "SELECT pg_backend_pid()").await;
+        rows[0].get(0).unwrap().parse().unwrap()
+    }
+
+    /// Runs `call` while session `i`, counted round them, is the one free,
+    /// and returns what it gives and that session's pid.
+    async fn only<T>(&mut self, i: usize, call: impl Future<Output = T>) -> (T, i32) {
+        let n = self.0.len();
+        let (client, pid) = &mut self.0[i % n];
+        simple_rows(client, "COMMIT").await;
+        let free = *pid;
+        let out = call.await;
+        *pid = Held::take(client).await;
+        (out, free)
+    }
+
+    /// Gives every session back as it is. A client that just left would have
+    /// PgBouncer close its session, and what was prepared there with it.
+    async fn let_go(self) {
+        for (client, _) in &self.0 {
+            simple_rows(client, "COMMIT").await;
+        }
+    }
 }
 
 /// A pool on `host:port` in transaction mode, its caches off or on.
@@ -409,14 +450,8 @@ async fn reads_of_types_that_arent_built_in_survive_a_swap_behind_pgbouncer() {
 
 /// A pool through the PgBouncer `MORM_TEST_DSN` names.
 async fn pool_on_target(caches: bool) -> Db {
-    let dsn = &target().dsn;
-    let field = |key: &str| {
-        dsn.split_whitespace()
-            .find_map(|kv| kv.strip_prefix(key))
-            .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
-            .to_owned()
-    };
-    pool(&field("host="), &field("port="), caches, 6).await
+    let (host, port) = target_address();
+    pool(&host, &port, caches, 6).await
 }
 
 /// T-0348's read: both rows, each value right, and the pid that answered.
@@ -485,7 +520,8 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
     simple_rows(&d, &morm_tests::binary::big_table(20_000)).await;
     let (host, port, which) = no_prepared();
     let db = pool(&host, &port, false, 1).await;
-    let plain = connect_to(&plain_dsn(&host, &port)).await;
+    // Each server session answers in turn.
+    let mut held = Held::all(&host, &port).await;
     let mut pids = BTreeSet::new();
     for (sql, ty) in [
         (
@@ -497,14 +533,15 @@ async fn an_unnamed_run_of_a_type_never_looked_up_returns_behind_pgbouncer() {
             "mood",
         ),
     ] {
-        for _ in 0..4 {
-            simple_rows(&plain, "SELECT 1").await;
-            let rows = raw_rows(&db, sql, which).await;
+        for i in 0..4 {
+            let (rows, free) = held.only(i, raw_rows(&db, sql, which)).await;
             assert_eq!(rows.len(), 20_000, "{which}");
             assert_eq!(rows[0].columns()[1].type_().name(), ty, "{which}");
-            pids.insert(rows[0].get::<_, i32>(2));
+            assert_eq!(rows[0].get::<_, i32>(2), free, "{which}");
+            pids.insert(free);
         }
     }
+    held.let_go().await;
     assert!(pids.len() >= 2, "{which}: {pids:?}");
     // No server session keeps a statement these runs prepared.
     let mut seen = BTreeSet::new();
@@ -638,24 +675,23 @@ async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
                 }
             }
             let mut pids = BTreeSet::new();
-            // PgBouncer ends a server session whose client left in the middle
-            // of a result, as the errors above do, and opens another within
-            // a second, so it's asked until two sessions have answered.
-            let plain = if caches {
-                connect_to(&target().dsn).await
+            let (host, port) = if caches {
+                target_address()
             } else {
-                connect_to(&plain_dsn(&host, &port)).await
+                (host.clone(), port.clone())
             };
-            for i in 0..100 {
-                if i >= 6 && pids.len() >= 2 {
-                    break;
-                }
-                simple_rows(&plain, "SELECT 1").await;
+            let mut held = Held::all(&host, &port).await;
+            for i in 0..6 {
                 let sql = "/* a /* b */ c */ SELECT tag, pg_backend_pid() FROM p15_tagged";
-                let rows = raw_rows(&db, sql, which).await;
+                let (rows, free) = held.only(i, raw_rows(&db, sql, which)).await;
                 assert_eq!(rows.len(), 20_000, "{which}");
-                pids.insert(rows[0].get::<_, i32>(1));
+                let pid = rows[0].get::<_, i32>(1);
+                // With the caches on the prepare and the run are two turns,
+                // both on the one free session.
+                assert_eq!(pid, free, "{which}");
+                pids.insert(pid);
             }
+            held.let_go().await;
             assert!(pids.len() >= 2, "{which}: {pids:?}");
             let wrong = session::rows(&db, "SELECT nosuch FROM p15_tagged").await;
             let Err(morm::Error::Postgres(e)) = wrong else {
