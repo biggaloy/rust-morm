@@ -89,7 +89,7 @@ fn ident_cont(c: u8) -> bool {
 
 /// A string starting at the quote at `i`, with every part that continues
 /// it; the index just past it.
-fn string(b: &[u8], i: usize, escapes: bool) -> Result<usize, &'static str> {
+pub(crate) fn string(b: &[u8], i: usize, escapes: bool) -> Result<usize, &'static str> {
     let mut j = i + 1;
     loop {
         match b.get(j) {
@@ -183,7 +183,7 @@ fn block_comment(b: &[u8], i: usize) -> Result<usize, &'static str> {
 
 /// A `$` at `i`: a parameter such as `$1`, a dollar-quoted string such as
 /// `$$..$$` or `$tag$..$tag$`, or a lone `$`.
-fn dollar(b: &[u8], i: usize) -> Result<usize, &'static str> {
+pub(crate) fn dollar(b: &[u8], i: usize) -> Result<usize, &'static str> {
     let mut j = i + 1;
     if b.get(j).is_some_and(u8::is_ascii_digit) {
         while b.get(j).is_some_and(u8::is_ascii_digit) {

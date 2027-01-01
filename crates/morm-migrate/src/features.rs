@@ -14,7 +14,8 @@ use morm_core::meta::ConstraintKind;
 
 /// How a [`Feature`] shows in a model's SQL text. A call is a name followed
 /// by `(`, unqualified or qualified with `pg_catalog`: one qualified with
-/// another schema is a function of the user's own.
+/// another schema is a function of the user's own, and the name after
+/// `REFERENCES` is a foreign key's table, whose columns follow it (S32-33).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Matcher {
     /// A call of this function.
@@ -26,9 +27,9 @@ pub enum Matcher {
     /// a generated column or an exclusion constraint, which takes only an
     /// `IMMUTABLE` function, as this one became.
     StoredCallArgs(&'static str, usize),
-    /// A call of this function that holds one of these keywords between
-    /// its own parentheses.
-    CallHolds(&'static str, &'static [&'static str]),
+    /// A call of this function that holds one of these runs of keywords
+    /// between its own parentheses.
+    CallHolds(&'static str, &'static [&'static [&'static str]]),
     /// A call of this function whose last word is this keyword.
     CallEnds(&'static str, &'static str),
     /// A call of one of these functions with an argument given by name.
@@ -332,7 +333,7 @@ pub const FEATURES: &[Feature] = &[
     f(
         "json() with WITH UNIQUE or FORMAT JSON",
         17,
-        Matcher::CallHolds("json", &["unique", "format"]),
+        Matcher::CallHolds("json", &[&["unique"], &["format", "json"]]),
         "SELECT json('{}' WITH UNIQUE KEYS)",
     ),
     f(
@@ -593,12 +594,16 @@ pub enum Token {
     Named,
     /// `;`.
     Semi,
-    /// Anything else, a string or a sign.
+    /// A string, dollar-quoted or not.
+    Text,
+    /// Anything else, such as a sign.
     Other,
 }
 
-/// `sql`'s tokens, with each string (`E''` ones too) and dollar quote one
-/// [`Token::Other`], and each comment nothing.
+/// `sql`'s tokens, read as Postgres's lexer reads them under
+/// `standard_conforming_strings = on`, with each string (`E''` ones and
+/// every part that continues one too) and dollar quote one
+/// [`Token::Text`], and each comment nothing.
 pub fn tokens(sql: &str) -> Vec<Token> {
     let b = sql.as_bytes();
     let mut out = Vec::new();
@@ -606,25 +611,24 @@ pub fn tokens(sql: &str) -> Vec<Token> {
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
     while i < b.len() {
         match b[i] {
-            b'\'' | b'"' => {
-                let q = b[i];
-                // An `E'...'` string takes backslash escapes.
-                let escapes = q == b'\''
-                    && matches!(out.last(), Some(Token::Word(w)) if w == "e")
+            b'\'' => {
+                // An `E'...'` string takes backslash escapes, and so does
+                // each part that continues it on a later line.
+                let escapes = matches!(out.last(), Some(Token::Word(w)) if w == "e")
                     && i > 0
-                    && (b[i - 1] == b'e' || b[i - 1] == b'E');
+                    && matches!(b[i - 1], b'e' | b'E');
                 if escapes {
                     out.pop();
                 }
+                i = crate::default_text::string(b, i, escapes).unwrap_or(b.len());
+                out.push(Token::Text);
+            }
+            b'"' => {
                 i += 1;
                 let start = i;
                 while i < b.len() {
-                    if escapes && b[i] == b'\\' {
-                        i += 2;
-                        continue;
-                    }
-                    if b[i] == q {
-                        if b.get(i + 1) == Some(&q) {
+                    if b[i] == b'"' {
+                        if b.get(i + 1) == Some(&b'"') {
                             i += 2;
                             continue;
                         }
@@ -632,33 +636,20 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                     }
                     i += 1;
                 }
-                out.push(if q == b'"' {
-                    let name = sql.get(start..i.min(b.len())).unwrap_or_default();
-                    Token::Quoted(name.replace("\"\"", "\""))
-                } else {
-                    Token::Other
-                });
+                let name = sql.get(start..i.min(b.len())).unwrap_or_default();
+                out.push(Token::Quoted(name.replace("\"\"", "\"")));
                 i += 1;
             }
             b'$' => {
-                // `$tag$ ... $tag$`, or `$n`.
-                let mut j = i + 1;
-                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
-                    j += 1;
-                }
-                if b.get(j) == Some(&b'$') && !b[i + 1..j].first().is_some_and(u8::is_ascii_digit) {
-                    let tag = &sql[i..=j];
-                    match sql[j + 1..].find(tag) {
-                        Some(end) => i = j + 1 + end + tag.len(),
-                        None => i = b.len(),
-                    }
-                } else {
-                    i = j;
-                }
-                out.push(Token::Other);
+                // `$tag$ ... $tag$`, whose tag any letter can be in, or `$n`.
+                let end = crate::default_text::dollar(b, i).unwrap_or(b.len());
+                let parameter = b[i + 1..end].iter().all(u8::is_ascii_digit);
+                out.push(if parameter { Token::Other } else { Token::Text });
+                i = end;
             }
             b'-' if b.get(i + 1) == Some(&b'-') => {
-                while i < b.len() && b[i] != b'\n' {
+                // A lone carriage return ends it too.
+                while i < b.len() && b[i] != b'\n' && b[i] != b'\r' {
                     i += 1;
                 }
             }
@@ -730,7 +721,8 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                 out.push(token);
                 i += len;
             }
-            c if c.is_ascii_whitespace() => i += 1,
+            // Postgres 16 and later take a vertical tab as a space.
+            c if c.is_ascii_whitespace() || c == 0x0b => i += 1,
             _ => {
                 out.push(Token::Other);
                 i += 1;
@@ -788,9 +780,20 @@ impl Text {
         }
     }
 
+    /// Whether the name at `i`, qualified or not, is a foreign key's table:
+    /// the one `REFERENCES` names.
+    fn referenced(&self, i: usize) -> bool {
+        let mut first = i;
+        while first >= 2 && self.0[first - 1] == Token::Dot && self.name(first - 2).is_some() {
+            first -= 2;
+        }
+        first > 0 && self.word(first - 1) == Some("references")
+    }
+
     /// Whether `name` is called at `i`.
     fn call(&self, i: usize, name: &str) -> bool {
         self.0.get(i + 1) == Some(&Token::Open)
+            && !self.referenced(i)
             && if GRAMMAR_CALLS.contains(&name) {
                 self.word(i) == Some(name)
                     && !matches!(i.checked_sub(1).map(|p| &self.0[p]), Some(Token::Dot))
@@ -830,10 +833,38 @@ impl Text {
         1 + inside.iter().filter(|t| ***t == Token::Comma).count()
     }
 
+    /// Whether the call at `i` holds `words`, one after another.
     fn holds(&self, i: usize, words: &[&str]) -> bool {
-        self.inside(i)
-            .iter()
-            .any(|t| matches!(t, Token::Word(w) if words.contains(&w.as_str())))
+        self.inside(i).windows(words.len()).any(|run| {
+            run.iter()
+                .zip(words)
+                .all(|(t, w)| matches!(t, Token::Word(x) if x == w))
+        })
+    }
+
+    /// Whether the call at `i` holds `key VALUE value`: a `VALUE` after
+    /// something that ends an expression and before something that starts
+    /// one. A column of that name is neither.
+    fn holds_value(&self, i: usize) -> bool {
+        // Words that end no expression, so a name follows them.
+        const BEFORE: [&str; 15] = [
+            "and", "or", "not", "in", "is", "like", "ilike", "to", "between", "when", "then",
+            "else", "case", "from", "by",
+        ];
+        let inside = self.inside(i);
+        (1..inside.len()).any(|k| {
+            matches!(inside[k], Token::Word(w) if w == "value")
+                && match inside[k - 1] {
+                    Token::Word(w) => !BEFORE.contains(&w.as_str()),
+                    Token::Quoted(_) | Token::Number(_) | Token::Text => true,
+                    Token::Close | Token::CloseBracket => true,
+                    _ => false,
+                }
+                && !matches!(
+                    inside.get(k + 1),
+                    None | Some(Token::Comma | Token::Dot | Token::Colon)
+                )
+        })
     }
 
     /// How many parentheses are open before `i`.
@@ -868,7 +899,9 @@ impl Text {
             Matcher::Call(name) => self.call(i, name),
             Matcher::CallArgs(name, n) => self.call(i, name) && self.args(i) == n,
             Matcher::StoredCallArgs(name, n) => stored && self.call(i, name) && self.args(i) == n,
-            Matcher::CallHolds(name, words) => self.call(i, name) && self.holds(i, words),
+            Matcher::CallHolds(name, runs) => {
+                self.call(i, name) && runs.iter().any(|words| self.holds(i, words))
+            }
             Matcher::CallEnds(name, word) => {
                 self.call(i, name)
                     && matches!(self.inside(i).as_slice(),
@@ -881,7 +914,8 @@ impl Text {
             Matcher::JsonObject => {
                 self.call(i, "json_object")
                     && (self.args(i) == 0
-                        || self.holds(i, &["value", "returning"])
+                        || self.holds(i, &["returning"])
+                        || self.holds_value(i)
                         || self.inside(i).contains(&&Token::Colon))
             }
             Matcher::Words(ws) => ws
@@ -939,7 +973,14 @@ pub fn feature_refusals(manifest: &Manifest, min_postgres: u32) -> Vec<String> {
     let mut check = |model: &str, what: &str, sql: &str, stored: bool| {
         for f in features(sql, stored) {
             if min_postgres < f.needs {
-                let own = if matches!(f.matcher, Matcher::Call(n) if !GRAMMAR_CALLS.contains(&n)) {
+                let named = match f.matcher {
+                    Matcher::Call(n) | Matcher::CallArgs(n, _) | Matcher::StoredCallArgs(n, _) => {
+                        !GRAMMAR_CALLS.contains(&n)
+                    }
+                    Matcher::NamedArgs(_) => true,
+                    _ => false,
+                };
+                let own = if named {
                     "; if it's a function of your own, write its schema before its name"
                 } else {
                     ""
@@ -1077,6 +1118,19 @@ mod tests {
             "app . casefold(x)",
             "app.random(1, 10)",
             "a COLLATE app.unicode",
+            // S32-40: a column's name, not a keyword.
+            "json_object(keys, value)",
+            "json_object(value, keys)",
+            "json_object(a.keys, a.value)",
+            "json_object(keys || value)",
+            "json_object(CASE WHEN value IS NULL THEN keys END)",
+            "json(format)",
+            "json(a.format)",
+            "json(format || a)",
+            // A string that goes on past a newline is one string.
+            "'a'\n  'casefold(x)'",
+            "E'a\\' -- x\n  '\n 'casefold(x)'",
+            "$é$ it's casefold(x) $é$",
         ] {
             assert!(features(sql, true).is_empty(), "{sql}: {:?}", needs(sql));
         }
@@ -1093,6 +1147,13 @@ mod tests {
             ("json_object()", 16),
             ("json_object(RETURNING jsonb)", 16),
             ("json_object('a' VALUE 1)", 16),
+            ("json_object(k VALUE -1)", 16),
+            ("json_object(f(k) VALUE value)", 16),
+            ("json_object(value VALUE k)", 16),
+            ("json('{}' WITHOUT UNIQUE)", 17),
+            ("'a' -- it's\r|| casefold(x)", 18),
+            ("E'\\''\n'\\'' || casefold(x)", 18),
+            ("$é$ it's $é$ || casefold(x)", 18),
             ("json_object('a': 1)", 16),
             ("json('{}' FORMAT JSON)", 17),
             ("regexp_count(string := a, pattern := 'x')", 18),
@@ -1123,5 +1184,46 @@ mod tests {
                 .collect::<Vec<_>>(),
             [16, 18]
         );
+    }
+    // S32-33: a foreign key's table is never read as a call, whatever its
+    // name is and however many columns it has, in the macro's own form.
+    // covers: R-0602
+    #[test]
+    fn a_foreign_keys_table_is_never_a_call() {
+        let names = FEATURES.iter().flat_map(|f| match f.matcher {
+            Matcher::Call(n)
+            | Matcher::CallArgs(n, _)
+            | Matcher::StoredCallArgs(n, _)
+            | Matcher::CallHolds(n, _)
+            | Matcher::CallEnds(n, _)
+            | Matcher::Bare(n)
+            | Matcher::Collation(n) => vec![n],
+            Matcher::NamedArgs(ns) => ns.to_vec(),
+            Matcher::JsonObject => vec!["json_object"],
+            Matcher::Words(ws) => ws.to_vec(),
+            Matcher::Enforced => vec!["enforced"],
+            Matcher::ForeignKeyPeriod => vec!["period"],
+            Matcher::NumberSyntax => vec![],
+        });
+        let mut checked = 0;
+        for n in names {
+            for columns in ["\"id\"", "\"a\", \"b\"", "\"a\", \"b\", \"c\""] {
+                for table in [
+                    format!("\"{n}\""),
+                    format!("\"app\".\"{n}\""),
+                    format!("\"pg_catalog\".\"{n}\""),
+                    format!("app . {n}"),
+                ] {
+                    // The table's own name is the key's column's too.
+                    let sql = format!("FOREIGN KEY (\"{n}\") REFERENCES {table} ({columns})");
+                    assert!(features(&sql, true).is_empty(), "{sql}: {:?}", needs(&sql));
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 500, "{checked}");
+        // A call in the same text is still one.
+        let sql = "FOREIGN KEY (a) REFERENCES timezone (id) CHECK (timezone(a) > now())";
+        assert_eq!(needs(sql), [("timezone() with one argument", 17)]);
     }
 }
