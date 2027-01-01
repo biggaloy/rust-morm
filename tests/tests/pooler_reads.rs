@@ -156,6 +156,22 @@ fn target_address() -> (String, String) {
     (field("host="), field("port="))
 }
 
+/// Has the PgBouncer at `MORM_TEST_DSN` open new server sessions, with
+/// nothing prepared on them, and waits until one answers: it may answer a
+/// login with the reconnect's cached error for a moment.
+async fn reconnect() {
+    let admin = std::env::var("MORM_TEST_PGBOUNCER_ADMIN_DSN").expect("the admin console");
+    simple_rows(&connect_to(&admin).await, "RECONNECT postgres").await;
+    for _ in 0..100 {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let client = connect_to(&target().dsn).await;
+        if client.simple_query("SELECT 1").await.is_ok() {
+            return;
+        }
+    }
+    panic!("PgBouncer doesn't answer after RECONNECT");
+}
+
 /// Every server session of the PgBouncer at `host:port`, each held by a
 /// plain client's open transaction, so a test says which one answers.
 struct Held(Vec<(Client, i32)>);
@@ -877,6 +893,7 @@ async fn raw_sql_pushes_no_cached_statement_out_of_pgbouncer() {
              INSERT INTO p15_num VALUES (1, 5, 7)",
         )
         .await;
+        reconnect().await;
         let db = setup.pool().await;
         let mut held = Held::all(&setup.host, &setup.port).await;
         for i in 0..SERVER_POOL {
