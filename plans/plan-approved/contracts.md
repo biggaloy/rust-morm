@@ -393,7 +393,7 @@ pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Resu
     #[doc(hidden)] fn choose(&self, columns: &[tokio_postgres::Column]) -> __private::Choice { .. }
     #[doc(hidden)] fn chosen(&mut self, choice: &__private::Choice) -> bool { true }
     // R-0716: a model's __LOOKUPS; None (raw SQL) has an unnamed run behind a pooler with the
-    // caches off prepared and run in one transaction; and the table a model read names in errors
+    // caches off described and run in one transaction; and the table a model read names in errors
     #[doc(hidden)] fn lookups(&self) -> Option<&'static [&'static str]> { None }
     #[doc(hidden)] fn table(&self) -> &'static str { "" }
 }
@@ -630,7 +630,7 @@ pub enum Error {
                                                // returned as Error::Postgres, so .retry(n) stops (the stale-session machine, MA, MB, EQ3)
     UnknownEnumValue { type_name: &'static str, label: String },  // a label this binary's enum doesn't have
     SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong; or a column whose type an
-                                               // unnamed run can't read behind a pooler with the caches off (R-0716)
+                                               // unnamed run can't read behind a pooler (R-0716)
     Config { message: Cow<'static, str> },     // naming the setting
     Connect(Box<tokio_postgres::Error>),
     ServerTooOld { version_num: u32 },         // the server's server_version_num, below 150000

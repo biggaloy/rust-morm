@@ -1676,9 +1676,11 @@ impl<'c, C: Conn + ?Sized, M: Model, S: Shape<M>, P: Part, L: Limit> Filter<'c, 
         self.limited(Every)
     }
 
-    /// Plans this query for its actual values, through `query_typed`, with no
-    /// `SET` and no extra round trip: for skewed data, where one customer has
-    /// a million orders and most have ten (R-0393). The `plan_cache_mode`
+    /// Plans this query for its actual values, with no `SET`: for skewed
+    /// data, where one customer has a million orders and most have ten
+    /// (R-0393). Nothing of it is cached, so each run is parsed and planned
+    /// again, and takes two round trips where a cached read takes one, or one
+    /// behind a pooler with the statement caches off. The `plan_cache_mode`
     /// setting does the same for a whole pool.
     pub fn custom_plan(mut self) -> Self {
         self.opts.custom = true;

@@ -413,8 +413,11 @@ async fn a_wrong_statement_keeps_its_own_error_and_position() {
 async fn each_mode_takes_the_round_trips_the_readme_says() {
     let s = scene("unnamed_trips", None).await;
     tagged(&s, 300, "text").await;
-    s.sql("ALTER TABLE tagged ADD kind label NOT NULL DEFAULT 'new'")
-        .await;
+    s.sql(
+        "ALTER TABLE tagged ADD kind label NOT NULL DEFAULT 'new';
+         CREATE PROCEDURE nothing() LANGUAGE plpgsql AS $$ BEGIN END $$",
+    )
+    .await;
     let proxy = Proxy::start().await;
     for mode in MODES {
         let db = mode.db(&s, None, Some(&proxy)).await;
@@ -441,6 +444,16 @@ async fn each_mode_takes_the_round_trips_the_readme_says() {
         let (r, n) = proxy.trips(custom()).await;
         assert_eq!(r.unwrap().len(), 300);
         assert_eq!(n, want[0], "{mode:?}: a custom plan");
+        // A fixed read, and a `CALL`.
+        let mut trips = Vec::new();
+        for _ in 0..3 {
+            trips.push(proxy.trips(db.get::<Tagged>(1)).await.1);
+        }
+        assert_eq!(trips, [want[0], 1, 1], "{mode:?}: a get");
+        let (r, n) = proxy.trips(session::rows(&db, "CALL nothing()")).await;
+        r.unwrap();
+        let call = if mode == Mode::Off { 4 } else { 2 };
+        assert_eq!(n, call, "{mode:?}: a call");
         // Raw SQL, of built-in types, then of an enum: the first time the
         // driver looks it up, and never again.
         let raw = if mode == Mode::Off { 4 } else { 2 };
@@ -668,7 +681,7 @@ fn commits_then(row: &str, fails: &str) -> String {
 // statements are retried after; and a stale session's, after which a call
 // straight to Postgres gets a new connection, and the same statement through
 // a cache too. A statement that can't commit by itself is still retried.
-// covers: T-0350, R-0716, R-0718
+// covers: T-0352, R-0716, R-0718, R-0983
 #[tokio::test]
 async fn a_statement_that_committed_before_its_error_runs_once() {
     let s = scene("unnamed_once", None).await;

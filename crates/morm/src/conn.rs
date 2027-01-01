@@ -391,7 +391,7 @@ pub trait RowSink: Send {
     fn finish(self, rows: u64) -> Result<Self::Output>;
     /// The choice of decoders for a statement with these result columns,
     /// made once when it's prepared, and kept with it in its cache entry, or
-    /// for an unnamed run from its first row's description (R-1309). A sink
+    /// for an unnamed run from its own description (R-1309). A sink
     /// that reads no model makes none.
     fn choose(&self, columns: &[tokio_postgres::Column]) -> crate::reads::Choice {
         let _ = columns;
@@ -407,7 +407,7 @@ pub trait RowSink: Send {
     /// cast every type the driver doesn't know: behind a pooler with the
     /// caches off it runs in one round trip, and is refused when the list
     /// names a type (S15-14, S15-19). `None`, as for raw SQL, whose types
-    /// morm can't know, has it prepared and run in a transaction there.
+    /// morm can't know, has it described and run in a transaction there.
     fn lookups(&self) -> Option<&'static [&'static str]> {
         None
     }

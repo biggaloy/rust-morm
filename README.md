@@ -194,10 +194,10 @@ A list's `.limit(n)` caps `.count()` and `.exists()` too, so they agree with the
 > - **What you give up:** a model with such a field can't be read behind a pooler that keeps no prepared statements.
 > - **How to proceed:** give the type a text form: set `READ_AS = "text"` and read Postgres's text form in its `FromSql`, or make the field a `String` with `#[col(sql = "<type>")]`, which morm reads as `::text`; or use a PgBouncer that keeps prepared statements and turn the caches on.
 
-> **With morm's caches off behind a pooler, raw SQL takes four round trips, and a model read whose column changed type is an error that closes its connection.** This is the same mode as above. morm can't know which types raw SQL returns, and the driver would look an unknown one up in the middle of the rows, which leaves a large result hanging for good. So morm runs each raw statement in a transaction of its own: `BEGIN`, prepare, run, `COMMIT`, one round trip each, and a few more the first time a connection meets a type. A utility, such as `VACUUM` or `SET`, runs alone in one. While a raw statement runs, an `ALTER` of a table it reads waits. A model read stays at one round trip, because its select list casts each of your own types to text. But when a column's real type isn't the one your binary was built with, such as `text` changed to `citext` or to an enum by a newer build's migration, or an `expr` column returns a type that isn't built in, the call returns `Error::SchemaMismatch` naming the column, and morm closes the connection.
+> **With morm's caches off behind a pooler, raw SQL takes four round trips, and a model read whose column changed type is an error that closes its connection.** This is the same mode as above. morm can't know which types raw SQL returns, and the driver would look an unknown one up in the middle of the rows, which leaves a large result hanging for good. So morm runs each raw statement in a transaction of its own: `BEGIN`, describe, run, `COMMIT`, one round trip each, whether or not the pooler keeps prepared statements, and a few more the first time a connection meets a type. A utility, such as `VACUUM` or `SET`, runs alone in one. While a raw statement runs, an `ALTER` of a table it reads waits. A model read stays at one round trip, because its select list casts each of your own types to text. But when a column's real type isn't the one your binary was built with, such as `text` changed to `citext` or to an enum by a newer build's migration, or an `expr` column returns a type that isn't built in, the call returns `Error::SchemaMismatch` naming the column, and morm closes the connection.
 >
 > - **When it's right:** only when your pooler can't keep prepared statements. Everywhere else leave the caches on: an ordinary read is then one round trip, and a changed column doesn't cost you the connection.
-> - **What you give up:** three extra round trips on every raw statement, and, after such a migration, every read of that model until a build with the new type is running. A write that returns rows may have taken effect before its error.
+> - **What you give up:** three extra round trips on every raw statement, and, after such a migration, reads of that model until a build with the new type is running. Don't take one that works for a sign that all do: on a connection where raw SQL has already returned the new type, the same read can return its rows. A write that returns rows may have taken effect before its error.
 > - **How to proceed:** use PgBouncer 1.21 or later with `max_prepared_statements` above `0` and turn the caches on. To stay in this mode, deploy the build with the new column type together with the migration, and cast an `expr` that returns a type that isn't built in, as in `lower(email)::text`.
 
 What a statement costs on an open connection, in round trips:
@@ -205,13 +205,20 @@ What a statement costs on an open connection, in round trips:
 | | Straight to Postgres, or behind a pooler with the caches on | Behind a pooler with the caches off |
 |---|---|---|
 | A cached read, the ordinary case | 1 | |
-| A model read's first two uses on a connection, and `.custom_plan()` | 2 | 1 |
+| A list's first two uses on a connection, the first use of a fixed read such as `get`, and every `.custom_plan()` | 2 | 1 |
 | Raw SQL that isn't cached | 2 | 4 |
+| `CALL` | 2 | 4 |
 | The first time a connection meets a type that isn't built in | a few more | a few more, raw SQL only |
 
-The second round trip of an uncached run is a prepare: the driver learns every result type from it before any row arrives. If a column's type changes between the two, morm does both once more.
+The extra round trip of an uncached run describes it: the driver learns every result type from it before any row arrives. Behind a pooler it leaves nothing there, so raw SQL, however many different texts you send, takes none of PgBouncer's `max_prepared_statements` from your cached reads. If a column's type changes between the two, morm does both once more straight to Postgres. Behind a pooler it reads the rows by their new type, or, when that type isn't built in and the connection has never met it, returns `Error::SchemaMismatch`, which says that a write may have taken effect: run a read again, and check a write first.
 
-Behind a PgBouncer that keeps no prepared statements, 1.20.1 and older or any with `max_prepared_statements = 0`, set both `statement_cache` and `shape_cache` to `0`. With them on, cached statements and raw SQL alike fail there with `26000`, `prepared statement "s1" does not exist`.
+> **`CALL`, `DO` and utility statements are never run again after an error.** When a schema change makes a statement fail, morm runs it once more where it can, because Postgres undid the failed one. A procedure or a `DO` block can `COMMIT` and then fail, and so can a utility such as `VACUUM` or `CREATE INDEX CONCURRENTLY`, so morm returns their error as it is. Straight to Postgres it first closes a connection whose session was stale, so the next call gets a new one.
+>
+> - **When it's right:** always: a committed write is never made twice.
+> - **What you give up:** right after a migration, a `CALL` can fail where a `SELECT` wouldn't: once on each connection straight to Postgres, and behind a pooler until it replaces the server session.
+> - **How to proceed:** run it again yourself when the procedure is safe to repeat.
+
+Behind a PgBouncer that keeps no prepared statements, 1.20.1 and older or any with `max_prepared_statements = 0`, set both `statement_cache` and `shape_cache` to `0`. With them on, cached reads fail there with `26000`, `prepared statement "s1" does not exist`, and so does raw SQL that returns a type that isn't built in.
 
 > **`[lint] accept` silences a `lint` finding.** `mgr lint` leaves out each finding whose key, `<rule>:<subject>` as it prints them, `[lint] accept` in `morm.toml` lists, such as `"redundant-index:public.orders.orders_customer"`.
 >

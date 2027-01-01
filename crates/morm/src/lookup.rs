@@ -428,7 +428,7 @@ async fn simple_rows(
 mod tests {
     use super::*;
 
-    // covers: R-0716, R-0718
+    // covers: R-0716, R-0983
     #[test]
     fn a_statement_runs_by_its_first_word() {
         for text in [

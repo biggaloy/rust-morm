@@ -43,7 +43,7 @@ pub trait Model: Sized + Send + Sync + 'static {
     /// with the caches off a read is refused when one isn't built in, and
     /// takes one round trip otherwise (R-0716, R-1314). `#[model]` and
     /// `#[view]` write `Some`; `None`, for a model written by hand, has the
-    /// read prepared and run in a transaction there, as raw SQL is. Not
+    /// read described and run in a transaction there, as raw SQL is. Not
     /// public API.
     #[doc(hidden)]
     const __LOOKUPS: Option<&'static [&'static str]> = None;

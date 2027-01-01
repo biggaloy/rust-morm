@@ -1,7 +1,8 @@
 //! Step 15 behind PgBouncer, in the `pooler` job: reads of columns whose
 //! types aren't built in, with no prepared statements (T-0304, T-0348,
 //! R-1314), and unnamed runs of types never looked up or changed under the
-//! binary (T-0349, T-0350, R-0716). Changes run straight on Postgres, by
+//! binary, and statements that may have committed (T-0349, T-0350, T-0352,
+//! R-0716). Changes run straight on Postgres, by
 //! `MORM_TEST_DIRECT_DSN`.
 //!
 //! Which PgBouncer: with `MORM_TEST_PGBOUNCER_CACHES=off`, 1.20.1, which
@@ -1033,7 +1034,7 @@ async fn a_type_changed_while_a_run_moves_to_another_session_is_read_by_the_new_
 // A `CALL` or a `DO` that commits a row and then fails runs once behind each
 // PgBouncer, the caches off and on, whether its error is its own statement's
 // `0A000` or one other statements are run again after.
-// covers: T-0350, R-0716, R-0718
+// covers: T-0352, R-0716, R-0718, R-0983
 #[tokio::test]
 async fn a_call_that_committed_is_never_run_again_behind_pgbouncer() {
     let _serial = SERIAL.lock().await;
