@@ -60,6 +60,14 @@ use morm as _;
 > - **What you give up:** that 1 connection eats into the margin of 5 kept for other clients of the server, which may then get "too many clients".
 > - **How to proceed:** lower `[pool] max` on the pools opened first, so each pool fits, or raise `max_connections` in Postgres.
 
+> **An old connection keeps its place in the pool until its server process has ended, for at most `wait_timeout`.** When morm replaces or retires a connection (a stale session after a schema change, `max_queries`, `max_lifetime`, `recycle_when`, a released `db.hold()`), Postgres's process for it takes a moment to exit, and longer when it has many temporary tables to drop. Until then it still counts, so a pool at its `max` waits for it before opening another: its server processes never pass `max`, or `max + 1` while a stale session's replacement is open beside it. Once `wait_timeout` has passed since the connection closed, morm stops counting it and opens the new one anyway.
+>
+> - **When it's right:** always: it keeps a pool from using more of `max_connections` than you gave it, which could refuse other clients with "too many clients".
+> - **What you give up:** a checkout of a full pool can wait for an old process, within its own `wait_timeout`, then gets `Error::PoolBusy`. The bound holds only for processes that exit within `wait_timeout`: each one slower than that can put the pool one over.
+> - **How to proceed:** if sessions make hundreds of temporary tables, drop them, or `DISCARD TEMP`, before the connection is retired, or raise `[pool] wait_timeout` above the time the server takes to end such a session.
+>
+> Behind PgBouncer this covers the pool's connections to PgBouncer, which closes them at once and keeps the server process for its next client; PgBouncer's own pool size bounds the server processes.
+
 > **No pool opens for a role that can't run `pg_control_system()`.** At login, morm runs `pg_catalog.pg_control_system()` and `pg_catalog.pg_is_in_recovery()` to tell which server a pool reaches, so pools on one server share its connection budget however they reach it. Every role can run both by default. If an administrator revoked either, or a hosted Postgres doesn't allow it, opening the pool is refused with `Error::Config`, naming the function the server refused, the role and the grant that fixes it, with the server's own message. The same holds for `pg_catalog.current_setting(text)` and `current_setting(text, boolean)`, which the same statement runs to read `max_connections` and the reserved slots for the budget. If the server's message names none of these functions, the error quotes the server and names no grant.
 >
 > - **When it's right:** always: morm doesn't guess the server or its budget, because a wrong guess lets two pools on one server each take the whole budget.

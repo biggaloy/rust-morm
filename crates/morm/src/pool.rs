@@ -1386,8 +1386,8 @@ impl Drop for Share {
 /// open now waits for them to be given back, each once the connection it
 /// replaced has ended on the server, and never past its `wait_timeout`, then
 /// is sized as any other: so no pool is marked over the budget for an
-/// extra's moment (review 3's S14-23, the owner's choice (b)). Past `wait_timeout` it's sized with the extras
-/// still open counted.
+/// extra's moment (review 3's S14-23, the owner's choice (b)). Past
+/// `wait_timeout` it's sized with the extras still open counted.
 async fn fit_waiting(
     name: Option<&str>,
     server: &Server,
