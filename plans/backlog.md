@@ -355,3 +355,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S32-39** (README): `pg_attver` is stock Postgres's own option, not "some server builds'".
 - **S32-40** (`features.rs`): false hits on `json_object(keys, value)` and `json(format)`.
 - **S32-41** (PR #41's body): says no open question; Q8 is open.
+
+### From PR #48's focused check (`reviews/pr-48-check.md`, 2027-01-01), nit
+
+- **P48-10** (T-0147's test, `raising_the_generation…`): passes with a bare `Sync` at every checkout; compare the three backends' `state_change` before and after a `db.hold()` (about seven lines, tried).
