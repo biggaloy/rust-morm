@@ -9,3 +9,4 @@
 - FOUND on base s15: direct connections leak silently too: raw cached `FETCH` and SQL `EXECUTE` (utility stmts, no 0A000): 7.0 -> 3.5e-323. Pooled also: SELECT * with same types but other columns reads by old names (v gets w's value); text->bytea; RETURNING; functions; CALL.
 - probe36.rs = probes, run.sh tree ver filter; out-base-*.txt / out-proto-*.txt results
 - PROTOTYPE WORKS (18.6/1.26.1): pooled == direct in every probe. tree .claude/scratch/proto; also pushed to branch wip/cached-types-design (on top of 2f623d95)
+- b probes (race, evict, big, off, stress) done on 15-18; stress 0 wrong in proto vs ~1300 base
