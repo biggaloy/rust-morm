@@ -151,9 +151,25 @@ async fn in_use(s: &Scene, gate: &Gate) -> Exit {
     Exit::held(s.client().await, pid).await
 }
 
-/// The logins stopped at a lock on `pg_authid`, which each one reads.
+/// Stops each login to `s`'s database in its server process, until the
+/// transaction this begins on `lock` ends: the login checks the database's own
+/// `default_text_search_config`, which reads the table locked here. Logins to
+/// other databases go on, such as another test's or a health check's.
+async fn stop_logins(s: &Scene, lock: &Client) {
+    let setting = format!(
+        "ALTER DATABASE \"{}\" SET default_text_search_config = 'pg_catalog.simple'",
+        s.name
+    );
+    morm_tests::simple_rows(lock, &setting).await;
+    let stop = "BEGIN; LOCK TABLE pg_catalog.pg_ts_config IN ACCESS EXCLUSIVE MODE";
+    morm_tests::simple_rows(lock, stop).await;
+}
+
+/// The logins stopped there.
 async fn logins(client: &Client) -> usize {
-    let sql = "SELECT count(*) FROM pg_locks WHERE relation = 1260 AND NOT granted";
+    let sql = "SELECT count(*) FROM pg_locks WHERE NOT granted \
+         AND relation = 'pg_catalog.pg_ts_config'::regclass \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
     morm_tests::simple_rows(client, sql).await[0]
         .get(0)
         .unwrap()
@@ -635,7 +651,6 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
     let s = setup("login").await;
     let counter = s.client().await;
     let lock = s.client().await;
-    let close = "BEGIN; LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE";
     s.file(&config(
         &s,
         "300ms",
@@ -643,7 +658,7 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
     ));
     let db = Db::connect().await.unwrap();
     db.__raise_generation();
-    morm_tests::simple_rows(&lock, close).await;
+    stop_logins(&s, &lock).await;
     // Cut off by connect_timeout: its server process is still in the login.
     let r = pid(&db).await;
     assert!(matches!(r, Err(Error::Connect(_))), "{r:?}");
@@ -669,7 +684,7 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
     ));
     let db = Db::connect().await.unwrap();
     db.__raise_generation();
-    morm_tests::simple_rows(&lock, close).await;
+    stop_logins(&s, &lock).await;
     let begun = || wait::until("a login stopped", async || logins(&counter).await == 1);
     wait::dropped_once(pid(&db), begun()).await;
     let mut next = Box::pin(pid(&db));
@@ -685,7 +700,7 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
             r = &mut call => panic!("before its replacement opened: {r:?}"),
             () = pause.reached() => {}
         }
-        morm_tests::simple_rows(&lock, close).await;
+        stop_logins(&s, &lock).await;
         pause.release();
         wait::dropped_once(call, begun()).await;
     }
