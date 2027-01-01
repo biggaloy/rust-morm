@@ -2216,11 +2216,20 @@ mod tests {
             message.contains("a pool with no name already keeps 1"),
             "{message}"
         );
+        // Once that one has closed, a pool waits for its last connections to
+        // end instead, and is refused only when its time is up.
+        seventh.closing();
+        let waits = |may_wait| fit_or_wait(Some("cron"), &one, &opened, 1, 1, may_wait);
+        assert!(waits(true).unwrap().is_none());
+        assert!(waits(false).is_err());
+        drop(seventh);
+        let (_, max, eighth) = waits(true).unwrap().unwrap();
+        assert_eq!(max, 1);
         // The pool over this server's budget doesn't stop one on another
         // server, whose budget here is 0, from going over its own.
         let (_, max, other) = fit(None, &server(0x7e57_0008, false, 8), &opened, 1, 10).unwrap();
         assert_eq!(max, 1);
-        drop((third, replica, fourth, fifth, seventh, other));
+        drop((third, replica, fourth, fifth, eighth, other));
         // processes divides the budget.
         let opened = super::tests::opened("[pool]\nprocesses = 2\n");
         let capture = morm_core::warn::Capture::start();

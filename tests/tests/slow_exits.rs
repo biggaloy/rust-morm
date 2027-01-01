@@ -950,6 +950,48 @@ async fn a_replacement_in_its_slot_keeps_its_place_ahead_of_waiting_calls() {
     released.let_go().await;
 }
 
+// covers: R-0650, R-0981
+#[tokio::test]
+async fn a_connection_opened_in_its_old_ones_slot_counts_as_any_other_from_then_on() {
+    let wait = Duration::from_millis(500);
+    let s = setup("slot_again").await;
+    // A budget of 1 has no room for an extra, so the replacement goes in its
+    // old connection's slot.
+    let processes = processes(&s.client().await, 1).await;
+    let db = s
+        .db(&format!(
+            "max = 1\nprocesses = {processes}\nwait_timeout = \"500ms\"\n\
+             stale_cooldown = \"60s\"\n"
+        ))
+        .await;
+    let old = pid(&db).await.unwrap();
+    session::query(&db, "SELECT f_bad()", &(), Cache::Statement)
+        .await
+        .unwrap_err();
+    assert_eq!(db.pool_stats().stale_replacements, 1);
+    // Past the time its old connection would have counted for at most.
+    tokio::time::sleep(wait).await;
+    // It closes, and its own process is slow to exit: that counts for a whole
+    // `wait_timeout` again.
+    let hold = db.hold().await.unwrap();
+    let new: i32 = session::rows(&hold, "SELECT pg_backend_pid(), hold_exit()")
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_ne!(new, old);
+    let exit = Exit::held(s.client().await, new).await;
+    let start = Instant::now();
+    drop(hold);
+    exit.begun().await;
+    pid(&db).await.unwrap();
+    assert!(
+        start.elapsed() >= wait,
+        "opened after {:?}",
+        start.elapsed()
+    );
+    exit.let_go().await;
+}
+
 // covers: R-0650, R-0692, R-0693, R-0634, R-0629, T-0311
 #[tokio::test]
 async fn a_hold_an_idle_close_and_a_cancelled_statement_count_until_the_process_has_ended() {
