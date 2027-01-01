@@ -591,6 +591,29 @@ async fn with_the_caches_off_raw_sql_runs_as_it_does_alone() {
     // Only the eight are left.
     let left = "SELECT count(*) FROM pg_prepared_statements WHERE statement NOT LIKE '%count%'";
     assert_eq!(session::one(&db, left).await, "8");
+    // SQL that drops the session's statements itself, this run's among them,
+    // keeps its rows, its error and what it wrote.
+    s.sql(
+        "CREATE FUNCTION drops(i int8, fail bool) RETURNS label LANGUAGE plpgsql AS
+             $$ BEGIN INSERT INTO later VALUES (i); DEALLOCATE ALL;
+                IF fail THEN RAISE 'told to'; END IF; RETURN 'old'; END $$;",
+    )
+    .await;
+    for i in 20..23 {
+        let sql = |i, fail| format!("SELECT drops({i}, {fail}), 'x'::label2");
+        let rows = session::rows(&db, &sql(i, false)).await.unwrap();
+        assert_eq!(rows[0].columns()[0].type_().name(), "label");
+        let e = session::rows(&db, &sql(i + 10, true)).await.unwrap_err();
+        assert!(e.to_string().contains("told to"), "{e}");
+        // No transaction is left open: another client sees the one row.
+        let c = s.client().await;
+        let n = simple_rows(&c, "SELECT count(*) FROM later WHERE id >= 20").await;
+        assert_eq!(n[0].get(0), Some(&*(i - 19).to_string()));
+        let open = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+             AND state LIKE 'idle in transaction%'";
+        assert_eq!(simple_rows(&c, open).await[0].get(0), Some("0"));
+    }
+    assert_eq!(session::one(&db, left).await, "0");
     db.close().await;
 }
 

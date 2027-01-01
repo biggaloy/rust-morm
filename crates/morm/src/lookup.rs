@@ -206,6 +206,8 @@ pub(crate) struct Begun {
 /// The savepoint a failed prepare rolls back to, so the transaction can
 /// still list and remove what the driver prepared.
 const SAVEPOINT: &str = "morm_prepare";
+/// The savepoint the end of the transaction falls back to.
+const END: &str = "morm_end";
 
 impl Types {
     /// Starts a transaction and prepares `text` in it through the driver,
@@ -223,7 +225,15 @@ impl Types {
              SELECT name, statement FROM pg_catalog.pg_prepared_statements"
         );
         let mut before = HashMap::new();
-        for row in simple_rows(client, &start).await? {
+        let rows = match simple_rows(client, &start).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                // It may have failed after the `BEGIN`.
+                let _ = client.simple_query("ROLLBACK").await;
+                return Err(Failed::Pg(e));
+            }
+        };
+        for row in rows {
             if let (Some(name), Some(text)) = (row.get(0), row.get(1)) {
                 before.insert(name.to_owned(), text.to_owned());
             }
@@ -334,6 +344,7 @@ fn is(text: &str, k: &Prepared) -> bool {
 /// Ends a transaction [`Types::begin`] started, removing every statement it
 /// left on the session in the same message, so the pooler can't hand the
 /// session on between: with `COMMIT` when `commit`, else with `ROLLBACK`.
+/// The transaction is over whatever this returns.
 pub(crate) async fn end(
     client: &Client,
     begun: Begun,
@@ -347,17 +358,44 @@ async fn remove(
     names: &[String],
     commit: bool,
 ) -> Result<(), tokio_postgres::Error> {
-    let mut sql = String::new();
-    if !commit {
-        sql.push_str("ROLLBACK; ");
+    let (savepoint, start, last) = if commit {
+        (END, format!("SAVEPOINT {END}"), "COMMIT")
+    } else {
+        let start = format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}");
+        (SAVEPOINT, start, "ROLLBACK")
+    };
+    let sql = |start: &str, names: &mut dyn Iterator<Item = &String>| {
+        let mut sql = start.to_owned();
+        for name in names {
+            let _ = write!(sql, "; DEALLOCATE {}", quote_ident(name));
+        }
+        let _ = write!(sql, "; {last}");
+        sql
+    };
+    let Err(error) = client.simple_query(&sql(&start, &mut names.iter())).await else {
+        return Ok(());
+    };
+    // Still in the transaction, so a `DEALLOCATE` failed, not the `COMMIT`:
+    // the SQL dropped the statements itself, as a function can. Only what's
+    // there is removed, and what the run did is kept.
+    let list = format!(
+        "ROLLBACK TO SAVEPOINT {savepoint}; SELECT name FROM pg_catalog.pg_prepared_statements"
+    );
+    let result = match simple_rows(client, &list).await {
+        Ok(there) => {
+            let mut left = names
+                .iter()
+                .filter(|n| there.iter().any(|row| row.get(0) == Some(&***n)));
+            let start = format!("RELEASE SAVEPOINT {savepoint}");
+            client.simple_query(&sql(&start, &mut left)).await.map(drop)
+        }
+        Err(_) => Err(error),
+    };
+    if result.is_err() {
+        // Nothing to end when the `COMMIT` failed: a warning.
+        let _ = client.simple_query("ROLLBACK").await;
     }
-    for name in names {
-        let _ = write!(sql, "DEALLOCATE {}; ", quote_ident(name));
-    }
-    if commit {
-        sql.push_str("COMMIT");
-    }
-    client.simple_query(&sql).await.map(drop)
+    result
 }
 
 async fn simple_rows(
