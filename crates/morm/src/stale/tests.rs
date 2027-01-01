@@ -796,6 +796,13 @@ fn the_epoch_decides_which_connections_are_old() {
     m.replaced(epoch, Replacement::Extra, Opened::Ok);
     m.replaced(epoch, Replacement::InSlot, Opened::Ok);
     assert_eq!(
+        m.replacement(epoch, || true),
+        Replacement::InSlot,
+        "the extra is the old connection's until its server process has ended"
+    );
+    m.replaced(epoch, Replacement::InSlot, Opened::Ok);
+    m.extra_ended(|| ());
+    assert_eq!(
         m.replacement(epoch, || false),
         Replacement::InSlot,
         "budget full"
@@ -805,6 +812,7 @@ fn the_epoch_decides_which_connections_are_old() {
     // replacements decided one after another make five opens.
     assert_eq!(m.replacement(epoch, || true), Replacement::Extra);
     m.replaced(epoch, Replacement::Extra, Opened::TooMany);
+    m.extra_ended(|| ());
     for _ in 0..4 {
         assert_eq!(m.replacement(epoch, || true), Replacement::InSlot);
         m.replaced(epoch, Replacement::InSlot, Opened::Ok);
@@ -817,6 +825,7 @@ fn the_epoch_decides_which_connections_are_old() {
     assert_eq!(m.replacement(next, || true), Replacement::Extra);
     // A failed open suspends its epoch: no connection is old then.
     m.replaced(next, Replacement::Extra, Opened::Failed);
+    m.extra_ended(|| ());
     assert!(m.suspended());
     assert!(!m.old(&before, None, None).0);
     // ... but a failure after a newer epoch started leaves the newer one.
@@ -835,9 +844,9 @@ fn the_epoch_decides_which_connections_are_old() {
 
 // covers: R-0981, R-0650
 #[test]
-fn a_call_dropped_during_the_extras_open_gives_back_the_bit_and_the_budget() {
-    // Review 2's S14-16: the guard's step gives both back together, and
-    // neither suspends the epoch nor ends its extras.
+fn the_extras_end_gives_back_the_bit_and_the_budget_in_one_step_of_its_own() {
+    // Review 2's S14-16: a call dropped during the extra's open gives both
+    // back together, and neither suspends the epoch nor ends its extras.
     let (m, clock) = machine(false, false, 1);
     let before = m.conn_state(None);
     clock.advance(Duration::from_secs(1));
@@ -849,7 +858,7 @@ fn a_call_dropped_during_the_extras_open_gives_back_the_bit_and_the_budget() {
     };
     assert_eq!(m.replacement(epoch, take), Replacement::Extra);
     assert_eq!(budget.get(), 1);
-    m.extra_dropped(|| budget.set(budget.get() - 1));
+    m.extra_ended(|| budget.set(budget.get() - 1));
     assert_eq!(budget.get(), 0, "the budget given back in the step");
     assert!(!m.suspended());
     assert_eq!(
@@ -857,10 +866,15 @@ fn a_call_dropped_during_the_extras_open_gives_back_the_bit_and_the_budget() {
         Replacement::Extra,
         "the pool's bit given back, and the epoch's extras not ended"
     );
-    m.replaced_giving(epoch, Replacement::Extra, Opened::Ok, || {
-        budget.set(budget.get() - 1)
-    });
+    // The step after an open that succeeded gives back neither: both stay
+    // taken until the old connection's server process has ended.
+    m.replaced(epoch, Replacement::Extra, Opened::Ok);
+    assert_eq!(budget.get(), 1);
+    assert_eq!(m.replacement(epoch, take), Replacement::InSlot);
+    assert_eq!(budget.get(), 1, "no budget taken without the bit");
+    m.extra_ended(|| budget.set(budget.get() - 1));
     assert_eq!(budget.get(), 0);
+    assert_eq!(m.replacement(epoch, take), Replacement::Extra);
 }
 
 // covers: R-0981, T-0318

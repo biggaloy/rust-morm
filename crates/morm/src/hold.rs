@@ -447,7 +447,7 @@ impl Held {
             // Dropping the client sends Terminate; the socket task ends once
             // it's out, so the session is gone when this returns, or about to
             // be.
-            drop(slot.client.take());
+            slot.close();
             let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
         }
     }
@@ -519,7 +519,7 @@ impl Held {
             losses.recorded.push(lost.id);
             losses.record(&lost, !inner.channels.is_empty());
         }
-        drop(slot.client.take());
+        slot.close();
         let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
         // Only a use holding the hold's lock, as this one does, clears it.
         let reported = self.report(inner, by).unwrap_or_else(|| lost.error());
@@ -561,7 +561,7 @@ impl Held {
         if known {
             let mut slot = Object::take(inner.object.take().expect("checked"));
             inner.in_flight = false;
-            drop(slot.client.take());
+            slot.close();
         }
         lost.map(|l| l.error())
     }

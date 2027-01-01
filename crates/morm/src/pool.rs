@@ -16,6 +16,7 @@ use std::ops::Deref;
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use deadpool::Runtime;
@@ -28,6 +29,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::connect::{Connector, Watch};
+use crate::places::{self, DEADLINE, Place, Places, SlotPlace};
 use crate::stale::{self, Checkout, ConnState, Counters, Machine, OpenedUnder, Read};
 use crate::stats::{HoldStat, PoolStats};
 use crate::{Error, Result};
@@ -66,6 +68,8 @@ pub(crate) struct Slot {
     pub(crate) watch: Arc<Watch>,
     /// Its entry in [`Tasks`], removed when it drops.
     _entry: TaskEntry,
+    /// Its place in the pool, kept until its server process has ended.
+    pub(crate) place: SlotPlace,
     /// Its two statement caches and shape table (R-0703, R-0707).
     pub(crate) caches: crate::exec::Caches,
     /// What the stale-session machine keeps for it: when it opened, what
@@ -94,8 +98,12 @@ pub(crate) struct Manager {
     pub(crate) machine: Arc<Machine>,
     /// `statement_cache` and `shape_cache`.
     caches: (u32, u32),
-    /// How long a new connection keeps retrying "too many clients".
-    wait_timeout: Duration,
+    /// How long a new connection waits for a place and keeps retrying "too
+    /// many clients".
+    pub(crate) wait_timeout: Duration,
+    /// The places of the pool's server processes, those still ending among
+    /// them: a lock taken only when a connection opens or closes.
+    pub(crate) places: Arc<Places>,
     /// The total time tasks waited for a connection, in nanoseconds.
     wait_nanos: AtomicU64,
     /// Connections replaced at checkout for a stale generation.
@@ -177,8 +185,18 @@ impl managed::Manager for Manager {
     /// clients", `53300`), as when several processes share it and Postgres
     /// is the real limit, it retries with a short backoff, within the pool's
     /// `wait_timeout`, before returning the error (R-0653).
+    ///
+    /// While the pool has `max` server processes, those of connections that
+    /// have left it and haven't ended yet among them, it first waits for one
+    /// to end: a connection this checkout found stale, or one that reached a
+    /// limit, closed a moment ago (R-0981). A checkout that had to wait for
+    /// its slot has only what's left of its `wait_timeout` for that.
     async fn create(&self) -> Result<Slot> {
-        self.open_slot(true).await
+        let deadline = DEADLINE
+            .try_with(|d| *d)
+            .unwrap_or_else(|_| places::after(self.wait_timeout));
+        let place = self.places.take(deadline).await?;
+        self.open_slot(Some(deadline), place).await
     }
 
     /// The health check at checkout: `client.is_closed()`, with no query, so
@@ -215,23 +233,26 @@ impl Manager {
         }
     }
 
-    /// Opens a connection. With `retry`, when the server has no slot left
-    /// ("too many clients", `53300`) it retries with a short backoff, within
-    /// the pool's `wait_timeout` (R-0653); without, as for a replacement
+    /// Opens a connection in `place`. With `retry`, when the server has no
+    /// slot left ("too many clients", `53300`) it retries with a short
+    /// backoff until then (R-0653); without, as for a replacement
     /// beside an old connection, `53300` returns at once (R-0981). In a pool
     /// that reaches several servers straight to Postgres it reads `<n>` on
     /// the connection before any call runs on it, R-0981's read at open, and
     /// the open fails if that read does.
-    pub(crate) async fn open_slot(&self, retry: bool) -> Result<Slot> {
-        let start = Instant::now();
+    pub(crate) async fn open_slot(
+        &self,
+        retry: Option<tokio::time::Instant>,
+        place: Arc<Place>,
+    ) -> Result<Slot> {
         let mut pause = FIRST_PAUSE;
         let link = loop {
-            match self.connector.open().await {
+            match self.connector.open_in(Some(&place)).await {
                 Ok(link) => break link,
                 Err(e)
-                    if retry
-                        && too_many_clients(&e)
-                        && start.elapsed() + pause < self.wait_timeout =>
+                    if too_many_clients(&e)
+                        && retry
+                            .is_some_and(|until| tokio::time::Instant::now() + pause < until) =>
                 {
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(MAX_PAUSE);
@@ -261,6 +282,7 @@ impl Manager {
             tcp: link.tcp,
             peer: link.peer,
             watch: link.watch,
+            place: SlotPlace::new(place),
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
             stale: self.machine.conn_state(under),
             open_read,
@@ -302,6 +324,13 @@ async fn read_or_error(client: &Client) -> Result<Read> {
 impl Slot {
     pub(crate) fn client(&self) -> &Client {
         self.client.as_ref().expect("open until it retires")
+    }
+
+    /// Closes the connection, which has left the pool: its server process
+    /// counts from now until it has ended (R-0981).
+    pub(crate) fn close(&mut self) {
+        drop(self.client.take());
+        self.place.ending();
     }
 }
 
@@ -515,6 +544,7 @@ impl Pool {
             machine,
             caches: (settings.statement_cache, settings.shape_cache),
             wait_timeout: opened.pool.wait_timeout,
+            places: Places::new(1, opened.pool.wait_timeout),
             wait_nanos: AtomicU64::new(0),
             replaced_stale_generation: AtomicU64::new(0),
             runs: std::sync::OnceLock::new(),
@@ -583,7 +613,7 @@ impl Pool {
             let (min, max) = self.limits;
             let (min, max, share) =
                 fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max).await?;
-            self.share = Some(Arc::new(share));
+            self.share = Some(share);
             (min, max)
         };
         self.limits = (min, max);
@@ -591,6 +621,7 @@ impl Pool {
             max_holds(self.opened.pool.max_holds, max),
             Ordering::Relaxed,
         );
+        self.deadpool.manager().places.resize(max as usize);
         self.deadpool.resize(max as usize);
         // The warm start: min connections, the first among them, opened at
         // once. min isn't a floor: idle ones close later (R-0638).
@@ -671,6 +702,7 @@ impl Pool {
         // The idle ones close now, and every one checked out closes when it
         // comes back: a closed deadpool keeps nothing.
         self.deadpool.close();
+        self.deadpool.manager().places.close();
         self.deadpool.manager().tasks.end_all();
     }
 
@@ -835,6 +867,7 @@ impl Drop for Pool {
         }
         // Drops the idle connections; dropping a client closes it.
         self.deadpool.close();
+        self.deadpool.manager().places.close();
     }
 }
 
@@ -852,7 +885,16 @@ pub(crate) async fn take(
         return Err(Error::PoolClosed);
     }
     let start = Instant::now();
-    let got = deadpool.get().await;
+    // A checkout that gets a connection at once ends at the first poll. One
+    // that waits has one deadline for the whole wait.
+    let mut get = std::pin::pin!(deadpool.get());
+    let got = match std::future::poll_fn(|cx| Poll::Ready(get.as_mut().poll(cx))).await {
+        Poll::Ready(got) => got,
+        Poll::Pending => {
+            let deadline = places::after(deadpool.manager().wait_timeout);
+            DEADLINE.scope(deadline, get).await
+        }
+    };
     let waited = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     deadpool
         .manager()
@@ -1269,8 +1311,12 @@ impl Share {
     /// [`take_extra`](Self::take_extra) as a replacement's step takes it:
     /// what it took, given back when that drops, so a call dropped during
     /// the extra's open gives it back too (review 2's S14-16).
-    pub(crate) fn extra(&self) -> Option<ExtraBudget> {
-        take_extra(self.id).then_some(ExtraBudget { id: self.id })
+    /// It keeps the share too, so a pool closed while an old connection's
+    /// server process ends gives neither back before (R-0650).
+    pub(crate) fn extra(self: &Arc<Self>) -> Option<ExtraBudget> {
+        take_extra(self.id).then(|| ExtraBudget {
+            share: Arc::clone(self),
+        })
     }
 }
 
@@ -1308,15 +1354,15 @@ fn used_on(shares: &[Entry], server: ServerId) -> u32 {
 }
 
 /// One momentary extra taken against the process's budget, given back when
-/// it drops: in the replacement's step after the open, or whenever its call
-/// is dropped first (R-0981, review 2's S14-16).
+/// it drops: once the server process beside the pool's `max` has ended
+/// (R-0981, review 2's S14-16).
 pub(crate) struct ExtraBudget {
-    id: u64,
+    share: Arc<Share>,
 }
 
 impl Drop for ExtraBudget {
     fn drop(&mut self) {
-        give_extra(self.id);
+        give_extra(self.share.id);
     }
 }
 
@@ -1337,10 +1383,10 @@ impl Drop for Share {
 /// is refused with `Error::Config` (owner decision, step 11's question 1).
 ///
 /// A pool that would find nothing left only because of momentary extras
-/// open now waits for them to be given back, at most one connection open
-/// and never past its `wait_timeout`, then is sized as any other: so no
-/// pool is marked over the budget for an extra's moment (review 3's S14-23,
-/// the owner's choice (b)). Past `wait_timeout` it's sized with the extras
+/// open now waits for them to be given back, each once the connection it
+/// replaced has ended on the server, and never past its `wait_timeout`, then
+/// is sized as any other: so no pool is marked over the budget for an
+/// extra's moment (review 3's S14-23, the owner's choice (b)). Past `wait_timeout` it's sized with the extras
 /// still open counted.
 async fn fit_waiting(
     name: Option<&str>,
@@ -1348,7 +1394,7 @@ async fn fit_waiting(
     opened: &Opened,
     min: u32,
     max: u32,
-) -> Result<(u32, u32, Share)> {
+) -> Result<(u32, u32, Arc<Share>)> {
     let deadline = tokio::time::Instant::now() + opened.pool.wait_timeout;
     loop {
         // Registered before the look at the table, so an extra given back
@@ -1372,7 +1418,7 @@ fn fit(
     opened: &Opened,
     min: u32,
     max: u32,
-) -> Result<(u32, u32, Share)> {
+) -> Result<(u32, u32, Arc<Share>)> {
     Ok(fit_or_wait(name, server, opened, min, max, false)?.expect("never waits"))
 }
 
@@ -1386,7 +1432,7 @@ fn fit_or_wait(
     min: u32,
     max: u32,
     may_wait: bool,
-) -> Result<Option<(u32, u32, Share)>> {
+) -> Result<Option<(u32, u32, Arc<Share>)>> {
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
         server.reserved,
@@ -1474,7 +1520,7 @@ fn fit_or_wait(
             None => "a pool with no name".to_owned(),
         }),
     });
-    Ok(Some((new_min, new_max, Share { id })))
+    Ok(Some((new_min, new_max, Arc::new(Share { id }))))
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -1649,7 +1695,10 @@ impl crate::exec::Hand for Pooled<'_> {
                 create: None,
                 recycle: None,
             };
-            if let Ok(other) = self.pool.deadpool.timeout_get(&now).await {
+            // Nor for a server process to end, when that one must be
+            // replaced.
+            let other = self.pool.deadpool.timeout_get(&now);
+            if let Ok(other) = DEADLINE.scope(places::after(Duration::ZERO), other).await {
                 drop(got);
                 self.object = Some(other);
                 return Ok(());

@@ -26,6 +26,7 @@ mod model_support;
 mod numeric;
 mod param;
 mod pg_types;
+mod places;
 mod pool;
 pub mod query;
 mod rules;

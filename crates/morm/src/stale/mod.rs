@@ -980,9 +980,7 @@ impl Machine {
     /// pool on the server shares; otherwise in the old one's slot.
     /// `take_budget` runs only when the rest allows an extra, so a budget it
     /// takes always goes with the pool's bit, and both are given back
-    /// together after the open ([`replaced_giving`](Self::replaced_giving)),
-    /// or when the call is dropped first
-    /// ([`extra_dropped`](Self::extra_dropped)).
+    /// together by [`extra_ended`](Self::extra_ended).
     pub(crate) fn replacement(
         &self,
         epoch: u64,
@@ -998,28 +996,13 @@ impl Machine {
         }
     }
 
-    /// The step after a replacement's open: gives back the extra; a `53300`
-    /// beside the old connection ends that epoch's extras; a failed open
-    /// suspends it, unless a newer one has started since.
+    /// The step after a replacement's open: a `53300` beside the old
+    /// connection ends that epoch's extras; a failed open suspends it, unless
+    /// a newer one has started since. It gives back no extra: after an open
+    /// beside the old connection the extra is that connection's until its
+    /// server process has ended ([`extra_ended`](Self::extra_ended)).
     pub(crate) fn replaced(&self, epoch: u64, how: Replacement, opened: Opened) {
-        self.replaced_giving(epoch, how, opened, || ());
-    }
-
-    /// [`replaced`](Self::replaced), giving back the process's budget
-    /// `replacement`'s `take_budget` took with `give_budget`, in the same
-    /// step as the pool's bit.
-    pub(crate) fn replaced_giving(
-        &self,
-        epoch: u64,
-        how: Replacement,
-        opened: Opened,
-        give_budget: impl FnOnce(),
-    ) {
         let mut inner = self.lock();
-        if how == Replacement::Extra {
-            inner.extra = false;
-            give_budget();
-        }
         if let Some(e) = inner.epoch.as_mut().filter(|e| e.id == epoch) {
             match opened {
                 Opened::TooMany if how == Replacement::Extra => e.extras_ended = true,
@@ -1032,12 +1015,14 @@ impl Machine {
         }
     }
 
-    /// The step when a call is dropped (a timeout, a cancel or a panic)
-    /// while its replacement opens the extra: gives back the pool's bit and,
-    /// in the same step, the process's budget with `give_budget`. The open's
-    /// result is unknown, so it neither suspends the epoch nor ends its
-    /// extras, and counts no replacement (review 2's S14-16).
-    pub(crate) fn extra_dropped(&self, give_budget: impl FnOnce()) {
+    /// The step that gives back the extra: the pool's bit and, in the same
+    /// step, the process's budget with `give_budget`. It comes once the
+    /// server process beside the pool's `max` has ended, the replaced
+    /// connection's, or the new one's when its open failed or its call was
+    /// dropped during it (a timeout, a cancel or a panic). It neither
+    /// suspends an epoch nor ends its extras, and counts no replacement
+    /// (review 2's S14-16).
+    pub(crate) fn extra_ended(&self, give_budget: impl FnOnce()) {
         let mut inner = self.lock();
         inner.extra = false;
         give_budget();
