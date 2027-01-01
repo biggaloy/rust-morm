@@ -25,6 +25,7 @@ pub mod makemigrations;
 pub mod ops;
 pub mod plan;
 pub mod proof;
+mod rows;
 pub mod schema;
 pub mod scratch;
 mod snapshot;

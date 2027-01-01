@@ -39,9 +39,11 @@ use crate::lint::{self, Finding};
 use crate::ops::{AttachedTo, DataEffect, Op, OpKind, pg_object_name};
 use crate::plan::{Plan, plan};
 use crate::proof::{self, Fill};
+use crate::rows::{Ground, MadeUp};
 use crate::schema::{QualifiedName, Schema};
 use crate::scratch::{ChainMigration, Scratch};
 use crate::snapshot::{self, Snapshot};
+use tokio_postgres::error::DbError;
 
 /// Asks a person one decision, off the async threads: the option chosen,
 /// or `None` to leave it open.
@@ -124,6 +126,10 @@ pub struct Outcome {
     /// The hand-written migration it proved first and wrote the
     /// `meta.json` of again (not with `--plan`), if any (S32-4).
     pub sealed: Option<PathBuf>,
+    /// The made-up rows the proof left out, by table, since a constraint
+    /// the migration adds refuses them or its down can't make them again,
+    /// each saying what that leaves unproven (S32-36).
+    pub left_out: Vec<String>,
 }
 
 impl Outcome {
@@ -139,6 +145,7 @@ impl Outcome {
             meta: None,
             folder: String::new(),
             sealed: None,
+            left_out: Vec::new(),
         }
     }
 
@@ -809,7 +816,7 @@ fn answer_of(answers: &Answers, decision: &Decision) -> Result<Option<String>> {
 }
 
 /// The decisions a run has, with their answers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Book {
     all: Vec<(Decision, Option<String>)>,
 }
@@ -1001,15 +1008,20 @@ pub async fn makemigrations(
     let swept = scratch.sweep().await?;
     let mut chain = files::read_chain_to_prove(dir)?;
     let mut sealed = None;
+    let mut left_out = Vec::new();
     if chain.last().is_some_and(|m| m.edited) {
         let replay: Vec<ChainMigration> = chain
             .iter()
             .map(Migration::chain_migration)
             .collect::<Result<_>>()?;
-        match prove_hand_written(scratch, &replay, chain.last().expect("checked")).await? {
+        let (proven, notes) =
+            prove_hand_written(scratch, &replay, chain.last().expect("checked")).await?;
+        left_out = notes;
+        match proven {
             Err(refusals) => {
                 let mut out = Outcome::new(Status::Refused);
                 out.refusals = refusals;
+                out.left_out = left_out;
                 out.swept = swept;
                 return Ok(out);
             }
@@ -1042,7 +1054,23 @@ pub async fn makemigrations(
     .await?;
     outcome.swept = swept;
     outcome.sealed = sealed;
+    left_out.append(&mut outcome.left_out);
+    outcome.left_out = left_out;
     Ok(outcome)
+}
+
+/// The `schema_before` of a migration whose up starts from `before`: its
+/// fingerprint, or, for a chain's first, which has no parent, that of a
+/// schema with no objects. The chain manages none then, and R-0600's read
+/// before an up is restricted to what the parent's `objects` list, so a
+/// fresh database's own, the schema `public` and the extension `plpgsql`,
+/// aren't in it (S32-35).
+fn fingerprint_before(before: &Schema, first: bool) -> String {
+    if first {
+        before.restrict(&[]).fingerprint()
+    } else {
+        before.fingerprint()
+    }
 }
 
 /// Each column's rows' checksum ([`proof::checksums`] of that column
@@ -1074,159 +1102,281 @@ async fn column_sums(
 /// ([`crate::effect::can_lose`]), or where it changed the rows of a column
 /// it kept: the up's with rows of the schema before in place, the down's
 /// with rows of the schema after, its own enum labels among them (S32-22).
-/// Lint doesn't read hand-written SQL. Its new `meta.json`, with its fingerprints, `objects`,
-/// `pg_major`, data effects and checksum, or the refusals.
+/// Lint doesn't read hand-written SQL. Gives its new `meta.json`, with its
+/// fingerprints, `objects`, `pg_major`, data effects and checksum, or the
+/// refusals, and what was left out of its rows ([`MadeUp::notes`]).
 async fn prove_hand_written(
     scratch: &Scratch,
     replay: &[ChainMigration],
     m: &Migration,
-) -> Result<std::result::Result<Meta, Vec<String>>> {
+) -> Result<(std::result::Result<Meta, Vec<String>>, Vec<String>)> {
     let name = m.dir.display().to_string();
-    let up = files::split(&m.up).map_err(|e| Error::Chain {
-        message: format!("{name}/up.sql: {e}").into(),
-    })?;
-    let down = files::split(&m.down).map_err(|e| Error::Chain {
-        message: format!("{name}/down.sql: {e}").into(),
-    })?;
-    let mut db = scratch.create().await?;
+    let split = |file: &str, sql: &str| {
+        files::split(sql).map_err(|e| Error::Chain {
+            message: format!("{name}/{file}: {e}").into(),
+        })
+    };
+    let up = split("up.sql", &m.up)?;
+    let down = split("down.sql", &m.down)?;
+    let (prior, _) = replay.split_at(replay.len() - 1);
+    let mut ground = Ground::new(scratch, prior, &up, Some(&down));
+    let mut made = MadeUp::default();
     let proven = async {
-        let (prior, _) = replay.split_at(replay.len() - 1);
-        db.replay(prior).await?;
-        let before = db.read().await?;
-        let version: String = db
-            .session()
-            .client()
-            .query_one("SHOW server_version_num", &[])
-            .await?
-            .get(0);
-        let fill = Fill {
-            enums: Fill::enums_of(&before),
-            labels: BTreeMap::new(),
-            rules: Vec::new(),
-            changes: BTreeMap::new(),
-        };
-        proof::fill(db.session().client(), &before, &fill, &[]).await?;
-        let keep: BTreeMap<QualifiedName, Vec<String>> = before
-            .tables
-            .iter()
-            .map(|(t, tb)| (t.clone(), tb.columns.keys().cloned().collect()))
-            .collect();
-        let sums = column_sums(db.session().client(), &keep).await?;
-        let held = snapshot::read(db.session().client()).await?;
-        let mut volatile = crate::effect::volatile(db.session().client()).await?;
-        let mut refusals = Vec::new();
-        let run = |which: &str, steps: Vec<crate::scratch::ChainStep>| ChainMigration {
-            id: format!("{}-{which}", m.meta.id),
-            steps,
-        };
-        if let Err(e) = db.replay(&[run("up", up.clone())]).await {
-            refusals.push(format!("{name}'s hand-written up fails on scratch: {e}"));
-            return Ok::<_, Error>(Err(refusals));
-        }
-        let after = db.read().await?;
-        volatile.extend(crate::effect::volatile(db.session().client()).await?);
-        // Rows of the columns the up kept, read before anything else
-        // writes.
-        let kept: BTreeMap<QualifiedName, Vec<String>> = keep
-            .iter()
-            .filter_map(|(t, cols)| {
-                let now = after.tables.get(t)?;
-                let cols: Vec<String> = cols
-                    .iter()
-                    .filter(|c| now.columns.contains_key(*c))
-                    .cloned()
-                    .collect();
-                Some((t.clone(), cols))
-            })
-            .collect();
-        let sums_up = column_sums(db.session().client(), &kept).await?;
-        let changed = sums_up.iter().any(|(k, s)| sums.get(k) != Some(s));
-        let fill_after = Fill {
-            enums: Fill::enums_of(&after),
-            labels: BTreeMap::new(),
-            rules: Vec::new(),
-            changes: BTreeMap::new(),
-        };
-        if let Err(e) = proof::write_after(db.session().client(), &after, &fill_after).await {
-            refusals.push(format!("{name}: {e}"));
-        }
-        if let Err(e) = db.replay(&[run("down", down.clone())]).await {
-            refusals.push(format!("{name}'s hand-written down fails on scratch: {e}"));
-            return Ok(Err(refusals));
-        }
-        let back = db.read().await?;
-        let mut lost = unreturned(&back, &before);
-        if lost.is_empty() {
-            let now = snapshot::read(db.session().client()).await?;
-            lost = snapshot::lost(&held, &now)
-                .into_iter()
-                .map(|d| {
-                    format!(
-                        "the down doesn't put back what it had exactly: {d}; put it back in \
-                         down.sql, and run makemigrations again"
-                    )
-                })
-                .collect();
-        }
-        refusals.extend(lost.into_iter().map(|r| format!("{name}: {r}")));
-        if let Err(e) = db.replay(&[run("again", up.clone())]).await {
-            refusals.push(format!(
-                "{name}'s hand-written up fails on scratch the second time, after its down: {e}"
-            ));
-            return Ok(Err(refusals));
-        }
-        if db.read().await?.fingerprint() != after.fingerprint() {
-            refusals.push(format!(
-                "{name}'s hand-written up run a second time, after its down, gives another \
-                 fingerprint"
-            ));
-        }
-        if !refusals.is_empty() {
-            return Ok(Err(refusals));
-        }
-        // The down with rows the schema after takes: what the up's own
-        // rows can't show, such as a label it added to an enum. One that
-        // fails on them can't be told to keep them.
-        let empty: Vec<String> = after.tables.keys().map(crate::ops::qualified).collect();
-        let emptied = empty.is_empty()
-            || db
-                .session()
-                .client()
-                .batch_execute(&format!("TRUNCATE {} CASCADE", empty.join(", ")))
-                .await
-                .is_ok();
-        proof::fill(db.session().client(), &after, &fill_after, &[]).await?;
-        let sums_after = column_sums(db.session().client(), &kept).await?;
-        let down_changed = match db.replay(&[run("down-rows", down.clone())]).await {
-            Err(_) => true,
-            Ok(_) => !emptied || column_sums(db.session().client(), &kept).await? != sums_after,
-        };
-        let effect = |from: &Schema, to: &Schema, sql: &str, extra: bool| {
-            let mut e = crate::diff(from, to)
-                .iter()
-                .map(Op::data_effect)
-                .max()
-                .unwrap_or(DataEffect::None);
-            if extra || crate::effect::can_lose(sql, &volatile) {
-                e = e.max(DataEffect::Lossy);
+        loop {
+            let mut db = ground.start().await?;
+            let round = prove_hand_written_on(&mut db, &name, &up, &down, m, &mut made).await;
+            let dropped = db.drop().await;
+            let round = round?;
+            dropped?;
+            if let Err((_, Some(Blocked::Up(e)))) = &round
+                && ground.blame(&mut made, e).await?
+            {
+                continue;
             }
-            e.as_str().to_owned()
-        };
-        let mut meta = m.meta.clone();
-        meta.pg_major = version.parse::<u32>().unwrap_or(0) / 10000;
-        meta.schema_before = before.fingerprint();
-        meta.schema_after = after.fingerprint();
-        meta.objects = after.objects();
-        meta.data_effect = effect(&before, &after, &m.up, changed);
-        meta.down_data_effect = effect(&after, &before, &m.down, down_changed);
-        meta.checksum = files::checksum(&m.up, &m.down, &meta);
-        Ok(Ok(meta))
+            return Ok::<_, Error>(round.map_err(|(refusals, _)| refusals));
+        }
     }
     .await;
-    let dropped = db.drop().await;
+    let dropped = ground.drop().await;
     let proven = proven?;
     dropped?;
-    Ok(proven)
+    Ok((proven, made.notes()))
+}
+
+/// A constraint that refused the proof's rows: in the up, or in the update
+/// after it, or in the down.
+enum Blocked {
+    Up(Box<DbError>),
+    Down(Box<DbError>),
+}
+
+/// The server's error behind `e`, one of a migration replayed.
+fn replay_error(e: &Error) -> Option<Box<DbError>> {
+    match e {
+        Error::Replay { source, .. } => source.as_db_error().map(|d| Box::new(d.clone())),
+        _ => None,
+    }
+}
+
+/// How to go on from a constraint's refusal of a made-up row that isn't
+/// left out (S32-36).
+fn made_up(e: Option<&DbError>, way: &str) -> String {
+    if !e.is_some_and(|e| proof::integrity(Some(e.code()))) {
+        return String::new();
+    }
+    format!(
+        "; the row is one of those the proof makes up, a value for each its column's type can hold: {way}"
+    )
+}
+
+/// One round of [`prove_hand_written`] on `db`, where the chain before it
+/// is replayed, with the rows `made` holds.
+async fn prove_hand_written_on(
+    db: &mut crate::scratch::ScratchDb,
+    name: &str,
+    up: &[crate::scratch::ChainStep],
+    down: &[crate::scratch::ChainStep],
+    m: &Migration,
+    made: &mut MadeUp,
+) -> Result<std::result::Result<Meta, (Vec<String>, Option<Blocked>)>> {
+    let before = db.read().await?;
+    let version: String = db
+        .session()
+        .client()
+        .query_one("SHOW server_version_num", &[])
+        .await?
+        .get(0);
+    let fill = Fill {
+        enums: Fill::enums_of(&before),
+        labels: BTreeMap::new(),
+        rules: Vec::new(),
+        changes: BTreeMap::new(),
+    };
+    made.put_in(db.session().client(), &before, &fill, &[])
+        .await;
+    let keep: BTreeMap<QualifiedName, Vec<String>> = before
+        .tables
+        .iter()
+        .map(|(t, tb)| (t.clone(), tb.columns.keys().cloned().collect()))
+        .collect();
+    let sums = column_sums(db.session().client(), &keep).await?;
+    let held = snapshot::read(db.session().client()).await?;
+    let mut volatile = crate::effect::volatile(db.session().client()).await?;
+    let mut refusals = Vec::new();
+    let run = |which: &str, steps: &[crate::scratch::ChainStep]| ChainMigration {
+        id: format!("{}-{which}", m.meta.id),
+        steps: steps.to_vec(),
+    };
+    let ids = identities(db.session().client()).await?;
+    let plain_strings = crate::effect::standard_strings(db.session().client()).await?;
+    if let Err(e) = db.replay(&[run("up", up)]).await {
+        let source = replay_error(&e);
+        refusals.push(format!(
+            "{name}'s hand-written up fails on scratch: {e}{}",
+            made_up(
+                source.as_deref(),
+                "a database whose rows hold such a value fails the same way, so change what \
+                     the up makes of it"
+            )
+        ));
+        return Ok(Err((refusals, source.map(Blocked::Up))));
+    }
+    let after = db.read().await?;
+    volatile.extend(crate::effect::volatile(db.session().client()).await?);
+    // Rows of the columns the up kept, read before anything else
+    // writes.
+    let kept: BTreeMap<QualifiedName, Vec<String>> = keep
+        .iter()
+        .filter_map(|(t, cols)| {
+            let now = after.tables.get(t)?;
+            let cols: Vec<String> = cols
+                .iter()
+                .filter(|c| now.columns.contains_key(*c))
+                .cloned()
+                .collect();
+            Some((t.clone(), cols))
+        })
+        .collect();
+    let sums_up = column_sums(db.session().client(), &kept).await?;
+    let changed = !plain_strings
+        || sums_up.iter().any(|(k, s)| sums.get(k) != Some(s))
+        || moved_away(&ids, &identities(db.session().client()).await?);
+    let fill_after = Fill {
+        enums: Fill::enums_of(&after),
+        labels: BTreeMap::new(),
+        rules: Vec::new(),
+        changes: BTreeMap::new(),
+    };
+    if let Err(e) = proof::write_after(db.session().client(), &after, &fill_after).await {
+        refusals.push(format!("{name}: {}", e.message));
+        if let Some(e) = e.update {
+            return Ok(Err((refusals, Some(Blocked::Up(e)))));
+        }
+    }
+    if let Err(e) = db.replay(&[run("down", down)]).await {
+        refusals.push(format!(
+            "{name}'s hand-written down fails on scratch: {e}{}",
+            made_up(
+                replay_error(&e).as_deref(),
+                "a rollback fails the same way on a database that holds rows, so give a \
+                     column down.sql adds its values before the constraint that needs them"
+            )
+        ));
+        return Ok(Err((refusals, None)));
+    }
+    let back = db.read().await?;
+    let mut lost = unreturned(&back, &before);
+    if lost.is_empty() {
+        let now = snapshot::read(db.session().client()).await?;
+        lost = snapshot::lost(&held, &now)
+            .into_iter()
+            .map(|d| {
+                format!(
+                    "the down doesn't put back what it had exactly: {d}; put it back in \
+                         down.sql, and run makemigrations again"
+                )
+            })
+            .collect();
+    }
+    refusals.extend(lost.into_iter().map(|r| format!("{name}: {r}")));
+    if let Err(e) = db.replay(&[run("again", up)]).await {
+        refusals.push(format!(
+            "{name}'s hand-written up fails on scratch the second time, after its down: {e}"
+        ));
+        return Ok(Err((refusals, replay_error(&e).map(Blocked::Up))));
+    }
+    if db.read().await?.fingerprint() != after.fingerprint() {
+        refusals.push(format!(
+            "{name}'s hand-written up run a second time, after its down, gives another \
+                 fingerprint"
+        ));
+    }
+    if !refusals.is_empty() {
+        return Ok(Err((refusals, None)));
+    }
+    // The down with rows the schema after takes: what the up's own
+    // rows can't show, such as a label it added to an enum. One that
+    // fails on them can't be told to keep them.
+    let empty: Vec<String> = after.tables.keys().map(crate::ops::qualified).collect();
+    let emptied = empty.is_empty()
+        || db
+            .session()
+            .client()
+            .batch_execute(&format!("TRUNCATE {} CASCADE", empty.join(", ")))
+            .await
+            .is_ok();
+    proof::fill(db.session().client(), &after, &fill_after).await;
+    let sums_after = column_sums(db.session().client(), &kept).await?;
+    let ids = identities(db.session().client()).await?;
+    let plain_strings = crate::effect::standard_strings(db.session().client()).await?;
+    let down_changed = match db.replay(&[run("down-rows", down)]).await {
+        Err(_) => true,
+        Ok(_) => {
+            !emptied
+                || !plain_strings
+                || column_sums(db.session().client(), &kept).await? != sums_after
+                || moved_away(&ids, &identities(db.session().client()).await?)
+        }
+    };
+    let effect = |from: &Schema, to: &Schema, sql: &str, extra: bool| {
+        let mut e = crate::diff(from, to)
+            .iter()
+            .map(Op::data_effect)
+            .max()
+            .unwrap_or(DataEffect::None);
+        if extra || crate::effect::can_lose(sql, &volatile) {
+            e = e.max(DataEffect::Lossy);
+        }
+        e.as_str().to_owned()
+    };
+    let mut meta = m.meta.clone();
+    meta.pg_major = version.parse::<u32>().unwrap_or(0) / 10000;
+    meta.schema_before = fingerprint_before(&before, m.meta.parent.is_none());
+    meta.schema_after = after.fingerprint();
+    meta.objects = after.objects();
+    meta.data_effect = effect(&before, &after, &m.up, changed);
+    meta.down_data_effect = effect(&after, &before, &m.down, down_changed);
+    meta.checksum = files::checksum(&m.up, &m.down, &meta);
+    Ok(Ok(meta))
+}
+
+/// Each table's columns, by table and name, each with its table's OID and
+/// its number, which a rename leaves as they are.
+async fn identities(
+    client: &tokio_postgres::Client,
+) -> Result<BTreeMap<(QualifiedName, String), (u32, i16)>> {
+    Ok(client
+        .query(
+            "SELECT n.nspname::text, c.relname::text, a.attname::text, c.oid, a.attnum \
+             FROM pg_catalog.pg_class c \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
+             WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped \
+             AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(|r| {
+            let (schema, table): (String, String) = (r.get(0), r.get(1));
+            (
+                (QualifiedName::new(schema, table), r.get(2)),
+                (r.get(3), r.get(4)),
+            )
+        })
+        .collect())
+}
+
+/// Whether a name both hold is another column's now, with the one it was
+/// still there under another name: two columns' or two tables' names
+/// swapped, whose made-up rows can hold the same values (S32-38).
+fn moved_away(
+    was: &BTreeMap<(QualifiedName, String), (u32, i16)>,
+    now: &BTreeMap<(QualifiedName, String), (u32, i16)>,
+) -> bool {
+    let there: BTreeSet<&(u32, i16)> = now.values().collect();
+    was.iter()
+        .any(|(name, id)| now.get(name).is_some_and(|n| n != id) && there.contains(id))
 }
 
 #[allow(clippy::too_many_arguments, reason = "one run's inputs, passed once")]
@@ -1277,7 +1427,7 @@ async fn run(
         out.folder = folder;
         return Ok(out);
     }
-    let before_fp = before.fingerprint();
+    let before_fp = fingerprint_before(&before, parent.is_none());
     if options.empty {
         a.drop().await?;
         let id = hash16(&format!(
@@ -1292,8 +1442,8 @@ async fn run(
             parent,
             phase: None,
             pg_major: major,
-            schema_before: before_fp.clone(),
-            schema_after: before_fp,
+            schema_before: before_fp,
+            schema_after: before.fingerprint(),
             objects: before.objects(),
             checksum: String::new(),
             decisions: Vec::new(),
@@ -1358,16 +1508,53 @@ async fn run(
     out.up = files::render(&up_plan);
     out.down = files::render(&down_plan);
 
-    // The proof, in a fresh database A.
-    let mut db = scratch.create().await?;
-    let proven = prove(
-        &mut db, replay, &before, &models, manifest, &up_plan, &down_plan, &backfill, &id, options,
-        &mut book,
-    )
+    // The proof, in a fresh database A, again without the made-up rows a
+    // constraint the migration adds refuses, or the down can't make again
+    // (S32-36).
+    let up_steps = files::split(&out.up).map_err(|e| Error::Chain {
+        message: format!("the up's own steps: {e}").into(),
+    })?;
+    let mut ground = Ground::new(scratch, replay, &up_steps, None);
+    let mut made = MadeUp::default();
+    let proven = async {
+        loop {
+            let mut db = ground.start().await?;
+            // A decision a round that starts again opened may be about a
+            // row that's left out.
+            let mut round_book = book.clone();
+            let proven = prove(
+                &mut db,
+                &before,
+                &models,
+                manifest,
+                &up_plan,
+                &down_plan,
+                &backfill,
+                &id,
+                options,
+                &mut round_book,
+                &mut made,
+            )
+            .await;
+            let dropped = db.drop().await;
+            let (refusals, after, blocked) = proven?;
+            dropped?;
+            let again = match &blocked {
+                Some(Blocked::Up(e)) => ground.blame(&mut made, e).await?,
+                Some(Blocked::Down(e)) => ground.lost(&mut made, e).await?,
+                None => false,
+            };
+            if !again {
+                book = round_book;
+                return Ok::<_, Error>((refusals, after));
+            }
+        }
+    }
     .await;
-    let dropped = db.drop().await;
+    let dropped = ground.drop().await;
     let (mut refusals, after) = proven?;
     dropped?;
+    out.left_out = made.notes();
     // What the down can't put back of a dropped table or column (S32-3).
     refusals.extend(decided.refused);
 
@@ -1900,16 +2087,22 @@ fn way_on(e: &tokio_postgres::Error) -> &'static str {
              OWNED BY) in a migration of your own, written with makemigrations --empty, and run \
              makemigrations again"
         }
+        Some(c) if c.starts_with("23") => {
+            "; the row is one of those the proof makes up, a value for each its column's type can \
+             hold, and a database whose rows hold such a value fails the same way: change the \
+             model so the migration takes it, or change the rows first, in a migration of your \
+             own, written with makemigrations --empty, and run makemigrations again"
+        }
         _ => "",
     }
 }
 
-/// The five-part proof on `db`, a fresh database: the refusals it found,
-/// and the schema after the up, when it got that far.
+/// The five-part proof on `db`, a fresh database with the chain replayed:
+/// the refusals it found, the schema after the up, when it got that far,
+/// and the constraint that refused its rows, when one did.
 #[allow(clippy::too_many_arguments, reason = "one run's inputs, passed once")]
 async fn prove(
     db: &mut crate::scratch::ScratchDb,
-    replay: &[ChainMigration],
     before: &Schema,
     models: &Schema,
     manifest: &Manifest,
@@ -1919,8 +2112,8 @@ async fn prove(
     id: &str,
     options: &mut Options,
     book: &mut Book,
-) -> Result<(Vec<String>, Option<Schema>)> {
-    db.replay(replay).await?;
+    made: &mut MadeUp,
+) -> Result<(Vec<String>, Option<Schema>, Option<Blocked>)> {
     let mut refusals = Vec::new();
     // Everything the catalog holds, which the down must put back, the IR
     // and what morm's ops restore or not (S32-21).
@@ -1966,7 +2159,8 @@ async fn prove(
         rules,
         changes,
     };
-    proof::fill(db.session().client(), before, &fill, backfill).await?;
+    made.put_in(db.session().client(), before, &fill, backfill)
+        .await;
     // The columns up and down keep. A renamed table or column is renamed
     // back by the down, and its rows are read under its old name.
     let keep: BTreeMap<QualifiedName, Vec<String>> = before
@@ -1994,7 +2188,7 @@ async fn prove(
         }
     }
     if !refusals.is_empty() {
-        return Ok((refusals, None));
+        return Ok((refusals, None, None));
     }
     // 1. Up reaches the models exactly.
     let mut stored = BTreeMap::new();
@@ -2013,7 +2207,7 @@ async fn prove(
                 crate::error::db_text(&e),
                 way_on(&e)
             ));
-            return Ok((refusals, None));
+            return Ok((refusals, None, blocked(&e, Blocked::Up)));
         }
     }
     let after = db.read().await?;
@@ -2039,7 +2233,10 @@ async fn prove(
         }
     }
     if let Err(e) = proof::write_after(db.session().client(), &after, &fill).await {
-        refusals.push(e);
+        refusals.push(e.message);
+        if let Some(e) = e.update {
+            return Ok((refusals, Some(after), Some(Blocked::Up(e))));
+        }
     }
     for op in down.ops() {
         for check in op.preflight() {
@@ -2049,7 +2246,7 @@ async fn prove(
         }
     }
     if !refusals.is_empty() {
-        return Ok((refusals, Some(after)));
+        return Ok((refusals, Some(after), None));
     }
     // 2. Down returns to the previous schema exactly.
     for (i, step) in down.steps.iter().enumerate() {
@@ -2067,7 +2264,7 @@ async fn prove(
                 crate::error::db_text(&e),
                 way_on(&e)
             ));
-            return Ok((refusals, Some(after)));
+            return Ok((refusals, Some(after), blocked(&e, Blocked::Down)));
         }
     }
     let back = db.read().await?;
@@ -2095,7 +2292,7 @@ async fn prove(
                 i + 1,
                 crate::error::db_text(&e)
             ));
-            return Ok((refusals, Some(after)));
+            return Ok((refusals, Some(after), None));
         }
     }
     let again = db.read().await?.fingerprint();
@@ -2103,7 +2300,13 @@ async fn prove(
         refusals
             .push("the up run a second time, after the down, gives another fingerprint".to_owned());
     }
-    Ok((refusals, Some(after)))
+    Ok((refusals, Some(after), None))
+}
+
+/// The constraint's refusal `e` is, if it's one.
+fn blocked(e: &tokio_postgres::Error, of: fn(Box<DbError>) -> Blocked) -> Option<Blocked> {
+    let e = e.as_db_error()?;
+    proof::integrity(Some(e.code())).then(|| of(Box::new(e.clone())))
 }
 
 /// Reads a declared decision's object on `db` now, builds its ID and adds

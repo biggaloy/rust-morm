@@ -314,6 +314,7 @@ fn json(outcome: &Outcome) -> String {
         ("decisions".to_owned(), Value::Array(decisions)),
         ("refusals".to_owned(), list(&outcome.refusals)),
         ("unknown".to_owned(), list(&outcome.unknown)),
+        ("left_out".to_owned(), list(&outcome.left_out)),
         ("swept".to_owned(), list(&outcome.swept)),
         (
             "sealed".to_owned(),
@@ -359,6 +360,9 @@ fn report(outcome: &Outcome, args: &Args) -> ExitCode {
             "no decision of this run has the ID {}; it's ignored",
             morm_migrate::decision::shell_quote(id)
         ));
+    }
+    for l in &outcome.left_out {
+        say(&format!("NOT PROVEN: {l}"));
     }
     for r in &outcome.refusals {
         say(&format!("refused: {r}"));
@@ -473,6 +477,7 @@ mod tests {
             decisions: Vec::new(),
             refusals: vec!["no".to_owned()],
             unknown: Vec::new(),
+            left_out: vec!["3 rows of t".to_owned()],
             swept: Vec::new(),
             up: String::new(),
             down: String::new(),

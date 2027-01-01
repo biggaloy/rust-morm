@@ -1,0 +1,574 @@
+//! Which of the proof's made-up rows are left out because a constraint the
+//! migration adds refuses them (R-0593, step 32's review 3, S32-36).
+//!
+//! The rows are made up from a table of values per type, so a new `CHECK
+//! (price >= 0)` meets a row priced `-1.5` that no one wrote. Such a row
+//! says nothing about the migration, and would stop an ordinary change for
+//! good. So when the up, or the update of the rows after it, fails on a
+//! constraint ([`Ground::blame`]), the constraint is looked up in the
+//! catalog before the up and after one run with no rows. One the chain had
+//! already is the migration's own mistake, and its refusal stays. For one
+//! the migration adds, `NOT VALID` or not, the rows it refuses are found by
+//! running the up on copies of the chain's database, adding the table's
+//! rows one at a time, and the proof starts again without them, so what is
+//! left still shows a broken trigger.
+//!
+//! A table that loses a column whose values the down can't give back, such
+//! as a `NOT NULL` one with no default, gets no rows at all
+//! ([`Ground::lost`]), until step 38's `down_fill`. What was left out, and
+//! what that leaves unproven, is told ([`MadeUp::notes`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use tokio_postgres::Client;
+use tokio_postgres::error::DbError;
+
+use crate::error::{Error, Result};
+use crate::proof::{self, Row};
+use crate::schema::{QualifiedName, Schema};
+use crate::scratch::{ChainMigration, ChainStep, Scratch, ScratchDb, Template};
+
+/// A constraint or a unique index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Rule {
+    oid: u32,
+    definition: String,
+}
+
+/// The constraints a database's tables have, by OID, which says whether a
+/// renamed table or constraint is the same one.
+#[derive(Clone, Debug, Default)]
+struct Constraints {
+    tables: BTreeMap<QualifiedName, u32>,
+    /// By table and name.
+    rules: BTreeMap<(u32, String), Rule>,
+    /// Each column's number, and whether it's `NOT NULL`, by table and name.
+    columns: BTreeMap<(u32, String), (i16, bool)>,
+    /// Each constraint of a domain some table's column has, by the domain
+    /// and its own name, empty for `NOT NULL`.
+    domains: BTreeSet<(QualifiedName, String)>,
+}
+
+impl Constraints {
+    async fn read(client: &Client) -> Result<Constraints> {
+        client
+            .batch_execute("BEGIN READ ONLY; SET LOCAL search_path = pg_catalog")
+            .await?;
+        let read = Self::read_in(client).await;
+        let end = client.batch_execute("COMMIT").await;
+        let read = read?;
+        end?;
+        Ok(read)
+    }
+
+    async fn read_in(client: &Client) -> Result<Constraints> {
+        let mut out = Constraints::default();
+        for r in client
+            .query(
+                "SELECT n.nspname::text, c.relname::text, c.oid FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^pg_' \
+                 AND n.nspname <> 'information_schema'",
+                &[],
+            )
+            .await?
+        {
+            let (schema, name): (String, String) = (r.get(0), r.get(1));
+            out.tables
+                .insert(QualifiedName::new(schema, name), r.get(2));
+        }
+        for r in client
+            .query(
+                "SELECT x.indrelid, c.relname::text, c.oid, pg_get_indexdef(c.oid) \
+                 FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid \
+                 WHERE x.indisunique AND NOT EXISTS (SELECT 1 FROM pg_constraint k \
+                 WHERE k.conindid = c.oid AND k.conrelid = x.indrelid) \
+                 UNION ALL SELECT conrelid, conname::text, oid, pg_get_constraintdef(oid) \
+                 FROM pg_constraint WHERE conrelid <> 0",
+                &[],
+            )
+            .await?
+        {
+            out.rules.insert(
+                (r.get(0), r.get(1)),
+                Rule {
+                    oid: r.get(2),
+                    definition: r.get(3),
+                },
+            );
+        }
+        for r in client
+            .query(
+                "SELECT a.attrelid, a.attname::text, a.attnum, a.attnotnull \
+                 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+                 WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped",
+                &[],
+            )
+            .await?
+        {
+            out.columns
+                .insert((r.get(0), r.get(1)), (r.get(2), r.get(3)));
+        }
+        for r in client
+            .query(
+                "SELECT n.nspname::text, t.typname::text, k.name FROM pg_type t \
+                 JOIN pg_namespace n ON n.oid = t.typnamespace, LATERAL (\
+                 SELECT conname::text AS name FROM pg_constraint WHERE contypid = t.oid \
+                 UNION ALL SELECT '' WHERE t.typnotnull) k \
+                 WHERE t.typtype = 'd' AND EXISTS (SELECT 1 FROM pg_attribute a \
+                 JOIN pg_class c ON c.oid = a.attrelid WHERE a.atttypid = t.oid \
+                 AND c.relkind IN ('r', 'p') AND NOT a.attisdropped)",
+                &[],
+            )
+            .await?
+        {
+            let (schema, name): (String, String) = (r.get(0), r.get(1));
+            out.domains
+                .insert((QualifiedName::new(schema, name), r.get(2)));
+        }
+        Ok(out)
+    }
+
+    /// The columns of `table` that `self` has and `after` doesn't.
+    fn lost(&self, after: &Constraints, table: u32) -> Vec<String> {
+        let kept: BTreeSet<i16> = after
+            .columns
+            .iter()
+            .filter(|((t, _), _)| *t == table)
+            .map(|(_, (n, _))| *n)
+            .collect();
+        self.columns
+            .iter()
+            .filter(|((t, _), (n, _))| *t == table && !kept.contains(n))
+            .map(|((_, c), _)| c.clone())
+            .collect()
+    }
+}
+
+/// A constraint the migration adds that refused something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Added {
+    /// The table it's on, when the server named one.
+    table: Option<u32>,
+    /// What it is, as a message names it.
+    what: String,
+}
+
+/// The constraint `e` is about, when it's one the migration adds: not one
+/// the chain's schema, `before`, had already, under the same name or
+/// another, by `after`, the schema the up leaves. An error that names no
+/// constraint either schema has isn't one, such as a trigger's own.
+fn added(e: &DbError, before: &Constraints, after: &Constraints) -> Option<Added> {
+    if !proof::integrity(Some(e.code())) {
+        return None;
+    }
+    let schema = e.schema().unwrap_or_default();
+    if let Some(table) = e.table() {
+        let name = QualifiedName::new(schema, table);
+        let oid = after.tables.get(&name).or_else(|| before.tables.get(&name));
+        let oid = *oid?;
+        let new = |what: String| {
+            Some(Added {
+                table: Some(oid),
+                what,
+            })
+        };
+        if let Some(c) = e.constraint() {
+            let key = (oid, c.to_owned());
+            let old = match (before.rules.get(&key), after.rules.get(&key)) {
+                (None, None) | (Some(_), None) => true,
+                (b, Some(a)) => {
+                    before.rules.values().any(|r| r.oid == a.oid)
+                        || b.is_some_and(|b| b.definition == a.definition)
+                }
+            };
+            return if old {
+                None
+            } else {
+                new(format!("the constraint {c} the migration adds to {name}"))
+            };
+        }
+        if let Some(c) = e.column() {
+            if *e.code() != tokio_postgres::error::SqlState::NOT_NULL_VIOLATION {
+                return new(format!(
+                    "the check the migration adds to the domain of {name}'s column {c}"
+                ));
+            }
+            let key = (oid, c.to_owned());
+            let number = after.columns.get(&key).or_else(|| before.columns.get(&key));
+            let old = number.is_some_and(|(n, _)| {
+                before
+                    .columns
+                    .iter()
+                    .any(|((t, _), (m, not_null))| *t == oid && m == n && *not_null)
+            });
+            return if old {
+                None
+            } else {
+                new(format!("the NOT NULL the migration adds to {name}.{c}"))
+            };
+        }
+        // A partition's bound, over the rows of the table it's given.
+        return new(format!("the partition bound the migration gives {name}"));
+    }
+    let domain = QualifiedName::new(schema, e.datatype()?);
+    let rule = e.constraint().unwrap_or_default();
+    let key = (domain.clone(), rule.to_owned());
+    if before.domains.contains(&key) || !after.domains.contains(&key) {
+        return None;
+    }
+    Some(Added {
+        table: None,
+        what: if rule.is_empty() {
+            format!("the NOT NULL of {domain}, which the migration gives a column")
+        } else {
+            format!("the constraint {rule} of {domain}, which the migration gives a column")
+        },
+    })
+}
+
+/// The proof's made-up rows, and which of them are left out.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MadeUp {
+    /// Every row, in the order they go in.
+    rows: Option<Vec<Row>>,
+    /// The places of the rows that went in the first time, before any was
+    /// left out, and the last time.
+    first: Option<BTreeSet<usize>>,
+    last: BTreeSet<usize>,
+    /// Each row a constraint the migration adds refuses, with what it is.
+    refused: BTreeMap<usize, String>,
+    /// Each table that gets no rows, with the columns its down can't give
+    /// their values back.
+    emptied: BTreeMap<QualifiedName, Vec<String>>,
+}
+
+impl MadeUp {
+    /// Puts the rows that aren't left out in on `client`, whose schema is
+    /// `schema`; the first time, it makes them.
+    pub(crate) async fn put_in(
+        &mut self,
+        client: &Client,
+        schema: &Schema,
+        fill: &proof::Fill<'_>,
+        skip: &[QualifiedName],
+    ) {
+        let rows = match self.rows.take() {
+            Some(rows) => rows,
+            None => proof::rows(client, schema, fill, skip).await,
+        };
+        let went = proof::insert(client, &rows, |i| {
+            !self.refused.contains_key(&i) && !self.emptied.contains_key(&rows[i].table)
+        })
+        .await;
+        self.first.get_or_insert_with(|| went.clone());
+        self.last = went;
+        self.rows = Some(rows);
+    }
+
+    fn rows(&self) -> &[Row] {
+        self.rows.as_deref().unwrap_or_default()
+    }
+
+    /// What was left out of the proof, by table, each saying what that
+    /// leaves unproven.
+    pub(crate) fn notes(&self) -> Vec<String> {
+        let Some(first) = &self.first else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (table, columns) in &self.emptied {
+            out.push(format!(
+                "no rows made up for {table}, since the down makes {} again with no value its \
+                 constraints take: a rollback fails on a database where {table} holds a row, and \
+                 nothing about its rows or its triggers was proven",
+                columns.join(", ")
+            ));
+        }
+        let of = |table: &QualifiedName, places: &BTreeSet<usize>| {
+            places
+                .iter()
+                .filter(|i| self.rows()[**i].table == *table)
+                .count()
+        };
+        let tables: BTreeSet<&QualifiedName> = self.rows().iter().map(|r| &r.table).collect();
+        for table in tables {
+            if self.emptied.contains_key(table) {
+                continue;
+            }
+            let (had, left) = (of(table, first), of(table, &self.last));
+            let refused: Vec<&String> = self
+                .refused
+                .iter()
+                .filter(|(i, _)| self.rows()[**i].table == *table)
+                .map(|(_, what)| what)
+                .collect();
+            let whats: BTreeSet<&str> = refused.iter().map(|w| w.as_str()).collect();
+            if !refused.is_empty() {
+                let whats: Vec<&str> = whats.into_iter().collect();
+                out.push(format!(
+                    "{} of the {had} rows made up for {table} left out of the proof, refused by \
+                     {}: on a database where {table} holds such rows, this migration fails, or, \
+                     where the constraint is NOT VALID, a later write to one of them does, so \
+                     look for them first{}",
+                    refused.len(),
+                    whats.join(" and by "),
+                    none_left(table, left)
+                ));
+            }
+            let others = had.saturating_sub(left + refused.len());
+            if others > 0 {
+                out.push(format!(
+                    "{others} of the {had} rows made up for {table} left out of the proof, since \
+                     they reference rows that were{}",
+                    none_left(table, left)
+                ));
+            }
+        }
+        out
+    }
+}
+
+fn none_left(table: &QualifiedName, left: usize) -> String {
+    if left > 0 {
+        return String::new();
+    }
+    format!("; none is left, so nothing about {table}'s rows or its triggers was proven")
+}
+
+/// The database a proof starts from: the chain replayed, and, once a round
+/// has to start again, a copy of it kept for the next ones.
+pub(crate) struct Ground<'a> {
+    scratch: &'a Scratch,
+    chain: &'a [ChainMigration],
+    /// The migration's up, and its down when that's written by hand: it
+    /// may change the rows, which the up's second run then meets.
+    up: &'a [ChainStep],
+    down: Option<&'a [ChainStep]>,
+    template: Option<Template>,
+    /// The constraints before the up and after it, and the schema after
+    /// it, read with no row in any table; `None` inside once the up is
+    /// known to fail with none.
+    known: Option<Option<(Constraints, Constraints, Schema)>>,
+}
+
+impl<'a> Ground<'a> {
+    pub(crate) fn new(
+        scratch: &'a Scratch,
+        chain: &'a [ChainMigration],
+        up: &'a [ChainStep],
+        down: Option<&'a [ChainStep]>,
+    ) -> Ground<'a> {
+        Ground {
+            scratch,
+            chain,
+            up,
+            down,
+            template: None,
+            known: None,
+        }
+    }
+
+    /// A database with the chain replayed, and no rows.
+    pub(crate) async fn start(&self) -> Result<ScratchDb> {
+        if let Some(t) = &self.template {
+            return self.scratch.copy(t).await;
+        }
+        let mut db = self.scratch.create().await?;
+        match db.replay(self.chain).await {
+            Ok(()) => Ok(db),
+            Err(e) => {
+                let _ = db.drop().await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Drops the copy it keeps.
+    pub(crate) async fn drop(self) -> Result<()> {
+        match self.template {
+            Some(t) => t.drop().await,
+            None => Ok(()),
+        }
+    }
+
+    /// Runs `steps` on `db`: the server's error, when one fails.
+    async fn run(db: &mut ScratchDb, steps: &[ChainStep]) -> Result<Option<Box<DbError>>> {
+        let migration = ChainMigration {
+            id: "made-up-rows".to_owned(),
+            steps: steps.to_vec(),
+        };
+        match db.replay(&[migration]).await {
+            Ok(()) => Ok(None),
+            Err(Error::Replay { source, .. }) => match source.as_db_error() {
+                Some(e) => Ok(Some(Box::new(e.clone()))),
+                None => Err(Error::Postgres(source)),
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The constraints before and after the up, as [`Ground::known`] says.
+    async fn constraints(&mut self) -> Result<Option<&(Constraints, Constraints, Schema)>> {
+        if self.template.is_none() {
+            self.template = Some(self.start().await?.into_template().await);
+        }
+        if self.known.is_none() {
+            let mut db = self.start().await?;
+            let read = async {
+                let before = Constraints::read(db.session().client()).await?;
+                if Self::run(&mut db, self.up).await?.is_some() {
+                    return Ok(None);
+                }
+                let after = Constraints::read(db.session().client()).await?;
+                Ok::<_, Error>(Some((before, after, db.read().await?)))
+            }
+            .await;
+            let dropped = db.drop().await;
+            self.known = Some(read?);
+            dropped?;
+        }
+        Ok(self.known.as_ref().and_then(Option::as_ref))
+    }
+
+    /// Whether `e`, which the up or the update after it failed with, is a
+    /// constraint the migration adds refusing made-up rows; then they're
+    /// left out of `made`, and the proof can start again.
+    pub(crate) async fn blame(&mut self, made: &mut MadeUp, e: &DbError) -> Result<bool> {
+        if !proof::integrity(Some(e.code())) {
+            return Ok(false);
+        }
+        let Some((before, after, schema)) = self.constraints().await?.cloned() else {
+            return Ok(false);
+        };
+        let Some(rule) = added(e, &before, &after) else {
+            return Ok(false);
+        };
+        let rows = made.rows().to_vec();
+        let mut found = Vec::new();
+        {
+            let refuses = async |keep: &BTreeSet<usize>| -> Result<Option<Added>> {
+                let e = self.attempt(&rows, keep, &schema).await?;
+                Ok(e.and_then(|e| added(&e, &before, &after)))
+            };
+            let all = made.last.clone();
+            // The table whose rows it refuses: the one the server named, or
+            // the last one that has to go for the rest to pass, since an up
+            // may copy rows into the table the constraint is on.
+            let without = |tables: &[&QualifiedName]| -> BTreeSet<usize> {
+                all.iter()
+                    .filter(|i| !tables.contains(&&rows[**i].table))
+                    .copied()
+                    .collect()
+            };
+            let named = before
+                .tables
+                .iter()
+                .find(|(_, oid)| Some(**oid) == rule.table)
+                .map(|(n, _)| n);
+            let mut base = None;
+            if let Some(t) = named {
+                let rest = without(&[t]);
+                if rest.len() < all.len() && refuses(&rest).await?.as_ref() != Some(&rule) {
+                    base = Some((t, rest));
+                }
+            }
+            if base.is_none() {
+                let tables: BTreeSet<&QualifiedName> =
+                    all.iter().map(|i| &rows[*i].table).collect();
+                let mut gone = Vec::new();
+                for t in tables {
+                    gone.push(t);
+                    let rest = without(&gone);
+                    if refuses(&rest).await?.as_ref() != Some(&rule) {
+                        base = Some((t, rest));
+                        break;
+                    }
+                }
+            }
+            // No made-up row is behind it: the up's own statement is.
+            let Some((table, mut keep)) = base else {
+                return Ok(false);
+            };
+            for i in all.iter().filter(|i| rows[**i].table == *table) {
+                keep.insert(*i);
+                let why = refuses(&keep).await?;
+                if let Some(why) = why
+                    && (why == rule || why.table.is_some() && why.table == rule.table)
+                {
+                    keep.remove(i);
+                    found.push((*i, why.what));
+                }
+            }
+        }
+        let progress = !found.is_empty();
+        made.refused.extend(found);
+        Ok(progress)
+    }
+
+    /// What refuses the rows in `keep` on a copy of the chain's database, if
+    /// anything does: the up, an update after it, or the up's second run.
+    async fn attempt(
+        &self,
+        rows: &[Row],
+        keep: &BTreeSet<usize>,
+        after: &Schema,
+    ) -> Result<Option<Box<DbError>>> {
+        let mut db = self.start().await?;
+        let failed = async {
+            proof::insert(db.session().client(), rows, |i| keep.contains(&i)).await;
+            let failed = Self::run(&mut db, self.up).await?;
+            if failed.is_some() {
+                return Ok::<_, Error>(failed);
+            }
+            if let Err(e) = proof::update_all(db.session().client(), after).await {
+                return Ok(e.as_db_error().map(|e| Box::new(e.clone())));
+            }
+            match self.down {
+                Some(down) if Self::run(&mut db, down).await?.is_none() => {
+                    Self::run(&mut db, self.up).await
+                }
+                _ => Ok(None),
+            }
+        }
+        .await;
+        let dropped = db.drop().await;
+        let failed = failed?;
+        dropped?;
+        Ok(failed)
+    }
+
+    /// Whether `e`, which the down failed with, is a constraint refusing
+    /// the rows of a table the up drops a column of: the down has no value
+    /// to give them, so the table gets no rows, and the proof can start
+    /// again.
+    pub(crate) async fn lost(&mut self, made: &mut MadeUp, e: &DbError) -> Result<bool> {
+        if !proof::integrity(Some(e.code())) {
+            return Ok(false);
+        }
+        let Some((before, after, _)) = self.constraints().await? else {
+            return Ok(false);
+        };
+        let name = QualifiedName::new(
+            e.schema().unwrap_or_default(),
+            e.table().unwrap_or_default(),
+        );
+        let Some(oid) = before.tables.get(&name).or_else(|| after.tables.get(&name)) else {
+            return Ok(false);
+        };
+        let columns = before.lost(after, *oid);
+        let Some(table) = before
+            .tables
+            .iter()
+            .find(|(_, o)| *o == oid)
+            .map(|(n, _)| n.clone())
+        else {
+            return Ok(false);
+        };
+        if columns.is_empty() || made.emptied.contains_key(&table) {
+            return Ok(false);
+        }
+        made.emptied.insert(table, columns);
+        Ok(true)
+    }
+}

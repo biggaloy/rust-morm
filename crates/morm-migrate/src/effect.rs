@@ -114,7 +114,9 @@ const TABLE_ACTIONS: &[&[&str]] = &[
     &["not", "of"],
 ];
 
-/// What `ALTER [COLUMN] name` may do that keeps its values.
+/// What `ALTER [COLUMN] name` may do that keeps its values. `DROP IDENTITY`
+/// isn't here: its sequence's position goes, as `DROP SEQUENCE` says, and
+/// the identity a later action gives the column starts again (S32-38).
 const COLUMN_ACTIONS: &[&[&str]] = &[
     &["set", "default"],
     &["drop", "default"],
@@ -134,7 +136,6 @@ const COLUMN_ACTIONS: &[&[&str]] = &[
     &["set", "cache"],
     &["set", "no"],
     &["set", "cycle"],
-    &["drop", "identity"],
     &["drop", "expression"],
 ];
 
@@ -157,33 +158,94 @@ const HARMLESS: &[&str] = &[
     "uuidv7",
 ];
 
-/// The names of every volatile function on `client`: one a statement over
-/// a table's rows calls could change rows. A function that isn't volatile
-/// can't write.
+/// The names of every function on `client` that could change rows when a
+/// statement calls it over a table's: each that isn't Postgres's own, a
+/// `STABLE` or `IMMUTABLE` one too, since either may call a volatile one
+/// that writes (S32-37), and Postgres's own volatile ones but [`HARMLESS`].
 pub async fn volatile(client: &tokio_postgres::Client) -> Result<BTreeSet<String>> {
     Ok(client
         .query(
+            // The first OID an object made after the server's own gets.
             "SELECT DISTINCT proname::text FROM pg_catalog.pg_proc \
-             WHERE provolatile = 'v' AND prorettype <> 'pg_catalog.trigger'::pg_catalog.regtype",
-            &[],
+             WHERE (oid >= 16384 OR provolatile = 'v' AND NOT (proname::text = ANY ($1))) \
+             AND prorettype <> 'pg_catalog.trigger'::pg_catalog.regtype",
+            &[&HARMLESS],
         )
         .await?
         .iter()
-        .map(|r| r.get::<_, String>(0))
-        .filter(|n| !HARMLESS.contains(&n.as_str()))
+        .map(|r| r.get(0))
         .collect())
 }
 
+/// Whether `client`'s session reads a `\` in a plain string as itself, as
+/// [`tokens`] does: an earlier step may have set it otherwise, and a
+/// string may then end elsewhere (S32-37).
+pub async fn standard_strings(client: &tokio_postgres::Client) -> Result<bool> {
+    Ok(client
+        .query_one(
+            "SELECT COALESCE(pg_catalog.current_setting('standard_conforming_strings', true), \
+             'on') = 'on'",
+            &[],
+        )
+        .await?
+        .get(0))
+}
+
 /// Whether `sql` holds a statement that isn't known to keep every row and
-/// value; `volatile` as [`volatile()`] reads it.
+/// value; `volatile` as [`volatile()`] reads it, beside which each function
+/// `sql` makes counts too.
 pub fn can_lose(sql: &str, volatile: &BTreeSet<String>) -> bool {
     // A name in Unicode escapes, `U&"..."`, isn't read, so it could be any.
     if sql.to_ascii_lowercase().contains("u&\"") {
         return true;
     }
-    tokens(sql)
-        .split(|t| *t == Token::Semi)
-        .any(|s| !s.is_empty() && !safe(s, volatile))
+    let all = tokens(sql);
+    if changes_strings(&all) {
+        return true;
+    }
+    let mut volatile = volatile.clone();
+    volatile.extend(all.split(|t| *t == Token::Semi).filter_map(made));
+    all.split(|t| *t == Token::Semi)
+        .any(|s| !s.is_empty() && !safe(s, &volatile))
+}
+
+/// Whether `t` may change how Postgres reads the strings after it: it names
+/// `standard_conforming_strings`, or puts every setting back to what the
+/// server, the role or the database gives (S32-37).
+fn changes_strings(t: &[Token]) -> bool {
+    t.iter().any(|x| {
+        matches!(x, Token::Word(w) | Token::Quoted(w)
+            if w.eq_ignore_ascii_case("standard_conforming_strings"))
+    }) || t
+        .windows(2)
+        .any(|w| is(w.first(), "reset") && is(w.get(1), "all"))
+}
+
+/// The name of the function statement `t` makes, if it makes one.
+fn made(t: &[Token]) -> Option<String> {
+    let t = skip(t, &["create", "or", "replace"]);
+    if !is(t.first(), "function") {
+        return None;
+    }
+    let mut name = None;
+    for x in &t[1..] {
+        match x {
+            Token::Word(n) | Token::Quoted(n) => name = Some(cut(n).to_owned()),
+            Token::Dot => {}
+            _ => break,
+        }
+    }
+    name
+}
+
+/// `name` as Postgres cuts a name too long for it: its first 63 bytes, but
+/// no part of a character.
+fn cut(name: &str) -> &str {
+    let mut end = name.len().min(63);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 /// Whether `t` is the word `w`, or `(` for `"("`.
@@ -260,7 +322,7 @@ fn cascades(t: &[Token]) -> bool {
 fn calls(t: &[Token], volatile: &BTreeSet<String>) -> bool {
     t.windows(2).any(|w| {
         w[1] == Token::Open
-            && matches!(&w[0], Token::Word(n) | Token::Quoted(n) if volatile.contains(n))
+            && matches!(&w[0], Token::Word(n) | Token::Quoted(n) if volatile.contains(cut(n)))
     })
 }
 
@@ -396,6 +458,8 @@ mod tests {
             "DROP INDEX i; DROP TRIGGER g ON t; DROP FUNCTION f(int)",
             "SET lock_timeout = '2s'; GRANT SELECT ON t TO r",
             "ALTER EXTENSION x SET SCHEMA y",
+            "COMMENT ON TABLE t IS 'a'\n'b'; -- x\rCOMMENT ON TABLE t IS 'it''s'",
+            "CREATE FUNCTION g() RETURNS int LANGUAGE sql AS 'SELECT 1'; RESET lock_timeout",
         ] {
             assert!(!can_lose(sql, &volatile), "{sql}");
         }
@@ -443,8 +507,31 @@ mod tests {
             "REFRESH MATERIALIZED VIEW m",
             "NEWWORD x",
             "CREATE INDEX i ON t ((U&\"\\0077ipe\"()))",
+            // S32-37: what hid a statement from the tokens, or a call.
+            "COMMENT ON TABLE t IS 'x'; -- it's\rDROP TABLE t; COMMENT ON TABLE t IS 'y'",
+            "COMMENT ON TABLE t IS E'a'\n'\\''; DROP TABLE t; COMMENT ON TABLE t IS 'y'",
+            "COMMENT ON TABLE t IS E'a' -- it's\n  '\\''; DROP TABLE t; --'",
+            "COMMENT ON TABLE t IS $é$ it's $é$; DROP TABLE t; COMMENT ON TABLE t IS 'y'",
+            "SET standard_conforming_strings = off; COMMENT ON TABLE t IS '\\'; DROP TABLE t; --'",
+            "SET LOCAL \"Standard_Conforming_Strings\" TO off",
+            "RESET standard_conforming_strings",
+            "RESET ALL",
+            "ALTER TABLE t ADD COLUMN b int DEFAULT wipe\u{b}()",
+            "CREATE FUNCTION app.g() RETURNS int LANGUAGE sql AS 'SELECT 1'; \
+             CREATE INDEX i ON t ((g()))",
+            // S32-38: the sequence starts again.
+            "ALTER TABLE t ALTER a DROP IDENTITY",
+            "ALTER TABLE t ALTER COLUMN a DROP IDENTITY IF EXISTS, ALTER a ADD GENERATED \
+             ALWAYS AS IDENTITY",
         ] {
             assert!(can_lose(sql, &volatile), "{sql}");
         }
+        // A name Postgres cuts to 63 bytes is the one the catalog holds.
+        let long = "w".repeat(70);
+        let volatile = BTreeSet::from(["w".repeat(63)]);
+        assert!(can_lose(
+            &format!("CREATE INDEX i ON t (({long}()))"),
+            &volatile
+        ));
     }
 }

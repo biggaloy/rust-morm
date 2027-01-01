@@ -727,9 +727,9 @@ async fn indexes(
 
 /// Each column's grants, settings and security labels: every column's
 /// for a table, the one column's for a column, or, with `storage`, its
-/// storage and compression alone. Of its options, only Postgres's own,
-/// `n_distinct` and `n_distinct_inherited`: one a module or event trigger of
-/// the server's keeps there is its own to set again.
+/// storage and compression alone. Of its options, the ones DDL can
+/// set, `n_distinct` and `n_distinct_inherited`: Postgres's own `pg_attver`,
+/// which 15.20, 16.16 and the later releases of both keep there, can't be.
 async fn columns(
     client: &Client,
     table: &QualifiedName,

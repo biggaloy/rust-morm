@@ -17,8 +17,10 @@
 //! declared list dimensions, which Postgres ignores, and the values it
 //! filled in when added (`attmissingval`); an index's own column names;
 //! gathered statistics; a sequence's position, which goes with the data;
-//! and a column option other than `n_distinct` and `n_distinct_inherited`,
-//! which a server's own build may keep there. A dropped column comes back
+//! and the column options named `pg_...`, which Postgres keeps for itself
+//! and no DDL can set: `pg_attver`, in 15 from 15.20 and 16 from 16.16. Of an extension's own objects, which its script makes, each function is
+//! read whole, and each other's owner and grants: a person may have changed
+//! either, and the script doesn't put it back (S32-34). A dropped column comes back
 //! last, so a table's column order is compared only where the whole table
 //! was dropped ([`lost`]).
 
@@ -57,6 +59,25 @@ fn acl(acl: &str, default: &str) -> String {
          'PUBLIC' ELSE x.grantee::regrole::text END || ' ' || x.privilege_type || \
          CASE WHEN x.is_grantable THEN ' with grant option' ELSE '' END || ' by ' || \
          x.grantor::regrole::text AS e FROM aclexplode(COALESCE({acl}, {default})) x) q)"
+    )
+}
+
+/// What makes the `pg_depend` row `d` one of an extension's own object.
+const MEMBER: &str = "d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'";
+
+/// The SQL that reads the owner and grants of each object of an extension
+/// in `catalog`, whose columns start with `prefix`, its kind for
+/// `acldefault()` being `kind`, where `also` holds.
+fn rights(catalog: &str, prefix: &str, kind: char, also: &str) -> String {
+    format!(
+        "SELECT pg_describe_object(d.classid, d.objid, 0), jsonb_build_object(\
+         'owner', o.{prefix}owner::regrole, 'grants', {}) \
+         FROM pg_depend d JOIN {catalog} o ON o.oid = d.objid \
+         WHERE d.classid = '{catalog}'::regclass AND d.objsubid = 0 AND {MEMBER}{also}",
+        acl(
+            &format!("o.{prefix}acl"),
+            &format!("acldefault('{kind}', o.{prefix}owner)")
+        )
     )
 }
 
@@ -122,7 +143,7 @@ fn queries() -> Vec<String> {
                WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum), \
              'statistics target', NULLIF(a.attstattarget, -1), \
              'options', (SELECT to_jsonb(array_agg(o ORDER BY o)) FROM unnest(a.attoptions) o \
-               WHERE split_part(o, '=', 1) IN ('n_distinct', 'n_distinct_inherited')), \
+               WHERE o !~ '^pg_'), \
              'grants', {}) \
              FROM rel c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 \
              AND NOT a.attisdropped WHERE c.relkind NOT IN ('i', 'I', 'S')",
@@ -211,6 +232,13 @@ fn queries() -> Vec<String> {
              FROM rel c JOIN pg_publication_rel p ON p.prrelid = c.oid",
             names("p.prattrs::int2[]", "p.prrelid")
         ),
+        // The schemas whose tables a publication publishes, all of them: it
+        // goes with the schema, and making that again doesn't bring it back.
+        "SELECT 'publication ' || (SELECT quote_ident(pubname) FROM pg_publication \
+         WHERE oid = p.pnpubid) || ' of the tables in schema ' || quote_ident(n.nspname), \
+         jsonb_build_object('tables in schema', true) \
+         FROM pg_publication_namespace p JOIN pg_namespace n ON n.oid = p.pnnspid"
+            .to_owned(),
         // Schemas and extensions, which a model's going can drop too.
         format!(
             "SELECT 'schema ' || quote_ident(n.nspname), jsonb_build_object(\
@@ -227,6 +255,27 @@ fn queries() -> Vec<String> {
          'schema', e.extnamespace::regnamespace, 'condition', e.extcondition) \
          FROM pg_extension e"
             .to_owned(),
+        // An extension's functions, and the rights on its other objects. A
+        // relation of its own in no schema of Postgres's is read above.
+        format!(
+            "SELECT pg_describe_object(d.classid, d.objid, 0), (to_jsonb(p) - '{{oid, proname, \
+             pronamespace, proowner, prolang, provariadic, prosupport, prorettype, proargtypes, \
+             proallargtypes, protrftypes, proargdefaults, prosqlbody, proacl}}'::text[]) \
+             || jsonb_build_object('owner', p.proowner::regrole, 'grants', {}) \
+             FROM pg_depend d JOIN pg_proc p ON p.oid = d.objid \
+             WHERE d.classid = 'pg_proc'::regclass AND {MEMBER}",
+            acl("p.proacl", "acldefault('f', p.proowner)")
+        ),
+        rights("pg_type", "typ", 'T', ""),
+        rights("pg_language", "lan", 'l', ""),
+        rights("pg_foreign_data_wrapper", "fdw", 'F', ""),
+        rights("pg_foreign_server", "srv", 'S', ""),
+        rights(
+            "pg_class",
+            "rel",
+            'r',
+            " AND o.relkind <> 'S' AND o.relnamespace::regnamespace::text ~ '^pg_'",
+        ),
         // Comments, security labels, and what depends on an extension or
         // belongs to one, on any object that isn't Postgres's own.
         "SELECT pg_describe_object(classoid, objoid, objsubid), \
