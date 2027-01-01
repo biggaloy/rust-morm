@@ -709,11 +709,10 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
     let mut s = scene().await;
     let db = s.db("max = 4\nshutdown_timeout = \"1h\"\n").await;
     let admin = connect().await;
-    // A hold released during the wait: close returns once it's back, far
-    // from the end of shutdown_timeout. The
-    // release frees the slot at once, then waits for the server to close
-    // the connection, so the time taken is when the release starts (fix
-    // round 3, S14-22).
+    // A hold released during the wait: close returns once it's back, far from
+    // the end of shutdown_timeout. The release frees the slot at once, then
+    // waits for the server to close the connection, so the time taken is when
+    // the release starts (fix round 3, S14-22).
     let held = db.hold().await.unwrap();
     let (released, close) = tokio::join!(
         async {
@@ -789,8 +788,8 @@ async fn lose(admin: &Client, held: &Held) {
 /// `work_mem`, a `LISTEN`, the server keepalive or user timeout a hold over
 /// TCP sets, or a failed transaction.
 async fn pool_is_clean(db: &Db, n: usize, context: &str) {
-    // n statements at once, each holding its connection until all are there, so every
-    // connection the pool has runs one.
+    // n statements at once, each holding its connection until all are there,
+    // so every connection the pool has runs one.
     let state = format!(
         "SELECT current_setting('work_mem'), \
          (SELECT count(*) FROM pg_listening_channels())::int, \
