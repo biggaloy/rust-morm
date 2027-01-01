@@ -7,7 +7,7 @@
 //! which is morm's own side of it; `pooler_reads.rs` runs them through
 //! PgBouncer.
 
-use morm::{Conn, Db, Error, model};
+use morm::{Cache, Conn, Db, Error, model};
 use morm_tests::binary::{BOUND, Mood};
 use morm_tests::proxy::Proxy;
 use morm_tests::scene::{Scene, scene};
@@ -262,6 +262,7 @@ async fn fetch_execute_and_a_nested_comment_never_hang() {
             "EXECUTE p",
             "/* a /* b */ c */ SELECT never FROM big",
             "-- a\n(SELECT never FROM big)",
+            ";; SELECT never FROM big",
         ] {
             let what = format!("{mode:?}: {sql}");
             let rows = bounded(&what, session::rows(&db, sql)).await.unwrap();
@@ -464,9 +465,24 @@ async fn each_mode_takes_the_round_trips_the_readme_says() {
     }
 }
 
+/// The one column of a run behind a pooler whose type changed after it was
+/// described, to one the connection hadn't met.
+fn changed(what: &str, e: &Error) -> String {
+    let Error::SchemaMismatch(findings) = e else {
+        panic!("{what}: {e:?}");
+    };
+    assert_eq!(findings.len(), 1, "{what}: {e}");
+    for part in ["its type changed while", "a write may have"] {
+        assert!(findings[0].problem.contains(part), "{what}: {e}");
+    }
+    findings[0].column.clone().expect("the column")
+}
+
 // A type changed between a run's prepare and the run itself: straight to
-// Postgres and behind a pooler with the caches on the run is made once more
-// and reads the new type; with the caches off the transaction's lock makes
+// Postgres the run is made once more and reads the new type; behind a pooler
+// with the caches on the rows are decoded by the run's own description, and
+// a type the connection hasn't met is an error, never a hang, after which
+// the same call reads it; with the caches off the transaction's lock makes
 // the change wait.
 // covers: T-0350, R-0716
 #[tokio::test]
@@ -487,23 +503,39 @@ async fn a_type_changed_between_the_prepare_and_the_run() {
         };
         let what = format!("{mode:?}");
         let run = session::rows(&db, sql);
-        let (rows, changed) = bounded(&what, proxy.between(run, change)).await;
+        let (mut rows, altered) = bounded(&what, proxy.between(run, change)).await;
+        if mode == Mode::Pooled {
+            assert_eq!(changed(&what, &rows.unwrap_err()), "tag");
+            rows = bounded(&what, session::rows(&db, sql)).await;
+        }
         let rows = rows.unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(rows.len(), 20_000, "{what}");
         let ty = rows[0].columns()[1].type_().name().to_owned();
         if mode == Mode::Off {
-            let e = changed.expect_err("the read's lock holds it");
+            let e = altered.expect_err("the read's lock holds it");
             assert_eq!(e.code().unwrap().code(), "55P03", "{what}");
             assert_eq!(ty, "text", "{what}");
         } else {
-            changed.unwrap();
+            altered.unwrap();
             assert_eq!(ty, "citext", "{what}");
+        }
+        // To a type the driver knows: read by the new one at once, its bytes
+        // never taken for the old type's.
+        if mode != Mode::Off {
+            s.sql("DROP TABLE IF EXISTS num; CREATE TABLE num (a float8); INSERT INTO num VALUES (42)")
+                .await;
+            let run = session::rows(&db, "SELECT a FROM num");
+            let alter = s.sql("ALTER TABLE num ALTER a TYPE int8");
+            let (rows, ()) = bounded(&what, proxy.between(run, alter)).await;
+            let rows = rows.unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(rows[0].get::<_, i64>(0), 42, "{what}");
         }
         db.close().await;
     }
-    // No lock covers a function's result type. A run on its own is made
-    // once more; one inside a transaction, morm's with the caches off or a
-    // held connection's own, keeps what it prepared.
+    // No lock covers a function's result type. Straight to Postgres a run on
+    // its own is made once more, and behind a pooler with the caches on it's
+    // the error above; one inside a transaction, morm's with the caches off
+    // or a held connection's own, keeps what it prepared.
     let make = |ty: &str| {
         format!(
             "DROP FUNCTION IF EXISTS f();
@@ -515,7 +547,11 @@ async fn a_type_changed_between_the_prepare_and_the_run() {
         s.sql(&make("text")).await;
         let db = mode.db(&s, None, Some(&proxy)).await;
         let run = session::rows(&db, sql);
-        let (rows, ()) = bounded("f", proxy.between(run, s.sql(&make("citext")))).await;
+        let (mut rows, ()) = bounded("f", proxy.between(run, s.sql(&make("citext")))).await;
+        if mode == Mode::Pooled {
+            assert_eq!(changed("f", &rows.unwrap_err()), "f");
+            rows = bounded("f", session::rows(&db, sql)).await;
+        }
         let rows = rows.unwrap_or_else(|e| panic!("{mode:?}: {e}"));
         let want = if mode == Mode::Off { "text" } else { "citext" };
         assert_eq!(rows[0].columns()[0].type_().name(), want, "{mode:?}");
@@ -552,6 +588,10 @@ async fn with_the_caches_off_raw_sql_runs_as_it_does_alone() {
     // A procedure that commits, whose result is of a type not built in.
     let rows = session::rows(&db, "CALL p('new')").await.unwrap();
     assert_eq!(rows[0].columns()[0].type_().name(), "label");
+    // One that refuses a subtransaction.
+    session::rows(&db, "SELECT pg_export_snapshot()")
+        .await
+        .unwrap();
     // A write's commit is checked before it returns.
     let e = session::rows(&db, "INSERT INTO later VALUES (1, 2) RETURNING id")
         .await
@@ -617,19 +657,120 @@ async fn with_the_caches_off_raw_sql_runs_as_it_does_alone() {
     db.close().await;
 }
 
+/// A procedure or a `DO` body: a row written and committed, then `fails`.
+fn commits_then(row: &str, fails: &str) -> String {
+    format!("BEGIN INSERT INTO done VALUES ({row}); COMMIT; {fails} END")
+}
+
+// A `CALL` or a `DO` that commits and then fails is never run again, whatever
+// its error: the `0A000` of a statement it prepared itself, whose table it
+// changed; the error of a relation dropped and made again, which other
+// statements are retried after; and a stale session's, after which a call
+// straight to Postgres gets a new connection, and the same statement through
+// a cache too. A statement that can't commit by itself is still retried.
+// covers: T-0350, R-0716, R-0718
+#[tokio::test]
+async fn a_statement_that_committed_before_its_error_runs_once() {
+    let s = scene("unnamed_once", None).await;
+    s.sql("CREATE TABLE done (what text); CREATE TABLE alt (a int)")
+        .await;
+    let stale = "EXECUTE 'PREPARE once_q AS SELECT * FROM alt'; ALTER TABLE alt ADD b int;
+         BEGIN EXECUTE 'EXECUTE once_q';
+         EXCEPTION WHEN feature_not_supported THEN
+             DEALLOCATE once_q; ALTER TABLE alt DROP b; RAISE;
+         END;";
+    let raise = |m: &str| format!("RAISE '{m}' USING ERRCODE = 'XX000';");
+    let errors = [
+        ("0A000", stale.to_owned()),
+        ("XX000", raise("could not open relation with OID 1")),
+        ("XX000", raise("cache lookup failed for type 1")),
+    ];
+    for mode in MODES {
+        let db = mode.db(&s, None, None).await;
+        for (i, (code, fails)) in errors.iter().enumerate() {
+            s.sql(&format!(
+                "DROP PROCEDURE IF EXISTS once(text);
+                 CREATE PROCEDURE once(w text) LANGUAGE plpgsql AS $$ {} $$",
+                commits_then("w", fails)
+            ))
+            .await;
+            let call = format!("CALL once('{mode:?} {i} call')");
+            let row = format!("'{mode:?} {i} do'");
+            let texts = [call, format!("DO $$ {} $$", commits_then(&row, fails))];
+            for sql in texts {
+                for cache in [Cache::None, Cache::Statement] {
+                    let what = format!("{mode:?}, {cache:?}: {sql}");
+                    s.sql("TRUNCATE done").await;
+                    let run = session::query(&db, &sql, &(), cache);
+                    let e = bounded(&what, run).await.expect_err(&what);
+                    assert_eq!(server_error(&what, &e).0, *code, "{what}: {e}");
+                    let c = s.client().await;
+                    let n = simple_rows(&c, "SELECT count(*) FROM done").await;
+                    assert_eq!(n[0].get(0), Some("1"), "{what}");
+                    assert_eq!(session::one(&db, "SELECT 1").await, "1", "{what}");
+                }
+            }
+        }
+        // `nextval` isn't undone, so it counts the runs.
+        s.sql(
+            "DROP SEQUENCE IF EXISTS runs; CREATE SEQUENCE runs;
+             CREATE OR REPLACE FUNCTION flaky() RETURNS int8 LANGUAGE plpgsql AS $$
+             DECLARE n int8 := nextval('runs'); BEGIN
+                 IF n = 1 THEN
+                     RAISE 'could not open relation with OID 1' USING ERRCODE = 'XX000';
+                 END IF;
+                 RETURN n;
+             END $$",
+        )
+        .await;
+        assert_eq!(session::one(&db, "SELECT flaky()").await, "2", "{mode:?}");
+        db.close().await;
+    }
+}
+
+// Rows keep the statement they came from, so the driver closes it only when
+// the last of them drops, which can be while another call on the same
+// connection is between its describe and its run: that one's own statement
+// stays.
+// covers: T-0350, R-0716
+#[tokio::test]
+async fn rows_dropped_during_another_call_leave_its_statement_alone() {
+    let s = scene("unnamed_kept", None).await;
+    tagged(&s, 300, "text").await;
+    let proxy = Proxy::start().await;
+    for mode in MODES {
+        let db = mode.db(&s, None, Some(&proxy)).await;
+        let sql = "SELECT id FROM tagged";
+        let kept = session::rows(&db, sql).await.unwrap();
+        let drop_them = async {
+            drop(kept);
+            // The close goes out on the connection, past the held run.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        let run = session::rows(&db, "SELECT tag FROM tagged");
+        let (rows, ()) = bounded("kept", proxy.between(run, drop_them)).await;
+        assert_eq!(rows.unwrap().len(), 300, "{mode:?}");
+        let rows = session::rows(&db, sql).await.unwrap();
+        assert_eq!(rows.len(), 300, "{mode:?}");
+        db.close().await;
+    }
+}
+
 // Statements that end a session's prepared statements run as prepared
 // statements themselves.
 // covers: T-0350, R-0716
 #[tokio::test]
 async fn a_statement_that_drops_every_prepared_statement_runs() {
     let s = scene("unnamed_discard", None).await;
-    let db = Mode::Direct.db(&s, None, None).await;
-    for sql in ["DEALLOCATE ALL", "DISCARD ALL", "", "SET work_mem = '5MB'"] {
-        session::rows(&db, sql)
-            .await
-            .unwrap_or_else(|e| panic!("{sql}: {e}"));
-        assert_eq!(session::one(&db, "SELECT 1").await, "1", "{sql}");
+    for mode in MODES {
+        let db = mode.db(&s, None, None).await;
+        for sql in ["DEALLOCATE ALL", "DISCARD ALL", "", "SET work_mem = '5MB'"] {
+            session::rows(&db, sql)
+                .await
+                .unwrap_or_else(|e| panic!("{mode:?}: {sql}: {e}"));
+            assert_eq!(session::one(&db, "SELECT 1").await, "1", "{mode:?}: {sql}");
+        }
+        assert_eq!(session::one(&db, "SHOW work_mem").await, "5MB", "{mode:?}");
+        db.close().await;
     }
-    assert_eq!(session::one(&db, "SHOW work_mem").await, "5MB");
-    db.close().await;
 }
