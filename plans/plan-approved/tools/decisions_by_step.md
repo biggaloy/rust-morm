@@ -325,7 +325,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-29 Decisions; 0 read, 29 in text.
+30 Decisions; 0 read, 30 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -345,6 +345,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's questions (2026-12-25) (names the step)
 - in text: Step 14's review 1 (2026-12-25) (names the step)
 - in text: Owner answers (2027-01-01) (IDs here: R-0650)
+- in text: The connection bound fixed (2027-01-01) (IDs here: R-0643, R-0650, R-0975)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 1 choices (2026-12-17) (names the step)
@@ -468,7 +469,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-122 Decisions; 0 read, 122 in text.
+123 Decisions; 0 read, 123 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -587,6 +588,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0716, T-0349)
 - in text: Test timing races (2027-01-01) (IDs here: R-0981, T-0311)
 - in text: Owner answers (2027-01-01) (IDs here: R-0981)
+- in text: The connection bound fixed (2027-01-01) (IDs here: R-0981, R-1270, T-0311, T-0318)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -700,7 +702,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-64 Decisions; 0 read, 64 in text.
+65 Decisions; 0 read, 65 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -765,6 +767,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's part 2 questions (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: T-0312)
 - in text: Step 14 merged (2026-12-26) (IDs here: R-1316)
+- in text: The connection bound fixed (2027-01-01) (IDs here: R-1271)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks
@@ -968,7 +971,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-47 Decisions; 0 read, 47 in text.
+48 Decisions; 0 read, 48 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -1007,6 +1010,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix round 2 (2026-12-31) (IDs here: R-0591, R-0595, R-0596, R-0602, R-0949)
 - in text: Step 32's review 3 (2027-01-01) (names the step)
 - in text: Owner answers (2027-01-01) (names the step)
+- in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0591, R-0593, R-0595, R-0602, R-0949)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
@@ -1020,7 +1024,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 33: Migration execution and recovery
 
-26 Decisions; 0 read, 26 in text.
+27 Decisions; 0 read, 27 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1046,6 +1050,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's review 2 (2026-12-31) (IDs here: R-0600)
 - in text: Step 32's fix round 2 (2026-12-31) (IDs here: R-0600)
 - in text: Step 32's review 3 (2027-01-01) (IDs here: R-0600)
+- in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0600)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's review 1 choices (2026-12-27) (names the step)
 
@@ -1102,7 +1107,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 38: Retire, purge and down with data
 
-14 Decisions; 0 read, 14 in text.
+15 Decisions; 0 read, 15 in text.
 
 - in text: Online column swap carries views (IDs here: R-0571; spans: 2 here)
 - in text: The source search covers every schema (IDs here: R-0572)
@@ -1118,6 +1123,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 55 fourth review, EH1 to EH8 (IDs here: R-0586, R-0995, R-1062; spans: 8 here; `SET standard_conforming_strings = off` in 14, 20, 50, 59; `morm-tests` in 14, 20, 59; `repo_policy.rs` in 14, 20, 55, 59; 1 explained below)
 - in text: The EZ fix round's five open questions (2026-11-25) (IDs here: R-0995, T-0309; spans: 4 here)
 - in text: Owner answers (2027-01-01) (names the step)
+- in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0576)
 
 ## Step 39: Safe forms
 
