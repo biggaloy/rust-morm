@@ -37,6 +37,7 @@ pub mod groups;
 pub mod models;
 pub mod scene;
 pub mod session;
+pub mod wait;
 
 use std::env;
 use std::fs;
@@ -268,11 +269,7 @@ pub fn server_log() -> String {
 /// Turns on the target server's `log_connections`, for every connection
 /// opened from now on, so [`server_log`] holds each attempt.
 pub async fn log_connections() {
-    let admin = connect().await;
-    simple_rows(&admin, "ALTER SYSTEM SET log_connections = on").await;
-    simple_rows(&admin, "SELECT pg_reload_conf()").await;
-    // The postmaster rereads its config asynchronously.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait::set_on_server("log_connections", "on").await;
 }
 
 /// Connects to the target.
