@@ -470,7 +470,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-125 Decisions; 0 read, 125 in text.
+126 Decisions; 0 read, 126 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -592,6 +592,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The connection bound fixed (2027-01-01) (IDs here: R-0981, R-1270, T-0311, T-0318)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-0716)
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0707, R-0716, R-0718, R-0983)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -600,7 +601,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-32 Decisions; 0 read, 32 in text.
+33 Decisions; 0 read, 33 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -633,6 +634,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Owner answers (2027-01-01) (names the step)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1314)
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
@@ -708,7 +710,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-64 Decisions; 0 read, 64 in text.
+65 Decisions; 0 read, 65 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -773,6 +775,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's part 2 questions (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: T-0312)
 - in text: The connection bound fixed (2027-01-01) (IDs here: R-1271)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0630)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks
@@ -783,7 +786,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 22: Locks, timeouts and cancellation
 
-10 Decisions; 0 read, 10 in text.
+11 Decisions; 0 read, 11 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0453; spans: 12 here; `42P18` in 02; `Type::UNKNOWN` in 02, 20; `UNKNOWN` in 02, 20; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0471; spans: 22 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `UNKNOWN` in 10, 12, 13, 14, 15, 16, 17, 20, 41, 45, 56; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -795,6 +798,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 03's review 1 (2026-12-09) (IDs here: R-0474; spans: 3 here; `.max()` in 03, 10; `.min()` in 03, 10; 1 explained below)
 - in text: Step 03's question 15 (2026-12-09) (names the step; spans: 6 here)
 - in text: Step 03's fix round 6 landed (2026-12-09) (IDs here: T-0333; spans: 1 here)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0677)
 
 ## Step 23: JSON output and schemas
 
@@ -1282,7 +1286,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 45: `sql!`, `check-sql`, test support and the loop detector
 
-11 Decisions; 0 read, 11 in text.
+12 Decisions; 0 read, 12 in text.
 
 - in text: Step 02's proofs, DA to DE (names the step; spans: 12 here; `db.transaction(f).retry(n)` in 02; `spikes/` in 02)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0431, T-0296; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -1293,6 +1297,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's review 1 choices (2026-12-27) (IDs here: R-1232)
 - in text: Step 15's fix round 1 (2026-12-27) (IDs here: R-1232)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1243)
+- in text: Step 15's fix 4 (2027-01-02) (names the step)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0431)
 
@@ -1328,7 +1333,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-106 Decisions; 3 read, 103 in text.
+107 Decisions; 3 read, 104 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -1435,6 +1440,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's fix round 3 (2026-12-23) (IDs here: R-1306, T-0340)
 - in text: Step 13's focused check 5 (2026-12-23) (IDs here: R-1306)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-1306)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-1253)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
