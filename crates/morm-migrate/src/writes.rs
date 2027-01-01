@@ -52,6 +52,8 @@ struct Failed {
     /// Whether the migration adds that.
     added: bool,
     error: Box<DbError>,
+    /// Why the triggers couldn't be turned off to tell.
+    unable: Option<String>,
 }
 
 /// What came of one kind of write to a table.
@@ -107,7 +109,7 @@ pub(crate) struct Left {
     error: Option<String>,
     /// The triggers, when what one makes of the rows is refused.
     pub(crate) by: Option<String>,
-    /// The triggers, when the role may not turn them off to tell.
+    /// The triggers, and why they couldn't be turned off to tell.
     unknown: Option<String>,
     /// How many, of how many, when inserted and when updated.
     inserts: Option<(usize, usize)>,
@@ -168,12 +170,15 @@ impl Left {
         }
         if let Some(triggers) = &self.unknown {
             out.push_str(&format!(
-                "; the scratch role may not turn off {triggers}, so whether that or the row itself \
-                 is why couldn't be told"
+                "; whether {triggers} or the row itself is why couldn't be told"
             ));
         }
-        let none = |w: Option<(usize, usize)>| w.is_none_or(|(n, all)| n == all);
-        if none(self.inserts) && none(self.updates) {
+        let none = match (self.inserts, self.updates) {
+            (Some((n, all)), _) => n == all,
+            (None, Some((n, all))) => n == all && self.by.is_none() && self.error.is_none(),
+            (None, None) => false,
+        };
+        if none {
             out.push_str(&none_left(table, 0));
         }
         out
@@ -233,8 +238,8 @@ impl Rules<'_> {
     ) -> Result<Failed> {
         let why = refusal(&error, self.was, &self.now.constraints);
         let raised = self.now.triggers.raised(&error);
-        let fault = if raised.is_none() && !self.now.triggers.tables.contains_key(table) {
-            plain(why.as_ref().map(|w| w.added))
+        let (fault, unable) = if raised.is_none() && !self.now.triggers.tables.contains_key(table) {
+            (plain(why.as_ref().map(|w| w.added)), None)
         } else {
             client.batch_execute("SAVEPOINT morm_fault").await?;
             let fault = self.fault(client, sql, &error).await;
@@ -253,6 +258,7 @@ impl Rules<'_> {
             what,
             added: why.is_some_and(|w| w.added),
             error,
+            unable,
         })
     }
 
@@ -260,7 +266,12 @@ impl Rules<'_> {
     /// in only with a trigger's help is refused by another constraint
     /// without it: those are dropped one by one, until the row goes in or
     /// the same one refuses it.
-    async fn fault(&self, client: &Client, sql: &str, error: &DbError) -> Result<Fault> {
+    async fn fault(
+        &self,
+        client: &Client,
+        sql: &str,
+        error: &DbError,
+    ) -> Result<(Fault, Option<String>)> {
         let constraints = &self.now.constraints;
         let why = refusal(error, self.was, constraints);
         let raised = self.now.triggers.raised(error).is_some();
@@ -269,31 +280,31 @@ impl Rules<'_> {
         } else {
             plain(why.as_ref().map(|w| w.added))
         };
-        if !self.now.triggers.silence(client).await? {
+        if let Some(e) = self.now.triggers.silence(client).await? {
             return Ok(match otherwise {
-                Fault::Itself(_) | Fault::Other => Fault::Unknown,
-                known => known,
+                Fault::Itself(_) | Fault::Other => (Fault::Unknown, Some(e)),
+                known => (known, None),
             });
         }
         for _ in 0..50 {
             let Some(e) = trial(client, sql).await? else {
-                return Ok(Fault::Trigger);
+                return Ok((Fault::Trigger, None));
             };
             let Some(alone) = refusal(&e, self.was, constraints) else {
-                return Ok(otherwise);
+                return Ok((otherwise, None));
             };
             if alone.added || why.as_ref() == Some(&alone) {
-                return Ok(Fault::Itself(alone.added));
+                return Ok((Fault::Itself(alone.added), None));
             }
             let Some((table, drop)) = constraints.unbind(&e) else {
-                return Ok(otherwise);
+                return Ok((otherwise, None));
             };
             let owner = constraints.owners.get(&table).map_or("", String::as_str);
             if as_owner(client, owner, &drop).await?.is_some() {
-                return Ok(otherwise);
+                return Ok((otherwise, None));
             }
         }
-        Ok(otherwise)
+        Ok((otherwise, None))
     }
 
     /// Updates each row `table` holds, and takes each back.
@@ -351,7 +362,7 @@ impl Rules<'_> {
         let refused = async |quiet: bool| -> Result<Option<Box<DbError>>> {
             client.batch_execute("BEGIN").await?;
             let tried = async {
-                if quiet && !self.now.triggers.silence(client).await? {
+                if quiet && self.now.triggers.silence(client).await?.is_some() {
                     return Ok(None);
                 }
                 proof::place(client, rows, rest, true).await?;
@@ -376,6 +387,7 @@ impl Rules<'_> {
             what: why.what,
             added: true,
             error,
+            unable: None,
         }))
     }
 
@@ -425,7 +437,7 @@ impl Rules<'_> {
                     out.insert(table.clone());
                 }
             }
-            let may = self.now.triggers.silence(client).await?;
+            let may = self.now.triggers.silence(client).await?.is_none();
             for (i, r) in &refused {
                 let table = &rows[*i].table;
                 if !watched.contains_key(table) || out.contains(table) {
@@ -787,15 +799,14 @@ fn judge(
             && was.is_some()
             && let Some(f) = of(&[Fault::Unknown])
         {
-            let owner = known.after.constraints.owners.get(table);
             return Some(format!(
                 "{}; no row the proof made up can be {written} {table}, {could}, and whether {} is \
-                 why couldn't be told, since the scratch role may not turn it off: make the \
-                 scratch role a member of {}, which owns {table}, or run makemigrations as that \
-                 role",
+                 why couldn't be told, since the scratch role may not turn it off ({}): give the \
+                 role what it lacks, or set one that has it, such as a superuser of a scratch \
+                 server of your own, and run makemigrations again",
                 fails(f),
                 known.after.triggers.on(table),
-                owner.map_or("the role", String::as_str)
+                f.unable.as_deref().unwrap_or_default()
             ));
         }
         if took && let Some(f) = of(&[Fault::Other]) {
@@ -849,7 +860,12 @@ fn leave(
     let triggers = known.after.triggers.on(table);
     match f.fault {
         Fault::Trigger if l.error.is_none() => l.by = Some(triggers),
-        Fault::Unknown => l.unknown = Some(triggers),
+        Fault::Unknown => {
+            l.unknown = Some(match &f.unable {
+                Some(e) => format!("{triggers}, which the scratch role may not turn off ({e}),"),
+                None => triggers,
+            });
+        }
         _ => {}
     }
     let count = match kind {

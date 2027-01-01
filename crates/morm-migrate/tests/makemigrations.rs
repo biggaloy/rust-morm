@@ -2771,9 +2771,8 @@ fn item_columns() -> Vec<ColumnMeta> {
 }
 
 // S32-36 (owner: (a)): a made-up row a constraint the migration adds
-// refuses is left out of the proof, and the run says so; one the rest of
-// the rows still break, such as a broken trigger, and one a constraint the
-// chain had already refuses, are still refused.
+// refuses is left out of the proof, and the run says so; one a constraint
+// the chain had already refuses is still refused.
 // covers: R-0593, R-0587, R-0589
 #[tokio::test]
 async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
@@ -2803,7 +2802,7 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             Box::leak(vec![foreign_key("line_item_fkey", "item", "item")].into_boxed_slice());
         m
     };
-    // A trigger that breaks on a row the new CHECK takes.
+    // The chain's trigger breaks on rows the new CHECK takes, as before.
     let broken = Some("IF NEW.price > 0 THEN PERFORM 1 / 0; END IF;");
     struct Case {
         name: &'static str,
@@ -2930,10 +2929,11 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             more: "",
             trigger: broken,
             models: checked(),
-            refused: Some(
-                "updating public.item's rows after the up failed: ERROR: division by zero",
-            ),
-            left_out: &["the constraint c the migration adds to public.item"],
+            refused: None,
+            left_out: &[
+                "the constraint c the migration adds to public.item",
+                "an error in the trigger function f (ERROR: division by zero), as before",
+            ],
         },
     ];
     for c in cases {
@@ -2972,7 +2972,7 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
 // hand, for a constraint added `NOT VALID` too, whose rows only a later
 // update refuses, and for one a concurrent index or an enum's new label
 // puts in steps of their own. What a constraint the chain had already
-// refuses, and what a trigger of the migration's own does, stays refused.
+// refuses stays refused.
 // covers: R-0593, R-0949
 #[tokio::test]
 async fn a_hand_written_constraints_rows_are_left_out_too() {
@@ -2995,7 +2995,7 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             broken,
             "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
             DROP_C,
-            Err("updating public.item's rows after the up failed: ERROR: division by zero"),
+            Ok("an error in the trigger function f (ERROR: division by zero), as before"),
         ),
         (
             "check",
@@ -3121,7 +3121,7 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             ),
             "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
             DROP_C,
-            Err("updating public.item's rows after the up failed"),
+            Ok("left out when updated after the up, refused by an error in the trigger function f"),
         ),
         // S32-34: a schema's place in a publication, which a down written by
         // hand doesn't put back either.
@@ -3841,6 +3841,146 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// The way on a refusal names works (S32-51): the chain's trigger that breaks
+// every row is mended in a migration by hand, and the models then go on.
+// And a scratch role that may not turn a trigger off itself does it as the
+// table's owner (S32-54); where it may not do that either, a migration that
+// leaves rows to write is written, with a line that says so, and one that
+// leaves none is refused, with what's missing.
+// covers: R-0593, R-0949
+#[tokio::test]
+async fn what_a_trigger_refusal_says_to_do_works() {
+    let cfg = config("");
+    let none = manifest(vec![]);
+    let dir = temp("way-on");
+    prices(
+        &dir,
+        &trigger("BEFORE INSERT OR UPDATE", "NEW.price := -1;"),
+        None,
+    );
+    let checked = manifest(vec![
+        model("item", item_columns()).check("c", "CHECK (price >= 0)"),
+    ]);
+    let out = accepting(&dir, &checked).await;
+    assert_eq!(out.status, Status::Refused, "{out:#?}");
+    assert!(
+        out.refusals[0].contains("in a migration of your own, written with makemigrations --empty"),
+        "{out:#?}"
+    );
+    let body = |price: &str| {
+        format!(
+            "-- morm:step tx\nCREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN NEW.price := {price}; RETURN NEW; END $$;"
+        )
+    };
+    by_hand(&cfg, &dir, &none, &body("abs(NEW.price)"), &body("-1")).await;
+    let out = accepting(&dir, &checked).await;
+    assert!(out.sealed.is_some(), "{out:#?}");
+    assert!(matches!(out.status, Status::Written(_)), "{out:#?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    const ROLE: &str = "morm_mm_noinherit";
+    const OWNER: &str = "morm_mm_owner";
+    common::role(OWNER, "NOLOGIN").await;
+    common::role(ROLE, "LOGIN CREATEDB NOINHERIT").await;
+    common::admin()
+        .await
+        .batch_execute(&format!("GRANT {OWNER} TO {ROLE}"))
+        .await
+        .unwrap();
+    // `locked` leaves the owner no right on the schema, so that it may not
+    // turn the trigger off either.
+    for (name, locked, up, down, want) in [
+        (
+            "check",
+            false,
+            "ALTER TABLE s.item ADD CONSTRAINT c CHECK (price >= 0);",
+            "ALTER TABLE s.item DROP CONSTRAINT c;",
+            Ok("the constraint c the migration adds to s.item"),
+        ),
+        (
+            "comment",
+            false,
+            "COMMENT ON TABLE s.item IS 'x';",
+            "COMMENT ON TABLE s.item IS NULL;",
+            Ok(""),
+        ),
+        (
+            "required",
+            false,
+            "ALTER TABLE s.item ADD m int NOT NULL;",
+            "ALTER TABLE s.item DROP m;",
+            Ok("the NOT NULL the migration adds to s.item.m"),
+        ),
+        (
+            "locked-check",
+            true,
+            "ALTER TABLE s.item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
+            "ALTER TABLE s.item DROP CONSTRAINT c;",
+            Ok("which the scratch role may not turn off (ERROR: permission denied for schema s"),
+        ),
+        (
+            "locked-every-row",
+            true,
+            "ALTER TABLE s.item ADD CONSTRAINT c CHECK (id IS NULL) NOT VALID;",
+            "ALTER TABLE s.item DROP CONSTRAINT c;",
+            Err(
+                "couldn't be told, since the scratch role may not turn it off (ERROR: permission \
+                 denied for schema s",
+            ),
+        ),
+    ] {
+        let dir = temp(&format!("role-{name}"));
+        // Only the schema's own rights are in the way of the migration's
+        // statements, which run as the owner.
+        let (open, close) = (
+            format!("GRANT ALL ON SCHEMA s TO {OWNER}; SET LOCAL ROLE {OWNER};"),
+            if locked {
+                format!("RESET ROLE; REVOKE ALL ON SCHEMA s FROM {OWNER};")
+            } else {
+                "RESET ROLE;".to_owned()
+            },
+        );
+        hand(
+            &dir,
+            "0001_init",
+            "p0",
+            None,
+            &format!(
+                "CREATE SCHEMA s; {open} CREATE TABLE s.item (id bigint PRIMARY KEY, name text NOT \
+                 NULL, price numeric(10,2)); GRANT ALL ON s.item TO {ROLE}; \
+                 CREATE FUNCTION s.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; \
+                 END $$; CREATE TRIGGER g BEFORE INSERT OR UPDATE ON s.item FOR EACH ROW EXECUTE \
+                 FUNCTION s.f(); {close}"
+            ),
+            "SELECT 1;",
+        );
+        let run_as =
+            async |role: &str| mm(&config_as(role, ""), &dir, &none, Options::default()).await;
+        let by = |sql: &str| format!("-- morm:step tx\n{open} {sql} {close}");
+        by_hand(&config_as(ROLE, ""), &dir, &none, &by(up), &by(down)).await;
+        let out = run_as(ROLE).await;
+        match want {
+            Ok(says) => {
+                assert!(out.sealed.is_some(), "{name}: {out:#?}");
+                assert_eq!(out.left_out.is_empty(), says.is_empty(), "{name}: {out:#?}");
+                assert!(
+                    says.is_empty() || out.left_out.iter().any(|l| l.contains(says)),
+                    "{name}: {out:#?}"
+                );
+            }
+            Err(says) => {
+                assert_eq!(out.status, Status::Refused, "{name}: {out:#?}");
+                assert!(out.refusals[0].contains(says), "{name}: {out:#?}");
+                // What it says to do.
+                let out = run_as(user()).await;
+                assert!(out.sealed.is_some(), "{name}: {out:#?}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 // S32-44: a down that fails on a constraint that isn't the dropped

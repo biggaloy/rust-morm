@@ -303,20 +303,20 @@ impl Triggers {
     }
 
     /// Turns every one off in the transaction `client` is in, as the table's
-    /// owner where the session's role isn't it but may act as it: whether
-    /// the role may.
-    pub(crate) async fn silence(&self, client: &Client) -> Result<bool> {
+    /// owner where the session's role isn't it but may act as it: why it
+    /// can't be done, or `None`.
+    pub(crate) async fn silence(&self, client: &Client) -> Result<Option<String>> {
         client.batch_execute("SAVEPOINT morm_off").await?;
         for (owner, sql) in &self.off {
-            if as_owner(client, owner, sql).await?.is_some() {
+            if let Some(e) = as_owner(client, owner, sql).await? {
                 client
                     .batch_execute("ROLLBACK TO SAVEPOINT morm_off; RELEASE SAVEPOINT morm_off")
                     .await?;
-                return Ok(false);
+                return Ok(Some(crate::error::db_text(&e)));
             }
         }
         client.batch_execute("RELEASE SAVEPOINT morm_off").await?;
-        Ok(true)
+        Ok(None)
     }
 
     /// The function of one of them that `e` was raised in, as the error's
