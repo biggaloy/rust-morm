@@ -533,11 +533,18 @@ async fn open_xid_case(c: &Case, prepared: bool) {
         .await;
     }
     let holder = c.primary().await;
-    simple_rows(&holder, "BEGIN; INSERT INTO mark VALUES (1)").await;
+    let begin = "BEGIN; INSERT INTO mark VALUES (1)";
     let holder = if prepared {
-        simple_rows(&holder, "PREPARE TRANSACTION 'morm_sb_open'").await;
+        // All in one string: between two, a stall of a second would end the
+        // session by that timeout.
+        simple_rows(
+            &holder,
+            &format!("{begin}; PREPARE TRANSACTION 'morm_sb_open'"),
+        )
+        .await;
         None
     } else {
+        simple_rows(&holder, begin).await;
         Some(holder)
     };
     c.sql(&migration(2, "00000000000000d1")).await;
