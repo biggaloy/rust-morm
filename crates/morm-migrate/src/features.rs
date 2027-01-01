@@ -605,23 +605,29 @@ pub enum Token {
 /// every part that continues one too) and dollar quote one
 /// [`Token::Text`], and each comment nothing.
 pub fn tokens(sql: &str) -> Vec<Token> {
+    tokens_at(sql).into_iter().map(|(_, t)| t).collect()
+}
+
+/// [`tokens`], each with the byte of `sql` it starts at.
+pub(crate) fn tokens_at(sql: &str) -> Vec<(usize, Token)> {
     let b = sql.as_bytes();
-    let mut out = Vec::new();
+    let mut out: Vec<(usize, Token)> = Vec::new();
     let mut i = 0;
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
     while i < b.len() {
         match b[i] {
             b'\'' => {
+                let mut start = i;
                 // An `E'...'` string takes backslash escapes, and so does
                 // each part that continues it on a later line.
-                let escapes = matches!(out.last(), Some(Token::Word(w)) if w == "e")
+                let escapes = matches!(out.last(), Some((_, Token::Word(w))) if w == "e")
                     && i > 0
                     && matches!(b[i - 1], b'e' | b'E');
                 if escapes {
-                    out.pop();
+                    start = out.pop().map_or(i, |(at, _)| at);
                 }
                 i = crate::default_text::string(b, i, escapes).unwrap_or(b.len());
-                out.push(Token::Text);
+                out.push((start, Token::Text));
             }
             b'"' => {
                 i += 1;
@@ -637,14 +643,14 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                     i += 1;
                 }
                 let name = sql.get(start..i.min(b.len())).unwrap_or_default();
-                out.push(Token::Quoted(name.replace("\"\"", "\"")));
+                out.push((start - 1, Token::Quoted(name.replace("\"\"", "\""))));
                 i += 1;
             }
             b'$' => {
                 // `$tag$ ... $tag$`, whose tag any letter can be in, or `$n`.
                 let end = crate::default_text::dollar(b, i).unwrap_or(b.len());
                 let parameter = b[i + 1..end].iter().all(u8::is_ascii_digit);
-                out.push(if parameter { Token::Other } else { Token::Text });
+                out.push((i, if parameter { Token::Other } else { Token::Text }));
                 i = end;
             }
             b'-' if b.get(i + 1) == Some(&b'-') => {
@@ -684,31 +690,32 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                 {
                     i += 1;
                 }
-                out.push(Token::Number(sql[start..i].to_owned()));
+                out.push((start, Token::Number(sql[start..i].to_owned())));
             }
             c if c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 => {
                 let start = i;
                 while i < b.len() && word(b[i]) {
                     i += 1;
                 }
-                out.push(Token::Word(sql[start..i].to_ascii_lowercase()));
+                out.push((start, Token::Word(sql[start..i].to_ascii_lowercase())));
             }
             b'(' => {
-                out.push(Token::Open);
+                out.push((i, Token::Open));
                 i += 1;
             }
             b';' => {
-                out.push(Token::Semi);
+                out.push((i, Token::Semi));
                 i += 1;
             }
             b')' | b'[' | b']' | b',' | b'.' => {
-                out.push(match b[i] {
+                let token = match b[i] {
                     b')' => Token::Close,
                     b'[' => Token::OpenBracket,
                     b']' => Token::CloseBracket,
                     b',' => Token::Comma,
                     _ => Token::Dot,
-                });
+                };
+                out.push((i, token));
                 i += 1;
             }
             b':' | b'=' => {
@@ -718,13 +725,13 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                     (b':', _) => (Token::Colon, 1),
                     _ => (Token::Other, 1),
                 };
-                out.push(token);
+                out.push((i, token));
                 i += len;
             }
             // Postgres 16 and later take a vertical tab as a space.
             c if c.is_ascii_whitespace() || c == 0x0b => i += 1,
             _ => {
-                out.push(Token::Other);
+                out.push((i, Token::Other));
                 i += 1;
             }
         }

@@ -14,7 +14,9 @@ use morm_core::manifest::Manifest;
 use morm_core::meta::{ColumnMeta, ConstraintKind, ConstraintMeta, IndexMeta, ModelMeta};
 use morm_migrate::decision::{Answers, Declared, Direction, Object};
 use morm_migrate::files::{self, Meta};
-use morm_migrate::makemigrations::{Options, Outcome, Status, Stopped, guarded, makemigrations};
+use morm_migrate::makemigrations::{
+    Options, Outcome, Rebased, Status, Stopped, guarded, makemigrations, rebase_chain,
+};
 use morm_migrate::ops::{CommentTarget, Op, OpKind};
 use morm_migrate::proof::{ProofCheck, RowRule};
 use morm_migrate::schema::{QualifiedName, Schema};
@@ -2629,6 +2631,121 @@ async fn a_restricted_live_read_matches_every_migration_from_the_first() {
     std::fs::remove_dir_all(&hand_first).unwrap();
 }
 
+// S32-43: what a fresh database has of its own, the schema `public`, its
+// comment and grants, and `plpgsql`, is in neither fingerprint of a
+// migration until one changes it, so step 33's gate takes each migration on
+// a database where an administrator locked `public` down, changed it or
+// dropped it, or dropped `plpgsql`; `rebase-chain` keeps it so. A
+// migration that changes one of them manages it from then on.
+// covers: R-0595, R-0596
+#[tokio::test]
+async fn a_database_whose_own_objects_an_administrator_changed_matches_too() {
+    let cfg = config("");
+    let item = |more: &[&str]| {
+        let mut cols = vec![id_col()];
+        cols.extend(more.iter().map(|c| col(c, "text", true)));
+        model("item", cols).schema("app")
+    };
+    let dir = temp("own");
+    for more in [&["name"][..], &["name", "note"]] {
+        let out = mm(&cfg, &dir, &manifest(vec![item(more)]), Options::default()).await;
+        assert!(matches!(out.status, Status::Written(_)), "{out:#?}");
+    }
+    // Another branch's, after the first, which rebase-chain then moves.
+    let side = temp("own-side");
+    copy_dir(&dir.join("0001_migration"), &side.join("0001_migration"));
+    let log = || model("log", vec![id_col()]).schema("app");
+    let out = mm(
+        &cfg,
+        &side,
+        &manifest(vec![item(&["name"]), log()]),
+        Options {
+            name: Some("z_log".to_owned()),
+            ..Options::default()
+        },
+    )
+    .await;
+    assert!(matches!(out.status, Status::Written(_)), "{out:#?}");
+    copy_dir(&side.join("0002_z_log"), &dir.join("0002_z_log"));
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let rebased = rebase_chain(&scratch, &dir).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(matches!(rebased, Rebased::Moved { .. }), "{rebased:?}");
+    let models = || manifest(vec![item(&["name", "note"]), log()]);
+    by_hand(
+        &cfg,
+        &dir,
+        &models(),
+        "-- morm:step tx\nCREATE TABLE app.extra (id int);",
+        "-- morm:step tx\nDROP TABLE app.extra;",
+    )
+    .await;
+    let sealed = mm(&cfg, &dir, &models(), plan(Options::default())).await;
+    assert!(sealed.sealed.is_some(), "{sealed:#?}");
+    mm(&cfg, &dir, &models(), Options::default()).await;
+    let chain = files::read_chain(&dir).unwrap();
+    assert_eq!(chain.len(), 4);
+    for m in &chain {
+        assert!(
+            !m.meta
+                .objects
+                .iter()
+                .any(|o| o.contains("\"public\"") || o.contains("plpgsql")),
+            "{:?}",
+            m.meta.objects
+        );
+    }
+    /// Applies `chain` to `live` as step 33's gate does, checking both reads.
+    async fn gated(live: &mut morm_migrate::scratch::ScratchDb, chain: &[files::Migration]) {
+        let mut parent: Vec<String> = Vec::new();
+        for m in chain {
+            let before = live.read().await.unwrap().restrict(&parent).fingerprint();
+            assert_eq!(before, m.meta.schema_before, "before {}", m.dir.display());
+            live.replay(&[m.chain_migration().unwrap()]).await.unwrap();
+            let mut objects = m.meta.objects.clone();
+            objects.append(&mut parent);
+            let after = live.read().await.unwrap().restrict(&objects).fingerprint();
+            assert_eq!(after, m.meta.schema_after, "after {}", m.dir.display());
+            parent = m.meta.objects.clone();
+        }
+    }
+    for sql in [
+        "",
+        "REVOKE ALL ON SCHEMA public FROM PUBLIC",
+        "REVOKE ALL ON SCHEMA public FROM PUBLIC; DROP SCHEMA public",
+        "COMMENT ON SCHEMA public IS 'ours'",
+        "COMMENT ON SCHEMA public IS NULL; GRANT ALL ON SCHEMA public TO PUBLIC",
+        "DROP EXTENSION plpgsql",
+        "DROP SCHEMA public; DROP EXTENSION plpgsql",
+    ] {
+        let mut live = common::database(sql).await;
+        gated(&mut live, &chain).await;
+        live.drop().await.unwrap();
+    }
+
+    // One that changes `public`'s comment manages it from then on.
+    let dir2 = temp("own-changed");
+    let none = manifest(vec![]);
+    by_hand(
+        &cfg,
+        &dir2,
+        &none,
+        "-- morm:step tx\nCOMMENT ON SCHEMA public IS 'ours';",
+        "-- morm:step tx\nCOMMENT ON SCHEMA public IS 'standard public schema';",
+    )
+    .await;
+    let out = mm(&cfg, &dir2, &none, Options::default()).await;
+    assert!(out.sealed.is_some(), "{out:#?}");
+    let chain = files::read_chain(&dir2).unwrap();
+    assert_eq!(chain[0].meta.objects, ["schema \"public\""]);
+    let mut live = common::database("COMMENT ON SCHEMA public IS 'theirs'").await;
+    gated(&mut live, &chain).await;
+    live.drop().await.unwrap();
+    for d in [dir, side, dir2] {
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
 /// A table of prices, the chain's first migration, and a trigger on it when
 /// `trigger` gives its body.
 fn prices(dir: &Path, more: &str, trigger: Option<&str>) {
@@ -2774,7 +2891,9 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             )]),
             refused: None,
             left_out: &[
-                "1 of the 13 rows made up for public.item left out",
+                // A row with the same id went in once it was left out, and
+                // counts as there (S32-45).
+                "1 of the 14 rows made up for public.item left out",
                 "the NOT NULL the migration adds to public.item.name",
             ],
         },
@@ -3054,6 +3173,620 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
                     "{name}: {out:#?}"
                 );
             }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// A statement trigger function `f`, `body`, and a trigger `g` on `item` that
+/// runs it, `when`.
+fn trigger(when: &str, body: &str) -> String {
+    format!(
+        "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {body} RETURN NEW; \
+         END $$; CREATE TRIGGER g {when} ON item FOR EACH ROW EXECUTE FUNCTION f();"
+    )
+}
+
+// S32-42: a trigger or a rule that breaks a constraint the migration adds
+// fails the proof, on an insert as on an update, whether the migration or
+// the chain has the trigger: a row is left out only when the constraint
+// refuses the row itself.
+// covers: R-0593, R-0949
+#[tokio::test]
+async fn a_trigger_that_breaks_a_new_constraint_fails_the_proof() {
+    let cfg = config("");
+    const LOG: &str = "CREATE TABLE log (who text NOT NULL);";
+    const UNDO: &str = "DROP TRIGGER g ON item; DROP FUNCTION f(); DROP TABLE log;";
+    const TO_LOG: &str = "INSERT INTO log VALUES (NULL);";
+    const STAMP: &str = "ALTER TABLE item ADD updated_at timestamptz NOT NULL DEFAULT now();";
+    const UNSTAMP: &str =
+        "DROP TRIGGER g ON item; DROP FUNCTION f(); ALTER TABLE item DROP updated_at;";
+    /// What the refusal says: the constraint, and the trigger by its table.
+    const ITSELF: &str = "takes the row itself, and refuses what the trigger or rule g on \
+                          public.item makes of it or writes for it";
+    let who = "the NOT NULL the migration adds to public.log.who takes the row itself";
+    let stamped = "the NOT NULL the migration adds to public.item.updated_at takes the row itself";
+    let drop_log_check = "ALTER TABLE log DROP CONSTRAINT c;";
+    let price_log = "CREATE TABLE log (p numeric); ";
+    let to_price_log = "INSERT INTO log VALUES (NEW.price);";
+    for (name, more, up, down, says) in [
+        (
+            "after-both",
+            String::new(),
+            format!("{LOG} {}", trigger("AFTER INSERT OR UPDATE", TO_LOG)),
+            UNDO.to_owned(),
+            Some(who),
+        ),
+        (
+            "after-insert",
+            String::new(),
+            format!("{LOG} {}", trigger("AFTER INSERT", TO_LOG)),
+            UNDO.to_owned(),
+            Some(who),
+        ),
+        (
+            "after-update",
+            String::new(),
+            format!("{LOG} {}", trigger("AFTER UPDATE", TO_LOG)),
+            UNDO.to_owned(),
+            Some(who),
+        ),
+        (
+            "before-both",
+            String::new(),
+            format!(
+                "{STAMP} {}",
+                trigger("BEFORE INSERT OR UPDATE", "NEW.updated_at := NULL;")
+            ),
+            UNSTAMP.to_owned(),
+            Some(stamped),
+        ),
+        (
+            "before-insert",
+            String::new(),
+            format!(
+                "{STAMP} {}",
+                trigger("BEFORE INSERT", "NEW.updated_at := NULL;")
+            ),
+            UNSTAMP.to_owned(),
+            Some(stamped),
+        ),
+        // The chain's trigger always sets a value the new CHECK refuses.
+        (
+            "always",
+            trigger("BEFORE INSERT OR UPDATE", "NEW.price := -1;"),
+            "ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);".to_owned(),
+            "ALTER TABLE item DROP CONSTRAINT c;".to_owned(),
+            Some("the constraint c the migration adds to public.item takes the row itself"),
+        ),
+        (
+            "always-insert",
+            trigger("BEFORE INSERT", "NEW.price := -1;"),
+            "ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;".to_owned(),
+            "ALTER TABLE item DROP CONSTRAINT c;".to_owned(),
+            Some("the constraint c the migration adds to public.item takes the row itself"),
+        ),
+        // Rows the chain's trigger wrote to a table that gets a CHECK.
+        (
+            "log-checked",
+            format!(
+                "{price_log} {}",
+                trigger("AFTER INSERT OR UPDATE", to_price_log)
+            ),
+            "ALTER TABLE log ADD CONSTRAINT c CHECK (p >= 0);".to_owned(),
+            drop_log_check.to_owned(),
+            Some("the constraint c the migration adds to public.log takes the row itself"),
+        ),
+        // One row's nullable price, copied to a required column.
+        (
+            "copies-null",
+            String::new(),
+            format!(
+                "CREATE TABLE log (p numeric NOT NULL); {}",
+                trigger("AFTER INSERT OR UPDATE", to_price_log)
+            ),
+            UNDO.to_owned(),
+            Some("the NOT NULL the migration adds to public.log.p takes the row itself"),
+        ),
+        (
+            "copies-null-insert",
+            String::new(),
+            format!(
+                "CREATE TABLE log (p numeric NOT NULL); {}",
+                trigger("AFTER INSERT", to_price_log)
+            ),
+            UNDO.to_owned(),
+            Some("the NOT NULL the migration adds to public.log.p takes the row itself"),
+        ),
+        // A rule does what a trigger does.
+        (
+            "rule",
+            String::new(),
+            format!(
+                "{LOG} CREATE RULE g AS ON INSERT TO item DO ALSO INSERT INTO log VALUES (NULL);"
+            ),
+            "DROP RULE g ON item; DROP TABLE log;".to_owned(),
+            Some(who),
+        ),
+        // The trigger is the migration's, on a constraint the chain had: no
+        // insert passes any more.
+        (
+            "old-constraint",
+            LOG.to_owned(),
+            trigger("AFTER INSERT", TO_LOG),
+            "DROP TRIGGER g ON item; DROP FUNCTION f();".to_owned(),
+            Some("the NOT NULL of public.log.who takes the row itself"),
+        ),
+    ] {
+        let dir = temp(&format!("breaks-{name}"));
+        prices(&dir, &more, None);
+        let none = manifest(vec![]);
+        by_hand(
+            &cfg,
+            &dir,
+            &none,
+            &format!("-- morm:step tx\n{up}"),
+            &format!("-- morm:step tx\n{down}"),
+        )
+        .await;
+        let out = mm(&cfg, &dir, &none, Options::default()).await;
+        let says = says.unwrap();
+        assert_eq!(out.status, Status::Refused, "{name}: {out:#?}");
+        assert_eq!(out.sealed, None, "{name}");
+        assert!(
+            out.refusals.iter().any(|r| r.contains(says)
+                && r.contains(ITSELF)
+                && r.contains("change the trigger's function")
+                && !r.contains("one of those the proof makes up")),
+            "{name}: {out:#?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The models add a CHECK to a log table the chain's trigger on `item`
+    // writes to.
+    // As the scratch role, and as one that may only make databases.
+    const ROLE: &str = "morm_mm_trigger";
+    common::role(ROLE, "LOGIN CREATEDB").await;
+    for role in [user(), ROLE] {
+        let dir = temp(&format!("breaks-models-{role}"));
+        prices(
+            &dir,
+            &format!(
+                "CREATE TABLE log (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, p numeric); {}",
+                trigger(
+                    "AFTER INSERT OR UPDATE",
+                    "INSERT INTO log (p) VALUES (NEW.price);"
+                )
+            ),
+            None,
+        );
+        let log = |check: bool| {
+            let m = model("log", vec![identity(id_col()), col("p", "numeric", true)]);
+            if check {
+                m.check("c", "CHECK (p >= 0)")
+            } else {
+                m
+            }
+        };
+        let out = accepting_as(
+            role,
+            &dir,
+            &manifest(vec![model("item", item_columns()), log(true)]),
+        )
+        .await;
+        assert_eq!(out.status, Status::Refused, "{out:#?}");
+        assert!(
+            out.refusals.iter().any(|r| {
+                r.contains(
+            "the constraint c the migration adds to public.log takes the row itself, and refuses \
+             what the trigger or rule g on public.item makes of it"
+        )
+            }),
+            "{out:#?}"
+        );
+        // The same CHECK on `item` refuses the row before the trigger has it.
+        let out = accepting_as(
+            role,
+            &dir,
+            &manifest(vec![
+                model("item", item_columns()).check("c", "CHECK (price >= 0)"),
+                log(true),
+            ]),
+        )
+        .await;
+        assert!(matches!(out.status, Status::Written(_)), "{out:#?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+// S32-42's other side: a trigger that works isn't taken for a broken one,
+// by a key it takes from a sequence, by what a made-up row of another table
+// holds, or on a row that goes in only with its help; and a new trigger that
+// refuses some writes by a constraint the chain had is named, not refused.
+// covers: R-0593, R-0949
+#[tokio::test]
+async fn a_trigger_that_works_is_proven() {
+    let cfg = config("");
+    const AUDIT: &str = "CREATE TABLE audit (id bigint GENERATED BY DEFAULT AS IDENTITY \
+                         PRIMARY KEY, item bigint);";
+    const TO_AUDIT: &str = "INSERT INTO audit (item) VALUES (NEW.id);";
+    const UNDO: &str = "DROP TRIGGER g ON item; DROP FUNCTION f();";
+    let undo = format!("{UNDO} DROP TABLE audit;");
+    for (name, more, up, down, left_out) in [
+        // `audit`'s made-up rows hold the ids its sequence gives first.
+        (
+            "audit",
+            String::new(),
+            format!("{AUDIT} {}", trigger("AFTER INSERT OR UPDATE", TO_AUDIT)),
+            undo.clone(),
+            None,
+        ),
+        (
+            "audit-update",
+            String::new(),
+            format!("{AUDIT} {}", trigger("AFTER UPDATE", TO_AUDIT)),
+            undo.clone(),
+            None,
+        ),
+        (
+            "audit-insert",
+            String::new(),
+            format!("{AUDIT} {}", trigger("AFTER INSERT", TO_AUDIT)),
+            undo.clone(),
+            None,
+        ),
+        // The chain's audit trigger, and a migration that has nothing to do
+        // with it.
+        (
+            "audit-in-chain",
+            format!("{AUDIT} {}", trigger("AFTER UPDATE", TO_AUDIT)),
+            "COMMENT ON TABLE item IS 'x';".to_owned(),
+            "COMMENT ON TABLE item IS NULL;".to_owned(),
+            None,
+        ),
+        // `a_seen`'s own made-up rows hold the ids the trigger writes.
+        (
+            "other-rows",
+            String::new(),
+            format!(
+                "CREATE TABLE a_seen (item bigint PRIMARY KEY); {}",
+                trigger("AFTER INSERT", "INSERT INTO a_seen VALUES (NEW.id);")
+            ),
+            format!("{UNDO} DROP TABLE a_seen;"),
+            None,
+        ),
+        // Every row but one goes in only once the trigger has given it its
+        // total; the new CHECK is still on the price as it was made up.
+        (
+            "helped",
+            format!(
+                "ALTER TABLE item ADD total numeric CHECK (total IS NOT DISTINCT FROM price * 2); {}",
+                trigger("BEFORE INSERT OR UPDATE", "NEW.total := NEW.price * 2;")
+            ),
+            "ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);".to_owned(),
+            "ALTER TABLE item DROP CONSTRAINT c;".to_owned(),
+            Some("the constraint c the migration adds to public.item"),
+        ),
+        // A trigger that fills the new required column.
+        (
+            "fills",
+            trigger("BEFORE INSERT OR UPDATE", "RETURN NEW;"),
+            "ALTER TABLE item ADD label text; \
+             CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN NEW.label := NEW.name; RETURN NEW; END $$; \
+             UPDATE item SET name = name; ALTER TABLE item ALTER label SET NOT NULL;"
+                .to_owned(),
+            "ALTER TABLE item DROP label; \
+             CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RETURN NEW; RETURN NEW; END $$;"
+                .to_owned(),
+            None,
+        ),
+        // The chain's required column takes no NULL price the new trigger
+        // copies there, while the other rows pass.
+        (
+            "old-constraint",
+            "CREATE TABLE log (p numeric NOT NULL);".to_owned(),
+            trigger("AFTER INSERT", "INSERT INTO log VALUES (NEW.price);"),
+            UNDO.to_owned(),
+            Some(
+                "1 of the rows made up for public.item after the up go in without the trigger or \
+                 rule g on public.item and are refused with it, by the NOT NULL of public.log.p",
+            ),
+        ),
+    ] {
+        let dir = temp(&format!("works-{name}"));
+        prices(&dir, &more, None);
+        let none = manifest(vec![]);
+        let folder = by_hand(
+            &cfg,
+            &dir,
+            &none,
+            &format!("-- morm:step tx\n{up}"),
+            &format!("-- morm:step tx\n{down}"),
+        )
+        .await;
+        let out = mm(&cfg, &dir, &none, Options::default()).await;
+        assert_eq!(out.sealed.as_ref(), Some(&folder), "{name}: {out:#?}");
+        match left_out {
+            None => assert!(out.left_out.is_empty(), "{name}: {:#?}", out.left_out),
+            Some(l) => assert!(
+                out.left_out.len() == 1 && out.left_out[0].contains(l),
+                "{name}: {:#?}",
+                out.left_out
+            ),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+// S32-44: a down that fails on a constraint that isn't the dropped
+// column's names what it's from, and a way on that works: for a foreign key
+// to a table or a column the up drops, the key first, in a migration of its
+// own. No other dropped column is blamed.
+// covers: R-0593, R-0949
+#[tokio::test]
+async fn a_down_a_foreign_key_stops_names_the_key_and_the_way_on() {
+    let item = |more: Vec<ColumnMeta>, key: Option<&str>| {
+        let mut cols = vec![id_col(), col("category", "bigint", true)];
+        cols.extend(more);
+        let mut m = model("item", cols);
+        if let Some(on) = key {
+            m.meta.constraints = Box::leak(
+                vec![ConstraintMeta {
+                    name: "item_category_fkey",
+                    kind: ConstraintKind::ForeignKey,
+                    definition: leak(format!(
+                        "FOREIGN KEY (\"category\") REFERENCES \"category\" (\"{on}\")"
+                    )),
+                }]
+                .into_boxed_slice(),
+            );
+        }
+        m
+    };
+    let category = |code: bool| {
+        let mut m = model("category", vec![id_col()]);
+        if code {
+            m = model("category", vec![id_col(), col("code", "bigint", true)]);
+            m.meta.constraints = Box::leak(
+                vec![ConstraintMeta {
+                    name: "category_code_key",
+                    kind: ConstraintKind::Unique,
+                    definition: "UNIQUE (\"code\")",
+                }]
+                .into_boxed_slice(),
+            );
+        }
+        m
+    };
+    let note = || vec![col("note", "text", true)];
+    let by_id = "CREATE TABLE category (id bigint PRIMARY KEY);
+                 CREATE TABLE item (id bigint PRIMARY KEY, category bigint, note text,
+                 CONSTRAINT item_category_fkey FOREIGN KEY (category) REFERENCES category (id));";
+    let by_code = "CREATE TABLE category (id bigint PRIMARY KEY, code bigint,
+                   CONSTRAINT category_code_key UNIQUE (code));
+                   CREATE TABLE item (id bigint PRIMARY KEY, category bigint, note text,
+                   CONSTRAINT item_category_fkey FOREIGN KEY (category) REFERENCES category (code));";
+    for (name, chain, both, first, last, says) in [
+        (
+            "table",
+            by_id,
+            manifest(vec![item(note(), None)]),
+            manifest(vec![item(note(), None), category(false)]),
+            manifest(vec![item(note(), None)]),
+            "the down makes public.category again with none of its rows, so public.item's rows \
+             name nothing there and its foreign key item_category_fkey refuses them",
+        ),
+        // `note` takes NULL, and isn't why.
+        (
+            "table-and-column",
+            by_id,
+            manifest(vec![item(vec![], None)]),
+            manifest(vec![item(note(), None), category(false)]),
+            manifest(vec![item(vec![], None)]),
+            "the down makes public.category again with none of its rows",
+        ),
+        (
+            "column",
+            by_code,
+            manifest(vec![item(note(), None), category(false)]),
+            manifest(vec![item(note(), None), category(true)]),
+            manifest(vec![item(note(), None), category(false)]),
+            "the down makes code of public.category again with none of its values",
+        ),
+    ] {
+        let dir = temp(&format!("undone-{name}"));
+        hand(&dir, "0001_init", "k0", None, chain, "SELECT 1;");
+        let out = accepting(&dir, &both).await;
+        assert_eq!(out.status, Status::Refused, "{name}: {out:#?}");
+        assert!(
+            out.refusals.iter().any(|r| r.contains(says)
+                && r.contains("two migrations, the key first")
+                && !r.contains("change the rows")),
+            "{name}: {out:#?}"
+        );
+        assert!(
+            !out.left_out.iter().any(|l| l.contains("note")),
+            "{name}: {out:#?}"
+        );
+        // What it says to do.
+        for models in [&first, &last] {
+            let out = accepting(&dir, models).await;
+            assert!(matches!(out.status, Status::Written(_)), "{name}: {out:#?}");
+            assert!(out.left_out.is_empty(), "{name}: {out:#?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Written by hand, down.sql can put the rows back itself.
+    let cfg = config("");
+    let dir = temp("undone-hand");
+    hand(&dir, "0001_init", "k0", None, by_id, "SELECT 1;");
+    let none = manifest(vec![]);
+    let up = "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT item_category_fkey; \
+              DROP TABLE category;";
+    let down = |rows: &str| {
+        format!(
+            "-- morm:step tx\nCREATE TABLE category (id bigint PRIMARY KEY); {rows} ALTER TABLE \
+             item ADD CONSTRAINT item_category_fkey FOREIGN KEY (category) REFERENCES category (id);"
+        )
+    };
+    let folder = by_hand(&cfg, &dir, &none, up, &down("")).await;
+    let out = mm(&cfg, &dir, &none, Options::default()).await;
+    assert!(
+        out.refusals.iter().any(
+            |r| r.contains("its foreign key item_category_fkey refuses them")
+                && r.contains("or have down.sql put those rows back before the key")
+        ),
+        "{out:#?}"
+    );
+    std::fs::write(
+        folder.join("down.sql"),
+        down("INSERT INTO category SELECT DISTINCT category FROM item WHERE category IS NOT NULL;"),
+    )
+    .unwrap();
+    let out = mm(&cfg, &dir, &none, Options::default()).await;
+    assert_eq!(out.sealed.as_ref(), Some(&folder), "{out:#?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// S32-45 to S32-48: the counts a run gives add up, a unique index on a
+// materialized view the migration makes leaves rows out as one on a table
+// does, each way's data effect comes with what makes it so, and a search
+// for the rows says so first.
+// covers: R-0593, R-0949
+#[tokio::test]
+async fn a_hand_written_migration_says_what_it_left_out_and_why_its_lossy() {
+    let cfg = config("");
+    for (name, more, up, down, left_out, why_up, why_down) in [
+        (
+            "matview",
+            "",
+            "CREATE MATERIALIZED VIEW m AS SELECT price FROM item; CREATE UNIQUE INDEX u ON m (price);",
+            "DROP MATERIALIZED VIEW m;",
+            Some("the constraint u the migration adds to public.m"),
+            &[][..],
+            &["`DROP MATERIALIZED VIEW m` isn't known to keep every row and value"][..],
+        ),
+        // A row whose id another has went in once that one was left out.
+        (
+            "counts",
+            "ALTER TABLE item ALTER price TYPE numeric;",
+            "ALTER TABLE item ADD CONSTRAINT c CHECK (price > 1);",
+            "ALTER TABLE item DROP CONSTRAINT c;",
+            Some("the constraint c the migration adds to public.item"),
+            &[],
+            &[],
+        ),
+        // Every row is, and the one that went in late isn't counted twice.
+        (
+            "counts-all",
+            "",
+            "ALTER TABLE item ADD CONSTRAINT c CHECK (id IS NULL);",
+            "ALTER TABLE item DROP CONSTRAINT c;",
+            Some("the constraint c the migration adds to public.item"),
+            &[],
+            &[],
+        ),
+        (
+            "function-set",
+            "",
+            "CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RETURN NEW; END $$; ALTER FUNCTION touch() SET search_path = '';",
+            "DROP FUNCTION touch();",
+            None,
+            &[],
+            &[],
+        ),
+        (
+            "called",
+            "CREATE FUNCTION tidy(text) RETURNS text IMMUTABLE LANGUAGE sql AS 'SELECT $1';",
+            "CREATE INDEX i ON item (tidy(name)); UPDATE item SET name = 'x';",
+            "DROP INDEX i;",
+            None,
+            &[
+                "`CREATE INDEX i ON item (tidy(name))` calls tidy(), and a function of that name \
+                 isn't known to change no row",
+                "`UPDATE item SET name = 'x'` isn't known to keep every row and value",
+                "the rows made up for public.item hold other values in name after it",
+            ],
+            &[],
+        ),
+        (
+            "swapped",
+            "CREATE TABLE t (a int, b int);",
+            "ALTER TABLE t RENAME a TO c; ALTER TABLE t RENAME b TO a; ALTER TABLE t RENAME c TO b;",
+            "ALTER TABLE t RENAME a TO c; ALTER TABLE t RENAME b TO a; ALTER TABLE t RENAME c TO b;",
+            None,
+            &["public.t.a is another column's name after it"],
+            &["public.t.b is another column's name after it"],
+        ),
+    ] {
+        let dir = temp(&format!("says-{name}"));
+        prices(&dir, more, None);
+        let none = manifest(vec![]);
+        let folder = by_hand(
+            &cfg,
+            &dir,
+            &none,
+            &format!("-- morm:step tx\n{up}"),
+            &format!("-- morm:step tx\n{down}"),
+        )
+        .await;
+        let told = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let tell = told.clone();
+        let out = mm(
+            &cfg,
+            &dir,
+            &none,
+            Options {
+                progress: Some(Arc::new(move |l: &str| {
+                    tell.lock().unwrap().push(l.to_owned());
+                })),
+                ..Options::default()
+            },
+        )
+        .await;
+        assert_eq!(out.sealed.as_ref(), Some(&folder), "{name}: {out:#?}");
+        let told = told.lock().unwrap().clone();
+        match left_out {
+            None => assert!(
+                out.left_out.is_empty() && told.is_empty(),
+                "{name}: {told:?} {out:#?}"
+            ),
+            Some(l) => {
+                let line = &out.left_out[0];
+                assert!(line.contains(l), "{name}: {line}");
+                assert!(
+                    line.contains("where up.sql itself writes the value"),
+                    "{name}: {line}"
+                );
+                let n: Vec<usize> = line
+                    .split(' ')
+                    .filter_map(|w| w.parse().ok())
+                    .take(2)
+                    .collect();
+                assert!(n[0] > 0 && n[0] <= n[1], "{name}: {line}");
+                assert!(
+                    told.iter()
+                        .any(|t| t.contains(l) && t.contains("looking for which")),
+                    "{name}: {told:?}"
+                );
+            }
+        }
+        for (effect, direction, why) in [
+            (&out.effects[0], Direction::Up, why_up),
+            (&out.effects[1], Direction::Down, why_down),
+        ] {
+            assert_eq!(effect.direction, direction, "{name}");
+            for w in why {
+                assert!(effect.why.iter().any(|e| e == w), "{name}: {effect:#?}");
+            }
+            let lossy = if why.is_empty() { "none" } else { "lossy" };
+            assert_eq!(effect.effect, lossy, "{name}: {effect:#?}");
+            assert_eq!(effect.why.is_empty(), why.is_empty(), "{name}: {effect:#?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3735,19 +4468,12 @@ async fn scratch_checks_filters_and_min_postgres_refuses_new_features() {
     );
     let chain = files::read_chain(&dir).unwrap();
     assert_eq!(chain[0].up, "-- morm:step tx\n");
-    // The chain's first: before it the chain manages nothing (S32-35), and
-    // after it what a fresh database holds.
+    // The chain's first, and empty: the chain manages nothing before it
+    // (S32-35), nor after it (S32-43).
     let m = &chain[0].meta;
     assert_eq!(m.schema_before, Schema::default().fingerprint());
-    assert_eq!(
-        m.schema_after,
-        common::database("")
-            .await
-            .read()
-            .await
-            .unwrap()
-            .fingerprint()
-    );
+    assert_eq!(m.schema_after, m.schema_before);
+    assert!(m.objects.is_empty(), "{:?}", m.objects);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

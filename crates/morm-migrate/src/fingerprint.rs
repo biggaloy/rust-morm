@@ -23,12 +23,16 @@
 //! fingerprint an older morm-admin wrote.
 //!
 //! **Managed objects.** [`Schema::objects`] names every object a schema
-//! holds, one line each, as `meta.json`'s `objects` records it, and
+//! holds, one line each, [`managed`] those of them the chain made or
+//! changed, as `meta.json`'s `objects` records them, and
 //! [`Schema::restrict`] keeps only the objects a list names, so step 33
 //! fingerprints a live database's managed objects alone (R-0600): the
 //! parent migration's before an up, and the migration's own with its
-//! parent's after it. On database A, which only the chain builds,
-//! restricting to its own objects changes nothing.
+//! parent's after it. What database A holds of its own before the chain,
+//! such as the schema `public`, its comment and grants, and the extension
+//! `plpgsql`, is in neither fingerprint until a migration changes it, since
+//! an administrator may have locked it down, changed it or dropped it on
+//! the live database (step 32's check 4, S32-43).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -491,11 +495,11 @@ impl Schema {
     /// SHA-256 of [`Schema::canonical`], so two databases that read the
     /// same give the same fingerprint, and any difference the reader sees
     /// gives another. `schema_before` and `schema_after` in `meta.json`
-    /// are fingerprints of database A before and after a migration's up,
-    /// and step 33 builds the same on the live database, restricted
-    /// ([`Schema::restrict`]) to the parent migration's `objects` for
-    /// `schema_before`, and to the migration's own and its parent's for
-    /// `schema_after`.
+    /// are fingerprints of what the chain manages ([`managed`]) of database
+    /// A before and after a migration's up, and step 33 builds the same on
+    /// the live database, restricted ([`Schema::restrict`]) to the parent
+    /// migration's `objects` for `schema_before`, and to the migration's own
+    /// and its parent's for `schema_after`.
     pub fn fingerprint(&self) -> String {
         let mut out = format!("v{VERSION}:");
         for b in morm_core::names::sha256(self.canonical().as_bytes()) {
@@ -608,6 +612,21 @@ fn blocks(text: &str) -> std::collections::BTreeMap<String, Vec<String>> {
         }
     }
     out
+}
+
+/// The objects the chain manages once a migration's up has taken database A
+/// from `before` to `after`, named as [`Schema::objects`] names them: each
+/// of `parents`, those its parent's up left managed, that's still there,
+/// and each that the up made or changed. So one a fresh database has of its
+/// own, which no migration changed, isn't among them (S32-43).
+pub fn managed(before: &Schema, after: &Schema, parents: &[String]) -> Vec<String> {
+    let parents: BTreeSet<&str> = parents.iter().map(String::as_str).collect();
+    let before = blocks(&before.canonical());
+    blocks(&after.canonical())
+        .into_iter()
+        .filter(|(head, lines)| parents.contains(head.as_str()) || before.get(head) != Some(lines))
+        .map(|(head, _)| head)
+        .collect()
 }
 
 /// A head line for a person: its kind, then its name's parts joined by
@@ -1038,6 +1057,47 @@ mod tests {
             s.canonical()
         );
         assert_eq!(s.restrict(&s.objects()), s);
+    }
+
+    // S32-43: what a fresh database has of its own isn't the chain's until a
+    // migration changes it, and then stays the chain's.
+    // covers: R-0595
+    #[test]
+    fn what_a_database_has_of_its_own_is_managed_once_a_migration_changes_it() {
+        let fresh = |comment: &str| {
+            let mut s = Schema::default();
+            s.schemas.insert(
+                "public".into(),
+                Namespace {
+                    comment: Some(comment.into()),
+                },
+            );
+            s.extensions.insert(
+                "plpgsql".into(),
+                Extension {
+                    schema: "pg_catalog".into(),
+                },
+            );
+            s
+        };
+        let with_table = |comment: &str| Schema {
+            schemas: [sample().schemas, fresh(comment).schemas]
+                .into_iter()
+                .flatten()
+                .collect(),
+            extensions: fresh(comment).extensions,
+            ..sample()
+        };
+        let first = managed(&fresh("own"), &with_table("own"), &[]);
+        assert_eq!(first, sample().objects());
+        let public = "schema \"public\"".to_owned();
+        let second = managed(&with_table("own"), &with_table("mine"), &first);
+        assert!(second.contains(&public), "{second:?}");
+        assert!(!second.iter().any(|o| o.contains("plpgsql")), "{second:?}");
+        let third = managed(&with_table("mine"), &with_table("mine"), &second);
+        assert_eq!(third, second);
+        // One the up dropped is gone.
+        assert!(managed(&with_table("mine"), &sample(), &second) == first);
     }
 
     // Restricted to its own objects a schema reads the same; a live

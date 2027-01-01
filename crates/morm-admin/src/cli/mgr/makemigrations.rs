@@ -17,9 +17,11 @@ use std::sync::Arc;
 
 use morm_core::json::Value;
 use morm_core::manifest::Manifest;
-use morm_migrate::decision::{Answers, Decision};
+use morm_migrate::decision::{Answers, Decision, Direction};
 use morm_migrate::files;
-use morm_migrate::makemigrations::{Options, Outcome, Status, Stopped, guarded, makemigrations};
+use morm_migrate::makemigrations::{
+    Effect, Options, Outcome, Status, Stopped, guarded, makemigrations,
+};
 use morm_migrate::scratch::Scratch;
 
 use crate::cli::{Command, Context, fail};
@@ -187,6 +189,10 @@ fn run(context: &Context, args: &[String]) -> ExitCode {
         plan_only: args.plan,
         empty: args.empty,
         fast: args.fast,
+        // On stderr with --json too, whose object goes to stdout.
+        progress: Some(Arc::new(|line: &str| {
+            eprintln!("morm-admin mgr makemigrations: {line}");
+        })),
         prompt: interactive.then(|| Arc::new(prompt) as morm_migrate::makemigrations::Prompt),
         ..Options::default()
     };
@@ -268,7 +274,8 @@ fn s(text: &str) -> Value {
 
 /// The outcome as one JSON object: its status, exit code, folder, every
 /// decision with its ID, evidence, options and answer, the refusals, the
-/// answers no decision has, and the SQL.
+/// answers no decision has, the data effects of a migration written by hand
+/// it proved, with why, and the SQL.
 fn json(outcome: &Outcome) -> String {
     let status = match &outcome.status {
         Status::NoChanges => "no-changes",
@@ -323,6 +330,22 @@ fn json(outcome: &Outcome) -> String {
                 .as_ref()
                 .map_or(Value::Null, |p| s(&p.display().to_string())),
         ),
+        (
+            "effects".to_owned(),
+            Value::Array(
+                outcome
+                    .effects
+                    .iter()
+                    .map(|e| {
+                        Value::Object(vec![
+                            ("direction".to_owned(), s(e.direction.as_str())),
+                            ("data_effect".to_owned(), s(&e.effect)),
+                            ("why".to_owned(), list(&e.why)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("up".to_owned(), s(&outcome.up)),
         ("down".to_owned(), s(&outcome.down)),
     ]);
@@ -330,6 +353,25 @@ fn json(outcome: &Outcome) -> String {
     files::write_value(&mut out, &value, 0);
     out.push('\n');
     out
+}
+
+/// A hand-written migration's effect one way, with why (S32-46).
+fn effect(e: &Effect) -> String {
+    let (file, flag) = match e.direction {
+        Direction::Down => (
+            "down.sql",
+            ", so rollback will ask for --accept-data-loss before it",
+        ),
+        _ => ("up.sql", ""),
+    };
+    if e.why.is_empty() {
+        return format!("{file}'s data effect is {}", e.effect);
+    }
+    format!(
+        "{file}'s data effect is {}{flag}: {}",
+        e.effect,
+        e.why.join("; ")
+    )
 }
 
 /// Prints the outcome, and gives its exit code.
@@ -354,6 +396,9 @@ fn report(outcome: &Outcome, args: &Args) -> ExitCode {
                 ", and wrote its fingerprints, data effects and checksum to its meta.json"
             }
         ));
+    }
+    for e in &outcome.effects {
+        say(&effect(e));
     }
     for id in &outcome.unknown {
         say(&format!(
@@ -484,11 +529,29 @@ mod tests {
             meta: None,
             folder: "0001_migration".to_owned(),
             sealed: None,
+            effects: vec![Effect {
+                direction: Direction::Down,
+                effect: "lossy".to_owned(),
+                why: vec!["`DELETE FROM t` isn't known to keep every row and value".to_owned()],
+            }],
         };
+        assert_eq!(
+            effect(&o.effects[0]),
+            "down.sql's data effect is lossy, so rollback will ask for --accept-data-loss before \
+             it: `DELETE FROM t` isn't known to keep every row and value"
+        );
         let text = json(&o);
         let v = morm_core::json::parse(&text).unwrap();
         assert_eq!(v.get("exit_code").and_then(Value::as_u32), Some(2));
         assert_eq!(v.get("status").and_then(Value::as_str), Some("refused"));
+        let Some(Value::Array(effects)) = v.get("effects") else {
+            panic!("{text}");
+        };
+        let of = |k: &str| effects[0].get(k).and_then(Value::as_str);
+        assert_eq!(
+            (of("direction"), of("data_effect")),
+            (Some("down"), Some("lossy"))
+        );
         o.status = Status::Open;
         let v = morm_core::json::parse(&json(&o)).unwrap();
         assert_eq!(v.get("exit_code").and_then(Value::as_u32), Some(3));

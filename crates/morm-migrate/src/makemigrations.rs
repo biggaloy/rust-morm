@@ -35,11 +35,13 @@ use crate::decision::{Answers, Decision, Declared, Direction, Object, Resolved, 
 use crate::error::{Error, Result};
 pub use crate::features::{FEATURES, Feature, UNTOLD, feature_refusals};
 use crate::files::{self, Meta, Migration, Recorded};
+use crate::fingerprint::managed;
 use crate::lint::{self, Finding};
 use crate::ops::{AttachedTo, DataEffect, Op, OpKind, pg_object_name};
 use crate::plan::{Plan, plan};
 use crate::proof::{self, Fill};
-use crate::rows::{Ground, MadeUp};
+pub use crate::rows::Progress;
+use crate::rows::{Ground, MadeUp, Undone, Verdict};
 use crate::schema::{QualifiedName, Schema};
 use crate::scratch::{ChainMigration, Scratch};
 use crate::snapshot::{self, Snapshot};
@@ -71,6 +73,9 @@ pub struct Options {
     pub fast: bool,
     /// Asks each open decision, when a person is at a terminal.
     pub prompt: Option<Prompt>,
+    /// Told what a step that can take long is doing before it starts, one
+    /// line each (S32-48).
+    pub progress: Option<Progress>,
     #[doc(hidden)]
     pub extra_ops: Option<ExtraOps>,
 }
@@ -102,6 +107,18 @@ pub enum Status {
     Refused,
 }
 
+/// A hand-written migration's effect on data one way, as its `meta.json`
+/// records it, and why (S32-46).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Effect {
+    /// The up's or the down's.
+    pub direction: Direction,
+    /// The effect, as [`DataEffect::as_str`] writes it.
+    pub effect: String,
+    /// What makes it other than `none`, each statement, op or column.
+    pub why: Vec<String>,
+}
+
 /// What a run found and did.
 #[derive(Clone, Debug)]
 pub struct Outcome {
@@ -126,6 +143,8 @@ pub struct Outcome {
     /// The hand-written migration it proved first and wrote the
     /// `meta.json` of again (not with `--plan`), if any (S32-4).
     pub sealed: Option<PathBuf>,
+    /// The data effects of that migration, each way, with why.
+    pub effects: Vec<Effect>,
     /// The made-up rows the proof left out, by table, since a constraint
     /// the migration adds refuses them or its down can't make them again,
     /// each saying what that leaves unproven (S32-36).
@@ -145,6 +164,7 @@ impl Outcome {
             meta: None,
             folder: String::new(),
             sealed: None,
+            effects: Vec::new(),
             left_out: Vec::new(),
         }
     }
@@ -995,7 +1015,7 @@ fn not_put_back(was: &Snapshot, now: &Snapshot) -> Vec<String> {
 /// [`Scratch::finish`] after it on every path, as [`guarded`] does.
 ///
 /// When the chain's last migration is one `--empty` wrote and its SQL was
-/// edited since, it's proven first, as [`prove_hand_written`] says, and
+/// edited since, it's proven first, as `prove_hand_written` says, and
 /// its `meta.json` written again (not with `--plan`), before the models
 /// are compared with the chain (S32-4).
 pub async fn makemigrations(
@@ -1009,13 +1029,16 @@ pub async fn makemigrations(
     let mut chain = files::read_chain_to_prove(dir)?;
     let mut sealed = None;
     let mut left_out = Vec::new();
+    let mut effects = Vec::new();
     if chain.last().is_some_and(|m| m.edited) {
         let replay: Vec<ChainMigration> = chain
             .iter()
             .map(Migration::chain_migration)
             .collect::<Result<_>>()?;
+        let (last, prior) = chain.split_last().expect("checked");
+        let parents = prior.last().map_or(&[][..], |p| &p.meta.objects);
         let (proven, notes) =
-            prove_hand_written(scratch, &replay, chain.last().expect("checked")).await?;
+            prove_hand_written(scratch, &replay, last, parents, options.progress.clone()).await?;
         left_out = notes;
         match proven {
             Err(refusals) => {
@@ -1025,7 +1048,8 @@ pub async fn makemigrations(
                 out.swept = swept;
                 return Ok(out);
             }
-            Ok(meta) => {
+            Ok((meta, found)) => {
+                effects = found;
                 let last = chain.last_mut().expect("checked");
                 if !options.plan_only {
                     files::rewrite_meta(&last.dir, &meta)?;
@@ -1040,7 +1064,6 @@ pub async fn makemigrations(
         .iter()
         .map(Migration::chain_migration)
         .collect::<Result<_>>()?;
-    let parent = chain.last().map(|m| m.meta.id.clone());
     let mut outcome = run(
         scratch,
         config,
@@ -1048,29 +1071,31 @@ pub async fn makemigrations(
         dir,
         &chain,
         &replay,
-        parent,
         &mut options,
     )
     .await?;
     outcome.swept = swept;
     outcome.sealed = sealed;
+    outcome.effects = effects;
     left_out.append(&mut outcome.left_out);
     outcome.left_out = left_out;
     Ok(outcome)
 }
 
-/// The `schema_before` of a migration whose up starts from `before`: its
-/// fingerprint, or, for a chain's first, which has no parent, that of a
-/// schema with no objects. The chain manages none then, and R-0600's read
-/// before an up is restricted to what the parent's `objects` list, so a
-/// fresh database's own, the schema `public` and the extension `plpgsql`,
-/// aren't in it (S32-35).
-fn fingerprint_before(before: &Schema, first: bool) -> String {
-    if first {
-        before.restrict(&[]).fingerprint()
-    } else {
-        before.fingerprint()
-    }
+/// The `schema_before`, `schema_after` and `objects` of a migration whose up
+/// takes database A from `before` to `after`, where `parents` are its
+/// parent's `objects`, none for a chain's first: each fingerprint is of what
+/// the chain manages then ([`managed`]), as R-0600's reads before and after
+/// an up are restricted, so a live database's own objects, its schema
+/// `public` and its extension `plpgsql` among them, are in neither (S32-35,
+/// S32-43).
+fn prints(before: &Schema, after: &Schema, parents: &[String]) -> (String, String, Vec<String>) {
+    let objects = managed(before, after, parents);
+    (
+        before.restrict(parents).fingerprint(),
+        after.restrict(&objects).fingerprint(),
+        objects,
+    )
 }
 
 /// Each column's rows' checksum ([`proof::checksums`] of that column
@@ -1099,17 +1124,24 @@ async fn column_sums(
 /// since hand-written SQL's can't be read from ops: each direction's is the
 /// worst of the diff's ops between its two schemas, and `lossy` where its
 /// SQL holds a statement not known to keep every row and value
-/// ([`crate::effect::can_lose`]), or where it changed the rows of a column
+/// ([`crate::effect::losses`]), or where it changed the rows of a column
 /// it kept: the up's with rows of the schema before in place, the down's
 /// with rows of the schema after, its own enum labels among them (S32-22).
-/// Lint doesn't read hand-written SQL. Gives its new `meta.json`, with its
+/// Lint doesn't read hand-written SQL. Each effect comes with why, for the
+/// run to print (S32-46). `parents` are its parent's
+/// `objects`. Gives its new `meta.json`, with its
 /// fingerprints, `objects`, `pg_major`, data effects and checksum, or the
 /// refusals, and what was left out of its rows ([`MadeUp::notes`]).
 async fn prove_hand_written(
     scratch: &Scratch,
     replay: &[ChainMigration],
     m: &Migration,
-) -> Result<(std::result::Result<Meta, Vec<String>>, Vec<String>)> {
+    parents: &[String],
+    progress: Option<Progress>,
+) -> Result<(
+    std::result::Result<(Meta, Vec<Effect>), Vec<String>>,
+    Vec<String>,
+)> {
     let name = m.dir.display().to_string();
     let split = |file: &str, sql: &str| {
         files::split(sql).map_err(|e| Error::Chain {
@@ -1119,21 +1151,48 @@ async fn prove_hand_written(
     let up = split("up.sql", &m.up)?;
     let down = split("down.sql", &m.down)?;
     let (prior, _) = replay.split_at(replay.len() - 1);
-    let mut ground = Ground::new(scratch, prior, &up, Some(&down));
-    let mut made = MadeUp::default();
+    let mut ground = Ground::new(scratch, prior, &up, Some(&down), progress);
+    let mut made = MadeUp::new(true);
     let proven = async {
         loop {
             let mut db = ground.start().await?;
-            let round = prove_hand_written_on(&mut db, &name, &up, &down, m, &mut made).await;
+            let round =
+                prove_hand_written_on(&mut db, &ground, &name, &up, &down, m, parents, &mut made)
+                    .await;
             let dropped = db.drop().await;
             let round = round?;
             dropped?;
-            if let Err((_, Some(Blocked::Up(e)))) = &round
-                && ground.blame(&mut made, e).await?
-            {
-                continue;
-            }
-            return Ok::<_, Error>(round.map_err(|(refusals, _)| refusals));
+            let (mut refusals, blocked) = match round {
+                Ok(meta) => return Ok(Ok(meta)),
+                Err(refused) => refused,
+            };
+            let way = match &blocked {
+                Some(Blocked::Up(e) | Blocked::Update(e)) => {
+                    match ground.blame(&mut made, e).await? {
+                        Verdict::Again => continue,
+                        Verdict::Stays(Some(way)) => way,
+                        Verdict::Stays(None) if matches!(blocked, Some(Blocked::Up(_))) => made_up(
+                            e,
+                            "a database whose rows hold such a value fails the same way, so change \
+                         what the up makes of it",
+                        ),
+                        Verdict::Stays(None) => String::new(),
+                    }
+                }
+                Some(Blocked::Down(e)) => match ground.undone(e).await? {
+                    Undone::Key(way) => {
+                        format!("{way}; or have down.sql put those rows back before the key")
+                    }
+                    _ => made_up(
+                        e,
+                        "a rollback fails the same way on a database that holds rows, so give a \
+                         column down.sql adds its values before the constraint that needs them",
+                    ),
+                },
+                None => String::new(),
+            };
+            advise(&mut refusals, &way);
+            return Ok::<_, Error>(Err(refusals));
         }
     }
     .await;
@@ -1144,10 +1203,22 @@ async fn prove_hand_written(
 }
 
 /// A constraint that refused the proof's rows: in the up, or in the update
-/// after it, or in the down.
+/// after it, or in the down. The last refusal of its round says so, without
+/// how to go on ([`advise`]).
 enum Blocked {
     Up(Box<DbError>),
+    Update(Box<DbError>),
     Down(Box<DbError>),
+}
+
+/// Ends the last of `refusals` with how to go on, when there's `way` to.
+fn advise(refusals: &mut [String], way: &str) {
+    if let Some(last) = refusals.last_mut()
+        && !way.is_empty()
+    {
+        last.push_str("; ");
+        last.push_str(way);
+    }
 }
 
 /// The server's error behind `e`, one of a migration replayed.
@@ -1160,25 +1231,28 @@ fn replay_error(e: &Error) -> Option<Box<DbError>> {
 
 /// How to go on from a constraint's refusal of a made-up row that isn't
 /// left out (S32-36).
-fn made_up(e: Option<&DbError>, way: &str) -> String {
-    if !e.is_some_and(|e| proof::integrity(Some(e.code()))) {
+fn made_up(e: &DbError, way: &str) -> String {
+    if !proof::integrity(Some(e.code())) {
         return String::new();
     }
     format!(
-        "; the row is one of those the proof makes up, a value for each its column's type can hold: {way}"
+        "the row is one of those the proof makes up, a value for each its column's type can hold: {way}"
     )
 }
 
 /// One round of [`prove_hand_written`] on `db`, where the chain before it
 /// is replayed, with the rows `made` holds.
+#[allow(clippy::too_many_arguments, reason = "one round's inputs, passed once")]
 async fn prove_hand_written_on(
     db: &mut crate::scratch::ScratchDb,
+    ground: &Ground<'_>,
     name: &str,
     up: &[crate::scratch::ChainStep],
     down: &[crate::scratch::ChainStep],
     m: &Migration,
+    parents: &[String],
     made: &mut MadeUp,
-) -> Result<std::result::Result<Meta, (Vec<String>, Option<Blocked>)>> {
+) -> Result<std::result::Result<(Meta, Vec<Effect>), (Vec<String>, Option<Blocked>)>> {
     let before = db.read().await?;
     let version: String = db
         .session()
@@ -1211,14 +1285,7 @@ async fn prove_hand_written_on(
     let plain_strings = crate::effect::standard_strings(db.session().client()).await?;
     if let Err(e) = db.replay(&[run("up", up)]).await {
         let source = replay_error(&e);
-        refusals.push(format!(
-            "{name}'s hand-written up fails on scratch: {e}{}",
-            made_up(
-                source.as_deref(),
-                "a database whose rows hold such a value fails the same way, so change what \
-                     the up makes of it"
-            )
-        ));
+        refusals.push(format!("{name}'s hand-written up fails on scratch: {e}"));
         return Ok(Err((refusals, source.map(Blocked::Up))));
     }
     let after = db.read().await?;
@@ -1238,9 +1305,11 @@ async fn prove_hand_written_on(
         })
         .collect();
     let sums_up = column_sums(db.session().client(), &kept).await?;
-    let changed = !plain_strings
-        || sums_up.iter().any(|(k, s)| sums.get(k) != Some(s))
-        || moved_away(&ids, &identities(db.session().client()).await?);
+    let changed = changes(
+        plain_strings,
+        sums_up.iter().filter(|(k, s)| sums.get(k) != Some(s)),
+        moved_away(&ids, &identities(db.session().client()).await?),
+    );
     let fill_after = Fill {
         enums: Fill::enums_of(&after),
         labels: BTreeMap::new(),
@@ -1250,19 +1319,16 @@ async fn prove_hand_written_on(
     if let Err(e) = proof::write_after(db.session().client(), &after, &fill_after).await {
         refusals.push(format!("{name}: {}", e.message));
         if let Some(e) = e.update {
-            return Ok(Err((refusals, Some(Blocked::Up(e)))));
+            return Ok(Err((refusals, Some(Blocked::Update(e)))));
         }
     }
+    if Ground::watched(db.session().client()).await? {
+        let broken = ground.writes(made, &fill_after).await?;
+        refusals.extend(broken.into_iter().map(|r| format!("{name}: {r}")));
+    }
     if let Err(e) = db.replay(&[run("down", down)]).await {
-        refusals.push(format!(
-            "{name}'s hand-written down fails on scratch: {e}{}",
-            made_up(
-                replay_error(&e).as_deref(),
-                "a rollback fails the same way on a database that holds rows, so give a \
-                     column down.sql adds its values before the constraint that needs them"
-            )
-        ));
-        return Ok(Err((refusals, None)));
+        refusals.push(format!("{name}'s hand-written down fails on scratch: {e}"));
+        return Ok(Err((refusals, replay_error(&e).map(Blocked::Down))));
     }
     let back = db.read().await?;
     let mut lost = unreturned(&back, &before);
@@ -1310,34 +1376,88 @@ async fn prove_hand_written_on(
     let ids = identities(db.session().client()).await?;
     let plain_strings = crate::effect::standard_strings(db.session().client()).await?;
     let down_changed = match db.replay(&[run("down-rows", down)]).await {
-        Err(_) => true,
+        Err(e) => vec![format!(
+            "it fails on rows made up for the schema after the up, so they can't show it keeps \
+             them: {e}"
+        )],
         Ok(_) => {
-            !emptied
-                || !plain_strings
-                || column_sums(db.session().client(), &kept).await? != sums_after
-                || moved_away(&ids, &identities(db.session().client()).await?)
+            let now = column_sums(db.session().client(), &kept).await?;
+            let mut why = changes(
+                plain_strings,
+                now.iter().filter(|(k, s)| sums_after.get(k) != Some(s)),
+                moved_away(&ids, &identities(db.session().client()).await?),
+            );
+            if !emptied {
+                why.push(
+                    "the tables couldn't be emptied for the rows that would show it keeps them"
+                        .to_owned(),
+                );
+            }
+            why
         }
     };
-    let effect = |from: &Schema, to: &Schema, sql: &str, extra: bool| {
-        let mut e = crate::diff(from, to)
-            .iter()
-            .map(Op::data_effect)
-            .max()
-            .unwrap_or(DataEffect::None);
-        if extra || crate::effect::can_lose(sql, &volatile) {
-            e = e.max(DataEffect::Lossy);
-        }
-        e.as_str().to_owned()
-    };
+    let effect =
+        |direction: Direction, from: &Schema, to: &Schema, sql: &str, more: Vec<String>| {
+            let ops = crate::diff(from, to);
+            let mut worst = ops
+                .iter()
+                .map(Op::data_effect)
+                .max()
+                .unwrap_or(DataEffect::None);
+            let mut why = crate::effect::losses(sql, &volatile);
+            why.extend(more);
+            if !why.is_empty() {
+                worst = worst.max(DataEffect::Lossy);
+            }
+            // What the schemas show, for an effect no statement is named for.
+            if why.is_empty() && worst != DataEffect::None {
+                why.extend(ops.iter().filter(|op| op.data_effect() == worst).map(|op| {
+                    let on = op.table().map(|t| format!(" on {t}")).unwrap_or_default();
+                    format!("the schema it leaves differs by {}{on}", op.name())
+                }));
+            }
+            Effect {
+                direction,
+                effect: worst.as_str().to_owned(),
+                why,
+            }
+        };
     let mut meta = m.meta.clone();
     meta.pg_major = version.parse::<u32>().unwrap_or(0) / 10000;
-    meta.schema_before = fingerprint_before(&before, m.meta.parent.is_none());
-    meta.schema_after = after.fingerprint();
-    meta.objects = after.objects();
-    meta.data_effect = effect(&before, &after, &m.up, changed);
-    meta.down_data_effect = effect(&after, &before, &m.down, down_changed);
+    (meta.schema_before, meta.schema_after, meta.objects) = prints(&before, &after, parents);
+    let effects = vec![
+        effect(Direction::Up, &before, &after, &m.up, changed),
+        effect(Direction::Down, &after, &before, &m.down, down_changed),
+    ];
+    meta.data_effect.clone_from(&effects[0].effect);
+    meta.down_data_effect.clone_from(&effects[1].effect);
     meta.checksum = files::checksum(&m.up, &m.down, &meta);
-    Ok(Ok(meta))
+    Ok(Ok((meta, effects)))
+}
+
+/// What the rows show a way of a hand-written migration changed, each as
+/// the run says it (S32-46): how Postgres reads strings when it ends, each
+/// column of `sums`, whose values differ, and each name in `moved`.
+fn changes<'s>(
+    plain_strings: bool,
+    sums: impl Iterator<Item = (&'s (QualifiedName, String), &'s (i64, String))>,
+    moved: Vec<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if !plain_strings {
+        out.push("it leaves standard_conforming_strings off".to_owned());
+    }
+    out.extend(
+        sums.map(|((t, c), _)| {
+            format!("the rows made up for {t} hold other values in {c} after it")
+        }),
+    );
+    out.extend(
+        moved
+            .into_iter()
+            .map(|name| format!("{name} is another column's name after it")),
+    );
+    out
 }
 
 /// Each table's columns, by table and name, each with its table's OID and
@@ -1367,16 +1487,18 @@ async fn identities(
         .collect())
 }
 
-/// Whether a name both hold is another column's now, with the one it was
+/// Each name both hold that's another column's now, with the one it was
 /// still there under another name: two columns' or two tables' names
 /// swapped, whose made-up rows can hold the same values (S32-38).
 fn moved_away(
     was: &BTreeMap<(QualifiedName, String), (u32, i16)>,
     now: &BTreeMap<(QualifiedName, String), (u32, i16)>,
-) -> bool {
+) -> Vec<String> {
     let there: BTreeSet<&(u32, i16)> = now.values().collect();
     was.iter()
-        .any(|(name, id)| now.get(name).is_some_and(|n| n != id) && there.contains(id))
+        .filter(|(name, id)| now.get(name).is_some_and(|n| n != *id) && there.contains(id))
+        .map(|((t, c), _)| format!("{t}.{c}"))
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments, reason = "one run's inputs, passed once")]
@@ -1387,9 +1509,10 @@ async fn run(
     dir: &Path,
     chain: &[Migration],
     replay: &[ChainMigration],
-    parent: Option<String>,
     options: &mut Options,
 ) -> Result<Outcome> {
+    let parent = chain.last().map(|m| m.meta.id.clone());
+    let parents = chain.last().map_or(&[][..], |m| &m.meta.objects);
     let mut a = scratch.create().await?;
     let first = async {
         a.replay(replay).await?;
@@ -1427,7 +1550,7 @@ async fn run(
         out.folder = folder;
         return Ok(out);
     }
-    let before_fp = fingerprint_before(&before, parent.is_none());
+    let before_fp = before.restrict(parents).fingerprint();
     if options.empty {
         a.drop().await?;
         let id = hash16(&format!(
@@ -1436,15 +1559,16 @@ async fn run(
         ));
         let empty = Plan { steps: Vec::new() };
         let up = files::render(&empty);
+        let (schema_before, schema_after, objects) = prints(&before, &before, parents);
         let mut meta = Meta {
             format: files::FORMAT,
             id,
             parent,
             phase: None,
             pg_major: major,
-            schema_before: before_fp,
-            schema_after: before.fingerprint(),
-            objects: before.objects(),
+            schema_before,
+            schema_after,
+            objects,
             checksum: String::new(),
             decisions: Vec::new(),
             data_effect: DataEffect::None.as_str().to_owned(),
@@ -1514,8 +1638,8 @@ async fn run(
     let up_steps = files::split(&out.up).map_err(|e| Error::Chain {
         message: format!("the up's own steps: {e}").into(),
     })?;
-    let mut ground = Ground::new(scratch, replay, &up_steps, None);
-    let mut made = MadeUp::default();
+    let mut ground = Ground::new(scratch, replay, &up_steps, None, options.progress.clone());
+    let mut made = MadeUp::new(false);
     let proven = async {
         loop {
             let mut db = ground.start().await?;
@@ -1524,6 +1648,7 @@ async fn run(
             let mut round_book = book.clone();
             let proven = prove(
                 &mut db,
+                &ground,
                 &before,
                 &models,
                 manifest,
@@ -1537,17 +1662,40 @@ async fn run(
             )
             .await;
             let dropped = db.drop().await;
-            let (refusals, after, blocked) = proven?;
+            let (mut refusals, after, blocked) = proven?;
             dropped?;
-            let again = match &blocked {
-                Some(Blocked::Up(e)) => ground.blame(&mut made, e).await?,
-                Some(Blocked::Down(e)) => ground.lost(&mut made, e).await?,
-                None => false,
+            let way = match &blocked {
+                Some(Blocked::Up(e) | Blocked::Update(e)) => {
+                    match ground.blame(&mut made, e).await? {
+                        Verdict::Again => continue,
+                        Verdict::Stays(Some(way)) => way,
+                        Verdict::Stays(None) if matches!(blocked, Some(Blocked::Up(_))) => made_up(
+                            e,
+                            "a database whose rows hold such a value fails the same way: change \
+                             the model so the migration takes it, or change the rows first, in a \
+                             migration of your own, written with makemigrations --empty, and run \
+                             makemigrations again",
+                        ),
+                        Verdict::Stays(None) => String::new(),
+                    }
+                }
+                Some(Blocked::Down(e)) => match ground.undone(e).await? {
+                    Undone::Columns(table, columns) if made.empty(&table, &columns) => {
+                        continue;
+                    }
+                    Undone::Key(way) => way,
+                    _ => made_up(
+                        e,
+                        "a rollback fails the same way on a database that holds such a row: make \
+                         the change in a migration of your own, written with makemigrations \
+                         --empty, whose down.sql makes the rows fit before the constraint",
+                    ),
+                },
+                None => String::new(),
             };
-            if !again {
-                book = round_book;
-                return Ok::<_, Error>((refusals, after));
-            }
+            advise(&mut refusals, &way);
+            book = round_book;
+            return Ok::<_, Error>((refusals, after));
         }
     }
     .await;
@@ -1600,7 +1748,10 @@ async fn run(
     decisions.sort();
     decisions.dedup();
     let (schema_after, objects) = match &after {
-        Some(s) => (s.fingerprint(), s.objects()),
+        Some(after) => {
+            let (_, print, objects) = prints(&before, after, parents);
+            (print, objects)
+        }
         None => (String::new(), Vec::new()),
     };
     let mut meta = Meta {
@@ -2073,7 +2224,8 @@ async fn toasted(client: &tokio_postgres::Client, type_name: &str) -> Result<boo
 }
 
 /// How to go on from a statement of morm's that `e` failed: what depends on
-/// what it drops, or something it needs that no op makes (S32-28).
+/// what it drops, or something it needs that no op makes (S32-28). A
+/// constraint's refusal gets its own once its cause is known ([`advise`]).
 fn way_on(e: &tokio_postgres::Error) -> &'static str {
     match e.code().map(tokio_postgres::error::SqlState::code) {
         Some("2BP01") => {
@@ -2087,12 +2239,6 @@ fn way_on(e: &tokio_postgres::Error) -> &'static str {
              OWNED BY) in a migration of your own, written with makemigrations --empty, and run \
              makemigrations again"
         }
-        Some(c) if c.starts_with("23") => {
-            "; the row is one of those the proof makes up, a value for each its column's type can \
-             hold, and a database whose rows hold such a value fails the same way: change the \
-             model so the migration takes it, or change the rows first, in a migration of your \
-             own, written with makemigrations --empty, and run makemigrations again"
-        }
         _ => "",
     }
 }
@@ -2103,6 +2249,7 @@ fn way_on(e: &tokio_postgres::Error) -> &'static str {
 #[allow(clippy::too_many_arguments, reason = "one run's inputs, passed once")]
 async fn prove(
     db: &mut crate::scratch::ScratchDb,
+    ground: &Ground<'_>,
     before: &Schema,
     models: &Schema,
     manifest: &Manifest,
@@ -2235,8 +2382,13 @@ async fn prove(
     if let Err(e) = proof::write_after(db.session().client(), &after, &fill).await {
         refusals.push(e.message);
         if let Some(e) = e.update {
-            return Ok((refusals, Some(after), Some(Blocked::Up(e))));
+            return Ok((refusals, Some(after), Some(Blocked::Update(e))));
         }
+    }
+    // A trigger that breaks an insert, told apart from a row a constraint
+    // refuses itself (S32-42).
+    if Ground::watched(db.session().client()).await? {
+        refusals.extend(ground.writes(made, &fill).await?);
     }
     for op in down.ops() {
         for check in op.preflight() {
@@ -2516,11 +2668,14 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
     // Replay it: the fingerprints each moved migration moves between.
     let mut db = scratch.create().await?;
     let replayed = async {
-        let mut prints = Vec::new();
-        let mut before = String::new();
+        // Each moved migration's schema before it, and what its
+        // `meta.json` records.
+        let mut moved = Vec::new();
+        let mut before = Schema::default();
+        let mut parents = order[first_moved - 1].meta.objects.clone();
         for (i, m) in order.iter().enumerate() {
             if i == first_moved {
-                before = db.read().await?.fingerprint();
+                before = db.read().await?;
             }
             if let Err(e) = db.replay(&[m.chain_migration()?]).await {
                 return Ok(Err(format!(
@@ -2531,16 +2686,13 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
             }
             if i >= first_moved {
                 let after = db.read().await?;
-                let fp = after.fingerprint();
-                prints.push((
-                    std::mem::replace(&mut before, fp.clone()),
-                    fp,
-                    after.objects(),
-                ));
+                let printed = prints(&before, &after, &parents);
+                parents.clone_from(&printed.2);
+                moved.push((std::mem::replace(&mut before, after), printed));
             }
         }
         // Each moved down, last first, returns to its schema_before.
-        for (m, (before, _, _)) in order[first_moved..].iter().zip(&prints).rev() {
+        for (m, (before, _)) in order[first_moved..].iter().zip(&moved).rev() {
             let down = ChainMigration {
                 id: m.meta.id.clone(),
                 steps: files::split(&m.down).map_err(|e| Error::Chain {
@@ -2553,18 +2705,18 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
                     m.dir.display()
                 )));
             }
-            if db.read().await?.fingerprint() != *before {
+            if db.read().await? != *before {
                 return Ok(Err(format!(
                     "{}'s down doesn't return to the schema before it after the rebase",
                     m.dir.display()
                 )));
             }
         }
-        Ok::<_, Error>(Ok(prints))
+        Ok::<_, Error>(Ok(moved))
     }
     .await;
     let dropped = db.drop().await;
-    let prints = match replayed? {
+    let printed = match replayed? {
         Ok(p) => p,
         Err(why) => {
             dropped?;
@@ -2577,8 +2729,8 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
     dropped?;
     let mut moves = remove_moves(&removed);
     let mut out = Vec::new();
-    for ((m, (before, after, objects)), target) in
-        order[first_moved..].iter_mut().zip(prints).zip(targets)
+    for ((m, (_, (before, after, objects))), target) in
+        order[first_moved..].iter_mut().zip(printed).zip(targets)
     {
         m.meta.schema_before = before;
         m.meta.schema_after = after;

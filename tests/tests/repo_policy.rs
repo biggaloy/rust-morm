@@ -419,6 +419,17 @@ fn ci_runs_every_check_the_plan_names() {
                  migrate.out",
                 "grep -q \"test a_hand_written_constraints_rows_are_left_out_too ... ok\" \
                  migrate.out",
+                // Its check 4's.
+                "grep -q \"test a_database_whose_own_objects_an_administrator_changed_matches_too ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_trigger_that_breaks_a_new_constraint_fails_the_proof ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_trigger_that_works_is_proven ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_down_a_foreign_key_stops_names_the_key_and_the_way_on ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_hand_written_migration_says_what_it_left_out_and_why_its_lossy ... ok\" \
+                 migrate.out",
                 "cargo test --locked -p morm-migrate --no-default-features --features \
                  postgres-tests",
                 // Step 31: `mgr lint` end to end, which the grep proves ran.

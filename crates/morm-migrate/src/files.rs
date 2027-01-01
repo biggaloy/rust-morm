@@ -75,7 +75,9 @@ pub struct Meta {
     /// [`Schema::objects`](crate::schema::Schema::objects) names it: what
     /// step 33's live read covers after its up, with its parent's, and
     /// before the next migration's, so the fingerprint it builds there is
-    /// of these alone (S32-8, S32-24).
+    /// of these alone (S32-8, S32-24). What a fresh database has of its own
+    /// is among them only once a migration changed it
+    /// ([`managed`](crate::fingerprint::managed), S32-43).
     pub objects: Vec<String>,
     /// The SHA-256 of its files.
     pub checksum: String,
@@ -489,8 +491,8 @@ fn edited_error(m: &Migration, chain: &[Migration]) -> Error {
 
 /// Every migration folder in `dir`, by folder name. A folder whose name
 /// starts with `.` is never a migration: it's a writer's staging folder
-/// ([`write`]'s `.<folder>.writing`, which a run stopped while writing can
-/// leave and the next [`write`] removes), or one a person hid. A
+/// ([`write()`]'s `.<folder>.writing`, which a run stopped while writing can
+/// leave and the next [`write()`] removes), or one a person hid. A
 /// `rebase-chain` stopped part way is named, with how to finish it.
 pub fn read_all(dir: &Path) -> Result<Vec<Migration>> {
     let entries = match std::fs::read_dir(dir) {
@@ -738,7 +740,7 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The staging folders [`write`] leaves when a run stops while writing:
+/// The staging folders [`write()`] leaves when a run stops while writing:
 /// each `.<folder>.writing` in `dir`, and a [`REBASE`] with no [`READY`].
 pub fn stale_staging(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {

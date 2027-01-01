@@ -152,9 +152,9 @@ fn object(op: &Op) -> Option<&str> {
 }
 
 /// The subject of `op`'s finding on `table`: `<op> <table>`, with the
-/// column, constraint or index it names on its own table as `<op>
-/// <table>.<name>`, and on another table it locks, such as one a foreign
-/// key links, `<op> <own table>.<name> on <table>`.
+/// column, constraint or index it names on its own table as
+/// `<op> <table>.<name>`, and on another table it locks, such as one a
+/// foreign key links, `<op> <own table>.<name> on <table>`.
 fn statement_subject(op: &Op, table: Option<&QualifiedName>) -> String {
     match (table, op.table(), object(op)) {
         (None, _, _) => op.name().to_owned(),

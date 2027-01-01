@@ -159,7 +159,7 @@ fn chain(dir: &Path) -> Result<Vec<ChainMigration>, String> {
         .collect()
 }
 
-/// What [`lint`] found.
+/// What [`lint()`] found.
 #[derive(Debug)]
 pub(crate) struct Linted {
     /// The findings to report.
