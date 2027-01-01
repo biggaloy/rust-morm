@@ -10,10 +10,11 @@
 //! the primary, and the cases run one at a time, since some pause replay.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use morm::{Cache, Db, Error};
 use morm_tests::session::{self, last_ms, stop_clock, text};
+use morm_tests::wait::{self, Gate};
 use morm_tests::{connect_to, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
@@ -97,10 +98,11 @@ fn standby_log() -> String {
     log
 }
 
-/// The standby's logged statements that read `pg_description`: how many are
-/// R-0981's one statement, and the others.
-fn reads_logged() -> (usize, Vec<String>) {
-    let log = standby_log();
+/// The standby's statements logged up to now that read `pg_description`: how
+/// many are R-0981's one statement, and the others.
+async fn reads_logged() -> (usize, Vec<String>) {
+    let client = connect_to(&standby_dsn("postgres")).await;
+    let log = wait::log_up_to_now(&client, standby_log).await;
     let mut reads = 0;
     let mut others = Vec::new();
     for line in log.lines().filter(|l| l.contains("pg_description")) {
@@ -131,31 +133,31 @@ async fn one(client: &Client, sql: &str) -> String {
         .to_owned()
 }
 
+/// Waits until `standby` has replayed up to `lsn`.
+async fn replayed(standby: &Client, lsn: &str) {
+    let sql = format!("SELECT pg_last_wal_replay_lsn() >= '{lsn}'::pg_lsn");
+    wait::until(&format!("replayed up to {lsn}"), async || {
+        one(standby, &sql).await == "t"
+    })
+    .await;
+}
+
 /// The standby's replay of everything the primary wrote so far, waited for.
 async fn caught_up() {
     let primary = connect_to(&primary_dsn("postgres")).await;
     let lsn = one(&primary, "SELECT pg_current_wal_lsn()::text").await;
     let standby = connect_to(&standby_dsn("postgres")).await;
-    let start = Instant::now();
-    let sql = format!("SELECT pg_last_wal_replay_lsn() >= '{lsn}'::pg_lsn");
-    while one(&standby, &sql).await != "t" {
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "the standby never replayed up to {lsn}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    replayed(&standby, &lsn).await;
 }
 
 /// Pauses the standby's replay, waiting until it is paused.
 async fn pause() {
     let standby = connect_to(&standby_dsn("postgres")).await;
     simple_rows(&standby, "SELECT pg_wal_replay_pause()").await;
-    let start = Instant::now();
-    while one(&standby, "SELECT pg_get_wal_replay_pause_state()").await != "paused" {
-        assert!(start.elapsed() < Duration::from_secs(30), "never paused");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    wait::until("replay paused", async || {
+        one(&standby, "SELECT pg_get_wal_replay_pause_state()").await == "paused"
+    })
+    .await;
 }
 
 async fn resume() {
@@ -180,11 +182,13 @@ async fn case(name: &str, extra: &str) -> Case {
     std::fs::create_dir_all(&dir).unwrap();
     let db = format!("morm_sb_{name}");
     let admin = connect_to(&primary_dsn("postgres")).await;
-    // A prepared transaction an earlier run left keeps the database.
-    let left = format!("SELECT gid FROM pg_prepared_xacts WHERE database = '{db}'");
-    for row in simple_rows(&admin, &left).await {
-        let gid = row.get(0).unwrap().to_owned();
-        let there = connect_to(&primary_dsn(&db)).await;
+    // A prepared transaction a case that failed or was stopped left keeps
+    // its database, and keeps every later connection old, in any database:
+    // the lowest running xid stays at its own.
+    let left = "SELECT gid, database FROM pg_prepared_xacts WHERE database LIKE 'morm\\_sb\\_%'";
+    for row in simple_rows(&admin, left).await {
+        let there = connect_to(&primary_dsn(row.get(1).unwrap())).await;
+        let gid = row.get(0).unwrap();
         simple_rows(&there, &format!("ROLLBACK PREPARED '{gid}'")).await;
     }
     simple_rows(
@@ -288,14 +292,14 @@ fn retired_22p02(e: &Error) -> bool {
         && d.message().contains("_morm_retired_")))
 }
 
-/// Opens a second connection on a pool of `max` 2 or more: two calls at
-/// once.
-async fn second_connection(db: &Db) {
-    let a = session::rows(db, "SELECT pg_sleep(0.3)");
-    let b = session::rows(db, "SELECT pg_sleep(0.3)");
-    let (a, b) = tokio::join!(a, b);
-    a.unwrap();
-    b.unwrap();
+/// `n` calls at once on a pool on the standby, so one of `max` `n` or more
+/// has at least `n` connections.
+async fn at_once(c: &Case, db: &Db, n: usize) {
+    let sql = format!("SELECT 1 FROM {}", Gate::WAIT);
+    let calls = futures_util::future::join_all((0..n).map(|_| session::rows(db, &sql)));
+    for r in Gate::new(c.standby().await).together(n, calls).await {
+        r.unwrap();
+    }
 }
 
 // covers: R-0981, R-1289, T-0311
@@ -305,7 +309,7 @@ async fn with_replay_paused_a_connection_reads_the_old_n_at_open_and_is_replaced
     let c = case("paused", &comment(1)).await;
     pause().await;
     c.sql(&migration(2, "00000000000000a1")).await;
-    let (reads, _) = reads_logged();
+    let (reads, _) = reads_logged().await;
     let db = c.pool("min = 1\nmax = 2\n").await;
     // The connection the pool opened read the old <n> at open, by the log
     // and by its word.
@@ -313,7 +317,7 @@ async fn with_replay_paused_a_connection_reads_the_old_n_at_open_and_is_replaced
     assert_eq!(opens.len(), 1, "{opens:?}");
     let (first, under) = opens[0];
     assert_eq!(under.map(|u| u.0), Some(1), "{opens:?}");
-    assert_eq!(reads_logged().0, reads + 1, "one read at open");
+    assert_eq!(reads_logged().await.0, reads + 1, "one read at open");
     // Its call of the DECLARE function answers: replay hasn't reached the
     // swap.
     assert_eq!(call(&db, DECLARE).await.unwrap(), "a");
@@ -321,7 +325,7 @@ async fn with_replay_paused_a_connection_reads_the_old_n_at_open_and_is_replaced
     // Once replay resumes, a connection opened then reads the new <n>.
     resume().await;
     caught_up().await;
-    second_connection(&db).await;
+    at_once(&c, &db, 2).await;
     let opens = db.__opens();
     assert_eq!(opens.len(), 1, "{opens:?}");
     assert_eq!(opens[0].1.map(|u| u.0), Some(2), "{opens:?}");
@@ -329,8 +333,9 @@ async fn with_replay_paused_a_connection_reads_the_old_n_at_open_and_is_replaced
     // 22P02 holding _morm_retired_; its read finds the new <n>, so an epoch
     // starts under it, in which that connection is old: it's replaced and
     // the call succeeds. Both connections are given the call at once.
-    let slow = "SELECT f_declare('a') FROM pg_sleep(0.3)";
-    let (a, b) = tokio::join!(call(&db, slow), call(&db, slow));
+    let gated = &format!("SELECT f_declare('a') FROM {}", Gate::WAIT);
+    let both = futures_util::future::join(call(&db, gated), call(&db, gated));
+    let (a, b) = Gate::new(c.standby().await).together(2, both).await;
     assert_eq!((a.unwrap(), b.unwrap()), ("a".to_owned(), "a".to_owned()));
     let stats = db.pool_stats();
     assert_eq!(stats.stale_replacements, 1, "{stats:?}");
@@ -373,28 +378,19 @@ async fn with_replay_paused_a_replacement_opened_under_the_old_n_after_the_epoch
     caught_up().await;
 }
 
-/// Three calls at once, so a pool of `max` 3 opens three connections.
-async fn three_at_once(db: &Db) {
-    let sleep = || session::rows(db, "SELECT pg_sleep(0.3)");
-    let (a, b, d) = tokio::join!(sleep(), sleep(), sleep());
-    for r in [a, b, d] {
-        r.unwrap();
-    }
-}
-
 // covers: R-0981, R-1289, T-0311
 #[tokio::test]
 async fn with_servers_one_the_pool_reads_n_only_at_its_start_and_every_read_is_the_one_statement() {
     let c = case("servers", &comment(1)).await;
     // With servers = "one": the start read on the pool's first connection,
     // and no read at open after it.
-    let (before, _) = reads_logged();
+    let (before, _) = reads_logged().await;
     let db = c.pool("min = 1\nmax = 3\nservers = \"one\"\n").await;
-    second_connection(&db).await;
-    three_at_once(&db).await;
+    at_once(&c, &db, 2).await;
+    at_once(&c, &db, 3).await;
     assert_eq!(db.pool_stats().size, 3);
     assert_eq!(
-        reads_logged().0,
+        reads_logged().await.0,
         before + 1,
         "servers = \"one\": the start read only"
     );
@@ -404,27 +400,34 @@ async fn with_servers_one_the_pool_reads_n_only_at_its_start_and_every_read_is_t
     );
     drop(db);
     // At "auto", each of three opens reads <n>.
-    let (before, _) = reads_logged();
+    let (before, _) = reads_logged().await;
     let db = c.pool("min = 1\nmax = 3\n").await;
-    three_at_once(&db).await;
+    at_once(&c, &db, 3).await;
     assert_eq!(db.pool_stats().size, 3);
-    assert_eq!(reads_logged().0, before + 3, "a read at each open");
+    assert_eq!(reads_logged().await.0, before + 3, "a read at each open");
     drop(db);
 
     // A hundred reads at a failure, on the standby and on the primary,
     // leave the primary's next xid where it was; on the standby each is
     // the one statement, by the log.
+    // Autovacuum, which takes xids of its own, is off meanwhile.
+    wait::set_on_server("autovacuum", "off").await;
     let primary = c.primary().await;
+    let workers = "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'autovacuum worker'";
+    wait::until("no autovacuum worker", async || {
+        one(&primary, workers).await == "0"
+    })
+    .await;
     let next = "SELECT pg_snapshot_xmax(pg_current_snapshot())::text";
     let xid = one(&primary, next).await;
-    let (before, _) = reads_logged();
+    let (before, _) = reads_logged().await;
     let db = c.pool("min = 1\nmax = 1\n").await;
     for _ in 0..100 {
         let e = call(&db, BAD).await.unwrap_err();
         assert!(retired_22p02(&e), "{e:?}");
     }
     let opened = 1 + db.pool_stats().stale_replacements as usize;
-    assert_eq!(reads_logged().0, before + opened + 100);
+    assert_eq!(reads_logged().await.0, before + opened + 100);
     drop(db);
     let on_primary = c
         .pool_on(true, "min = 1\nmax = 1\nservers = \"several\"\n")
@@ -435,7 +438,9 @@ async fn with_servers_one_the_pool_reads_n_only_at_its_start_and_every_read_is_t
     }
     drop(on_primary);
     assert_eq!(one(&primary, next).await, xid, "no xid assigned");
-    let (_, others) = reads_logged();
+    simple_rows(&primary, "ALTER SYSTEM RESET autovacuum").await;
+    simple_rows(&primary, "SELECT pg_reload_conf()").await;
+    let (_, others) = reads_logged().await;
     assert!(others.is_empty(), "only R-0981's statement: {others:?}");
 }
 
@@ -481,10 +486,45 @@ async fn a_lowering_and_a_migration_back_leave_n_but_change_xmin_so_the_connecti
     );
 }
 
+/// Waits until the standby sees no transaction running that took its xid
+/// before the migration's, the one its comment row was written by: until
+/// then every connection opened there is old, whichever transaction it is,
+/// in any database. That's a case's own once it has ended, but the server's
+/// own work (an autovacuum worker) and other tests take xids too, so a
+/// failure names what the primary still runs.
+async fn none_running_from_before_the_migration(c: &Case) {
+    let (primary, standby) = (c.primary().await, c.standby().await);
+    // From the primary: the standby's log counts reads of pg_description.
+    let migration = one(
+        &primary,
+        "SELECT xmin::text FROM pg_description \
+         WHERE objoid = '_morm'::regnamespace AND classoid = 'pg_namespace'::regclass",
+    )
+    .await;
+    let sql =
+        &format!("SELECT pg_snapshot_xmin(pg_current_snapshot())::text::numeric > {migration}");
+    let start = std::time::Instant::now();
+    while one(&standby, sql).await != "t" {
+        if start.elapsed() > wait::HANG {
+            let running = "SELECT coalesce(string_agg(r, '; '), 'nothing') FROM (\
+                 SELECT concat_ws(' ', backend_xid, backend_type, datname, state, query) \
+                 FROM pg_stat_activity WHERE backend_xid IS NOT NULL \
+                 UNION ALL SELECT concat_ws(' ', transaction, 'prepared', database, gid) \
+                 FROM pg_prepared_xacts) AS x(r)";
+            panic!(
+                "a transaction from before the migration still runs by the standby's snapshot {}; \
+                 on the primary: {}",
+                one(&standby, "SELECT pg_current_snapshot()::text").await,
+                one(&primary, running).await
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// The case of a transaction on the primary that took an xid before a
 /// migration and stays open, or prepared: `end` ends it.
 async fn open_xid_case(c: &Case, prepared: bool) {
-    let holder = c.primary().await;
     if prepared {
         c.sql(&format!(
             "ALTER DATABASE {} SET idle_in_transaction_session_timeout = '1s'",
@@ -492,32 +532,13 @@ async fn open_xid_case(c: &Case, prepared: bool) {
         ))
         .await;
     }
+    let holder = c.primary().await;
+    simple_rows(&holder, "BEGIN; INSERT INTO mark VALUES (1)").await;
     let holder = if prepared {
-        let p = c.primary().await;
-        simple_rows(
-            &p,
-            "BEGIN; INSERT INTO mark VALUES (1); PREPARE TRANSACTION 'morm_sb_open'",
-        )
-        .await;
-        drop(p);
-        holder
+        simple_rows(&holder, "PREPARE TRANSACTION 'morm_sb_open'").await;
+        None
     } else {
-        simple_rows(&holder, "BEGIN; INSERT INTO mark VALUES (1)").await;
-        holder
-    };
-    let held_xid: u64 = if prepared {
-        one(
-            &holder,
-            "SELECT transaction::text FROM pg_prepared_xacts WHERE gid = 'morm_sb_open'",
-        )
-        .await
-        .parse()
-        .unwrap()
-    } else {
-        one(&holder, "SELECT pg_current_xact_id()::text")
-            .await
-            .parse()
-            .unwrap()
+        Some(holder)
     };
     c.sql(&migration(2, "00000000000000d1")).await;
     caught_up().await;
@@ -540,36 +561,19 @@ async fn open_xid_case(c: &Case, prepared: bool) {
     assert!(retired_22p02(&e), "{e:?}");
     assert_eq!(db.pool_stats().stale_replacements, 2, "its replacement too");
     // Ended, and its end replayed.
-    if prepared {
-        c.sql("COMMIT PREPARED 'morm_sb_open'").await;
-    } else {
-        simple_rows(&holder, "COMMIT").await;
+    match &holder {
+        Some(holder) => drop(simple_rows(holder, "COMMIT").await),
+        None => c.sql("COMMIT PREPARED 'morm_sb_open'").await,
     }
     caught_up().await;
-    let standby = c.standby().await;
-    let start = Instant::now();
-    while one(
-        &standby,
-        "SELECT pg_snapshot_xmin(pg_current_snapshot())::text",
-    )
-    .await
-    .parse::<u64>()
-    .unwrap()
-        <= held_xid
-    {
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "end not replayed"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    none_running_from_before_the_migration(c).await;
     // The connection now open was opened before that end: replaced at its
     // failure, by a connection opened after it, which makes its failure's
     // read and keeps its connection.
     call(&db, BAD).await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 3);
     let _ = db.__runs();
-    let (reads, _) = reads_logged();
+    let (reads, _) = reads_logged().await;
     last_ms(&clock, Duration::from_secs(60));
     for _ in 0..3 {
         let e = call(&db, BAD).await.unwrap_err();
@@ -578,7 +582,7 @@ async fn open_xid_case(c: &Case, prepared: bool) {
     assert_eq!(db.pool_stats().stale_replacements, 3, "kept");
     let runs = db.__runs();
     assert!(runs.windows(2).all(|w| w[0] == w[1]), "{runs:?}");
-    assert_eq!(reads_logged().0, reads + 3, "each failure's read");
+    assert_eq!(reads_logged().await.0, reads + 3, "each failure's read");
 }
 
 // covers: R-0981, T-0311
@@ -722,17 +726,7 @@ async fn after_xid_wraparound_a_lowering_and_a_migration_back_with_the_same_32_b
     );
     let standby = connect_to(&dsn(s)).await;
     let lsn = one(&primary, "SELECT pg_current_wal_lsn()::text").await;
-    let start = Instant::now();
-    while one(
-        &standby,
-        &format!("SELECT pg_last_wal_replay_lsn() >= '{lsn}'::pg_lsn"),
-    )
-    .await
-        != "t"
-    {
-        assert!(start.elapsed() < Duration::from_secs(30), "not replayed");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    replayed(&standby, &lsn).await;
     // Its read finds the <n> and xmin it opened under and a next xid above
     // its C: it's replaced and the call succeeds, in the epoch's last
     // millisecond.
