@@ -669,8 +669,8 @@ async fn each_query_holds_only_its_own_connection() {
         select_1(&db).await.unwrap();
     }
     // A timeout works normally: the request it ends, here as soon as its
-    // statement runs, gives up its
-    // connection, which is cancelled and closed, not handed on still running.
+    // statement runs, gives up its connection, which is cancelled and
+    // closed, not handed on still running.
     let timed_out = pid(&db).await;
     wait::dropped_once(run(&db, sleep), wait::sleeping(&admin, sleep)).await;
     // All three slots come back while the sleep would still run.
