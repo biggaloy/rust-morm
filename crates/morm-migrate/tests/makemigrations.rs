@@ -3757,6 +3757,25 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             ),
             Goes(&[]),
         ),
+        // A broken trigger on a table whose rows need those of one such
+        // trigger.
+        (
+            "needs-later-broken",
+            format!(
+                "CREATE TABLE warehouse (id bigint PRIMARY KEY); \
+                 CREATE TABLE a_kind (id bigint PRIMARY KEY); \
+                 ALTER TABLE item ADD kind bigint NOT NULL REFERENCES a_kind; \
+                 CREATE FUNCTION kf() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ {STRICT} RETURN NEW; END $$; \
+                 CREATE TRIGGER kg AFTER INSERT ON a_kind FOR EACH ROW EXECUTE FUNCTION kf();"
+            )
+            .replace("$$ DECLARE", "$$ BEGIN DECLARE"),
+            hand(
+                &format!("{LOG} {}", trigger("AFTER INSERT", TO_LOG)),
+                &undo("DROP TABLE log;"),
+            ),
+            Refused(WHO),
+        ),
         // S32-51: a trigger that refuses a write with an error of its own.
         (
             "raises-instead",
