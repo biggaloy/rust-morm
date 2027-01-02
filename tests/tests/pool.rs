@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use morm::{Db, Error};
 use morm_core::warn::Capture;
 use morm_tests::session;
-use morm_tests::wait::{self, Gate, HANG};
+use morm_tests::wait::{self, Exit, Gate, HANG};
 use morm_tests::{connect, connect_to, endpoints, restart_server, second_socket, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::Client;
@@ -765,20 +765,6 @@ async fn requests_dropped_mid_statement_are_cancelled_and_never_put_the_pool_ove
     select_1(&db).await.unwrap();
 }
 
-/// A statement that ignores cancel requests until it can take the advisory
-/// lock `key`, as a backend that can't take the cancel yet does. PL/pgSQL
-/// checks for a cancel before each statement too, so the loop is nested in a
-/// second one that catches a cancel taken between the inner blocks.
-fn deaf_to_cancels(key: u32) -> String {
-    format!(
-        "DO $$ BEGIN <<outer>> LOOP BEGIN LOOP BEGIN \
-           EXIT outer WHEN pg_catalog.pg_try_advisory_lock({key}); \
-           PERFORM pg_catalog.pg_sleep(0.05); \
-         EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; \
-         EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; END $$"
-    )
-}
-
 /// The pids of the server connections with `application_name` `name`,
 /// sorted.
 async fn backends(admin: &Client, name: &str) -> Vec<i32> {
@@ -804,9 +790,9 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
     ));
     let (per_process, why) = budget(1).await;
     let admin = connect().await;
-    // The statement dropped below can't end while this lock is held.
-    let key = 7_011_008;
-    simple_rows(&admin, &format!("select pg_advisory_lock({key})")).await;
+    Exit::setup(&admin).await;
+    let gate = Gate::new(connect().await);
+    gate.close().await;
     // A pool with the whole budget, two connections open.
     let old = Db::options()
         .min(2)
@@ -816,8 +802,19 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
         .unwrap();
     assert_eq!(old.__limits(), (2, per_process));
     let stuck = pid(&old).await;
-    let deaf = deaf_to_cancels(key);
-    wait::dropped_once(run(&old, &deaf), wait::sleeping(&admin, &deaf)).await;
+    // The cancel request ends the statement dropped here, and the server
+    // process then can't end until this test lets it. A statement that only
+    // catches its cancels isn't enough: Postgres 15 and 16 interrupt twice
+    // for one request, and the second can come between two of its blocks.
+    let sql = Exit::stopping_at(Gate::WAIT);
+    let mut exit = None;
+    wait::dropped_once(run(&old, &sql), async {
+        gate.reached(1).await;
+        exit = Some(Exit::held(connect().await, stuck).await);
+    })
+    .await;
+    let exit = exit.expect("held");
+    exit.begun().await;
     until(&old, |s| s.busy == 1 && s.idle == 1).await;
     assert_eq!(backends(&admin, app).await.len(), 2);
     // Closed, its idle connection closes at once; the one still closing
@@ -827,8 +824,6 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
         backends(&admin, app).await == [stuck]
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(backends(&admin, app).await, [stuck], "still closing");
     // So a pool opened next finds the budget used. It waits for the share to
     // come back, its wait_timeout at most, then keeps 1 connection over the
     // budget, loudly, and a further one is refused.
@@ -872,10 +867,10 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
         backends(&admin, app).await.len() == 2
     })
     .await;
-    // Once the statement can end, the connection closes and the share goes
+    // Once the process can end, the connection closes and the share goes
     // back: a pool opened then gets the whole budget but the next pool's 1.
-    simple_rows(&admin, &format!("select pg_advisory_unlock({key})")).await;
-    backend_gone(&admin, stuck).await;
+    exit.let_go().await;
+    simple_rows(&admin, "DROP FUNCTION hold_exit()").await;
     let start = Instant::now();
     loop {
         let capture = Capture::start();

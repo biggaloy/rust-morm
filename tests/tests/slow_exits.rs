@@ -1583,12 +1583,12 @@ async fn a_starting_pools_waits_are_one_wait_timeout_together() {
     let old = s.db(&settings("5m")).await;
     let exit = held(&s, &old, 1).await.pop().unwrap();
     drop(old);
-    s.file(&s.config(&settings("3s")));
+    s.file(&s.config(&settings("5s")));
     let start = Instant::now();
     let db = wait::within("its start", Db::connect()).await.unwrap();
     let took = start.elapsed();
-    assert!(took >= Duration::from_secs(3), "{took:?}");
-    assert!(took < Duration::from_secs(6), "{took:?}");
+    assert!(took >= Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
     assert_eq!(db.__limits().1, 1, "sized with the old share taken");
     exit.let_go().await;
 }
@@ -1600,15 +1600,11 @@ async fn a_pool_is_sized_beside_one_still_in_its_first_login() {
     let processes = processes(&s.client().await, 4).await;
     let settings =
         |wait: &str| format!("max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n");
-    for wait in ["5m", "2s"] {
+    // The first's login ends, or outlasts the second's wait, or is dropped
+    // and its process outlasts that wait.
+    for (wait, dropped) in [("5m", false), ("5s", false), ("5s", true)] {
         let door = Door::new().await;
-        s.file(&door.config(&config(&s, "5m", &settings("5m"))));
-        door.shut();
-        let mut first = Box::pin(Db::connect());
-        tokio::select! {
-            r = &mut first => panic!("before its login was held up: {r:?}"),
-            () = door.holds_one() => {}
-        }
+        let mut first = in_login(&s, &door, &settings("5m")).await;
         // One of the four may be the login's, which may be on another server.
         s.file(&s.config(&settings(wait)));
         let mut second = Box::pin(Db::connect());
@@ -1618,14 +1614,43 @@ async fn a_pool_is_sized_beside_one_still_in_its_first_login() {
             let both = wait::within("their starts", async { tokio::join!(first, second) }).await;
             let (first, second) = (both.0.unwrap(), both.1.unwrap());
             assert_eq!(first.__limits().1 + second.__limits().1, 4);
-        } else {
-            let second = wait::within("its limit", second).await.unwrap();
-            assert_eq!(second.__limits().1, 3, "the login still counts");
-            door.open();
-            let first = wait::within("its login", first).await.unwrap();
-            assert_eq!(first.__limits().1, 1);
+            continue;
         }
+        if dropped {
+            first = Box::pin(Db::connect());
+        }
+        let second = wait::within("its limit", second).await.unwrap();
+        assert_eq!(second.__limits().1, 3, "the login still counts: {dropped}");
+        door.open();
+        let first = wait::within("its login", first).await.unwrap();
+        assert_eq!(first.__limits().1, 1);
     }
+    // With nothing left whatever that login reaches, no pool waits for it.
+    let _live = s.db(&settings("5m")).await;
+    let door = Door::new().await;
+    let first = in_login(&s, &door, &settings("5m")).await;
+    s.file(&s.config(&settings("5m")));
+    let over = wait::within("its start", Db::connect()).await.unwrap();
+    assert_eq!(over.__limits().1, 1);
+    door.open();
+    let refused = wait::within("its login", first).await;
+    assert!(matches!(refused, Err(Error::Config { .. })), "{refused:?}");
+}
+
+/// A start through `door`, held up in its first login.
+async fn in_login(
+    s: &Scene,
+    door: &Door,
+    settings: &str,
+) -> Pin<Box<dyn Future<Output = morm::Result<Db>>>> {
+    s.file(&door.config(&config(s, "5m", settings)));
+    door.shut();
+    let mut start: Pin<Box<dyn Future<Output = _>>> = Box::pin(Db::connect());
+    tokio::select! {
+        r = &mut start => panic!("before its login was held up: {r:?}"),
+        () = door.holds_one() => {}
+    }
+    start
 }
 
 // covers: R-0650

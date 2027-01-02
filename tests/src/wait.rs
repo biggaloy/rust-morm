@@ -245,7 +245,7 @@ impl Exit {
     pub async fn setup(client: &Client) {
         simple_rows(
             client,
-            "CREATE FUNCTION hold_exit() RETURNS int LANGUAGE plpgsql AS $$ BEGIN \
+            "CREATE OR REPLACE FUNCTION hold_exit() RETURNS int LANGUAGE plpgsql AS $$ BEGIN \
              EXECUTE format('CREATE TEMP TABLE morm_exit_%s ()', pg_backend_pid()); \
              RETURN 1; END $$",
         )
