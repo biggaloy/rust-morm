@@ -209,6 +209,45 @@ impl Constraints {
         Some((table, sql))
     }
 
+    /// `table`, and every table its rows reference, or that those do.
+    pub(crate) fn needs(&self, table: &QualifiedName) -> BTreeSet<QualifiedName> {
+        let mut all: BTreeSet<u32> = self.tables.get(table).copied().into_iter().collect();
+        loop {
+            let more: Vec<u32> = self
+                .rules
+                .iter()
+                .filter(|((t, _), _)| all.contains(t))
+                .filter_map(|(_, r)| r.references.as_ref().map(|(t, _)| *t))
+                .filter(|t| !all.contains(t))
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            all.extend(more);
+        }
+        all.iter().filter_map(|t| self.name(*t)).cloned().collect()
+    }
+
+    /// The columns of `table` that a unique or exclusion constraint or index
+    /// reads.
+    pub(crate) fn keys(&self, table: &QualifiedName) -> BTreeSet<String> {
+        let Some(oid) = self.tables.get(table) else {
+            return BTreeSet::new();
+        };
+        let starts = ["PRIMARY KEY", "UNIQUE", "EXCLUDE", "CREATE UNIQUE"];
+        let numbers: BTreeSet<i16> = self
+            .rules
+            .iter()
+            .filter(|((t, _), r)| t == oid && starts.iter().any(|s| r.definition.starts_with(s)))
+            .flat_map(|(_, r)| r.columns.iter().copied())
+            .collect();
+        self.columns
+            .iter()
+            .filter(|((t, _), (n, _))| t == oid && numbers.contains(n))
+            .map(|((_, c), _)| c.clone())
+            .collect()
+    }
+
     /// The columns of `table` that `self` has and `after` doesn't, by
     /// number.
     fn lost(&self, after: &Constraints, table: u32) -> BTreeMap<i16, String> {
@@ -237,9 +276,8 @@ pub(crate) struct Triggers {
     /// Their names, by the table a write to which fires them: a
     /// partition's by the tables it's a partition of too.
     pub(crate) tables: BTreeMap<QualifiedName, BTreeSet<String>>,
-    /// Each with its definition and its function's body, to tell a changed
-    /// one from the one that was there.
-    pub(crate) bodies: BTreeSet<String>,
+    /// Whether one's function reads a setting.
+    pub(crate) settings: bool,
 }
 
 impl Triggers {
@@ -257,15 +295,14 @@ impl Triggers {
                  WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
                  AND d.objid = c.oid AND d.deptype = 'e')), \
                  each AS (SELECT t.tgrelid AS rel, 'TRIGGER ' AS what, t.tgname::text AS name, \
-                 t.tgenabled AS state, pg_catalog.quote_ident(p.proname) AS fn, pg_catalog.pg_get_triggerdef(t.oid) || ' ' || \
-                 pg_catalog.md5(pg_catalog.concat_ws(' ', p.prosrc, p.probin, \
-                 p.prosqlbody::text, p.proconfig::text)) AS body \
+                 t.tgenabled AS state, pg_catalog.quote_ident(p.proname) AS fn, \
+                 p.prosrc LIKE '%current_setting%' AS reads \
                  FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid \
                  WHERE NOT t.tgisinternal \
-                 UNION ALL SELECT r.ev_class, 'RULE ', r.rulename::text, r.ev_enabled, NULL, \
-                 pg_catalog.pg_get_ruledef(r.oid) FROM pg_catalog.pg_rewrite r \
+                 UNION ALL SELECT r.ev_class, 'RULE ', r.rulename::text, r.ev_enabled, NULL, false \
+                 FROM pg_catalog.pg_rewrite r \
                  WHERE r.rulename <> '_RETURN') \
-                 SELECT own.name, e.what, pg_catalog.quote_ident(e.name), own.owner, e.body, \
+                 SELECT own.name, e.what, pg_catalog.quote_ident(e.name), own.owner, e.reads, \
                  ARRAY(SELECT n.nspname::text FROM pg_catalog.pg_class c \
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.oid = own.oid OR c.oid IN (SELECT \
@@ -285,8 +322,7 @@ impl Triggers {
                 format!("ALTER TABLE ONLY {table} DISABLE {what}{name}"),
             ));
             out.functions.extend(r.get::<_, Option<String>>(7));
-            out.bodies
-                .insert(format!("{table} {name} {}", r.get::<_, String>(4)));
+            out.settings |= r.get::<_, bool>(4);
             let (schemas, names): (Vec<String>, Vec<String>) = (r.get(5), r.get(6));
             for (s, n) in schemas.into_iter().zip(names) {
                 out.tables
@@ -555,6 +591,8 @@ pub(crate) struct MadeUp {
     emptied: BTreeMap<QualifiedName, Vec<String>>,
     /// The writes after the up that were refused ([`Ground::writes`]).
     pub(crate) writes: Vec<Left>,
+    /// What those writes say nothing of, or wrote nothing for, by table.
+    pub(crate) unseen: Vec<(QualifiedName, String)>,
     /// Whether the migration is written by hand, so its own statements may
     /// give a row the value a constraint refuses.
     pub(crate) by_hand: bool,
@@ -674,6 +712,13 @@ impl MadeUp {
                 ));
             }
         }
+        // Not of a table said above to have no row left.
+        out.extend(
+            self.unseen
+                .iter()
+                .filter(|(t, _)| !self.emptied.contains_key(t))
+                .map(|(_, line)| line.clone()),
+        );
         // Once for a table and what refuses its rows.
         let named = |l: &&Left| {
             self.refused.iter().any(|(i, what)| {
@@ -732,7 +777,7 @@ pub(crate) struct Ground<'a> {
     /// it, for writes in a transaction that's taken back.
     pub(crate) ended: Option<ScratchDb>,
     /// Told what a search is for before it starts.
-    progress: Option<Progress>,
+    pub(crate) progress: Option<Progress>,
 }
 
 /// Told what a long step of a run is doing, one line each.
@@ -1111,7 +1156,7 @@ impl<'a> Ground<'a> {
         };
         let tried = async {
             let order: Vec<usize> = keep.iter().copied().collect();
-            proof::place(client, rows, &order, false).await?;
+            proof::place(client, rows, &order).await?;
             if quiet {
                 known.before.triggers.silence(client).await?;
             }
