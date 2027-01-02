@@ -39,7 +39,7 @@ Probes: check 7's 26 cases on the owner's answers, and 26 new ones, in throwaway
 - *Where:* it doesn't say to keep all three statements in one `tx` step. Split over steps, with the `UPDATE` between, it's sealed, and until the last step every session can write past the guard. Say "in the same `tx` step" in the line and the README.
 - *A trigger that's `ENABLE ALWAYS`:* `ENABLE` leaves it in the plain state. The proof refuses that, rightly, but says to drop or change the trigger in an earlier migration. The line knows the state, and can say `ENABLE ALWAYS`.
 
-**S32-69. nit. `effect.rs` `turns_triggers_off_inside`.** Four harmless ups are now refused, each with a new `CHECK` on an old column that no made-up row meets, such as a code's format. Without the extra text each is sealed with a line, as on `7d14e804`.
+**S32-69. nit. `effect.rs` `turns_triggers_off_inside`.** Four harmless ups are now refused, each with a new `CHECK` on an old column that no made-up row meets, such as a code's format. Without the extra text, the same `CHECK` is sealed with a line.
 
 | What the up also has | Comment |
 |---|---|
@@ -58,8 +58,8 @@ Probes: check 7's 26 cases on the owner's answers, and 26 new ones, in throwaway
 ## Checked and right
 
 - **S32-64:** the line for an up whose own statement a trigger refuses on every row now says that it's every row, that the migration most likely fails on any database where the table holds one, and what to do. The clause on a constraint is gone when only triggers refused. One row in 16 refused, or a `CHECK` beside the trigger, keeps the other line.
-- **The advice, followed:** sealed, on a plain table, a partitioned one, where naming the parent alone is enough on 15 to 18, and with two triggers.
-- **S32-65:** the three gaps are refused with the right message, and so is the function that the up only calls, which I had left open, one called by it, and triggers turned off in an earlier `no-tx` step. A right backfill inside such a `DO` block is sealed, and so is one beside a constraint that some row meets.
+- **The advice, followed:** sealed, on a plain table, a partitioned one, where naming the parent alone is enough on 15 to 18. With two triggers on the table, the line names both.
+- **S32-65:** the three gaps are refused with the right message, and so is the function that the up only calls, which I had left open, and triggers turned off in an earlier `no-tx` step. A right backfill inside such a `DO` block is sealed, and so is one beside a constraint that some row meets.
 - **S32-66:** a test holds the count.
 - **Check 7's cases** on the owner's answers come out as they did, but for the three of S32-65.
 
