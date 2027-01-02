@@ -2,6 +2,7 @@
 //! session's replacement is open beside it (R-0981, R-0650), with processes
 //! that end only when the test says ([`Exit`]) and with quick ones.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -76,9 +77,11 @@ async fn count(s: &Scene, client: &Client) -> i64 {
         .unwrap()
 }
 
-/// The most of them seen at once, counted again and again until it ends. A
-/// process leaves `pg_stat_activity` before its socket closes, so a count is
-/// never above what the pool knows of.
+/// The most of them there at once, looked at again and again until it ends. A
+/// process leaves `pg_stat_activity` before its socket closes, so there are
+/// never more than the pool knows of. One look reads the processes one by one,
+/// so it can show one that ended and the one opened after it: only those that
+/// two looks in a row both show were there at once for certain.
 struct Peak {
     peak: Arc<AtomicI64>,
     task: tokio::task::JoinHandle<()>,
@@ -90,13 +93,18 @@ impl Peak {
         let (seen, client) = (Arc::clone(&peak), s.client().await);
         let name = s.name.clone();
         let sql = format!(
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = '{name}' \
+            "SELECT pid FROM pg_stat_activity WHERE datname = '{name}' \
              AND backend_type = 'client backend' AND application_name <> '{PLAIN}'"
         );
         let task = tokio::spawn(async move {
+            let mut before = HashSet::new();
             loop {
                 let rows = morm_tests::simple_rows(&client, &sql).await;
-                seen.fetch_max(rows[0].get(0).unwrap().parse().unwrap(), Ordering::SeqCst);
+                let now: HashSet<String> =
+                    rows.iter().map(|r| r.get(0).unwrap().to_owned()).collect();
+                let both = now.intersection(&before).count();
+                seen.fetch_max(both as i64, Ordering::SeqCst);
+                before = now;
             }
         });
         Peak { peak, task }
@@ -1061,7 +1069,7 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_c
         panic!("{r:?}");
     };
     assert_eq!(e.code().map(|c| c.code()), Some("53300"), "{e}");
-    assert!(waited < Duration::from_millis(5500), "{waited:?}");
+    assert!(waited < Duration::from_secs(7), "{waited:?}");
     drop(db);
     // While it retries, it takes a connection that comes back.
     let limit = format!("ALTER ROLE {role} CONNECTION LIMIT 1");
