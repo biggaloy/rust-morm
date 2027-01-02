@@ -714,11 +714,10 @@ fn judge(
     };
     let fails = |f: &Failed| format!("{doing} after the up failed: {}", error_text(&f.error));
     let of = |kinds: &[Fault]| way.failed.iter().find(|f| kinds.contains(&f.fault));
-    // One that raises the error itself may be right to, for rows none of
-    // which a person wrote (S32-57).
-    let own = way.failed.iter().all(|f| deliberate(&f.error));
     let took = was.is_none_or(|was| was.way(kind).passed() > 0);
-    if all && way.passed() == 0 && took && !own {
+    if all && way.passed() == 0 && took {
+        // One that raises the error itself may be right to, for rows none of
+        // which a person wrote, so it's only named (S32-57).
         let of = |kinds: &[Fault]| {
             let mut all = way.failed.iter().filter(|f| !deliberate(&f.error));
             all.find(|f| kinds.contains(&f.fault))

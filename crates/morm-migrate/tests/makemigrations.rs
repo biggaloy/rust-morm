@@ -3493,7 +3493,7 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             "no-row-fits",
             "",
             None,
-            "-- morm:step tx\nUPDATE item SET name = lower(name), price = price; \
+            "-- morm:step tx\nUPDATE item SET name = name || '!', price = price; \
              ALTER TABLE item ADD CONSTRAINT c CHECK (price IS NOT NULL AND price = 1234.5);",
             DROP_C,
             Ok("the constraint c the migration adds to public.item"),
@@ -3505,6 +3505,17 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             "-- morm:step tx\nALTER TABLE item ALTER name TYPE code USING name::code;",
             "-- morm:step tx\nALTER TABLE item ALTER name TYPE text;",
             Ok("the constraint d of public.code"),
+        ),
+        // The down's value is why, so a database that never had the migration
+        // runs it.
+        (
+            "second-run",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD m int DEFAULT 0, \
+             ADD CONSTRAINT c CHECK (m > 0 OR name <> 'down');",
+            "-- morm:step tx\nALTER TABLE item DROP m; UPDATE item SET name = 'down';",
+            Ok("the constraint c the migration adds to public.item"),
         ),
         // The up itself runs on every database: a column added with a check
         // of it that's `NOT VALID` is filled later.
@@ -3604,7 +3615,8 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
                         "domain-check",
                         "default-then",
                         "no-row-fits",
-                        "no-row-casts"
+                        "no-row-casts",
+                        "second-run"
                     ]
                     .contains(&name),
                     "{name}: {out:#?}"
