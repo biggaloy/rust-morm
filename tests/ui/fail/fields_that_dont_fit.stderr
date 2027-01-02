@@ -17,15 +17,15 @@ error[E0599]: the associated function or constant `KIND` exists for struct `morm
            `Point: SqlType`
            which is required by `morm::__private::Probe<Point>: morm::__private::NotRanged`
 note: the traits `SqlType` and `morm::__private::Ranged` must be implemented
-  --> $WORKSPACE/crates/morm/src/infer.rs
-   |
-   | pub trait Ranged {
-   | ^^^^^^^^^^^^^^^^
-   |
-  ::: $WORKSPACE/crates/morm/src/param.rs
+  --> $WORKSPACE/crates/morm/src/param.rs
    |
    | pub trait SqlType {
    | ^^^^^^^^^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/infer.rs
+   |
+   | pub trait Ranged {
+   | ^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `Point: SqlType` is not satisfied
@@ -49,6 +49,99 @@ help: the trait `SqlType` is not implemented for `Point`
              NonZero<i32>
              NonZero<i64>
            and $N others
+
+error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+25 | #[model]
+   | ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             &'a [u8]
+             &'a str
+             Box<T>
+             Box<[T]>
+             Box<str>
+             Cow<'a, str>
+             HashMap<String, std::option::Option<String>, S>
+             IpAddr
+           and $N others
+note: required by a bound in `morm::__private::ReadFromSql::accepts`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn accepts<'r, const C: u32>(ty: &Type) -> bool
+   |        ------- required by a bound in this associated function
+   |     where
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::accepts`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+25 | #[model]
+   | ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             &'a [u8]
+             &'a str
+             Box<T>
+             Box<[T]>
+             Box<str>
+             Cow<'a, str>
+             HashMap<String, std::option::Option<String>, S>
+             IpAddr
+           and $N others
+note: required by a bound in `morm::__private::ReadFromSql::read_as`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ------- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
+  --> ui/fail/fields_that_dont_fit.rs:25:1
+   |
+25 | #[model]
+   | ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
+  --> ui/fail/fields_that_dont_fit.rs:15:1
+   |
+15 | pub struct Point {
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
+             &'a [u8]
+             &'a str
+             Box<T>
+             Box<[T]>
+             Box<str>
+             Cow<'a, str>
+             HashMap<String, std::option::Option<String>, S>
+             IpAddr
+           and $N others
+note: required by a bound in `morm::__private::ReadFromSql::read`
+  --> $WORKSPACE/crates/morm/src/decode.rs
+   |
+   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
+   |        ---- required by a bound in this associated function
+...
+   |         T: FromSql<'r>;
+   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the associated function or constant `LIST_CAST` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied
   --> ui/fail/fields_that_dont_fit.rs:25:1
@@ -96,68 +189,6 @@ note: the trait `SqlType` must be implemented
    |
    | pub trait SqlType {
    | ^^^^^^^^^^^^^^^^^
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
-  --> ui/fail/fields_that_dont_fit.rs:25:1
-   |
-25 | #[model]
-   | ^^^^^^^^ unsatisfied trait bound
-   |
-help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
-  --> ui/fail/fields_that_dont_fit.rs:15:1
-   |
-15 | pub struct Point {
-   | ^^^^^^^^^^^^^^^^
-   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
-             &'a [u8]
-             &'a str
-             Box<T>
-             Box<[T]>
-             Box<str>
-             Cow<'a, str>
-             HashMap<String, std::option::Option<String>, S>
-             IpAddr
-           and $N others
-note: required by a bound in `morm::__private::ReadFromSql::read`
-  --> $WORKSPACE/crates/morm/src/decode.rs
-   |
-   |     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
-   |        ---- required by a bound in this associated function
-...
-   |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read`
-   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `Point: morm::__private::tokio_postgres::types::FromSql<'_>` is not satisfied
-  --> ui/fail/fields_that_dont_fit.rs:25:1
-   |
-25 | #[model]
-   | ^^^^^^^^ unsatisfied trait bound
-   |
-help: the trait `morm::__private::tokio_postgres::types::FromSql<'_>` is not implemented for `Point`
-  --> ui/fail/fields_that_dont_fit.rs:15:1
-   |
-15 | pub struct Point {
-   | ^^^^^^^^^^^^^^^^
-   = help: the following other types implement trait `morm::__private::tokio_postgres::types::FromSql<'a>`:
-             &'a [u8]
-             &'a str
-             Box<T>
-             Box<[T]>
-             Box<str>
-             Cow<'a, str>
-             HashMap<String, std::option::Option<String>, S>
-             IpAddr
-           and $N others
-note: required by a bound in `morm::__private::ReadFromSql::read_as`
-  --> $WORKSPACE/crates/morm/src/decode.rs
-   |
-   |     fn read_as<'r, I: RowIndex + fmt::Display, const C: u32>(
-   |        ------- required by a bound in this associated function
-...
-   |         T: FromSql<'r>;
-   |            ^^^^^^^^^^^ required by this bound in `ReadFromSql::read_as`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0080]: evaluation panicked: `on_text: i32` is an integer type, so its column must be an integer column that holds every value of it, or `numeric` (and for `u128`, `uuid`), but its `sql` is `text`. Write `sql` as one of those, or leave it out for the smallest column that holds the type
@@ -236,15 +267,15 @@ error[E0599]: the associated function or constant `COLUMN` exists for struct `mo
            `Point: SqlType`
            which is required by `morm::__private::Probe<Point>: morm::__private::NotRanged`
 note: the traits `SqlType` and `morm::__private::Ranged` must be implemented
-  --> $WORKSPACE/crates/morm/src/infer.rs
-   |
-   | pub trait Ranged {
-   | ^^^^^^^^^^^^^^^^
-   |
-  ::: $WORKSPACE/crates/morm/src/param.rs
+  --> $WORKSPACE/crates/morm/src/param.rs
    |
    | pub trait SqlType {
    | ^^^^^^^^^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/infer.rs
+   |
+   | pub trait Ranged {
+   | ^^^^^^^^^^^^^^^^
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the associated function or constant `IS_LIST` exists for struct `morm::__private::Probe<Point>`, but its trait bounds were not satisfied

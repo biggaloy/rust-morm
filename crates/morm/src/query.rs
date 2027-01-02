@@ -31,8 +31,8 @@
 //! comp (owner decision, "Step 03's question 13"). Where one value is bound
 //! and a list still compiles, the call checks the value's `is_list()` first
 //! and returns [`Error::ListOutsideComp`] naming itself before anything is
-//! sent: `get`, `get_by` and `tx.get_for_update` now; the ending of
-//! `get_all_by`, `get_q`'s and `select`'s `.by` and `.qc` (step 15), of
+//! sent: `get`, `get_by` and `tx.get_for_update`; the ending of
+//! `get_all_by`, `get_q`'s and `select`'s `.by` and `.qc`, of
 //! `load_related` for each key and of `raw` and `sql` for `sql!`'s
 //! `${v: M::F.field}` through [`Params`]' hidden `has_list` (step 16), of
 //! `delete_by`, `.version(v)` and `update_q`'s and `delete_q`'s `.by` (step
@@ -44,7 +44,10 @@
 
 use std::marker::PhantomData;
 
+use tokio_postgres::types::Type;
+
 use crate::column::{Column, cap};
+use crate::convert::Field;
 use crate::error::{Error, Result};
 use crate::model::PkValue;
 use crate::param::{Fits, Params, Sql, SqlType};
@@ -54,7 +57,8 @@ use crate::param::{Fits, Params, Sql, SqlType};
 /// composite key, so `db.get::<Line>((1, 2))` binds each through its column.
 ///
 /// morm implements it for every value that fits; it isn't meant to be
-/// implemented by hand. Step 15 adds how a key value binds.
+/// implemented by hand. Each value binds through its key column: declared as
+/// the column's carrier, cast to the column's type (R-1222).
 pub trait KeyArg<K: PkValue>: Send + Sync {
     /// Whether the value, or one element of a tuple, is a
     /// [`List`](crate::List), which a key refuses with
@@ -62,21 +66,50 @@ pub trait KeyArg<K: PkValue>: Send + Sync {
     /// "Step 03's question 13"). Not public API.
     #[doc(hidden)]
     fn is_list(&self) -> bool;
+
+    /// The key's values, each bound through its column. Not public API.
+    #[doc(hidden)]
+    type Args<'s>: Params
+    where
+        Self: 's;
+
+    /// Each value with its key column's carrier, `carriers` in key order.
+    /// Not public API.
+    #[doc(hidden)]
+    fn args<'s>(&'s self, carriers: &'static [&'static Type]) -> Self::Args<'s>;
 }
 
 impl<K: SqlType + PkValue, V: Fits<K> + Send> KeyArg<K> for V {
     fn is_list(&self) -> bool {
         Fits::is_list(self)
     }
+
+    type Args<'s>
+        = (Field<'s, K, V>,)
+    where
+        Self: 's;
+
+    fn args<'s>(&'s self, carriers: &'static [&'static Type]) -> Self::Args<'s> {
+        (Field::new(self, carriers[0]),)
+    }
 }
 
 macro_rules! key_tuples {
-    ($($key:ident $value:ident)+) => {
-        impl<$($key: PkValue, $value: KeyArg<$key>),+> KeyArg<($($key,)+)> for ($($value,)+) {
+    ($($key:ident $value:ident $i:tt)+) => {
+        impl<$($key: SqlType + PkValue, $value: Fits<$key> + Send),+> KeyArg<($($key,)+)> for ($($value,)+) {
             #[allow(non_snake_case, reason = "the bindings are the type parameters' names")]
             fn is_list(&self) -> bool {
                 let ($($value,)+) = self;
-                $($value.is_list())||+
+                $(Fits::is_list($value))||+
+            }
+
+            type Args<'s>
+                = ($(Field<'s, $key, $value>,)+)
+            where
+                Self: 's;
+
+            fn args<'s>(&'s self, carriers: &'static [&'static Type]) -> Self::Args<'s> {
+                ($(Field::new(&self.$i, carriers[$i]),)+)
             }
         }
 
@@ -446,17 +479,17 @@ pub fn one_value(call: &'static str, is_list: bool) -> Result<()> {
     }
 }
 
-key_tuples!(A VA B VB);
-key_tuples!(A VA B VB C VC);
-key_tuples!(A VA B VB C VC D VD);
-key_tuples!(A VA B VB C VC D VD E VE);
-key_tuples!(A VA B VB C VC D VD E VE F VF);
-key_tuples!(A VA B VB C VC D VD E VE F VF G VG);
-key_tuples!(A VA B VB C VC D VD E VE F VF G VG H VH);
-key_tuples!(A VA B VB C VC D VD E VE F VF G VG H VH I VI);
-key_tuples!(A VA B VB C VC D VD E VE F VF G VG H VH I VI J VJ);
-key_tuples!(A VA B VB C VC D VD E VE F VF G VG H VH I VI J VJ K VK);
-key_tuples!(A VA B VB C VC D VD E VE F VF G VG H VH I VI J VJ K VK L VL);
+key_tuples!(A VA 0 B VB 1);
+key_tuples!(A VA 0 B VB 1 C VC 2);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5 G VG 6);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5 G VG 6 H VH 7);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5 G VG 6 H VH 7 I VI 8);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5 G VG 6 H VH 7 I VI 8 J VJ 9);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5 G VG 6 H VH 7 I VI 8 J VJ 9 K VK 10);
+key_tuples!(A VA 0 B VB 1 C VC 2 D VD 3 E VE 4 F VF 5 G VG 6 H VH 7 I VI 8 J VJ 9 K VK 10 L VL 11);
 
 /// What `db.sql()` and `db.raw()` take: an `sql!` query, by value or by
 /// reference (owner decision DH2, choice B).
@@ -572,23 +605,26 @@ macro_rules! builder {
     };
 }
 
-builder! {
-    /// `conn.get_q::<M>()`: the `by`/`any` builder for one row.
-    GetQ<'c, C, M>, step "step 15 builds it" { model: Of<M> }
+/// `conn.get_q::<M>()`: the `by`/`any` builder for one row, which `.by` and
+/// `.any` start.
+pub struct GetQ<'c, C: ?Sized, M> {
+    pub(crate) conn: &'c C,
+    pub(crate) model: Of<M>,
 }
 
-builder! {
-    /// `conn.get_all_by(M::F.col, &value)`: the rows whose column equals a
-    /// value, a list.
-    GetAllBy<'a, C, M, T, Cap, V: ?Sized>, step "step 15 builds it" {
-        column: Column<M, T, Cap>,
-        value: &'a V,
-    }
+/// `conn.get_all_by(M::F.col, &value)`: the rows whose column equals a
+/// value, a list, which `.limit(n)`, `.all()` or `.stream(f)` ends.
+pub struct GetAllBy<'a, C: ?Sized, M, T, Cap, V: ?Sized> {
+    pub(crate) conn: &'a C,
+    pub(crate) column: Column<M, T, Cap>,
+    pub(crate) value: &'a V,
 }
 
-builder! {
-    /// `conn.select::<M>()`: a list or single result from `M`'s table.
-    Select<'c, C, M>, step "step 15 builds it" { model: Of<M> }
+/// `conn.select::<M>()`: a list or single result from `M`'s table, which
+/// `.filter()` or `.filter_cols(..)` starts.
+pub struct Select<'c, C: ?Sized, M> {
+    pub(crate) conn: &'c C,
+    pub(crate) model: Of<M>,
 }
 
 builder! {

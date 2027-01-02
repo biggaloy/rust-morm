@@ -49,7 +49,7 @@ serde = "1"
 serde_json = "1.0.157"
 # test-util: a test stops tokio's clock and moves it, so a wait ends when the
 # test says, however slow the machine.
-tokio = { version = "1", features = ["macros", "rt", "sync", "test-util", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "test-util", "time"] }
 tokio-postgres = "0.7"
 trybuild = { version = "1", optional = true }
 # The time crate's types, morm's default timestamps (R-0049, R-0186); already
@@ -78,6 +78,12 @@ required-features = ["pooler"]
 # Step 14: stale statements and sessions behind PgBouncer (T-0306).
 [[test]]
 name = "pooler_stale"
+required-features = ["pooler"]
+
+# Step 15: reads of enums, composites and domains behind PgBouncer with no
+# prepared statements (T-0304, T-0348).
+[[test]]
+name = "pooler_reads"
 required-features = ["pooler"]
 
 [[test]]

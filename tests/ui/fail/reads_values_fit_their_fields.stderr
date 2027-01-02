@@ -1,0 +1,237 @@
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:17:33
+   |
+17 |     c.get_q::<P>().by(P::F.qty, &5_i64).one().await?;
+   |                    --           ^^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `morm::reads::<impl GetQ<'c, C, M>>::by`
+  --> $WORKSPACE/crates/morm/src/reads.rs
+   |
+   |     pub fn by<'v: 'c, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+   |                                           ^^^^^^^ required by this bound in `morm::reads::<impl GetQ<'c, C, M>>::by`
+
+error[E0599]: the method `one` exists for struct `GetBy<'_, C, P, morm::__private::Then<(), morm::__private::By<'_, i32, i64>>>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:17:41
+   |
+17 |     c.get_q::<P>().by(P::F.qty, &5_i64).one().await?;
+   |                                         ^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/reads.rs
+   |
+   | pub struct Then<A, B>(A, B);
+   | --------------------- doesn't satisfy `_: Part`
+   |
+   = note: the following trait bounds were not satisfied:
+           `i64: Fits<i32>`
+           which is required by `morm::__private::Then<(), morm::__private::By<'_, i32, i64>>: morm::__private::Part`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:18:34
+   |
+18 |     c.get_q::<P>().any(P::F.qty, &vec![5_i64]).one().await?;
+   |                    ---           ^^^^^^^^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+   = note: required for `Vec<i64>` to implement `FitsList<i32>`
+note: required by a bound in `morm::reads::<impl GetQ<'c, C, M>>::any`
+  --> $WORKSPACE/crates/morm/src/reads.rs
+   |
+   |     pub fn any<'v: 'c, T, Cap: cap::By, V: FitsList<T> + ?Sized>(
+   |                                            ^^^^^^^^^^^ required by this bound in `morm::reads::<impl GetQ<'c, C, M>>::any`
+
+error[E0599]: the method `one` exists for struct `GetBy<'_, C, P, morm::__private::Then<(), morm::__private::Any_<'_, i32, Vec<i64>>>>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:18:48
+   |
+18 |     c.get_q::<P>().any(P::F.qty, &vec![5_i64]).one().await?;
+   |                                                ^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/reads.rs
+   |
+   | pub struct Then<A, B>(A, B);
+   | --------------------- doesn't satisfy `_: Part`
+   |
+   = note: the following trait bounds were not satisfied:
+           `i64: Fits<i32>`
+           which is required by `morm::__private::Then<(), morm::__private::Any_<'_, i32, Vec<i64>>>: morm::__private::Part`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:19:48
+   |
+19 |     c.select::<P>().filter().qc(P::F.qty, "<", &5_i64).all().fetch().await?;
+   |                              --                ^^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |                              |
+   |                              required by a bound introduced by this call
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `morm::Filter::<'c, C, M, S, P, L>::qc`
+  --> $WORKSPACE/crates/morm/src/reads.rs
+   |
+   |     pub fn qc<'v: 'c, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+   |                                           ^^^^^^^ required by this bound in `Filter::<'c, C, M, S, P, L>::qc`
+
+error[E0599]: the method `all` exists for struct `morm::Filter<'_, C, P, morm::All, morm::__private::Then<(), morm::__private::Qc<'_, i32, i64>>, Unlimited>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:19:56
+   |
+19 |     c.select::<P>().filter().qc(P::F.qty, "<", &5_i64).all().fetch().await?;
+   |                                                        ^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/morm/src/reads.rs
+   |
+   | pub struct Then<A, B>(A, B);
+   | --------------------- doesn't satisfy `_: Part`
+   |
+   = note: the following trait bounds were not satisfied:
+           `i64: Fits<i32>`
+           which is required by `morm::__private::Then<(), morm::__private::Qc<'_, i32, i64>>: morm::__private::Part`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:20:28
+   |
+20 |     c.get_all_by(P::F.qty, &5_i64).all().fetch().await?;
+   |       ----------           ^^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |       |
+   |       required by a bound introduced by this call
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `get_all_by`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn get_all_by<'a, M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+   |                                                     ^^^^^^^ required by this bound in `Conn::get_all_by`
+
+error[E0599]: the method `all` exists for struct `GetAllBy<'_, C, P, i32, qty, i64>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:20:36
+   |
+20 |     c.get_all_by(P::F.qty, &5_i64).all().fetch().await?;
+   |                                    ^^^ method cannot be called on `GetAllBy<'_, C, P, i32, qty, i64>` due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `i64: Fits<i32>`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:21:24
+   |
+21 |     c.get_by(P::F.qty, &5_i64).await?;
+   |       ------           ^^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |       |
+   |       required by a bound introduced by this call
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `get_by`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+   |                                             ^^^^^^^ required by this bound in `Conn::get_by`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:21:5
+   |
+21 |     c.get_by(P::F.qty, &5_i64).await?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `Conn::get_by::{anon_assoc#0}`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+   |                                             ^^^^^^^ required by this bound in `Conn::get_by::{anon_assoc#0}`
+
+error[E0277]: the trait bound `i64: Fits<i32>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:21:32
+   |
+21 |     c.get_by(P::F.qty, &5_i64).await?;
+   |                                ^^^^^ the trait `Fits<i32>` is not implemented for `i64`
+   |
+   = help: `i64` implements trait `Fits<T>`:
+             Fits<&i64>
+             Fits<Option<i128>>
+             Fits<Option<i64>>
+             Fits<i128>
+             Fits<i64>
+note: required by a bound in `Conn::get_by::{anon_assoc#0}`
+  --> $WORKSPACE/crates/morm/src/conn.rs
+   |
+   |     fn get_by<M: Model, T, Cap: cap::By, V: Fits<T> + ?Sized>(
+   |                                             ^^^^^^^ required by this bound in `Conn::get_by::{anon_assoc#0}`
+
+error[E0277]: the trait bound `str: Fits<Timestamp>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:22:44
+   |
+22 |     c.get_where(P::F.at, "> now() - $1", &[&"1 day"]).await?;
+   |                                            ^^^^^^^^ the trait `Fits<Timestamp>` is not implemented for `str`
+   |
+   = help: `str` implements trait `Fits<T>`:
+             Fits<&str>
+             Fits<Box<str>>
+             Fits<Cow<'_, str>>
+             Fits<Option<Box<str>>>
+             Fits<Option<Cow<'_, str>>>
+             Fits<Option<String>>
+             Fits<String>
+   = note: required for `&'static str` to implement `Fits<Timestamp>`
+   = note: required for the cast from `&&'static str` to `&dyn Fits<Timestamp>`
+
+error[E0277]: the trait bound `Vec<i64>: Fits<i64>` is not satisfied
+  --> ui/fail/reads_values_fit_their_fields.rs:23:42
+   |
+23 |     c.get_where(P::F.id, "<> ALL($1)", &[ids]).await?;
+   |                                          ^^^ the trait `Fits<i64>` is not implemented for `Vec<i64>`
+   |
+help: the following other types implement trait `Fits<T>`
+  --> $WORKSPACE/crates/morm/src/query.rs
+   |
+   | /         impl<'__morm_ref, $($lt)* $($p)* $($c)*> $crate::Fits<&'__morm_ref $ty> for $ty
+   | |         where
+   | |             for<'__morm_hr> $ty: $crate::Fits<$ty>,
+   | |___________________________________________________^ `Vec<E>` implements `Fits<&Vec<E>>`
+...
+   |   crate::field_value!(impl<E> Vec<E>);
+   |   ----------------------------------- in this macro invocation
+   |
+  ::: $WORKSPACE/crates/morm/src/encode.rs
+   |
+   |           impl<T, V: Fits<T>, $($gen)*> Fits<Vec<T>> for $value {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<V>` implements `Fits<Vec<T>>`
+...
+   |           impl<T, V: Fits<T>, $($gen)*> Fits<Option<Vec<T>>> for $value {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<V>` implements `Fits<Option<Vec<T>>>`
+...
+   |   fits_list!([] [V], [] Vec<V>, [const N: usize] [V; N]);
+   |   ------------------------------------------------------ in this macro invocation
+   = note: required for the cast from `&Vec<i64>` to `&dyn Fits<i64>`
+   = note: this error originates in the macro `$crate::field_value` which comes from the expansion of the macro `fits_list` (in Nightly builds, run with -Z macro-backtrace for more info)

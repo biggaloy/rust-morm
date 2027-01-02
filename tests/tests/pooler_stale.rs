@@ -792,21 +792,50 @@ async fn with_max_1_a_c2_call_whose_connection_another_call_takes_returns_its_er
          ALTER TYPE p14._morm_retired_0123456789abcdef_st RENAME VALUE 'a' TO '_morm_retired_0123456789abcdef_a'; COMMIT",
     )
     .await;
-    let db = pool_with(1, "wait_timeout = \"1s\"\n").await;
+    let wait_timeout = std::time::Duration::from_secs(5);
+    let db = pool_with(1, "wait_timeout = \"5s\"\n").await;
     // Another call's statement, longer than wait_timeout, waits for the
-    // connection the C2 call gives back.
+    // connection the C2 call gives back. Two locks held by this test put
+    // both where they must be, however slow the machine: the C2 call's first
+    // run waits on 1401, which is given back once the other call waits for
+    // the connection, and the other call's statement on 1402, which is given
+    // back once the C2 call has returned.
+    simple_rows(
+        &direct,
+        "SELECT pg_advisory_lock(1401), pg_advisory_lock(1402)",
+    )
+    .await;
+    let until = async |there: fn(&morm::PoolStats) -> bool| {
+        while !there(&db.pool_stats()) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
     let start = std::time::Instant::now();
-    let (c2, other) = tokio::join!(qt(&db, "SELECT p14.f_declare('a')", &[]), async {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        session::rows(&db, "SELECT pg_sleep(2)").await
-    });
+    let (c2, other, ()) = tokio::join!(
+        async {
+            let f = "SELECT p14.f_declare('a') FROM pg_advisory_xact_lock(1401)";
+            let r = qt(&db, f, &[]).await;
+            let took = start.elapsed();
+            simple_rows(&direct, "SELECT pg_advisory_unlock(1402)").await;
+            (r, took)
+        },
+        async {
+            until(|s| s.busy == 1).await;
+            session::rows(&db, "SELECT pg_advisory_xact_lock(1402)").await
+        },
+        async {
+            until(|s| s.waiting == 1).await;
+            simple_rows(&direct, "SELECT pg_advisory_unlock(1401)").await;
+        }
+    );
+    let (c2, took) = c2;
     let e = c2.unwrap_err();
     assert_eq!(
         pg_code(&e).as_deref(),
         Some("22P02"),
         "the original error: {e:?}"
     );
-    assert!(start.elapsed() >= std::time::Duration::from_secs(1));
+    assert!(took >= wait_timeout, "{took:?}");
     other.unwrap();
     assert_eq!(
         db.pool_stats().cool_down_entries,

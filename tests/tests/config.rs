@@ -1276,6 +1276,86 @@ async fn connect_connect_as_and_connect_to_open_their_profile_with_options() {
 // ---------------------------------------------------------------------------
 // T-0323: sslmode defaults to require, over TCP only.
 
+/// A `String` on a column that isn't `text` by the time it's read.
+#[cfg(feature = "tls")]
+#[morm::model(table = "morm_tls_tagged")]
+pub struct TlsTagged {
+    #[col(pk)]
+    pub id: i64,
+    pub tag: String,
+}
+
+// Behind a pooler with the caches off, a read whose column's type changed is
+// an error naming the column over TLS too, whatever the number of rows,
+// where morm follows the driver's messages inside the encrypted stream; the
+// next call gets a new connection. The name of a statement morm describes is
+// taken out inside it too, with the caches off and on.
+// covers: T-0350, R-0716
+#[cfg(feature = "tls")]
+#[tokio::test]
+async fn with_tls_and_the_caches_off_a_changed_column_is_an_error() {
+    use morm::Conn;
+    let mut s = scene().await;
+    let e = endpoints();
+    server_ssl(true).await;
+    let admin = connect().await;
+    for rows in [5, 20_000] {
+        let sql = format!(
+            "CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
+             DROP TABLE IF EXISTS morm_tls_tagged;
+             CREATE TABLE morm_tls_tagged (id int8 PRIMARY KEY, tag text NOT NULL);
+             INSERT INTO morm_tls_tagged SELECT i, 'a' FROM generate_series(1, {rows}) i"
+        );
+        simple_rows(&admin, &sql).await;
+        s.file(&format!(
+            "{}pooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = 1\nstatement_cache = 0\n\
+             shape_cache = 0\n",
+            tcp(e, "")
+        ));
+        let db = Db::connect().await.unwrap();
+        assert!(ssl(&db).await);
+        let read = async || {
+            let all = db.select::<TlsTagged>().filter().order().all().fetch();
+            tokio::time::timeout(morm_tests::binary::BOUND, all)
+                .await
+                .expect("the read hung")
+        };
+        assert_eq!(read().await.unwrap().len(), rows);
+        simple_rows(
+            &admin,
+            "ALTER TABLE morm_tls_tagged ALTER tag TYPE public.citext",
+        )
+        .await;
+        for _ in 0..2 {
+            match read().await {
+                Err(Error::SchemaMismatch(found)) => {
+                    assert_eq!(found[0].column.as_deref(), Some("tag"));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        let raw = morm_tests::session::rows(&db, "SELECT tag FROM morm_tls_tagged").await;
+        assert_eq!(raw.unwrap().len(), rows);
+        assert!(ssl(&db).await);
+        // What morm describes has no name there, its own text's included.
+        let named = "SELECT count(*) FROM pg_prepared_statements";
+        assert_eq!(morm_tests::session::one(&db, named).await, "0");
+        db.close().await;
+        s.file(&format!(
+            "{}pooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = 1\n",
+            tcp(e, "")
+        ));
+        let db = Db::connect().await.unwrap();
+        assert!(ssl(&db).await);
+        let ids = morm_tests::session::rows(&db, "SELECT id FROM morm_tls_tagged").await;
+        assert_eq!(ids.unwrap().len(), rows);
+        assert_eq!(morm_tests::session::one(&db, named).await, "0");
+        db.close().await;
+    }
+    simple_rows(&admin, "DROP TABLE morm_tls_tagged").await;
+    server_ssl(false).await;
+}
+
 // covers: T-0323, R-1277, R-0048, R-0072
 #[cfg(feature = "tls")]
 #[tokio::test]

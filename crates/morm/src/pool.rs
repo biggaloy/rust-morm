@@ -68,6 +68,11 @@ pub(crate) struct Slot {
     _entry: TaskEntry,
     /// Its two statement caches and shape table (R-0703, R-0707).
     pub(crate) caches: crate::exec::Caches,
+    /// What its messages go by way of, behind a pooler (R-0716).
+    pub(crate) wire: Option<Arc<crate::wire::Wire>>,
+    /// The driver's lookup statements on it, behind a pooler with the caches
+    /// off.
+    pub(crate) types: crate::lookup::Types,
     /// What the stale-session machine keeps for it: when it opened, what
     /// it opened under, and the two generations it last saw (R-1270).
     pub(crate) stale: ConnState,
@@ -261,7 +266,9 @@ impl Manager {
             tcp: link.tcp,
             peer: link.peer,
             watch: link.watch,
+            wire: link.wire,
             caches: crate::exec::Caches::new(self.caches.0, self.caches.1),
+            types: crate::lookup::Types::default(),
             stale: self.machine.conn_state(under),
             open_read,
             queries: 0,
@@ -496,11 +503,12 @@ impl Pool {
     /// The pool with its settings checked and no connection open.
     pub(crate) fn build(opened: Opened, config: Arc<Config>, rule: Option<Rule>) -> Result<Pool> {
         let limits = limits(&opened)?;
-        let connector =
-            Connector::new(opened.connection.clone())?.waiting_up_to(opened.pool.wait_timeout);
         let settings = &opened.pool;
         let pooled = opened.connection.pooler == Pooler::Transaction;
         let caches_on = settings.statement_cache > 0 || settings.shape_cache > 0;
+        let connector = Connector::new(opened.connection.clone())?
+            .waiting_up_to(opened.pool.wait_timeout)
+            .watching(pooled);
         let machine = Arc::new(Machine::new(stale::Cfg {
             pooled,
             marker: pooled && caches_on,
@@ -1598,6 +1606,10 @@ impl Pooled<'_> {
 impl crate::exec::Hand for Pooled<'_> {
     fn slot(&mut self) -> &mut Slot {
         self.object.as_mut().expect("held until drop")
+    }
+
+    fn has_slot(&self) -> bool {
+        self.object.is_some()
     }
 
     fn object(&mut self) -> &mut Object<Manager> {

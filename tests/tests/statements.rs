@@ -99,11 +99,13 @@ async fn q<P: Params + ?Sized>(
     session::query(db, sql, params, cache).await
 }
 
-/// The statements prepared on the pool's one connection.
+/// The statements prepared on the pool's one connection, this query's own,
+/// closed once it has run, aside.
 async fn prepared(db: &Db) -> Vec<String> {
     session::rows(
         db,
-        "SELECT statement FROM pg_prepared_statements ORDER BY statement",
+        "SELECT statement FROM pg_prepared_statements \
+         WHERE statement NOT LIKE '%pg_prepared_statements%' ORDER BY statement",
     )
     .await
     .unwrap()
@@ -169,7 +171,8 @@ async fn under_random_and_repeated_shapes_fixed_statements_stay_cached_and_stale
     for rows in Gate::new(s.client().await).together(4, all).await {
         let row = &rows.unwrap()[0];
         let (fixed, total): (i64, i64) = (row.get(0), row.get(1));
-        assert!(fixed <= 1 && total <= 1 + 6, "{fixed} {total}");
+        // One more: this query's own, closed once it has run.
+        assert!(fixed <= 1 && total <= 1 + 6 + 1, "{fixed} {total}");
     }
     // A change to the table's result type: the cached statement gets 0A000
     // and recovers, outside a transaction, with no error to the caller.

@@ -106,6 +106,16 @@ pub enum Error {
         /// The call that refused it, such as `"get_by"`.
         call: &'static str,
     },
+    /// A call was written wrong and refused before anything was sent: a
+    /// `.q()` fragment that can't be read, `Alias::read` on a row without the
+    /// prefix's columns, `None` as a key value, or a negative limit (owner
+    /// decision, "Step 15's fix round 1 question").
+    InvalidQuery {
+        /// The call that refused it, such as `"by"` or `"limit"`.
+        call: &'static str,
+        /// What's wrong, and the form to write instead.
+        message: Cow<'static, str>,
+    },
     /// A keyset page's order can't be paged on.
     InvalidOrder,
     /// A keyset page's cursor isn't one this query made.
@@ -209,6 +219,7 @@ impl fmt::Display for Error {
                 "`{call}` binds one value, so it can't take `morm::List`; a list belongs only \
                  in a `get_where` or `delete_where` comp"
             ),
+            Error::InvalidQuery { call, message } => write!(f, "`{call}`: {message}"),
             Error::InvalidOrder => f.write_str("this order can't be paged on"),
             Error::InvalidCursor => f.write_str("the cursor isn't one this query made"),
             Error::Decimal { field } => {
@@ -451,6 +462,13 @@ mod tests {
                 Error::ListOutsideComp { call: "get_by" },
                 "`get_by` binds one value, so it can't take `morm::List`; a list belongs only \
                  in a `get_where` or `delete_where` comp",
+            ),
+            (
+                Error::InvalidQuery {
+                    call: "limit",
+                    message: "`.limit(-1)`: a limit can't be negative".into(),
+                },
+                "`limit`: `.limit(-1)`: a limit can't be negative",
             ),
             (
                 Error::Forbidden { field: None },
