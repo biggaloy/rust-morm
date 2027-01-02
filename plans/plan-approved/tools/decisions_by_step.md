@@ -1034,7 +1034,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix 4 (2027-01-02) (IDs here: R-0593, R-0595, R-0949)
 - in text: Step 32's focused check 5 (2027-01-02) (names the step)
 - in text: Step 32's fix 5 (2027-01-02) (IDs here: R-0593)
-- in text: Step 32's focused check 6 (2027-01-02) (names the step; spans: 0 here)
+- in text: Step 32's focused check 6 (2027-01-02) (names the step)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
