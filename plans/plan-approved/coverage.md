@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1316 requirements, 352 test obligations.
+Totals: 1317 requirements, 353 test obligations.
 
 ## Requirements
 
@@ -1326,6 +1326,7 @@ Totals: 1316 requirements, 352 test obligations.
 | R-1314 | code | 15 | 0 | - **Behind a pooler with the caches off, a column of a type that isn't built in is read fr… |
 | R-1315 | code | 31 | 0 | - **Accepted findings.** `morm.toml`'s `[lint]` table holds `accept`, a list of finding ke… |
 | R-1316 | code | 20 | 0 | - **Raw SQL in a transaction behind a pooler with the caches off** runs in that transactio… |
+| R-1317 | code | 15 | 0 | - **Behind a pooler, every run of a cached statement is read by its own result's columns.*… |
 
 ## Test obligations
 
@@ -1683,3 +1684,4 @@ Totals: 1316 requirements, 352 test obligations.
 | T-0350 | integration | 15 | **No unnamed run hangs or is misled when a type isn't what the binary knows, on Postgres 1… |
 | T-0351 | integration | 20 | **An unnamed run inside a transaction behind a caches-off pooler, in the `pooler` job:** t… |
 | T-0352 | integration | 15 | **A statement that may have committed runs once, on Postgres 15–18 and in the `pooler` job:*… |
+| T-0353 | integration | 15 | **A result is never read by an old type, on Postgres 15–18 and in the `pooler` job:** straig… |

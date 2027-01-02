@@ -208,9 +208,15 @@ What a statement costs on an open connection, in round trips:
 | A list's first two uses on a connection, the first use of a fixed read such as `get`, and every `.custom_plan()` | 2 | 1 |
 | Raw SQL that isn't cached | 2 | 4 |
 | `CALL` | 2 | 4 |
+| `FETCH` and SQL `EXECUTE`, which are never cached | 2 | 4 |
 | The first time a connection meets a type that isn't built in | a few more | a few more, raw SQL only |
 
-The extra round trip of an uncached run describes it: the driver learns every result type from it before any row arrives. Behind a pooler it leaves nothing there, so raw SQL, however many different texts you send, takes none of PgBouncer's `max_prepared_statements` from your cached reads. If a column's type changes between the two, morm does both once more straight to Postgres. Behind a pooler it reads the rows by their new type, or, when that type isn't built in and the connection has never met it, returns `Error::SchemaMismatch`, which says that a write may have taken effect: run a read again, and check a write first.
+The extra round trip of an uncached run describes it: the driver learns every result type from it before any row arrives. Behind a pooler it leaves nothing there, so raw SQL, however many different texts you send, takes none of PgBouncer's `max_prepared_statements` from your cached reads. If a column's type changes between the two, morm does both once more straight to Postgres. Behind a pooler it reads the rows by their new type.
+
+> **After a column's type changes, raw SQL returns the new type at once.** morm reads every result by the columns that run really returned, cached or not, so you never get a value read by an old type. If your code asks for the old Rust type, as with `row.get::<_, f64>` on a column that is now `bigint`, you get an error, not a number. The same goes for a model's `f64` field: every read is an error until a build with the new type runs.
+>
+> - **What to do:** deploy the build that reads the new type together with the migration, or cast in the SQL (`v::float8`) so the result's type doesn't move.
+> - **Very large results:** behind a pooler, if a column changes to a type the connection has never seen, such as a new enum, and the result is over 16 MB, that one call returns `Error::SchemaChanged`, as it does when the new type is dropped again in that moment. The next call works. **A write may already have taken effect, so check before you repeat it.**
 
 > **`CALL`, `DO` and utility statements are never run again after an error.** When a schema change makes a statement fail, morm runs it once more where it can, because Postgres undid the failed one. A procedure or a `DO` block can `COMMIT` and then fail, and so can a utility such as `VACUUM` or `CREATE INDEX CONCURRENTLY`, so morm returns their error as it is. Straight to Postgres it first closes a connection whose session was stale, so the next call gets a new one.
 >

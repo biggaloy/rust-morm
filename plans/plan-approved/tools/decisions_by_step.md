@@ -644,7 +644,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Owner answers (2027-01-01) (names the step)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1314, T-0350)
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
-- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314, T-0350, T-0352)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314, R-1317, T-0350, T-0352)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (IDs here: R-1309)
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: T-0350)
