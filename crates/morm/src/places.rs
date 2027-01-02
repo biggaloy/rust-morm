@@ -239,6 +239,10 @@ impl<T> Places<T> {
         self.counts.freed.notify_one();
     }
 
+    pub(crate) fn max(&self) -> usize {
+        lock(&self.counts.state).max
+    }
+
     /// Gives no more places, nor opens a socket in one: a call waiting for
     /// one gets `PoolClosed` (R-1304). Each server process counts from now
     /// until it has ended, `wait_timeout` at the latest, but with

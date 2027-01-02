@@ -521,16 +521,17 @@ pub(crate) struct Pool {
     opened: Opened,
     /// The config it was opened from, for `db.pool(name)`.
     config: Arc<Config>,
-    /// `min` and `max` as the pool runs them: `"auto"` worked out, and
-    /// lowered to the budget.
+    /// `min` and `max` as the pool started with them: `"auto"` worked out,
+    /// and lowered to the budget.
     limits: (u32, u32),
     rule: Option<Rule>,
     /// Its part of the connection budget, which comes back once it has
     /// closed and its server processes have ended (R-0650). Taken out as the
     /// pool closes.
     share: Mutex<Option<Share>>,
-    /// The idle-shrinking task, stopped when the pool closes.
-    reaper: Option<tokio::task::AbortHandle>,
+    /// The idle-shrinking task, and the one that raises `max`, if it has
+    /// one, stopped when the pool closes.
+    tasks: Vec<tokio::task::AbortHandle>,
     /// What the pool shares with its held connections, which don't borrow
     /// it.
     shared: Arc<Shared>,
@@ -618,6 +619,15 @@ fn max_holds(setting: AutoCount, max: u32) -> usize {
     }
 }
 
+/// Has the pool run with `max`, already counted against the budget.
+fn resize(deadpool: &managed::Pool<Manager>, shared: &Shared, holds: AutoCount, max: u32) {
+    shared
+        .max_holds
+        .store(max_holds(holds, max), Ordering::Relaxed);
+    deadpool.manager().places.resize(max as usize);
+    deadpool.resize(max as usize);
+}
+
 impl Pool {
     /// Opens a pool: checks its settings, opens its first connection, reads
     /// the server's connection budget, lowers `min` and `max` to it, and
@@ -687,7 +697,7 @@ impl Pool {
             limits,
             rule,
             share: Mutex::new(None),
-            reaper: None,
+            tasks: Vec::new(),
             shared,
         })
     }
@@ -720,12 +730,13 @@ impl Pool {
             };
             machine.arrive(ticket, Some(&read));
         }
-        let (min, max) = if self.opened.connection.pooler == Pooler::Transaction {
+        let Fitted { min, max, more } = if self.opened.connection.pooler == Pooler::Transaction {
             // No startup adjustment: max was set explicitly (R-0675).
             let (zone, strings) = read_zone(first.client()).await?;
             check_zone(&zone, &self.opened)?;
             check_strings(&strings, &self.opened)?;
-            self.limits
+            let (min, max) = self.limits;
+            Fitted { min, max, more: 0 }
         } else {
             let server = Server::read(first.client()).await?;
             check_zone(&server.zone, &self.opened)?;
@@ -735,12 +746,15 @@ impl Pool {
             fit_waiting(id, &server, &self.opened, min, max, places::after(waits)).await?
         };
         self.limits = (min, max);
-        self.shared.max_holds.store(
-            max_holds(self.opened.pool.max_holds, max),
-            Ordering::Relaxed,
+        resize(
+            &self.deadpool,
+            &self.shared,
+            self.opened.pool.max_holds,
+            max,
         );
-        self.deadpool.manager().places.resize(max as usize);
-        self.deadpool.resize(max as usize);
+        if more > 0 {
+            self.tasks.push(self.spawn_grower(more));
+        }
         // The warm start: min connections, the first among them, opened at
         // once. min isn't a floor: idle ones close later (R-0638).
         let mut opening = Vec::with_capacity(min as usize);
@@ -762,8 +776,37 @@ impl Pool {
         if let Some(e) = failed {
             return Err(e);
         }
-        self.reaper = Some(self.spawn_reaper());
+        self.tasks.push(self.spawn_reaper());
         Ok(self)
+    }
+
+    /// Starts the task that raises `max` by up to `more` as the logins the
+    /// pool was sized beside turn out to be elsewhere, or end. It's done
+    /// once the last of them has, or the pool closes.
+    fn spawn_grower(&self, mut more: u32) -> tokio::task::AbortHandle {
+        let id = self.with_share(|share| share.id).expect("it's open");
+        let (weak, shared) = (self.deadpool.weak(), Arc::clone(&self.shared));
+        let holds = self.opened.pool.max_holds;
+        tokio::spawn(async move {
+            loop {
+                let back = EXTRAS_BACK.notified();
+                let mut back = std::pin::pin!(back);
+                back.as_mut().enable();
+                let (max, done) = grow(&mut shares(), id, &mut more);
+                if let Some(max) = max {
+                    let Some(pool) = weak.upgrade() else { return };
+                    resize(&pool, &shared, holds, max);
+                }
+                if done {
+                    return;
+                }
+                match first_back() {
+                    Some(first) => drop(tokio::time::timeout_at(first, back).await),
+                    None => back.await,
+                }
+            }
+        })
+        .abort_handle()
     }
 
     /// Starts the task that closes idle connections: after `idle_timeout`
@@ -807,8 +850,8 @@ impl Pool {
     /// processes, which keep its part of the budget until they end.
     pub(crate) async fn close(&self) {
         self.shared.closing.store(true, Ordering::Release);
-        if let Some(reaper) = &self.reaper {
-            reaper.abort();
+        for task in &self.tasks {
+            task.abort();
         }
         let deadline = Instant::now() + self.opened.pool.shutdown_timeout;
         loop {
@@ -916,7 +959,7 @@ impl Pool {
 
     /// `min` and `max` as it runs them.
     pub(crate) fn limits(&self) -> (u32, u32) {
-        self.limits
+        (self.limits.0, self.deadpool.manager().places.max() as u32)
     }
 
     /// The connections opened since the last call, at most the last
@@ -993,8 +1036,8 @@ impl Drop for Pool {
     /// from now (owner decisions, step 11's S11-8 and question 11 on #49).
     /// A hold goes on, and so does the share until its process has ended.
     fn drop(&mut self) {
-        if let Some(reaper) = self.reaper.take() {
-            reaper.abort();
+        for task in &self.tasks {
+            task.abort();
         }
         // Drops the idle connections; dropping a client closes it.
         self.deadpool.close();
@@ -1496,15 +1539,16 @@ impl Entry {
 /// budget for one more, and some of what's taken there goes by itself, as a
 /// closed pool's processes and an old connection beside its replacement end.
 /// Login is what tells which server a pool reaches, so each of them is asked.
-/// A closed pool that never logged in may be on one whose budget isn't known,
-/// so its process is waited for whatever the room.
+/// A closed pool that never logged in may be on any of them, so it counts on
+/// each. It isn't waited for with no full one: then a server that never
+/// answers would hold up every start in the process (P49-16).
 ///
 /// A pool that waits here has nothing open and nothing counted, so no pool
 /// waits for it, and it waits for no pool that starts: two can't wait for each
 /// other, however small the budget.
 fn start_waits(shares: &[Entry]) -> bool {
     shares.iter().any(|full| match full.server {
-        None => full.closing.is_some(),
+        None => false,
         Some(server) => {
             used_on(shares, server) >= full.budget
                 && shares
@@ -1661,10 +1705,8 @@ impl Drop for Share {
 /// warning that says so; at most one pool per server may, and a further one
 /// is refused with `Error::Config` (owner decision, step 11's question 1).
 /// Of pools that start at once, each leaves the others the 1 connection they
-/// have open, and the last ones sized may find nothing left. One still in its
-/// login may be on another server, so when its 1 would lower this pool's
-/// `max`, this pool waits for that login. The login waits for no pool, so two
-/// can't wait for each other.
+/// have open, and the last ones sized may find nothing left. No pool waits
+/// for one that starts, so two can't wait for each other.
 ///
 /// A pool that would find nothing left only because of momentary extras
 /// open now waits for them to be given back, each once the connection it
@@ -1674,8 +1716,7 @@ impl Drop for Share {
 /// same for the share of a pool that has closed, which comes back once its
 /// server processes have ended, when that share would lower its `max`: a
 /// pool closed and opened again isn't left small for good by one slow exit
-/// (P49-4). Past `deadline` it's sized with what is still taken counted, a
-/// login that isn't done too.
+/// (P49-4). Past `deadline` it's sized with what is still taken counted.
 async fn fit_waiting(
     id: u64,
     server: &Server,
@@ -1683,7 +1724,7 @@ async fn fit_waiting(
     min: u32,
     max: u32,
     deadline: tokio::time::Instant,
-) -> Result<(u32, u32)> {
+) -> Result<Fitted> {
     loop {
         // Registered before the look at the table, so an extra given back
         // between the two still wakes it.
@@ -1702,7 +1743,7 @@ async fn fit_waiting(
 /// One look at the budget table: the pool's `min` and `max`, or, with
 /// `may_wait`, `None` when it would find nothing left only because of
 /// momentary extras open now, or less than its `max` while a closed pool's
-/// share is still to come back or another pool is in its first login.
+/// share is still to come back.
 fn fit_or_wait(
     id: u64,
     server: &Server,
@@ -1710,7 +1751,7 @@ fn fit_or_wait(
     min: u32,
     max: u32,
     may_wait: bool,
-) -> Result<Option<(u32, u32)>> {
+) -> Result<Option<Fitted>> {
     let name = opened.name.as_deref();
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
@@ -1754,19 +1795,31 @@ fn fit_or_wait(
             .any(|e| e.closing.is_some() && e.over.is_some());
     // What the others that start leave it, beside the connection it has.
     let room = left.saturating_sub(starting);
-    // One that may turn out to be elsewhere would lower `max` for nothing.
-    let learns = left.saturating_sub(starting - learning) > room;
-    if may_wait && room < max && (left_then > left || over_closing || learns) {
+    // Those that haven't said which server they reached may be elsewhere. It's
+    // sized with each of them taken, at once, and gets them back in `grow`:
+    // waiting would have one that never answers hold up this pool (P49-17).
+    // Only with nothing left is one cut off in its login waited for too.
+    let cut_off = taken(&|e| e.server.is_none() && e.closing.is_some());
+    let comes_back = left_then > left && (left == 0 || closing > cut_off);
+    if may_wait && room < max && (comes_back || over_closing) {
         return Ok(None);
     }
     // Every pool needs a connection, so one with nothing left keeps 1.
     let new_max = max.min(room).max(1);
     let new_min = min.min(new_max);
+    let over = left == 0;
+    // What it gets back if they all turn out to be elsewhere.
+    let more = if over {
+        0
+    } else {
+        let elsewhere = left + cut_off;
+        max.min(elsewhere.saturating_sub(starting - learning))
+            .saturating_sub(new_max)
+    };
     let pool = match name {
         Some(name) => format!("pool `{name}`"),
         None => "pool".to_owned(),
     };
-    let over = left == 0;
     let mut why = format!(
         "max_connections={}, reserved={}, margin={}",
         budget.max_connections, budget.reserved, budget.margin
@@ -1805,8 +1858,14 @@ fn fit_or_wait(
         });
     }
     if new_max < max {
+        let back = if more > 0 {
+            let all = new_max + more;
+            format!(", up to {all} once the other pools' logins are done")
+        } else {
+            String::new()
+        };
         morm_core::warn::warn(format_args!(
-            "{pool} max {max} lowered to {new_max} ({why})"
+            "{pool} max {max} lowered to {new_max}{back} ({why})"
         ));
     }
     if new_min < min {
@@ -1829,7 +1888,41 @@ fn fit_or_wait(
         Some(name) => format!("pool `{name}`"),
         None => "a pool with no name".to_owned(),
     });
-    Ok(Some((new_min, new_max)))
+    Ok(Some(Fitted {
+        min: new_min,
+        max: new_max,
+        more,
+    }))
+}
+
+/// A pool's size from [`fit_or_wait`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fitted {
+    min: u32,
+    max: u32,
+    /// How much more its `max` may become once the logins it was sized
+    /// beside are elsewhere or have ended: [`grow`]'s.
+    more: u32,
+}
+
+/// One look for the places the pool `id` was sized without, `more` of them,
+/// because other pools' logins may have been on its server: takes those its
+/// server's budget has room for now. Its new `max` if it took any, and
+/// whether it's done: it has them all, or the pool has closed, or every login
+/// has said where it is or has ended, and nothing else that is taken there
+/// goes by itself.
+fn grow(shares: &mut [Entry], id: u64, more: &mut u32) -> (Option<u32>, bool) {
+    let me = shares.iter().find(|e| e.id == id && e.closing.is_none());
+    let Some((me, server)) = me.and_then(|me| Some((me, me.server?))) else {
+        return (None, true);
+    };
+    let room = me.budget.saturating_sub(used_on(shares, server)).min(*more);
+    let goes = |e: &Entry| e.server.is_none() || e.closing.is_some() || e.extras > 0;
+    let waits = shares.iter().any(|e| e.on(server) && goes(e));
+    *more -= room;
+    let me = shares.iter_mut().find(|e| e.id == id).expect("found");
+    me.max += room;
+    ((room > 0).then_some(me.max), *more == 0 || !waits)
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -2101,7 +2194,7 @@ mod tests {
         let share = starts(server);
         let opened = named(name, opened);
         let fitted = super::fit_or_wait(share.id, server, &opened, min, max, may_wait)?;
-        Ok(fitted.map(|(min, max)| (min, max, share)))
+        Ok(fitted.map(|f| (f.min, f.max, share)))
     }
 
     fn fit(
@@ -2125,7 +2218,7 @@ mod tests {
         let opened = named(name, opened);
         let deadline = places::after(opened.pool.wait_timeout);
         let fitted = super::fit_waiting(share.id, server, &opened, min, max, deadline);
-        let (min, max) = fitted.await?;
+        let Fitted { min, max, .. } = fitted.await?;
         Ok((min, max, share))
     }
 
@@ -2216,12 +2309,13 @@ mod tests {
         let (a, b) = (starts(&one), starts(&one));
         let size = |share: &Share, n: &str, server| {
             super::fit_or_wait(share.id, server, &name(n), 1, 4, true)
+                .map(|fitted| fitted.map(|f| (f.min, f.max, f.more)))
         };
         let capture = morm_core::warn::Capture::start();
         // Neither waits for the other.
-        assert_eq!(size(&a, "a", &one).unwrap(), Some((1, 3)));
+        assert_eq!(size(&a, "a", &one).unwrap(), Some((1, 3, 0)));
         assert!(!a.take_extra(), "b has the fourth");
-        assert_eq!(size(&b, "b", &one).unwrap(), Some((1, 1)));
+        assert_eq!(size(&b, "b", &one).unwrap(), Some((1, 1, 0)));
         let why = "max_connections=12, reserved=3, margin=5";
         assert_eq!(
             capture.finish(),
@@ -2240,8 +2334,8 @@ mod tests {
         let two = server(0x7e57_000a, false, 9);
         let (a, b, c) = (starts(&two), starts(&two), starts(&two));
         let capture = morm_core::warn::Capture::start();
-        assert_eq!(size(&a, "a", &two).unwrap(), Some((1, 1)));
-        assert_eq!(size(&b, "b", &two).unwrap(), Some((1, 1)));
+        assert_eq!(size(&a, "a", &two).unwrap(), Some((1, 1, 0)));
+        assert_eq!(size(&b, "b", &two).unwrap(), Some((1, 1, 0)));
         assert!(size(&c, "c", &two).is_err());
         let warnings = capture.finish();
         assert_eq!(warnings.len(), 3, "{warnings:?}");
@@ -2310,6 +2404,10 @@ mod tests {
         };
         let live = |max| entry(Some(id(1)), max, 4);
         let start = || entry(None, 1, 0);
+        let cut_off = || Entry {
+            server: None,
+            ..closing(1)
+        };
         for (waits, shares) in [
             (false, vec![]),
             // Full, and a closed pool's share or an extra goes by itself.
@@ -2318,18 +2416,15 @@ mod tests {
             (true, vec![extra(3)]),
             // A pool that has still to log in may be on that server.
             (true, vec![closing(3), start()]),
-            // One that closed before it logged in.
-            (
-                true,
-                vec![Entry {
-                    server: None,
-                    ..closing(1)
-                }],
-            ),
+            // So may one that closed before it logged in.
+            (true, vec![live(3), cut_off()]),
             // There is room.
             (false, vec![closing(3)]),
+            (false, vec![live(2), cut_off()]),
             (false, vec![extra(2)]),
             (false, vec![closing(2), start()]),
+            // No server is known to be full, however many closed so.
+            (false, vec![cut_off(), cut_off(), cut_off()]),
             // Nothing goes by itself, a pool that starts neither: that one
             // over the budget, or refused, once its server is known.
             (false, vec![live(4)]),
