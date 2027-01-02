@@ -8,10 +8,11 @@
 
 use std::time::Duration;
 
+use morm::__private::StaleClock;
 use morm::convert::Free;
 use morm::{Cache, Conn, Db, Error, Params};
 use morm_tests::scene::{Scene, scene};
-use morm_tests::session::{self, text};
+use morm_tests::session::{self, last_ms, stop_clock, text, window_ends};
 use tokio_postgres::Client;
 
 /// The languages each case runs in: the server's default, and German.
@@ -697,14 +698,16 @@ async fn an_epoch_replaces_each_old_connection_once_and_then_returns_the_error_u
     // Stored text holding _morm_retired_x: each connection open at the
     // epoch's start is replaced once; its run on the new connection fails
     // too, so nothing is requested.
+    let clock = stop_clock(&db);
     round().await;
     let stats = db.pool_stats();
     assert_eq!(stats.stale_replacements, 4, "{stats:?}");
     assert_eq!(stats.pool_actions_taken, 0, "{stats:?}");
     assert_eq!(stats.size, 4, "slots never pass max");
-    // Within that epoch, the next calls return the 22P02 at once, with no
-    // connection opened.
+    // Within that epoch, to its last millisecond, the next calls return the
+    // 22P02 at once, with no connection opened.
     round().await;
+    last_ms(&clock, Duration::from_secs(1));
     round().await;
     assert_eq!(
         db.pool_stats().stale_replacements,
@@ -713,11 +716,13 @@ async fn an_epoch_replaces_each_old_connection_once_and_then_returns_the_error_u
     );
     // Once the epoch ends, the connections opened before the next epoch's
     // start are old in it.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    window_ends(&clock);
     round().await;
     assert_eq!(db.pool_stats().stale_replacements, 8);
     // A raised <n>, as a migration's tx step raises it, read at the next
-    // failure, starts a new epoch at once, inside the old one's life.
+    // failure, starts a new epoch at once, inside the old one's life: a
+    // millisecond on, so the connections opened in that one are older.
+    clock.advance(Duration::from_millis(1));
     s.sql(RESET).await;
     let epochs = db.pool_stats().stale_epochs;
     round().await;
@@ -749,14 +754,18 @@ async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_
     )
     .await;
     swap(&changer, true, true, false).await;
+    let clock = stop_clock(&db);
     let e = call(&db, f).await.unwrap_err();
     assert!(
         matches!(&e, Error::Postgres(pg) if pg.code().unwrap().code() == "22P02"),
         "{e:?}"
     );
-    let replaced = db.pool_stats().stale_replacements;
+    let before = db.pool_stats();
+    last_ms(&clock, Duration::from_secs(1));
     call(&db, f).await.unwrap_err();
-    assert_eq!(db.pool_stats().stale_replacements, replaced);
+    let stats = db.pool_stats();
+    assert_eq!(stats.stale_replacements, before.stale_replacements);
+    assert_eq!(stats.stale_epochs, before.stale_epochs, "the same epoch");
     morm_tests::simple_rows(
         &admin,
         &format!("ALTER DATABASE {} ALLOW_CONNECTIONS true", s.name),
@@ -765,7 +774,7 @@ async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_
     let _ = user;
     // With connections allowed again, once the epoch ends, the next call's
     // connection is replaced and the call succeeds.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    window_ends(&clock);
     assert_eq!(call(&db, f).await.unwrap(), "a");
 }
 
@@ -832,10 +841,12 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
                 assert_eq!(code(&e.unwrap_err()).as_deref(), Some("22P02"), "{case}");
             }
         };
+        let clock = stop_clock(&db);
         round().await;
         assert_eq!(db.pool_stats().stale_replacements, 4, "{case}");
         assert!(backends(&s).await <= 4, "{case}");
         round().await;
+        last_ms(&clock, Duration::from_secs(1));
         round().await;
         assert_eq!(
             db.pool_stats().stale_replacements,
@@ -843,7 +854,7 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
             "{case}: the next calls in that epoch return it at once"
         );
         assert!(backends(&s).await <= 4, "{case}");
-        tokio::time::sleep(Duration::from_millis(1100)).await;
+        window_ends(&clock);
         round().await;
         assert_eq!(
             db.pool_stats().stale_replacements,
@@ -890,17 +901,24 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
             }
         })
     };
-    let r = futures_util::future::join_all(
-        texts.iter().map(|t| q(&db, t, &(Free("_MORM_RETIRED_X"),))),
-    )
-    .await;
+    // Twice: as the epoch starts, and in its last millisecond.
+    let clock = stop_clock(&db);
+    for in_last_ms in [false, true] {
+        if in_last_ms {
+            last_ms(&clock, Duration::from_secs(60));
+        }
+        let r = futures_util::future::join_all(
+            texts.iter().map(|t| q(&db, t, &(Free("_MORM_RETIRED_X"),))),
+        )
+        .await;
+        assert!(r.iter().all(Result::is_err));
+        assert_eq!(
+            db.pool_stats().stale_replacements,
+            4,
+            "as for one statement: each old connection once"
+        );
+    }
     watch.abort();
-    assert!(r.iter().all(Result::is_err));
-    assert_eq!(
-        db.pool_stats().stale_replacements,
-        4,
-        "as for one statement: each old connection once"
-    );
     assert!(
         peak.load(std::sync::atomic::Ordering::SeqCst) <= 5,
         "never past max + 1"
@@ -1002,17 +1020,25 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
         "{F_BAD}; {F_SLOW_EXIT}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
     ))
     .await;
-    let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"5s\"\n").await;
+    let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n").await;
     warm(&db, 4, "SELECT slow_exit(400)").await;
     let authorized = format!("connection authorized: user={role} database={}", s.name);
     let (r0, a0) = (logged(&refused), logged(&authorized));
     // Four calls on four connections, failing 0.4 s apart, all inside the
-    // epoch the first starts, with room for a slow runner (fix round 2: at
-    // 2 s, one on CI fell into the next epoch).
+    // epoch the first starts, on the stopped clock, which moves to that
+    // epoch's last millisecond once it has started.
+    let clock = stop_clock(&db);
     let texts: Vec<String> = (0..4)
         .map(|k| format!("SELECT f_bad() FROM pg_sleep({})", 0.4 * f64::from(k)))
         .collect();
-    let r = futures_util::future::join_all(texts.iter().map(|t| call(&db, t))).await;
+    let epochs = db.pool_stats().stale_epochs;
+    let calls = futures_util::future::join_all(texts.iter().map(|t| call(&db, t)));
+    let (r, ()) = tokio::join!(calls, async {
+        while db.pool_stats().stale_epochs == epochs {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        last_ms(&clock, Duration::from_secs(1));
+    });
     assert!(r.iter().all(Result::is_err), "{r:?}");
     assert_eq!(db.pool_stats().stale_replacements, 4);
     assert_eq!(
@@ -1022,7 +1048,7 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     );
     // Once the epoch has ended, the next replacement tries beside its old
     // connection first again.
-    tokio::time::sleep(Duration::from_millis(5100)).await;
+    window_ends(&clock);
     let (r1, a1) = (logged(&refused), logged(&authorized));
     call(&db, "SELECT f_bad()").await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 5);
@@ -1111,40 +1137,46 @@ async fn the_new_connections_run_decides_what_a_replacement_requests() {
     );
 }
 
-/// Runs `calls` from eight clients at once for `span`, sampling
-/// `pool_stats()` every 50 ms: each sample's time, replacements, epochs and
-/// actions taken.
-async fn churn<F, Fut>(db: &Db, span: Duration, calls: F) -> Vec<(Duration, u64, u64, u64)>
+/// Runs `calls` from eight clients at once, three calls each in a round, for
+/// `span` of `db`'s stopped clock, which moves on 50 ms in each round while
+/// the first calls are in flight, before any of them is answered. So a round's
+/// failures and replacements all happen at one time, every window and epoch
+/// has its rounds, and a slow machine changes neither. Between rounds, samples
+/// `pool_stats()`: each sample's time, replacements, epochs and actions taken.
+async fn churn<F, Fut>(
+    db: &Db,
+    clock: &StaleClock,
+    span: Duration,
+    calls: F,
+) -> Vec<(Duration, u64, u64, u64)>
 where
     F: Fn(usize) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let start = std::time::Instant::now();
-    let clients = futures_util::future::join_all((0..8).map(|c| {
-        let calls = &calls;
-        async move {
-            let mut i = c;
-            while start.elapsed() < span {
-                calls(i).await;
-                i += 1;
-            }
-        }
-    }));
-    let samples = async {
-        let mut out = Vec::new();
-        while start.elapsed() < span {
-            let st = db.pool_stats();
-            out.push((
-                start.elapsed(),
-                st.stale_replacements,
-                st.stale_epochs,
-                st.pool_actions_taken,
-            ));
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        out
+    let start = clock.now();
+    let sample = || {
+        let st = db.pool_stats();
+        (
+            clock.now() - start,
+            st.stale_replacements,
+            st.stale_epochs,
+            st.pool_actions_taken,
+        )
     };
-    let (_, out) = tokio::join!(clients, samples);
+    let mut out = vec![sample()];
+    while clock.now() - start < span {
+        let first = 3 * out.len();
+        let clients = futures_util::future::join_all((0..8).map(|c| {
+            let calls = &calls;
+            async move {
+                for i in 0..3 {
+                    calls(first + c + i).await;
+                }
+            }
+        }));
+        tokio::join!(clients, async { clock.advance(Duration::from_millis(50)) });
+        out.push(sample());
+    }
     out
 }
 
@@ -1171,7 +1203,8 @@ async fn eight_clients_over_ten_windows_replace_at_most_max_per_epoch() {
     let (s, db) = setup("eight", None, "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n").await;
     s.sql(F_BAD).await;
     warm(&db, 4, "SELECT 1").await;
-    let samples = churn(&db, Duration::from_millis(10_500), |_| async {
+    let clock = stop_clock(&db);
+    let samples = churn(&db, &clock, Duration::from_millis(10_500), |_| async {
         let e = call(&db, "SELECT f_bad()").await.unwrap_err();
         assert_eq!(code(&e).as_deref(), Some("22P02"), "{e:?}");
     })
@@ -1207,7 +1240,8 @@ async fn a_record_shape_function_fed_two_shapes_in_turn_costs_at_most_max_per_ep
     .await;
     warm(&db, 4, "SELECT 1").await;
     let failed = std::sync::atomic::AtomicU64::new(0);
-    let samples = churn(&db, Duration::from_millis(10_500), |i| {
+    let clock = stop_clock(&db);
+    let samples = churn(&db, &clock, Duration::from_millis(10_500), |i| {
         let failed = &failed;
         let db = &db;
         async move {
@@ -1875,6 +1909,9 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     let first = call(&a, f).await.unwrap();
     let old: i32 = first.split(':').nth(1).unwrap().parse().unwrap();
     let pause = morm::__private::pause_extra_open(&a);
+    // The two calls below are in one epoch: its start and its last
+    // millisecond.
+    let clock = stop_clock(&a);
     swap(&s.client().await, true, true, false).await;
     // The stale call's replacement stops before its open of the extra, and
     // the call is dropped there.
@@ -1893,6 +1930,7 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     // at the pause only on that path): the epoch is neither suspended nor
     // are its extras ended.
     pause.release();
+    last_ms(&clock, Duration::from_secs(60));
     let answer = call(&a, f).await.unwrap();
     pause.reached().await;
     let (label, new) = answer.split_once(':').unwrap();
@@ -1901,6 +1939,7 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     assert_ne!(new, old, "answered on a new connection");
     let stats = a.pool_stats();
     assert_eq!(stats.stale_replacements, 1, "{stats:?}");
+    assert_eq!(stats.stale_epochs, 1, "the same epoch: {stats:?}");
     // Given back after that open too.
     assert!(morm::__private::take_extra(&b));
     morm::__private::give_extra(&b);

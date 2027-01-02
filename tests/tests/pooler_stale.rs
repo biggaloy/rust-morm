@@ -9,9 +9,12 @@
 //! prepared statements, 1.20.1, where morm's pools set `statement_cache = 0`
 //! and `shape_cache = 0`: every statement runs unnamed, and only C2 occurs.
 
+use std::time::Duration;
+
+use morm::__private::StaleClock;
 use morm::convert::Free;
 use morm::{Cache, Db, Error};
-use morm_tests::session;
+use morm_tests::session::{self, last_ms, stop_clock, window_ends};
 use morm_tests::{connect_to, simple_rows, target};
 use tokio::sync::Mutex;
 use tokio_postgres::Client;
@@ -100,6 +103,48 @@ async fn generation(direct: &Client) -> u64 {
     rows[0].get(0).unwrap().parse().unwrap()
 }
 
+/// Runs `round` again and again over ten windows of `db`'s
+/// `stale_cooldown = "1s"` and half of one more, on its stopped clock, which
+/// moves on in each round while the round's calls are in flight, so windows
+/// end under traffic. Asserts that any two salts were a whole window apart, to
+/// the millisecond: the clock moves 20 ms at a time, but stops at the last
+/// millisecond of each salt's window and then at its end, with calls at both.
+/// Each salt's time is exact: the test, its calls and the clock share one
+/// thread, and the count is read at every time the clock stands at.
+async fn at_most_one_salt_per_window(db: &Db, clock: &StaleClock, round: impl AsyncFn()) {
+    let window = Duration::from_secs(1);
+    let ms = Duration::from_millis(1);
+    let start = clock.now();
+    // The time each salt was added at, from the start.
+    let salts = std::cell::RefCell::new(Vec::<Duration>::new());
+    let before = db.pool_stats().salts_added;
+    let count = || {
+        let mut salts = salts.borrow_mut();
+        let added = db.pool_stats().salts_added - before;
+        salts.resize(usize::try_from(added).unwrap(), clock.now() - start);
+    };
+    while clock.now() - start < Duration::from_millis(10_500) {
+        tokio::join!(round(), async {
+            count();
+            let into = salts.borrow().last().map(|&s| clock.now() - start - s);
+            let step = match into {
+                Some(into) if into < window - ms => (window - ms - into).min(20 * ms),
+                Some(into) if into < window => window - into,
+                _ => 20 * ms,
+            };
+            clock.advance(step);
+        });
+        count();
+    }
+    let salts = salts.into_inner();
+    assert!(
+        salts.windows(2).all(|w| w[1] - w[0] >= window),
+        "at most one salt per window: {salts:?}"
+    );
+    let stats = db.pool_stats();
+    assert!(stats.salts_added <= 11, "{stats:?}");
+}
+
 /// Runs `sql` from `clients` clients at once, `rounds` times, so every server
 /// session holds it.
 async fn everywhere(db: &Db, sql: &str, clients: usize, rounds: usize) {
@@ -128,6 +173,9 @@ async fn a_migrations_raised_generation_is_adopted_and_a_hand_made_change_is_sal
     assert_eq!(db.pool_stats().marker, Some(format!("g{n}")));
     let column = "SELECT n FROM p14.t WHERE id = 1 AND pg_sleep(0.05) IS NOT NULL";
     everywhere(&db, column, 6, 3).await;
+    // The adoption below starts a window, which must last until the change
+    // made by hand has been met.
+    let clock = stop_clock(&db);
     // A column change with the reset and a raised generation, as a
     // migration's tx step makes it: the 0A000 is answered by one unnamed
     // run, the moved <n> adopted, with no salt.
@@ -163,7 +211,9 @@ async fn a_migrations_raised_generation_is_adopted_and_a_hand_made_change_is_sal
     drop(late);
     // A column type change made by hand, with no reset and no raised
     // generation: its 0A000 is answered by an unnamed run and a salt is
-    // added; the next call prepares under the salted marker.
+    // added; the next call prepares under the salted marker. It's met in the
+    // last millisecond of the window the adoption started.
+    last_ms(&clock, Duration::from_secs(1));
     simple_rows(&direct, "ALTER TABLE p14.t ALTER n TYPE integer").await;
     let rows = session::query(&db, column, &(), Cache::Statement)
         .await
@@ -177,12 +227,13 @@ async fn a_migrations_raised_generation_is_adopted_and_a_hand_made_change_is_sal
         (0, 1),
         "{stats:?}"
     );
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    window_ends(&clock);
     everywhere(&db, column, 6, 2).await;
     let stats = db.pool_stats();
     assert_eq!(stats.salts_added, 1, "{stats:?}");
     let marker = stats.marker.unwrap();
     assert!(marker.starts_with(&format!("g{}.", n + 1)), "{marker}");
+    last_ms(&clock, Duration::from_secs(1));
     everywhere(&db, column, 6, 2).await;
     assert_eq!(
         db.pool_stats().salts_added,
@@ -214,6 +265,7 @@ async fn a_stale_server_session_gets_one_more_run_elsewhere_then_the_cool_down()
     )
     .await;
     let marker = db.pool_stats().marker;
+    let clock = stop_clock(&db);
     let e = session::query(&db, f, &(), Cache::Statement)
         .await
         .unwrap_err();
@@ -225,7 +277,10 @@ async fn a_stale_server_session_gets_one_more_run_elsewhere_then_the_cool_down()
     assert_eq!(stats.cool_down_entries, 1, "{stats:?}");
     assert_eq!(stats.marker, marker, "a stale session moves no marker");
     assert_eq!(stats.salts_added, 0, "{stats:?}");
-    // In the cool-down its calls return the XX000 at once.
+    // In the cool-down, to its last millisecond, its calls return the XX000
+    // at once.
+    last_ms(&clock, Duration::from_secs(1));
+    assert_eq!(db.pool_stats().cool_down_entries, 1, "still in it");
     let e = session::query(&db, f, &(), Cache::Statement)
         .await
         .unwrap_err();
@@ -283,6 +338,31 @@ async fn reconnect() {
             start.elapsed() < std::time::Duration::from_secs(30),
             "PgBouncer answers again after RECONNECT"
         );
+    }
+}
+
+/// Postgres's log, once it holds everything logged so far: `docker logs`
+/// shows a line a moment after Postgres wrote it, so this logs a line of its
+/// own and reads the log until that line is there.
+async fn log_so_far(direct: &Client) -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let line = format!(
+        "p14 log mark {}-{} ends",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    simple_rows(direct, &format!("DO $$ BEGIN RAISE LOG '{line}'; END $$")).await;
+    let start = std::time::Instant::now();
+    loop {
+        let log = morm_tests::server_log();
+        if log.contains(&line) {
+            return log;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the server's log never showed {line:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -419,7 +499,14 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
     simple_rows(&direct, &swap).await;
     // Old clients get every answer right, the changed column's 0A000
     // answered by one unnamed run with the moved <n> adopted and no salt.
-    for _ in 0..2 {
+    // The clients meet it at once, so the reads of <n> that overlap the
+    // adopted one leave a salt due, which the stopped clock keeps for after
+    // the window.
+    let clock = stop_clock(&db);
+    for in_last_ms in [false, true] {
+        if in_last_ms {
+            last_ms(&clock, Duration::from_secs(1));
+        }
         let r = futures_util::future::join_all((0..6).map(|_| async {
             [
                 qt(&db, cases[0].0, cases[0].1).await.unwrap(),
@@ -470,7 +557,8 @@ async fn after_a_migrations_swap_old_clients_get_every_answer_right_but_the_decl
         e.to_string().contains("_morm_retired_") || format!("{e:?}").contains("_morm_retired_")
     );
     simple_rows(&direct, "ALTER FUNCTION p14.f_declare(text) COST 100").await;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    // Past the window and the function's cool-down.
+    clock.advance(Duration::from_secs(1));
     let r = futures_util::future::join_all((0..6).map(|_| qt(&db, cases[4].0, cases[4].1))).await;
     for v in r {
         assert_eq!(v.unwrap(), "a");
@@ -507,6 +595,7 @@ async fn a_rowtype_functions_42804_goes_to_c2_and_the_cool_down_too() {
     everywhere(&db, f, 6, 3).await;
     simple_rows(&direct, "ALTER TABLE p14.t ALTER n TYPE bigint").await;
     let marker = db.pool_stats().marker;
+    let clock = stop_clock(&db);
     let e = session::query(&db, f, &(), Cache::Statement)
         .await
         .unwrap_err();
@@ -514,6 +603,8 @@ async fn a_rowtype_functions_42804_goes_to_c2_and_the_cool_down_too() {
     let stats = db.pool_stats();
     assert_eq!(stats.cool_down_entries, 1, "{stats:?}");
     assert_eq!(stats.marker, marker);
+    last_ms(&clock, Duration::from_secs(1));
+    assert_eq!(db.pool_stats().cool_down_entries, 1, "still in it");
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }
 
@@ -541,20 +632,23 @@ async fn a_second_hand_made_drop_inside_the_window_is_answered_and_salted_after_
     for _ in 0..3 {
         all(&db, sql).await;
     }
+    let clock = stop_clock(&db);
     simple_rows(&direct, drop_type).await;
     all(&db, sql).await;
     assert_eq!(db.pool_stats().salts_added, 1, "{:?}", db.pool_stats());
     for _ in 0..3 {
         all(&db, sql).await;
     }
-    // A second drop inside the window: answered right, its salt due.
+    // A second drop in the window's last millisecond: answered right, its
+    // salt due.
+    last_ms(&clock, Duration::from_secs(1));
     simple_rows(&direct, drop_type).await;
     all(&db, sql).await;
     let stats = db.pool_stats();
     assert_eq!(stats.salts_added, 1, "{stats:?}");
     assert!(stats.pool_actions_deferred >= 1, "{stats:?}");
     // Taken at the first checkout after the window ends.
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    window_ends(&clock);
     all(&db, sql).await;
     assert_eq!(db.pool_stats().salts_added, 2, "{:?}", db.pool_stats());
     all(&db, sql).await;
@@ -594,35 +688,37 @@ async fn the_cool_down_returns_the_error_at_once_until_it_ends_and_keeps_at_most
          ALTER TYPE p14._morm_retired_0123456789abcdef_st RENAME VALUE 'a' TO '_morm_retired_0123456789abcdef_a'; COMMIT",
     )
     .await;
+    // Stopped while the calls below must find their statement still in the
+    // cool-down.
+    let clock = stop_clock(&db);
     // Each run of a call is one error in Postgres's log: a call retried on
     // a connection checked out again makes two, one in the cool-down one.
     let runs = |f: &'static str| {
-        let db = &db;
+        let (db, direct) = (&db, &direct);
         async move {
-            let before = morm_tests::server_log()
-                .matches("invalid input value for enum")
-                .count();
+            let error = "invalid input value for enum";
+            let before = log_so_far(direct).await.matches(error).count();
             let e = qt(db, f, &[]).await.unwrap_err();
             assert_eq!(pg_code(&e).as_deref(), Some("22P02"), "{e:?}");
-            morm_tests::server_log()
-                .matches("invalid input value for enum")
-                .count()
-                - before
+            log_so_far(direct).await.matches(error).count() - before
         }
     };
     // Its second run, on a connection checked out again, fails: it enters
     // the cool-down, where its calls return the error at once, with no
-    // retry, until stale_cooldown ends, and then it's retried again.
+    // retry, to stale_cooldown's last millisecond, and then it's retried
+    // again.
     assert_eq!(runs(calls[0]).await, 2);
     assert_eq!(db.pool_stats().cool_down_entries, 1);
     assert_eq!(runs(calls[0]).await, 1, "no retry");
+    last_ms(&clock, Duration::from_secs(2));
     assert_eq!(runs(calls[0]).await, 1, "no retry");
-    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    window_ends(&clock);
     assert_eq!(runs(calls[0]).await, 2, "retried again");
     // With stale_cooldown_max = 2, a third statement entering the cool-down
     // drops the oldest, whose next call is retried again.
     assert_eq!(runs(calls[1]).await, 2);
     assert_eq!(runs(calls[2]).await, 2);
+    last_ms(&clock, Duration::from_secs(2));
     assert_eq!(db.pool_stats().cool_down_entries, 2);
     assert_eq!(runs(calls[2]).await, 1, "f3 is in it");
     assert_eq!(runs(calls[0]).await, 2, "the oldest was dropped");
@@ -920,31 +1016,15 @@ async fn a_cast_stale_in_one_server_session_adds_at_most_one_salt_per_window_ove
          DROP TYPE p14.st_old; COMMIT",
     )
     .await;
-    let start = std::time::Instant::now();
-    let mut samples = Vec::new();
-    while start.elapsed() < std::time::Duration::from_millis(10_500) {
+    let clock = stop_clock(&db);
+    at_most_one_salt_per_window(&db, &clock, async || {
         let r = futures_util::future::join_all((0..6).map(|_| qt(&db, sql, &["b"]))).await;
         for v in r {
             assert_eq!(v.unwrap(), "b", "answered right");
         }
-        samples.push((start.elapsed(), db.pool_stats().salts_added));
-    }
-    let window = std::time::Duration::from_millis(950);
-    let most = samples
-        .iter()
-        .map(|&(t, v)| {
-            samples
-                .iter()
-                .filter(|&&(u, _)| u >= t && u - t <= window)
-                .map(|&(_, w)| w - v)
-                .max()
-                .unwrap_or(0)
-        })
-        .max()
-        .unwrap_or(0);
-    assert!(most <= 1, "at most one salt per window: {samples:?}");
+    })
+    .await;
     let stats = db.pool_stats();
-    assert!(stats.salts_added <= 11, "{stats:?}");
     assert!(
         stats.stale_statements >= 1 && stats.salts_added >= 1,
         "the stale session was met: {stats:?}"
@@ -1053,7 +1133,7 @@ async fn after_a_drop_two_processes_each_meet_the_xx000_once_and_each_salts() {
         appears(&dir.join(format!("ready-{pid}"))).await;
     }
     let lookup = "cache lookup failed for type";
-    let before = morm_tests::server_log().matches(lookup).count();
+    let before = log_so_far(&direct).await.matches(lookup).count();
     simple_rows(&direct, DROP_SWAP).await;
     std::fs::write(dir.join("go"), "").unwrap();
     for c in &mut children {
@@ -1064,18 +1144,11 @@ async fn after_a_drop_two_processes_each_meet_the_xx000_once_and_each_salts() {
         // Both calls right; one stale statement, met by the first; one salt.
         assert_eq!(result, "b b 1 1 1", "process {pid}");
     }
-    let start = std::time::Instant::now();
-    loop {
-        let met = morm_tests::server_log().matches(lookup).count() - before;
-        if met == 2 || start.elapsed() > std::time::Duration::from_secs(5) {
-            assert_eq!(
-                met, 2,
-                "the XX000 once in each process, by the server's log"
-            );
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    let met = log_so_far(&direct).await.matches(lookup).count() - before;
+    assert_eq!(
+        met, 2,
+        "the XX000 once in each process, by the server's log"
+    );
     let _ = std::fs::remove_dir_all(&dir);
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }
@@ -1165,38 +1238,22 @@ async fn another_clients_search_path_gives_a_prepare_time_0a000_answered_with_on
             prepared
         })
     };
-    let start = std::time::Instant::now();
-    let mut samples = Vec::new();
-    while start.elapsed() < std::time::Duration::from_millis(10_500) {
+    let clock = stop_clock(&db);
+    at_most_one_salt_per_window(&db, &clock, async || {
         let r = futures_util::future::join_all((0..6).map(|_| run(&db))).await;
         for v in r {
             assert_eq!(v.unwrap(), 1, "answered right outside a transaction");
         }
-        samples.push((start.elapsed(), db.pool_stats().salts_added));
-    }
+    })
+    .await;
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let prepared = other.await.unwrap();
     assert!(prepared > 0, "the other client prepared morm's text");
-    let window = std::time::Duration::from_millis(950);
-    let most = samples
-        .iter()
-        .map(|&(t, v)| {
-            samples
-                .iter()
-                .filter(|&&(u, _)| u >= t && u - t <= window)
-                .map(|&(_, w)| w - v)
-                .max()
-                .unwrap_or(0)
-        })
-        .max()
-        .unwrap_or(0);
-    assert!(most <= 1, "at most one salt per window: {samples:?}");
     let stats = db.pool_stats();
     assert!(
         stats.stale_statements >= 1 && stats.salts_added >= 1,
         "the 0A000 was met and salted: {stats:?}"
     );
-    assert!(stats.salts_added <= 11, "{stats:?}");
     simple_rows(
         &direct,
         "DROP TABLE public.p14x_t; DROP SCHEMA p14o CASCADE; DROP SCHEMA p14 CASCADE",
@@ -1234,6 +1291,7 @@ async fn c2s_second_run_is_on_another_idle_connection_and_with_max_1_on_its_own(
         a.unwrap();
         b.unwrap();
         assert_eq!(db.pool_stats().size, max as usize);
+        let clock = stop_clock(&db);
         let _ = db.__runs();
         let e = qt(&db, "SELECT p14.f_declare('a')", &[]).await.unwrap_err();
         assert_eq!(pg_code(&e).as_deref(), Some("22P02"), "{e:?}");
@@ -1246,7 +1304,8 @@ async fn c2s_second_run_is_on_another_idle_connection_and_with_max_1_on_its_own(
         } else {
             assert_eq!(tail[0], tail[1], "on its own: {runs:?}");
         }
-        assert_eq!(db.pool_stats().cool_down_entries, 1);
+        last_ms(&clock, Duration::from_secs(60));
+        assert_eq!(db.pool_stats().cool_down_entries, 1, "still in it");
     }
     simple_rows(&direct, "DROP SCHEMA p14 CASCADE").await;
 }

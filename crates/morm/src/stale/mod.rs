@@ -27,8 +27,8 @@ mod loom;
 mod tests;
 
 use std::hash::{BuildHasher, Hasher};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64 as StdAtomicU64, Ordering as StdOrdering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atomics::{SeqLock, WindowEnd, Word, word};
@@ -61,6 +61,48 @@ impl RealClock {
 impl Clock for RealClock {
     fn now(&self) -> Duration {
         self.0.elapsed()
+    }
+}
+
+/// A pool's stale clock in a test's hands, which morm's tests get through
+/// `__private::stale_clock`: what they assert inside a `stale_cooldown`
+/// window must not depend on how fast the machine runs them (T-0306). It
+/// goes on from the pool's own time until the test stops it. Not public API.
+pub struct StaleClock {
+    /// The time it was last set to, and when it started from there, none
+    /// once it's stopped.
+    at: Mutex<(Duration, Option<Instant>)>,
+}
+
+impl StaleClock {
+    fn new(now: Duration) -> Self {
+        StaleClock {
+            at: Mutex::new((now, Some(Instant::now()))),
+        }
+    }
+
+    fn at(&self) -> std::sync::MutexGuard<'_, (Duration, Option<Instant>)> {
+        self.at.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn read((time, since): (Duration, Option<Instant>)) -> Duration {
+        time + since.map_or(Duration::ZERO, |s| s.elapsed())
+    }
+
+    /// Its time now.
+    pub fn now(&self) -> Duration {
+        Self::read(*self.at())
+    }
+
+    /// Stops it where it is, so no window ends until it moves.
+    pub fn stop(&self) {
+        let mut at = self.at();
+        *at = (Self::read(*at), None);
+    }
+
+    /// Moves it forward by `by`.
+    pub fn advance(&self, by: Duration) {
+        self.at().0 += by;
     }
 }
 
@@ -372,6 +414,10 @@ impl Counters {
 pub(crate) struct Machine {
     pub(crate) cfg: Cfg,
     clock: Box<dyn Clock>,
+    /// The clock in a test's hands, once one asked for it through
+    /// `__private::stale_clock`: unset otherwise, so telling the time checks
+    /// one pointer.
+    test_clock: std::sync::OnceLock<Arc<StaleClock>>,
     word: Word,
     window_end: WindowEnd,
     /// `<n>` and the salt (0 for none).
@@ -452,6 +498,7 @@ impl Machine {
         Machine {
             cfg,
             clock,
+            test_clock: std::sync::OnceLock::new(),
             word: Word::new(),
             window_end: WindowEnd::new(),
             marker: SeqLock::new([0, 0]),
@@ -465,7 +512,18 @@ impl Machine {
     }
 
     pub(crate) fn now(&self) -> Duration {
-        self.clock.now()
+        match self.test_clock.get() {
+            Some(clock) => clock.now(),
+            None => self.clock.now(),
+        }
+    }
+
+    /// Puts the machine's clock in a test's hands, once; the same one after.
+    pub(crate) fn test_clock(&self) -> Arc<StaleClock> {
+        Arc::clone(
+            self.test_clock
+                .get_or_init(|| Arc::new(StaleClock::new(self.clock.now()))),
+        )
     }
 
     /// Starts a step: takes the stale lock and records the last-read `<n>`

@@ -445,6 +445,34 @@ fn session_decisions_on_old_new_and_held_connections() {
 
 // ---- The gate (R-0982) ------------------------------------------------------
 
+// covers: R-0982, R-0981, R-1246, T-0306, T-0311
+#[test]
+fn a_window_an_epoch_and_a_cool_down_end_in_real_time_on_a_pools_own_clock() {
+    // The integration tests move a stopped clock instead, so this one runs a
+    // machine as a pool makes it. It asserts nothing before the end, which a
+    // slow machine could pass; the bound on the clock itself holds on any.
+    let m = Machine::new(Cfg {
+        cooldown: Duration::from_millis(50),
+        ..cfg(true, false)
+    });
+    let conn = m.conn_state(None);
+    assert_eq!(m.request(Action::Salt, false), Req::Taken);
+    let (_, epoch) = m.old(&conn, None, None);
+    m.cooldown(7);
+    let around = Instant::now();
+    let before = m.now();
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(!m.in_cooldown(7), "the cool-down ended");
+    assert_ne!(m.old(&conn, None, None).1, epoch, "the epoch ended");
+    assert_eq!(m.request(Action::Salt, false), Req::Taken, "the window too");
+    let took = m.now() - before;
+    assert!(took >= Duration::from_millis(60), "{took:?}");
+    assert!(
+        took <= around.elapsed(),
+        "no faster than real time: {took:?}"
+    );
+}
+
 // covers: R-0982, R-0975, T-0318
 #[test]
 fn two_requests_inside_a_window_take_one_action_and_leave_the_other_due() {
