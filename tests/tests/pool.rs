@@ -796,7 +796,12 @@ async fn backends(admin: &Client, name: &str) -> Vec<i32> {
 async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_until_it_ends() {
     let mut s = scene().await;
     let app = "morm_pool_closing";
-    s.file(&database(&format!("application_name = \"{app}\"\n")));
+    // It keeps its share for its wait_timeout at most, longer than this test
+    // takes.
+    s.file(&format!(
+        "{}\n[pool]\nwait_timeout = \"5m\"\n",
+        database(&format!("application_name = \"{app}\"\n"))
+    ));
     let (per_process, why) = budget(1).await;
     let admin = connect().await;
     // The statement dropped below can't end while this lock is held.
