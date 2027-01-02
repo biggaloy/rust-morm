@@ -19,7 +19,7 @@ use crate::connect::{
     Event, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_RETRIES, TCP_USER_TIMEOUT, Watch,
 };
 use crate::param::Params;
-use crate::pool::{Manager, Share, Shared, Slot, cancel_and_close, take};
+use crate::pool::{Manager, Shared, Slot, cancel_and_close, take};
 use crate::{Error, Result};
 
 /// What `.on_connect(..)` keeps: a function that sets a held connection's
@@ -112,8 +112,6 @@ pub struct Held {
     /// The pool's core, for a new connection after one is lost.
     core: managed::Pool<Manager>,
     shared: Arc<Shared>,
-    /// The pool's budget share, kept until this connection has closed.
-    share: Option<Arc<Share>>,
     /// This hold in the pool's list; `None` for the connection an
     /// `on_connect` function sets up, which isn't a hold of its own yet and
     /// never opens another.
@@ -238,7 +236,6 @@ impl Held {
             }),
             core: pool.core().clone(),
             shared,
-            share: pool.budget_share(),
             id: Some(id),
             on_connect,
             warning,
@@ -264,6 +261,10 @@ impl Held {
     /// (R-0699).
     async fn open(&self, inner: &mut Inner) -> Result<()> {
         let object = take(&self.core, &self.shared).await?;
+        // Its pool may have closed while it opened.
+        if !object.place.hold() {
+            return Err(Error::PoolClosed);
+        }
         let watch = Arc::clone(&object.watch);
         // Before anything is sent, so no notification is missed; a pooled
         // connection has never had one.
@@ -272,7 +273,6 @@ impl Held {
             object: Some(object),
             in_flight: false,
             core: self.core.clone(),
-            share: self.share.clone(),
         };
         // R-0696: the server ends a dead client's session within about a
         // minute, releasing its locks, as the client side notices a dead
@@ -304,7 +304,6 @@ impl Held {
                 }),
                 core: self.core.clone(),
                 shared: Arc::clone(&self.shared),
-                share: self.share.clone(),
                 id: None,
                 on_connect: None,
                 warning: None,
@@ -442,7 +441,7 @@ impl Held {
         let Some(object) = inner.object.take() else {
             return;
         };
-        if let Some(slot) = close(&self.core, &self.share, object, in_flight) {
+        if let Some(slot) = close(&self.core, object, in_flight) {
             let mut slot = slot;
             // Dropping the client sends Terminate; the socket task ends once
             // it's out, so the session is gone when this returns, or about to
@@ -520,7 +519,9 @@ impl Held {
             losses.record(&lost, !inner.channels.is_empty());
         }
         slot.close();
-        let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
+        if !slot.watch.has_ended() {
+            let _ = tokio::time::timeout(LOST_WAIT, &mut slot.task).await;
+        }
         // Only a use holding the hold's lock, as this one does, clears it.
         let reported = self.report(inner, by).unwrap_or_else(|| lost.error());
         // A session transaction_timeout ended returns TransactionTimeout, as
@@ -605,7 +606,6 @@ struct Taken {
     /// A statement was sent and not answered.
     in_flight: bool,
     core: managed::Pool<Manager>,
-    share: Option<Arc<Share>>,
 }
 
 impl Taken {
@@ -625,7 +625,7 @@ impl Taken {
 impl Drop for Taken {
     fn drop(&mut self) {
         if let Some(object) = self.object.take() {
-            drop(close(&self.core, &self.share, object, self.in_flight));
+            drop(close(&self.core, object, self.in_flight));
         }
     }
 }
@@ -634,17 +634,13 @@ impl Drop for Taken {
 /// or, with a statement still running on it, once a cancel request has
 /// stopped it and it has closed (R-0629). `Some` when it's out at once, for
 /// the caller to finish closing; dropping it closes the connection.
-fn close(
-    core: &managed::Pool<Manager>,
-    share: &Option<Arc<Share>>,
-    object: Object<Manager>,
-    in_flight: bool,
-) -> Option<Slot> {
+fn close(core: &managed::Pool<Manager>, object: Object<Manager>, in_flight: bool) -> Option<Slot> {
     if in_flight
         && !object.client().is_closed()
         && let Ok(runtime) = tokio::runtime::Handle::try_current()
     {
-        runtime.spawn(cancel_and_close(core.clone(), share.clone(), object));
+        object.place.unhold();
+        runtime.spawn(cancel_and_close(core.clone(), object));
         return None;
     }
     Some(Object::take(object))
@@ -696,7 +692,7 @@ impl Drop for Held {
         let in_flight = inner.in_flight;
         if let Some(object) = inner.object.take() {
             // Dropping the slot drops the client, which closes the connection.
-            drop(close(&self.core, &self.share, object, in_flight));
+            drop(close(&self.core, object, in_flight));
         }
     }
 }

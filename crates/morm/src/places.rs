@@ -9,6 +9,9 @@
 //! back when its server process has ended, or `wait_timeout` after its
 //! connection closed, so a server that never answers keeps none for ever.
 //!
+//! Once its pool has closed, a place counts against the process's connection
+//! budget for as long ([`Counting`]), R-0650.
+//!
 //! A call waiting here has left `deadpool`'s own queue, so a connection that
 //! comes back meanwhile is handed to it ([`Places::give`]), ahead of calls
 //! that came later.
@@ -76,6 +79,8 @@ struct Counts {
     state: Mutex<State>,
     /// Woken when a place may have come free, or a connection come back.
     freed: Notify,
+    /// Woken when the pool closes.
+    closing: Notify,
     /// The pool's `wait_timeout`.
     limit: Duration,
 }
@@ -84,7 +89,15 @@ struct State {
     max: usize,
     closed: bool,
     next: u64,
-    taken: HashMap<u64, Taken>,
+    taken: HashMap<u64, Entry>,
+}
+
+/// One place taken.
+struct Entry {
+    whose: Taken,
+    /// How many of its sockets are open or opening. None opens once the pool
+    /// has closed, so a closed pool's place counts only while it has one.
+    sockets: u32,
 }
 
 /// Whose a taken place is.
@@ -92,12 +105,15 @@ struct State {
 enum Taken {
     /// A connection in the pool, or opening for it.
     Open,
+    /// A `db.hold()`'s, which goes on when its pool is dropped.
+    Held,
     /// One that has left the pool, or whose open failed or was dropped,
     /// until its server process has ended or this time.
     Ending(Instant),
     /// The one beside the pool's `max`, as its momentary extra: a
-    /// replacement while it opens, then the connection it replaced.
-    Beside,
+    /// replacement while it opens, then the connection it replaced, which
+    /// has until this time, once it's closing.
+    Beside(Option<Instant>),
 }
 
 impl State {
@@ -107,14 +123,14 @@ impl State {
         let now = Instant::now();
         let mut used = 0;
         let mut first: Option<Instant> = None;
-        for taken in self.taken.values() {
-            match *taken {
-                Taken::Open => used += 1,
+        for entry in self.taken.values() {
+            match entry.whose {
+                Taken::Open | Taken::Held => used += 1,
                 Taken::Ending(until) if until > now => {
                     used += 1;
                     first = Some(first.map_or(until, |f| f.min(until)));
                 }
-                Taken::Ending(_) | Taken::Beside => {}
+                Taken::Ending(_) | Taken::Beside(_) => {}
             }
         }
         if used < self.max {
@@ -124,11 +140,69 @@ impl State {
         }
     }
 
-    fn add(&mut self, taken: Taken) -> u64 {
+    fn add(&mut self, whose: Taken) -> u64 {
         let id = self.next;
         self.next += 1;
-        self.taken.insert(id, taken);
+        // No socket opens in one taken after the pool closed.
+        if !self.closed {
+            self.taken.insert(id, Entry { whose, sockets: 0 });
+        }
         id
+    }
+
+    /// Makes an open pool's place `whose`. A closed pool's keeps the time it
+    /// has.
+    fn set(&mut self, id: u64, whose: Taken) {
+        if !self.closed
+            && let Some(entry) = self.taken.get_mut(&id)
+        {
+            entry.whose = whose;
+        }
+    }
+
+    /// Its connection closes now: it counts until `until` at the latest.
+    fn ending(&mut self, id: u64, until: Instant) {
+        if let Some(entry) = self.taken.get_mut(&id) {
+            entry.whose = match entry.whose {
+                Taken::Open | Taken::Held => Taken::Ending(until),
+                Taken::Beside(None) => Taken::Beside(Some(until)),
+                ending => ending,
+            };
+        }
+    }
+}
+
+impl Counts {
+    /// Wakes what may wait for a place: a call, or, once the pool has
+    /// closed, a pool that starts and waits for this one's budget share.
+    fn changed(&self, closed: bool) {
+        self.freed.notify_one();
+        if closed {
+            crate::pool::share_may_be_back();
+        }
+    }
+}
+
+/// A closed pool's server processes that count against the budget still.
+pub(crate) struct Counting(Arc<Counts>);
+
+impl Counting {
+    /// `None` once there's none, for good. Otherwise when the last one stops
+    /// counting at the latest, or `Some(None)` while a hold that outlives
+    /// its pool has one.
+    pub(crate) fn until(&self) -> Option<Option<Instant>> {
+        let now = Instant::now();
+        let mut last = None;
+        for entry in lock(&self.0.state).taken.values() {
+            match entry.whose {
+                Taken::Open | Taken::Held | Taken::Beside(None) => return Some(None),
+                Taken::Ending(until) | Taken::Beside(Some(until)) if until > now => {
+                    last = last.max(Some(until));
+                }
+                Taken::Ending(_) | Taken::Beside(_) => {}
+            }
+        }
+        last.map(Some)
     }
 }
 
@@ -147,6 +221,7 @@ impl<T> Places<T> {
                     taken: HashMap::new(),
                 }),
                 freed: Notify::new(),
+                closing: Notify::new(),
                 limit,
             }),
             turn: tokio::sync::Mutex::new(()),
@@ -164,11 +239,47 @@ impl<T> Places<T> {
         self.counts.freed.notify_one();
     }
 
-    /// Gives no more places: a call waiting for one gets `PoolClosed`
-    /// (R-1304).
-    pub(crate) fn close(&self) {
-        lock(&self.counts.state).closed = true;
-        self.counts.freed.notify_one();
+    /// Gives no more places, nor opens a socket in one: a call waiting for
+    /// one gets `PoolClosed` (R-1304). Each server process counts from now
+    /// until it has ended, `wait_timeout` at the latest, but with
+    /// `keep_held` a hold's counts as long as the hold has it. Only the
+    /// first call does anything.
+    pub(crate) fn close(&self, keep_held: bool) {
+        {
+            let mut state = lock(&self.counts.state);
+            if state.closed {
+                return;
+            }
+            state.closed = true;
+            let until = after(self.counts.limit);
+            state.taken.retain(|_, entry| entry.sockets > 0);
+            let ids: Vec<u64> = state
+                .taken
+                .iter()
+                .filter(|(_, entry)| !(keep_held && entry.whose == Taken::Held))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                state.ending(id, until);
+            }
+        }
+        self.counts.closing.notify_waiters();
+        self.counts.changed(true);
+    }
+
+    /// What of it counts against the budget, once it has closed.
+    pub(crate) fn counting(&self) -> Counting {
+        Counting(Arc::clone(&self.counts))
+    }
+
+    /// Waits until the pool has closed.
+    pub(crate) async fn closed(&self) {
+        let closing = self.counts.closing.notified();
+        let mut closing = std::pin::pin!(closing);
+        closing.as_mut().enable();
+        if !lock(&self.counts.state).closed {
+            closing.await;
+        }
     }
 
     fn place(&self, id: u64, extra: Option<ExtraHeld>) -> Arc<Place> {
@@ -277,7 +388,7 @@ impl<T> Places<T> {
     /// The place beside the pool's `max` that a replacement opens in, which
     /// keeps the pool's extra and its part of the budget.
     pub(crate) fn beside(&self, extra: ExtraHeld) -> Arc<Place> {
-        let id = lock(&self.counts.state).add(Taken::Beside);
+        let id = lock(&self.counts.state).add(Taken::Beside(None));
         self.place(id, Some(extra))
     }
 }
@@ -313,7 +424,8 @@ impl<T> Drop for Waiting<'_, T> {
 
 /// One place, kept by its connection's slot, or the open that is to be one,
 /// and by the task that reads each of its sockets to the server's
-/// end-of-file: free once all have let it go.
+/// end-of-file ([`SocketPlace`]): free once all have let it go, or, in a
+/// closed pool, once the tasks have.
 pub(crate) struct Place {
     counts: Arc<Counts>,
     id: u64,
@@ -339,23 +451,17 @@ impl Drop for Extra {
 }
 
 impl Place {
-    /// How long after its connection closed it's kept at most.
-    pub(crate) fn limit(&self) -> Duration {
-        self.counts.limit
-    }
-
     /// Its connection has left the pool, or never got there: it counts until
     /// its server process has ended, `wait_timeout` from now at the latest,
     /// and so does the extra, if it has it.
     fn ending(self: &Arc<Self>) {
         let limit = self.counts.limit;
-        {
+        let closed = {
             let mut state = lock(&self.counts.state);
-            if let Some(taken @ Taken::Open) = state.taken.get_mut(&self.id) {
-                *taken = Taken::Ending(after(limit));
-            }
-        }
-        self.counts.freed.notify_one();
+            state.ending(self.id, after(limit));
+            state.closed
+        };
+        self.counts.changed(closed);
         if let Some(extra) = &mut *lock(&self.extra)
             && extra.timer.is_none()
         {
@@ -378,8 +484,8 @@ impl Place {
     fn replace(&self, old: &Place) {
         {
             let mut state = lock(&self.counts.state);
-            state.taken.insert(self.id, Taken::Open);
-            state.taken.insert(old.id, Taken::Beside);
+            state.set(self.id, Taken::Open);
+            state.set(old.id, Taken::Beside(None));
         }
         let extra = lock(&self.extra).take();
         *lock(&old.extra) = extra;
@@ -390,8 +496,58 @@ impl Drop for Place {
     /// Its server process has ended, or its time is up. The extra, if it
     /// has it, goes back with it.
     fn drop(&mut self) {
-        lock(&self.counts.state).taken.remove(&self.id);
-        self.counts.freed.notify_one();
+        let closed = {
+            let mut state = lock(&self.counts.state);
+            state.taken.remove(&self.id);
+            state.closed
+        };
+        self.counts.changed(closed);
+    }
+}
+
+/// A place as one of its sockets has it, from before it opens until its
+/// server process has ended, or its time is up.
+pub(crate) struct SocketPlace(Arc<Place>);
+
+impl SocketPlace {
+    /// For a socket about to open, unless the pool has closed.
+    pub(crate) fn new(place: &Arc<Place>) -> Result<SocketPlace> {
+        let mut state = lock(&place.counts.state);
+        if state.closed {
+            return Err(Error::PoolClosed);
+        }
+        if let Some(entry) = state.taken.get_mut(&place.id) {
+            entry.sockets += 1;
+        }
+        drop(state);
+        Ok(SocketPlace(Arc::clone(place)))
+    }
+
+    /// How long after its connection closed it's kept at most.
+    pub(crate) fn limit(&self) -> Duration {
+        self.0.counts.limit
+    }
+}
+
+impl Drop for SocketPlace {
+    fn drop(&mut self) {
+        let (counts, id) = (&self.0.counts, self.0.id);
+        let closed = {
+            let mut state = lock(&counts.state);
+            let closed = state.closed;
+            if let Some(entry) = state.taken.get_mut(&id) {
+                entry.sockets -= 1;
+                if closed && entry.sockets == 0 {
+                    state.taken.remove(&id);
+                }
+            }
+            closed
+        };
+        // In an open pool its slot may have it still; if not, the place
+        // drops next, and wakes a call then.
+        if closed {
+            counts.changed(true);
+        }
     }
 }
 
@@ -425,8 +581,30 @@ impl SlotPlace {
     /// run out of time.
     pub(crate) fn reopen(&self) {
         if let Some(place) = &self.0 {
-            let mut state = lock(&place.counts.state);
-            state.taken.insert(place.id, Taken::Open);
+            lock(&place.counts.state).set(place.id, Taken::Open);
+        }
+    }
+
+    /// A hold has its connection now: whether it can, its pool not closed.
+    pub(crate) fn hold(&self) -> bool {
+        let Some(place) = &self.0 else { return false };
+        let mut state = lock(&place.counts.state);
+        state.set(place.id, Taken::Held);
+        !state.closed
+    }
+
+    /// The hold is done with it, but a statement still runs there: it's as
+    /// any other's until it has closed, or, in a closed pool, ends now.
+    pub(crate) fn unhold(&self) {
+        if let Some(place) = &self.0 {
+            let closed = {
+                let mut state = lock(&place.counts.state);
+                state.set(place.id, Taken::Open);
+                state.closed
+            };
+            if closed {
+                place.ending();
+            }
         }
     }
 
@@ -582,10 +760,85 @@ mod tests {
         assert!(waits(first.as_mut()).await);
         assert!(waits(second.as_mut()).await);
         let start = Instant::now();
-        places.close();
+        places.close(false);
         assert!(matches!(first.await, Err(Error::PoolClosed)));
         assert!(matches!(second.await, Err(Error::PoolClosed)));
         assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    // covers: R-0650
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_pool_counts_each_process_until_it_has_ended_or_its_time_is_up() {
+        for keep_held in [false, true] {
+            let places = Places::new(6, W);
+            let mut slots = Vec::new();
+            let mut sockets = Vec::new();
+            for _ in 0..5 {
+                let slot = take(&places, after(W)).await.unwrap();
+                sockets.push(SocketPlace::new(slot.place().unwrap()).unwrap());
+                slots.push(slot);
+            }
+            let unopened = take(&places, after(W)).await.unwrap();
+            // The first left the pool a second ago, the second's process has
+            // ended with its slot still in use, and a hold has the third.
+            drop(slots.remove(0));
+            drop(sockets.remove(1));
+            assert!(slots[1].hold());
+            tokio::time::advance(Duration::from_secs(1)).await;
+            places.close(keep_held);
+            let end = Instant::now() + W;
+            let counting = places.counting();
+            let hold = keep_held.then_some(None);
+            assert_eq!(counting.until(), Some(hold.unwrap_or(Some(end))));
+            // No socket opens from now on, and a hold starts on none.
+            let late = SocketPlace::new(unopened.place().unwrap());
+            assert!(matches!(late, Err(Error::PoolClosed)));
+            assert!(!slots[2].hold());
+            slots[2].reopen();
+            // A hold dropped mid-statement has its wait_timeout from then.
+            tokio::time::advance(Duration::from_secs(1)).await;
+            slots[1].unhold();
+            let held_end = if keep_held { Instant::now() + W } else { end };
+            assert_eq!(counting.until(), Some(Some(held_end)));
+            // Each ends, its slot still there.
+            drop(sockets.remove(1));
+            assert_eq!(counting.until(), Some(Some(end)));
+            drop(sockets.remove(0));
+            drop(sockets.remove(0));
+            assert_eq!(counting.until(), Some(Some(end)));
+            tokio::time::advance(W - Duration::from_millis(1001)).await;
+            assert_eq!(counting.until(), Some(Some(end)));
+            tokio::time::advance(Duration::from_millis(1)).await;
+            assert_eq!(counting.until(), None, "its time is up");
+            drop(sockets);
+            assert!(lock(&places.counts.state).taken.is_empty());
+        }
+    }
+
+    // covers: R-0650
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_pool_counts_a_replacement_and_what_it_replaces() {
+        let (machine, _) = machine();
+        for replaced in [false, true] {
+            let places = Places::new(1, W);
+            let (old, _) = open(&places).await;
+            let old_socket = SocketPlace::new(old.place().unwrap()).unwrap();
+            let new = SlotPlace::new(places.beside(ExtraHeld::unbudgeted(&machine)));
+            let new_socket = SocketPlace::new(new.place().unwrap()).unwrap();
+            if replaced {
+                new.replace(&old);
+            }
+            places.close(false);
+            let end = Instant::now() + W;
+            if !replaced {
+                new.replace(&old);
+            }
+            let counting = places.counting();
+            drop(old_socket);
+            assert_eq!(counting.until(), Some(Some(end)), "the new one's");
+            drop(new_socket);
+            assert_eq!(counting.until(), None);
+        }
     }
 
     // covers: R-0981, R-0650

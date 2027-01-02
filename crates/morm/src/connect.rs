@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
-use crate::places::Place;
+use crate::places::{Place, SocketPlace};
 use crate::{Error, Result};
 
 /// The README notice every TLS refusal names.
@@ -105,6 +105,7 @@ impl Connector {
     /// that answers and meets `target_session_attrs`, or the last host's
     /// error. Each connection whose socket opened keeps `place` until its
     /// server process has ended, one whose login failed or was cut off too.
+    /// In a closed pool none opens: `PoolClosed`.
     pub(crate) async fn open_in(&self, place: Option<&Arc<Place>>) -> Result<Link> {
         let mut last = None;
         for host in &self.connection.hosts {
@@ -179,6 +180,10 @@ impl Connector {
         place: Option<&Arc<Place>>,
     ) -> std::result::Result<Result<Link>, tokio_postgres::Error> {
         let c = &self.connection;
+        let place = match place.map(SocketPlace::new).transpose() {
+            Ok(place) => place,
+            Err(e) => return Ok(Err(e)),
+        };
         let connect_timeout = config
             .get_connect_timeout()
             .copied()
@@ -201,8 +206,9 @@ impl Connector {
         let (stream, back) = Tracked::new(sock);
         let mut login = Login {
             back: Some(back),
-            place: place.cloned(),
+            place,
         };
+        let (stop, stopped) = oneshot::channel();
         let (client, version, task, tls) = async {
             #[cfg(feature = "tls")]
             if mode != SslMode::Disable
@@ -216,7 +222,7 @@ impl Connector {
                 let (client, connection) = config.connect_raw(stream, connect).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
                 let (back, place) = login.done();
-                let task = tokio::spawn(drive(connection, kept, back, limit, place));
+                let task = tokio::spawn(drive(connection, kept, back, stopped, limit, place));
                 return Ok::<_, tokio_postgres::Error>((client, version, task, true));
             }
             #[cfg(not(feature = "tls"))]
@@ -224,7 +230,7 @@ impl Connector {
             let (client, connection) = config.connect_raw(stream, NoTls).await?;
             let version = connection.parameter("server_version").and_then(version_num);
             let (back, place) = login.done();
-            let task = tokio::spawn(drive(connection, kept, back, limit, place));
+            let task = tokio::spawn(drive(connection, kept, back, stopped, limit, place));
             Ok((client, version, task, false))
         }
         .await?;
@@ -262,6 +268,7 @@ impl Connector {
         Ok(Ok(Link {
             client,
             task,
+            stop,
             tls,
             tcp: !host.is_socket(),
             peer: Arc::new(peer),
@@ -360,6 +367,9 @@ pub(crate) struct Link {
     /// server's end-of-file, so its end means the server process has left
     /// (review 3's S14-22).
     pub(crate) task: JoinHandle<()>,
+    /// Has the task close the connection now, whatever runs on it: the
+    /// client sees it closed at once. Dropped unsent, it does nothing.
+    pub(crate) stop: oneshot::Sender<()>,
     /// Whether it was opened with the TLS connector, which a cancel request
     /// for it then uses too.
     pub(crate) tls: bool,
@@ -430,7 +440,13 @@ impl Watch {
             .is_ok()
     }
 
-    /// The task has ended, or was stopped: tells the hold, if one has
+    /// Whether the task has ended, or was told to stop: it has then kept the
+    /// error that closed the connection, if any.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.state.load(Ordering::Acquire) == ENDED
+    }
+
+    /// The task has ended, or was told to stop: tells the hold, if one has
     /// adopted the connection.
     fn ended(&self) {
         if self.state.swap(ENDED, Ordering::AcqRel) == ADOPTED
@@ -450,7 +466,7 @@ impl Watch {
 }
 
 /// Calls [`Watch::ended`] when a socket task ends, however it ends: also
-/// when `db.close()` stops it or the runtime shuts down.
+/// when the runtime shuts down; and as soon as `db.close()` stops it.
 struct Ending(Arc<Watch>);
 
 impl Drop for Ending {
@@ -476,19 +492,36 @@ impl Drop for Ending {
 /// Until then it keeps the connection's `place` in its pool, and with it a
 /// replaced connection's momentary extra, which both end at the pool's
 /// `wait_timeout` by themselves (R-0981).
+///
+/// `stop` ends it with the client still there, as `db.close()` does to one
+/// still busy: the client sees the connection closed at once, and the task
+/// reads on to the server's end-of-file, for at most the pool's
+/// `wait_timeout`.
 async fn drive<T>(
     mut connection: tokio_postgres::Connection<Tracked, T>,
     watch: Arc<Watch>,
     back: oneshot::Receiver<Sock>,
+    stop: oneshot::Receiver<()>,
     limit: Duration,
-    place: Option<Arc<Place>>,
+    place: Option<SocketPlace>,
 ) where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let ending = Ending(watch);
     let watch = &ending.0;
-    loop {
-        match std::future::poll_fn(|cx| connection.poll_message(cx)).await {
+    let mut stop = Some(stop);
+    let stopped = loop {
+        let next = std::future::poll_fn(|cx| {
+            if let Some(Poll::Ready(told)) = stop.as_mut().map(|stop| Pin::new(stop).poll(cx)) {
+                stop = None;
+                if told.is_ok() {
+                    return Poll::Ready(Err(Stopped));
+                }
+            }
+            connection.poll_message(cx).map(Ok)
+        });
+        let Ok(next) = next.await else { break true };
+        match next {
             Some(Ok(AsyncMessage::Notification(n))) => {
                 if let Some(notify) = watch.notify.get() {
                     let _ = notify.send(Event::Notification(crate::Notification {
@@ -504,17 +537,25 @@ async fn drive<T>(
             Some(Ok(_)) => {}
             Some(Err(e)) => {
                 let _ = watch.closed_by.set(e);
-                break;
+                break false;
             }
-            None => break,
+            None => break false,
         }
-    }
+    };
     // Dropping the driver's side hands the socket back.
     drop(connection);
-    if let Ok(sock) = back.await {
+    if stopped {
+        drop(ending);
+        if let Ok(sock) = back.await {
+            cut_off(sock, place).await;
+        }
+    } else if let Ok(sock) = back.await {
         drain(sock, limit, place).await;
     }
 }
+
+/// [`drive`] was told to stop.
+struct Stopped;
 
 /// How long a connection's task waits at least for the server to close a
 /// socket whose session has ended on morm's side: a server that never does
@@ -525,12 +566,23 @@ const CLOSE_LIMIT: Duration = TCP_USER_TIMEOUT;
 
 /// Reads `sock` until the server closes it, or it fails, discarding what
 /// comes, for at most `limit`, and keeps `place` until then.
-async fn drain(mut sock: Sock, limit: Duration, place: Option<Arc<Place>>) {
+async fn drain(mut sock: Sock, limit: Duration, place: Option<SocketPlace>) {
     use tokio::io::AsyncReadExt;
     let mut buf = [0_u8; 512];
     let end = async { while let Ok(1..) = sock.read(&mut buf).await {} };
     let _ = tokio::time::timeout(limit, end).await;
     drop(place);
+}
+
+/// Ends a connection from morm's side, whatever its server process is at:
+/// closes the socket's write side, which ends the process once it reads on,
+/// then waits for that for at most the pool's `wait_timeout`. Past it the
+/// place isn't counted, and the socket closes.
+async fn cut_off(mut sock: Sock, place: Option<SocketPlace>) {
+    use tokio::io::AsyncWriteExt;
+    let _ = sock.shutdown().await;
+    let limit = place.as_ref().map_or(CLOSE_LIMIT, SocketPlace::limit);
+    drain(sock, limit, place).await;
 }
 
 /// A connection that is logging in. When its login fails or is cut off, by
@@ -541,13 +593,13 @@ async fn drain(mut sock: Sock, limit: Duration, place: Option<Arc<Place>>) {
 struct Login {
     /// Unset once the login is done.
     back: Option<oneshot::Receiver<Sock>>,
-    place: Option<Arc<Place>>,
+    place: Option<SocketPlace>,
 }
 
 impl Login {
     /// It has logged in: its socket, once the driver is done with it, and
     /// its place are now [`drive`]'s.
-    fn done(&mut self) -> (oneshot::Receiver<Sock>, Option<Arc<Place>>) {
+    fn done(&mut self) -> (oneshot::Receiver<Sock>, Option<SocketPlace>) {
         (self.back.take().expect("done once"), self.place.take())
     }
 }
@@ -557,16 +609,10 @@ impl Drop for Login {
         // The driver has dropped its side, so the socket is back.
         if let Some(mut back) = self.back.take()
             && let Some(place) = self.place.take()
-            && let Ok(mut sock) = back.try_recv()
+            && let Ok(sock) = back.try_recv()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn(async move {
-                use tokio::io::AsyncWriteExt;
-                let _ = sock.shutdown().await;
-                // Past this the place isn't counted, and the socket closes.
-                let limit = place.limit();
-                drain(sock, limit, Some(place)).await;
-            });
+            runtime.spawn(cut_off(sock, Some(place)));
         }
     }
 }

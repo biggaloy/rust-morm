@@ -133,34 +133,50 @@ pub(crate) struct Manager {
     tasks: Arc<Tasks>,
 }
 
-/// The socket task of every connection a pool has open, by id: a lock taken
-/// only when a connection opens or closes, never on a checkout.
+/// What stops the socket task of every connection a pool has open, by id: a
+/// lock taken only when a connection opens or closes, never on a checkout.
 #[derive(Default)]
 pub(crate) struct Tasks {
     next: AtomicU64,
-    open: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
+    open: Mutex<OpenTasks>,
+}
+
+#[derive(Default)]
+struct OpenTasks {
+    /// Set by [`Tasks::end_all`]: one that opens after it ends at once.
+    ended: bool,
+    stops: HashMap<u64, tokio::sync::oneshot::Sender<()>>,
 }
 
 impl Tasks {
-    fn add(self: &Arc<Self>, task: &tokio::task::JoinHandle<()>) -> TaskEntry {
+    fn add(self: &Arc<Self>, stop: tokio::sync::oneshot::Sender<()>) -> TaskEntry {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.lock().insert(id, task.abort_handle());
+        let mut open = self.lock();
+        if open.ended {
+            let _ = stop.send(());
+        } else {
+            open.stops.insert(id, stop);
+        }
+        drop(open);
         TaskEntry {
             tasks: Arc::clone(self),
             id,
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, tokio::task::AbortHandle>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, OpenTasks> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ends every connection still open, by stopping its socket task: the
-    /// socket closes, the server ends the session, and the client sees the
-    /// connection closed.
+    /// Ends every connection still open, and each that opens from now on, by
+    /// telling its socket task to: the client sees the connection closed,
+    /// the server ends the session once its statement has, and the task
+    /// waits for that, at most `wait_timeout`.
     fn end_all(&self) {
-        for task in self.lock().values() {
-            task.abort();
+        let mut open = self.lock();
+        open.ended = true;
+        for (_, stop) in open.stops.drain() {
+            let _ = stop.send(());
         }
     }
 }
@@ -173,7 +189,7 @@ struct TaskEntry {
 
 impl Drop for TaskEntry {
     fn drop(&mut self) {
-        self.tasks.lock().remove(&self.id);
+        self.tasks.lock().stops.remove(&self.id);
     }
 }
 
@@ -289,10 +305,14 @@ impl Manager {
     /// `wait_timeout`: so a connection opened next in its place never
     /// finds the old server process still counted against the budget,
     /// `max_connections` or the role's `CONNECTION LIMIT` (review 3's
-    /// S14-22).
+    /// S14-22). Once the pool has closed none opens, so it doesn't wait.
     pub(crate) async fn closed(&self, task: &mut tokio::task::JoinHandle<()>) {
         if !task.is_finished() {
-            let _ = tokio::time::timeout(self.wait_timeout, task).await;
+            let ended = tokio::time::timeout(self.wait_timeout, task);
+            tokio::select! {
+                _ = ended => {}
+                () = self.places.closed() => {}
+            }
         }
     }
 
@@ -345,7 +365,7 @@ impl Manager {
         }
         Ok(Slot {
             client: Some(link.client),
-            _entry: self.tasks.add(&link.task),
+            _entry: self.tasks.add(link.stop),
             task: link.task,
             tls: link.tls,
             tcp: link.tcp,
@@ -487,10 +507,10 @@ pub(crate) struct Pool {
     /// lowered to the budget.
     limits: (u32, u32),
     rule: Option<Rule>,
-    /// Its part of the connection budget, given back once it has closed and
-    /// so has every connection it was closing: each [`cancel_and_close`]
-    /// task holds a clone (R-0629, R-0650). Taken out as the pool closes.
-    share: Mutex<Option<Arc<Share>>>,
+    /// Its part of the connection budget, which comes back once it has
+    /// closed and its server processes have ended (R-0650). Taken out as the
+    /// pool closes.
+    share: Mutex<Option<Share>>,
     /// The idle-shrinking task, stopped when the pool closes.
     reaper: Option<tokio::task::AbortHandle>,
     /// What the pool shares with its held connections, which don't borrow
@@ -757,7 +777,8 @@ impl Pool {
     /// The pool side of `db.close()`: stops new checkouts and holds, waits up
     /// to `shutdown_timeout` for every connection checked out, held ones
     /// among them, to come back or be released, then closes every
-    /// connection, ending any still busy.
+    /// connection, ending any still busy. It doesn't wait for their server
+    /// processes, which keep its part of the budget until they end.
     pub(crate) async fn close(&self) {
         self.shared.closing.store(true, Ordering::Release);
         if let Some(reaper) = &self.reaper {
@@ -774,18 +795,19 @@ impl Pool {
         // The idle ones close now, and every one checked out closes when it
         // comes back: a closed deadpool keeps nothing.
         self.deadpool.close();
-        self.deadpool.manager().places.close();
+        self.deadpool.manager().places.close(false);
         self.deadpool.manager().tasks.end_all();
         self.give_share();
     }
 
-    /// Gives its part of the budget back as it closes, which ends once no
-    /// connection still closing holds it either. Until then a pool that
-    /// starts may wait for it.
+    /// Gives its part of the budget back once its places have closed: at
+    /// once, or when its server processes have ended, each `wait_timeout`
+    /// from now at the latest. Until then a pool that starts may wait for
+    /// it.
     fn give_share(&self) {
         let share = self.share.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(share) = share {
-            share.closing();
+            share.closing(self.deadpool.manager().places.counting());
         }
     }
 
@@ -800,10 +822,10 @@ impl Pool {
         &self.shared
     }
 
-    /// Its part of the connection budget, which a held connection keeps until
-    /// it has closed.
-    pub(crate) fn budget_share(&self) -> Option<Arc<Share>> {
-        self.share.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    /// Its part of the connection budget, until it closes.
+    fn with_share<R>(&self, f: impl FnOnce(&Share) -> R) -> Option<R> {
+        let share = self.share.lock().unwrap_or_else(|e| e.into_inner());
+        share.as_ref().map(f)
     }
 
     /// Raises the statement generation, so every connection opened before
@@ -916,14 +938,12 @@ impl Pool {
     /// Takes the momentary extra against the process's budget, as a
     /// replacement does: whether there was room.
     pub(crate) fn take_extra(&self) -> bool {
-        self.budget_share().is_some_and(|s| s.take_extra())
+        self.with_share(Share::take_extra).unwrap_or(false)
     }
 
     /// Gives back an extra `take_extra` took.
     pub(crate) fn give_extra(&self) {
-        if let Some(s) = self.budget_share() {
-            s.give_extra();
-        }
+        self.with_share(Share::give_extra);
     }
 
     /// The connection each run used since the last call, by its id, oldest
@@ -942,15 +962,17 @@ impl Pool {
 
 impl Drop for Pool {
     /// Closes the pool: its idle connections close at once, and its budget
-    /// share goes back once every connection it was still closing has ended
-    /// (owner decision, step 11's S11-8).
+    /// share goes back once their server processes, and those of every
+    /// connection it was still closing, have ended, at most `wait_timeout`
+    /// from now (owner decisions, step 11's S11-8 and question 11 on #49).
+    /// A hold goes on, and so does the share until its process has ended.
     fn drop(&mut self) {
         if let Some(reaper) = self.reaper.take() {
             reaper.abort();
         }
         // Drops the idle connections; dropping a client closes it.
         self.deadpool.close();
-        self.deadpool.manager().places.close();
+        self.deadpool.manager().places.close(true);
         self.give_share();
     }
 }
@@ -1368,6 +1390,43 @@ static NEXT_SHARE: AtomicU64 = AtomicU64::new(0);
 /// for a pool whose start waits for one (review 3's S14-23, P49-4).
 static EXTRAS_BACK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+/// Has each pool whose start waits for a share look again: a closed pool's
+/// server process has ended.
+pub(crate) fn share_may_be_back() {
+    EXTRAS_BACK.notify_waiters();
+}
+
+/// [`SHARES`], without the closed pools that have no server process counted
+/// any more.
+fn shares() -> std::sync::MutexGuard<'static, Vec<Entry>> {
+    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    let before = shares.len();
+    shares.retain(|e| {
+        e.closing
+            .as_ref()
+            .is_none_or(|closing| closing.until().is_some())
+    });
+    if shares.len() < before {
+        share_may_be_back();
+    }
+    shares
+}
+
+/// When the first of the closed pools' shares on `server` comes back at the
+/// latest, if any has a limit.
+fn first_back(server: ServerId) -> Option<tokio::time::Instant> {
+    let shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    shares
+        .iter()
+        .filter(|e| e.server == server)
+        .filter_map(|e| match e.closing.as_ref()?.until() {
+            Some(until) => until,
+            // Ended since the last look: look again now.
+            None => Some(tokio::time::Instant::now()),
+        })
+        .min()
+}
+
 struct Entry {
     server: ServerId,
     id: u64,
@@ -1380,23 +1439,30 @@ struct Entry {
     /// Set on the one pool per server that may keep 1 connection over a
     /// used-up budget: what to call it in a refusal.
     over: Option<String>,
-    /// Set once its pool has closed: the whole entry goes soon, when the last
-    /// of its connections still closing has ended.
-    closing: bool,
+    /// Set once its pool has closed: the whole entry goes once none of the
+    /// pool's server processes counts any more ([`shares`]).
+    closing: Option<places::Counting>,
 }
 
-/// A pool's part of the budget, given back when it drops.
+/// An open pool's part of the budget, given back when it drops, or after
+/// [`closing`](Self::closing).
 pub(crate) struct Share {
     id: u64,
 }
 
 impl Share {
-    /// Its pool has closed: only connections still closing keep it now.
-    fn closing(&self) {
-        let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(me) = shares.iter_mut().find(|e| e.id == self.id) {
-            me.closing = true;
+    /// Its pool has closed: it comes back once none of its server processes
+    /// is `counting` any more. No task waits for that: each look at the
+    /// table does, so a runtime that shuts down, or that nobody runs any
+    /// more, holds no share for longer.
+    fn closing(self, counting: places::Counting) {
+        let mut all = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(me) = all.iter_mut().find(|e| e.id == self.id) {
+            me.closing = Some(counting);
         }
+        drop(all);
+        std::mem::forget(self);
+        drop(shares());
     }
 
     /// Takes R-0981's momentary extra against the process's budget on this
@@ -1416,17 +1482,15 @@ impl Share {
     /// [`take_extra`](Self::take_extra) as a replacement's step takes it:
     /// what it took, given back when that drops, so a call dropped during
     /// the extra's open gives it back too (review 2's S14-16).
-    /// It keeps the share too, so a pool closed while an old connection's
-    /// server process ends gives neither back before (R-0650).
-    pub(crate) fn extra(self: &Arc<Self>) -> Option<ExtraBudget> {
-        take_extra(self.id).then(|| ExtraBudget {
-            share: Arc::clone(self),
-        })
+    /// A pool closed while an old connection's server process ends gives
+    /// neither back before, since that process counts (R-0650).
+    pub(crate) fn extra(&self) -> Option<ExtraBudget> {
+        take_extra(self.id).then_some(ExtraBudget { id: self.id })
     }
 }
 
 fn take_extra(id: u64) -> bool {
-    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shares = shares();
     let Some(me) = shares.iter().find(|e| e.id == id) else {
         return false;
     };
@@ -1440,7 +1504,7 @@ fn take_extra(id: u64) -> bool {
 }
 
 fn give_extra(id: u64) {
-    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shares = shares();
     if let Some(me) = shares.iter_mut().find(|e| e.id == id) {
         me.extras = me.extras.saturating_sub(1);
     }
@@ -1462,12 +1526,13 @@ fn used_on(shares: &[Entry], server: ServerId) -> u32 {
 /// it drops: once the server process beside the pool's `max` has ended
 /// (R-0981, review 2's S14-16).
 pub(crate) struct ExtraBudget {
-    share: Arc<Share>,
+    /// Its pool's [`Share`].
+    id: u64,
 }
 
 impl Drop for ExtraBudget {
     fn drop(&mut self) {
-        give_extra(self.share.id);
+        give_extra(self.id);
     }
 }
 
@@ -1492,9 +1557,8 @@ impl Drop for Share {
 /// replaced has ended on the server, and never past its `wait_timeout`, then
 /// is sized as any other: so no pool is marked over the budget for an
 /// extra's moment (review 3's S14-23, the owner's choice (b)). It waits the
-/// same for the share of a pool that has closed, which comes back once the
-/// connections still closing have ended, when that share would lower its
-/// `max`: a pool closed and opened again isn't left small for good by one
+/// same for the share of a pool that has closed, which comes back once its
+/// server processes have ended, when that share would lower its `max`: a pool closed and opened again isn't left small for good by one
 /// slow exit (P49-4). Past `wait_timeout` it's sized with what is still
 /// taken counted.
 async fn fit_waiting(
@@ -1503,7 +1567,7 @@ async fn fit_waiting(
     opened: &Opened,
     min: u32,
     max: u32,
-) -> Result<(u32, u32, Arc<Share>)> {
+) -> Result<(u32, u32, Share)> {
     let deadline = tokio::time::Instant::now() + opened.pool.wait_timeout;
     loop {
         // Registered before the look at the table, so an extra given back
@@ -1515,7 +1579,8 @@ async fn fit_waiting(
         if let Some(fitted) = fit_or_wait(name, server, opened, min, max, may_wait)? {
             return Ok(fitted);
         }
-        let _ = tokio::time::timeout_at(deadline, back).await;
+        let until = first_back(server.id).map_or(deadline, |first| first.min(deadline));
+        let _ = tokio::time::timeout_at(until, back).await;
     }
 }
 
@@ -1527,7 +1592,7 @@ fn fit(
     opened: &Opened,
     min: u32,
     max: u32,
-) -> Result<(u32, u32, Arc<Share>)> {
+) -> Result<(u32, u32, Share)> {
     Ok(fit_or_wait(name, server, opened, min, max, false)?.expect("never waits"))
 }
 
@@ -1542,13 +1607,13 @@ fn fit_or_wait(
     min: u32,
     max: u32,
     may_wait: bool,
-) -> Result<Option<(u32, u32, Arc<Share>)>> {
+) -> Result<Option<(u32, u32, Share)>> {
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
         server.reserved,
         opened.pool.processes,
     ));
-    let mut shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shares = shares();
     // Extras open now count as used, so a pool started during another's
     // replacement can't bring the process past its budget (review 2's
     // S14-17, the owner's choice (a)).
@@ -1563,7 +1628,7 @@ fn fit_or_wait(
     }
     let closing = shares
         .iter()
-        .filter(|e| e.server == server.id && e.closing)
+        .filter(|e| e.server == server.id && e.closing.is_some())
         .fold(0_u32, |sum, e| {
             sum.saturating_add(e.max).saturating_add(e.extras)
         });
@@ -1574,7 +1639,7 @@ fn fit_or_wait(
     let over_closing = left == 0
         && shares
             .iter()
-            .any(|e| e.server == server.id && e.closing && e.over.is_some());
+            .any(|e| e.server == server.id && e.closing.is_some() && e.over.is_some());
     if may_wait && left < max && (left_then > left || over_closing) {
         return Ok(None);
     }
@@ -1651,9 +1716,9 @@ fn fit_or_wait(
             Some(name) => format!("pool `{name}`"),
             None => "a pool with no name".to_owned(),
         }),
-        closing: false,
+        closing: None,
     });
-    Ok(Some((new_min, new_max, Arc::new(Share { id }))))
+    Ok(Some((new_min, new_max, Share { id })))
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -1762,11 +1827,7 @@ impl Pooled<'_> {
             && !slot.client().is_closed()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn(cancel_and_close(
-                pool.deadpool.clone(),
-                pool.budget_share(),
-                object,
-            ));
+            runtime.spawn(cancel_and_close(pool.deadpool.clone(), object));
             return;
         }
         // Out of the pool for good; dropping the client closes it.
@@ -1792,7 +1853,7 @@ impl crate::exec::Hand for Pooled<'_> {
     }
 
     fn take_extra(&self) -> Option<ExtraBudget> {
-        self.pool.budget_share().and_then(|s| s.extra())
+        self.pool.with_share(Share::extra).flatten()
     }
 
     fn in_flight(&mut self, on: bool) {
@@ -1849,20 +1910,12 @@ const MAX_CANCEL_PAUSE: Duration = Duration::from_secs(5);
 /// cancel request goes for the statement, the client drops so the connection
 /// closes once the server answers, and only then does the connection leave
 /// the pool, so until it has closed it still counts against the pool's `max`
-/// and the connection budget (owner decision S11-1 (a)). It holds the pool's
-/// budget share, so a pool closed meanwhile gives its share back only once
-/// this connection has closed too (S11-8). The cancel request
+/// and the connection budget (owner decision S11-1 (a)), a pool closed
+/// meanwhile for at most its `wait_timeout` more (S11-8). The cancel request
 /// is sent again while the connection stays open, since one that reached the
 /// server before the statement started does nothing; one that finds no
 /// statement running is ignored.
-pub(crate) async fn cancel_and_close(
-    pool: managed::Pool<Manager>,
-    share: Option<Arc<Share>>,
-    object: Object<Manager>,
-) {
-    // Declared before `closing`, so it drops after: the share goes back only
-    // once the connection has left the pool, even if this task is stopped.
-    let _share = share;
+pub(crate) async fn cancel_and_close(pool: managed::Pool<Manager>, object: Object<Manager>) {
     let mut closing = Closing(Some(object));
     let slot = &mut **closing.0.as_mut().expect("held until the end");
     let client = slot.client.take().expect("open until it retires");
@@ -2220,11 +2273,23 @@ mod tests {
         );
         // Once that one has closed, a pool waits for its last connections to
         // end instead, and is refused only when its time is up.
-        seventh.closing();
+        let places = Places::<()>::new(1, Duration::from_secs(60));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let end = places::after(Duration::from_secs(60));
+        let place = runtime.block_on(places.take(end, || None, Some));
+        let Ok(Got::Place(place)) = place else {
+            panic!("a place");
+        };
+        let ending = places::SocketPlace::new(place.place().unwrap()).unwrap();
+        places.close(false);
+        seventh.closing(places.counting());
         let waits = |may_wait| fit_or_wait(Some("cron"), &one, &opened, 1, 1, may_wait);
         assert!(waits(true).unwrap().is_none());
         assert!(waits(false).is_err());
-        drop(seventh);
+        drop(ending);
         let (_, max, eighth) = waits(true).unwrap().unwrap();
         assert_eq!(max, 1);
         // The pool over this server's budget doesn't stop one on another
