@@ -272,12 +272,16 @@ impl<T> Places<T> {
         Counting(Arc::clone(&self.counts))
     }
 
+    pub(crate) fn is_closed(&self) -> bool {
+        lock(&self.counts.state).closed
+    }
+
     /// Waits until the pool has closed.
     pub(crate) async fn closed(&self) {
         let closing = self.counts.closing.notified();
         let mut closing = std::pin::pin!(closing);
         closing.as_mut().enable();
-        if !lock(&self.counts.state).closed {
+        if !self.is_closed() {
             closing.await;
         }
     }
@@ -339,7 +343,7 @@ impl<T> Places<T> {
         idle: &impl Fn() -> Option<T>,
         usable: &impl Fn(T) -> Option<C>,
     ) -> Result<std::result::Result<Got<C>, Option<Instant>>> {
-        if lock(&self.counts.state).closed {
+        if self.is_closed() {
             return Err(Error::PoolClosed);
         }
         let given = || lock(&self.back).given.pop_front();

@@ -221,10 +221,16 @@ impl managed::Manager for Manager {
         let got = self
             .places
             .take(deadline, || self.idle(), |free| self.take_over(free));
-        match got.await? {
-            Got::Place(place) => self.open_slot(Retry::Checkout(deadline), place).await,
-            Got::Back(slot) => Ok(slot),
+        let slot = match got.await? {
+            Got::Place(place) => self.open_slot(Retry::Checkout(deadline), place).await?,
+            Got::Back(slot) => slot,
+        };
+        // `db.close()` ran out its `shutdown_timeout` while it opened, and
+        // has told it to close (R-1304).
+        if self.places.is_closed() {
+            return Err(Error::PoolClosed);
         }
+        Ok(slot)
     }
 
     /// The health check at checkout: `client.is_closed()`, with no query, so
@@ -1011,11 +1017,7 @@ pub(crate) async fn take(
         .manager()
         .wait_nanos
         .fetch_add(waited, Ordering::Relaxed);
-    let got = got.map_err(pool_error)?;
-    if deadpool.is_closed() {
-        return Err(Error::PoolClosed);
-    }
-    Ok(got)
+    got.map_err(pool_error)
 }
 
 /// Returns a connection to the pool: to the first call waiting for a server
