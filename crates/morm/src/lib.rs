@@ -138,6 +138,13 @@ pub mod __private {
         db.pool.c2_pause()
     }
 
+    /// Takes a connection of `db`'s pool and checks out again as row C2
+    /// does, for morm's tests: a test can drop it while that opens another
+    /// (R-1246).
+    pub async fn checkout_again(db: &crate::Db) -> crate::Result<()> {
+        db.pool.checkout().await?.checkout_again().await
+    }
+
     /// Sets a pause on `db`'s pool before each replacement opens the
     /// momentary extra beside the old connection, for morm's tests: the call
     /// stops there until the test releases it, so a test can drop it during
