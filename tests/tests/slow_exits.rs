@@ -1356,8 +1356,8 @@ async fn a_closed_pool_keeps_its_share_until_every_process_has_ended() {
         still_waits("the pool opened again", again.as_mut()).await;
         let_end(used, &gate, &exit).await;
         still_waits("the pool opened again", again.as_mut()).await;
-        // Its first connection is open already.
-        assert_eq!(count(&s, &counter).await, 2, "{used:?}");
+        // It has none open yet: the budget has no room for one.
+        assert_eq!(count(&s, &counter).await, 1, "{used:?}");
         let (db, ()) = tokio::join!(wait::within("its start", again), exit.let_go());
         assert_eq!(db.unwrap().__limits().1, 4, "{used:?}");
         assert_eq!(capture.finish(), Vec::<String>::new(), "{used:?}");
@@ -1527,6 +1527,95 @@ async fn a_hold_learns_at_once_that_the_pool_closed_its_connection() {
     assert!(matches!(r, Err(Error::ConnectionLost { .. })), "{r:?}");
     exit.begun().await;
     exit.let_go().await;
+}
+
+// covers: R-0650
+#[tokio::test]
+async fn a_starting_pools_first_connection_is_in_the_budget_and_none_waits_for_another() {
+    let s = setup("starting").await;
+    let counter = s.client().await;
+    let processes = processes(&counter, 4).await;
+    let settings =
+        |max: u32| format!("max = {max}\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
+    let old = s.db(&settings(2)).await;
+    let exit = held(&s, &old, 1).await.pop().unwrap();
+    old.close().await;
+    exit.begun().await;
+    // Two of four taken: this one has room to connect, and waits for its max.
+    s.file(&s.config(&settings(4)));
+    let mut first = Box::pin(Db::connect());
+    still_waits("the first", first.as_mut()).await;
+    assert_eq!(count(&s, &counter).await, 2, "the old process and its own");
+    // The fourth, which it doesn't wait for, the first's connection counted.
+    s.file(&s.config(&settings(1)));
+    let small = wait::within("the small one", Db::connect()).await.unwrap();
+    assert_eq!(small.__limits().1, 1);
+    assert!(!morm::__private::take_extra(&small), "four of four");
+    // Two more have no room, so they have no connection.
+    s.file(&s.config(&settings(4)));
+    let mut more = Box::pin(async { tokio::join!(Db::connect(), Db::connect()) });
+    tokio::select! {
+        _ = &mut more => panic!("four of four"),
+        () = still_waits("the first", first.as_mut()) => {}
+    }
+    assert_eq!(count(&s, &counter).await, 3);
+    // Once the old process ends, all go on, however they fall: each has at
+    // least one, and the budget is passed by the one pool that may.
+    let all = async { tokio::join!(first, more) };
+    let ((first, (b, c)), ()) = tokio::join!(wait::within("their starts", all), exit.let_go());
+    let mut total = small.__limits().1 + first.unwrap().__limits().1;
+    for db in [b, c] {
+        match db {
+            Ok(db) => total += db.__limits().1,
+            Err(e) => assert!(matches!(e, Error::Config { .. }), "{e:?}"),
+        }
+    }
+    assert!((4..=5).contains(&total), "{total}");
+}
+
+// covers: R-0650, R-0643
+#[tokio::test]
+async fn a_starting_pools_waits_are_one_wait_timeout_together() {
+    let s = setup("starting_limit").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings =
+        |wait: &str| format!("max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n");
+    let old = s.db(&settings("5m")).await;
+    let exit = held(&s, &old, 1).await.pop().unwrap();
+    drop(old);
+    s.file(&s.config(&settings("3s")));
+    let start = Instant::now();
+    let db = wait::within("its start", Db::connect()).await.unwrap();
+    let took = start.elapsed();
+    assert!(took >= Duration::from_secs(3), "{took:?}");
+    assert!(took < Duration::from_secs(6), "{took:?}");
+    assert_eq!(db.__limits().1, 1, "sized with the old share taken");
+    exit.let_go().await;
+}
+
+// covers: R-0650
+#[tokio::test]
+async fn a_start_dropped_in_its_login_counts_until_its_process_has_ended() {
+    let s = setup("starting_dropped").await;
+    let counter = s.client().await;
+    let processes = processes(&counter, 4).await;
+    let door = Door::new().await;
+    let settings = format!("max = 4\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
+    s.file(&door.config(&config(&s, "5m", &settings)));
+    door.shut();
+    let mut start = Box::pin(Db::connect());
+    tokio::select! {
+        r = &mut start => panic!("before its login was held up: {r:?}"),
+        () = door.holds_one() => {}
+    }
+    drop(start);
+    s.file(&s.config(&settings));
+    let mut next = Box::pin(Db::connect());
+    still_waits("the next pool", next.as_mut()).await;
+    assert_eq!(count(&s, &counter).await, 1, "the login cut off");
+    door.open();
+    let db = wait::within("its start", next).await.unwrap();
+    assert_eq!(db.__limits().1, 4);
 }
 
 // covers: R-0650

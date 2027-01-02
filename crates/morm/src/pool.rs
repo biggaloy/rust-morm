@@ -16,6 +16,7 @@ use std::ops::Deref;
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use deadpool::Runtime;
@@ -319,11 +320,15 @@ impl Manager {
     /// S14-22). Once the pool has closed none opens, so it doesn't wait.
     pub(crate) async fn closed(&self, task: &mut tokio::task::JoinHandle<()>) {
         if !task.is_finished() {
-            let ended = tokio::time::timeout(self.wait_timeout, task);
-            tokio::select! {
-                _ = ended => {}
-                () = self.places.closed() => {}
-            }
+            let mut ended = std::pin::pin!(tokio::time::timeout(self.wait_timeout, task));
+            let mut closing = std::pin::pin!(self.places.closed());
+            std::future::poll_fn(|cx| {
+                if ended.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(());
+                }
+                closing.as_mut().poll(cx)
+            })
+            .await;
         }
     }
 
@@ -688,6 +693,18 @@ impl Pool {
     }
 
     async fn start(mut self) -> Result<Pool> {
+        // Behind PgBouncer, max_connections is Postgres's limit, not the real
+        // one, PgBouncer's pool size, which morm can't see: no budget is kept
+        // (R-0675). Otherwise the first connection counts before it opens, so
+        // none is ever open that the budget doesn't know of (R-0650). Both
+        // its waits together are one `wait_timeout`.
+        let mut waits = self.opened.pool.wait_timeout;
+        if self.opened.connection.pooler != Pooler::Transaction {
+            let start = tokio::time::Instant::now();
+            let share = Share::starting(places::after(waits)).await;
+            waits = waits.saturating_sub(start.elapsed());
+            self.share = Mutex::new(Some(share));
+        }
         let mut first = self.deadpool.get().await.map_err(pool_error)?;
         // The start read of <n>, on the first connection, in both modes and
         // with the caches on or off, before any call reaches the gate; one
@@ -704,10 +721,7 @@ impl Pool {
             machine.arrive(ticket, Some(&read));
         }
         let (min, max) = if self.opened.connection.pooler == Pooler::Transaction {
-            // Behind PgBouncer, max_connections is Postgres's limit, not the
-            // real one, PgBouncer's pool size, which morm can't see: the
-            // startup adjustment is skipped, and max was set explicitly
-            // (R-0675).
+            // No startup adjustment: max was set explicitly (R-0675).
             let (zone, strings) = read_zone(first.client()).await?;
             check_zone(&zone, &self.opened)?;
             check_strings(&strings, &self.opened)?;
@@ -717,10 +731,8 @@ impl Pool {
             check_zone(&server.zone, &self.opened)?;
             check_strings(&server.strings, &self.opened)?;
             let (min, max) = self.limits;
-            let (min, max, share) =
-                fit_waiting(self.opened.name.as_deref(), &server, &self.opened, min, max).await?;
-            self.share = Mutex::new(Some(share));
-            (min, max)
+            let id = self.with_share(|share| share.id).expect("set above");
+            fit_waiting(id, &server, &self.opened, min, max, places::after(waits)).await?
         };
         self.limits = (min, max);
         self.shared.max_holds.store(
@@ -1427,13 +1439,12 @@ fn shares() -> std::sync::MutexGuard<'static, Vec<Entry>> {
     shares
 }
 
-/// When the first of the closed pools' shares on `server` comes back at the
-/// latest, if any has a limit.
-fn first_back(server: ServerId) -> Option<tokio::time::Instant> {
+/// When the first of the closed pools' shares comes back at the latest, if
+/// any has a limit.
+fn first_back() -> Option<tokio::time::Instant> {
     let shares = SHARES.lock().unwrap_or_else(|e| e.into_inner());
     shares
         .iter()
-        .filter(|e| e.server == server)
         .filter_map(|e| match e.closing.as_ref()?.until() {
             Some(until) => until,
             // Ended since the last look: look again now.
@@ -1443,10 +1454,15 @@ fn first_back(server: ServerId) -> Option<tokio::time::Instant> {
 }
 
 struct Entry {
-    server: ServerId,
+    /// `None` until a starting pool's first connection has logged in and
+    /// said which server it reached: until then it may be any.
+    server: Option<ServerId>,
     id: u64,
+    /// The pool's `max`, or 1 for the first connection of one that starts.
     max: u32,
-    /// The process's budget on that server, `per_process`.
+    /// Its `max` isn't worked out yet.
+    starting: bool,
+    /// The process's budget on that server, `per_process`, once it's known.
     budget: u32,
     /// The momentary extras this pool has open beside its `max` (R-0981):
     /// counted against the budget with every pool's on the same server.
@@ -1459,6 +1475,36 @@ struct Entry {
     closing: Option<places::Counting>,
 }
 
+impl Entry {
+    /// Whether it may have server processes on `server`.
+    fn on(&self, server: ServerId) -> bool {
+        self.server.is_none_or(|s| s == server)
+    }
+}
+
+/// Whether a pool that starts should wait before it opens its first
+/// connection: a server that this process's pools reach has no room in its
+/// budget for one more, and some of what's taken there goes by itself, as a
+/// closed pool's processes and an old connection beside its replacement end.
+/// Login is what tells which server a pool reaches, so each of them is asked.
+/// A closed pool that never logged in may be on one whose budget isn't known,
+/// so its process is waited for whatever the room.
+///
+/// A pool that waits here has nothing open and nothing counted, and no pool
+/// waits for one that starts: so two can't wait for each other, however small
+/// the budget.
+fn start_waits(shares: &[Entry]) -> bool {
+    shares.iter().any(|full| match full.server {
+        None => full.closing.is_some(),
+        Some(server) => {
+            used_on(shares, server) >= full.budget
+                && shares
+                    .iter()
+                    .any(|e| e.on(server) && (e.closing.is_some() || e.extras > 0))
+        }
+    })
+}
+
 /// An open pool's part of the budget, given back when it drops, or after
 /// [`closing`](Self::closing).
 pub(crate) struct Share {
@@ -1466,6 +1512,41 @@ pub(crate) struct Share {
 }
 
 impl Share {
+    /// The share of a pool that starts: 1, for its first connection, which
+    /// may open once this returns. It waits while [`start_waits`], until
+    /// `deadline` at most.
+    async fn starting(deadline: tokio::time::Instant) -> Share {
+        loop {
+            let back = EXTRAS_BACK.notified();
+            let mut back = std::pin::pin!(back);
+            back.as_mut().enable();
+            {
+                let mut shares = shares();
+                if tokio::time::Instant::now() >= deadline || !start_waits(&shares) {
+                    return Share::add(&mut shares);
+                }
+            }
+            let until = first_back().map_or(deadline, |first| first.min(deadline));
+            let _ = tokio::time::timeout_at(until, back).await;
+        }
+    }
+
+    /// A starting pool's entry, its server not known.
+    fn add(shares: &mut Vec<Entry>) -> Share {
+        let id = NEXT_SHARE.fetch_add(1, Ordering::Relaxed);
+        shares.push(Entry {
+            server: None,
+            id,
+            max: 1,
+            starting: true,
+            budget: 0,
+            extras: 0,
+            over: None,
+            closing: None,
+        });
+        Share { id }
+    }
+
     /// Its pool has closed: it comes back once none of its server processes
     /// is `counting` any more. No task waits for that: each look at the
     /// table does, so a runtime that shuts down, or that nobody runs any
@@ -1509,7 +1590,9 @@ fn take_extra(id: u64) -> bool {
     let Some(me) = shares.iter().find(|e| e.id == id) else {
         return false;
     };
-    let (server, budget) = (me.server, me.budget);
+    let (Some(server), budget) = (me.server, me.budget) else {
+        return false;
+    };
     if used_on(&shares, server) >= budget {
         return false;
     }
@@ -1527,11 +1610,12 @@ fn give_extra(id: u64) {
 }
 
 /// What this process's pools on `server` use of its budget: every pool's
-/// `max`, and every momentary extra open there now (R-0981, R-0650).
+/// `max`, every momentary extra open there now, and a starting pool's first
+/// connection, wherever it may be going (R-0981, R-0650).
 fn used_on(shares: &[Entry], server: ServerId) -> u32 {
     shares
         .iter()
-        .filter(|e| e.server == server)
+        .filter(|e| e.on(server))
         .fold(0_u32, |sum, e| {
             sum.saturating_add(e.max).saturating_add(e.extras)
         })
@@ -1561,11 +1645,14 @@ impl Drop for Share {
 
 /// Lowers `min` and `max` to what the budget leaves after this process's
 /// other pools on the same server, with a warning for each lowered (R-0650,
-/// R-0652), and records the pool's `max` against the budget.
+/// R-0652), and records the pool's `max` against the budget, in its entry
+/// `id`, which had 1 for its first connection.
 ///
 /// With nothing left, a pool keeps 1 connection over the budget, with a
 /// warning that says so; at most one pool per server may, and a further one
 /// is refused with `Error::Config` (owner decision, step 11's question 1).
+/// Of pools that start at once, each leaves the others the 1 connection they
+/// have open, and the last ones sized may find nothing left.
 ///
 /// A pool that would find nothing left only because of momentary extras
 /// open now waits for them to be given back, each once the connection it
@@ -1573,17 +1660,17 @@ impl Drop for Share {
 /// is sized as any other: so no pool is marked over the budget for an
 /// extra's moment (review 3's S14-23, the owner's choice (b)). It waits the
 /// same for the share of a pool that has closed, which comes back once its
-/// server processes have ended, when that share would lower its `max`: a pool closed and opened again isn't left small for good by one
-/// slow exit (P49-4). Past `wait_timeout` it's sized with what is still
-/// taken counted.
+/// server processes have ended, when that share would lower its `max`: a
+/// pool closed and opened again isn't left small for good by one slow exit
+/// (P49-4). Past `deadline` it's sized with what is still taken counted.
 async fn fit_waiting(
-    name: Option<&str>,
+    id: u64,
     server: &Server,
     opened: &Opened,
     min: u32,
     max: u32,
-) -> Result<(u32, u32, Share)> {
-    let deadline = tokio::time::Instant::now() + opened.pool.wait_timeout;
+    deadline: tokio::time::Instant,
+) -> Result<(u32, u32)> {
     loop {
         // Registered before the look at the table, so an extra given back
         // between the two still wakes it.
@@ -1591,62 +1678,64 @@ async fn fit_waiting(
         let mut back = std::pin::pin!(back);
         back.as_mut().enable();
         let may_wait = tokio::time::Instant::now() < deadline;
-        if let Some(fitted) = fit_or_wait(name, server, opened, min, max, may_wait)? {
+        if let Some(fitted) = fit_or_wait(id, server, opened, min, max, may_wait)? {
             return Ok(fitted);
         }
-        let until = first_back(server.id).map_or(deadline, |first| first.min(deadline));
+        let until = first_back().map_or(deadline, |first| first.min(deadline));
         let _ = tokio::time::timeout_at(until, back).await;
     }
 }
 
-/// [`fit_waiting`] without the wait, for the unit tests.
-#[cfg(test)]
-fn fit(
-    name: Option<&str>,
-    server: &Server,
-    opened: &Opened,
-    min: u32,
-    max: u32,
-) -> Result<(u32, u32, Share)> {
-    Ok(fit_or_wait(name, server, opened, min, max, false)?.expect("never waits"))
-}
-
-/// One look at the budget table: the pool's `min`, `max` and share, or,
-/// with `may_wait`, `None` when it would find nothing left only because of
+/// One look at the budget table: the pool's `min` and `max`, or, with `may_wait`, `None` when it would find nothing left only because of
 /// momentary extras open now, or less than its `max` while a closed pool's
 /// share is still to come back.
 fn fit_or_wait(
-    name: Option<&str>,
+    id: u64,
     server: &Server,
     opened: &Opened,
     min: u32,
     max: u32,
     may_wait: bool,
-) -> Result<Option<(u32, u32, Share)>> {
+) -> Result<Option<(u32, u32)>> {
+    let name = opened.name.as_deref();
     let budget = budget::connection_budget(&BudgetInput::new(
         server.max_connections,
         server.reserved,
         opened.pool.processes,
     ));
     let mut shares = shares();
+    let me = shares.iter_mut().find(|e| e.id == id).expect("starting");
+    me.budget = budget.per_process;
+    if me.server.is_none() {
+        me.server = Some(server.id);
+        // It's on no other server, so a pool that waits for room there may go on.
+        EXTRAS_BACK.notify_waiters();
+    }
+    // The others there. One that hasn't logged in yet may be elsewhere, and is
+    // sized after this one if not; a closed one that never did goes soon.
+    let others = |e: &&Entry| {
+        e.id != id && (e.server == Some(server.id) || e.server.is_none() && e.closing.is_some())
+    };
+    let taken = |which: &dyn Fn(&Entry) -> bool| {
+        let which = shares.iter().filter(others).filter(|e| which(e));
+        which.fold(0_u32, |sum, e| {
+            sum.saturating_add(e.max).saturating_add(e.extras)
+        })
+    };
     // Extras open now count as used, so a pool started during another's
     // replacement can't bring the process past its budget (review 2's
     // S14-17, the owner's choice (a)).
-    let used = used_on(&shares, server.id);
+    let starting = taken(&|e| e.starting && e.closing.is_none());
+    let used = taken(&|_| true).saturating_sub(starting);
     let extras = shares
         .iter()
-        .filter(|e| e.server == server.id)
+        .filter(others)
         .fold(0_u32, |sum, e| sum.saturating_add(e.extras));
     let left = budget.per_process.saturating_sub(used);
     if may_wait && left == 0 && extras > 0 && budget.per_process > used.saturating_sub(extras) {
         return Ok(None);
     }
-    let closing = shares
-        .iter()
-        .filter(|e| e.server == server.id && e.closing.is_some())
-        .fold(0_u32, |sum, e| {
-            sum.saturating_add(e.max).saturating_add(e.extras)
-        });
+    let closing = taken(&|e| e.closing.is_some());
     let left_then = budget
         .per_process
         .saturating_sub(used.saturating_sub(closing));
@@ -1654,12 +1743,15 @@ fn fit_or_wait(
     let over_closing = left == 0
         && shares
             .iter()
-            .any(|e| e.server == server.id && e.closing.is_some() && e.over.is_some());
-    if may_wait && left < max && (left_then > left || over_closing) {
+            .filter(others)
+            .any(|e| e.closing.is_some() && e.over.is_some());
+    // What the others that start leave it, beside the connection it has.
+    let room = left.saturating_sub(starting);
+    if may_wait && room < max && (left_then > left || over_closing) {
         return Ok(None);
     }
     // Every pool needs a connection, so one with nothing left keeps 1.
-    let new_max = max.min(left).max(1);
+    let new_max = max.min(room).max(1);
     let new_min = min.min(new_max);
     let pool = match name {
         Some(name) => format!("pool `{name}`"),
@@ -1673,8 +1765,14 @@ fn fit_or_wait(
     if budget.processes > 1 {
         why.push_str(&format!(", processes={}", budget.processes));
     }
+    let used = used.saturating_add(starting);
     if used > 0 {
         why.push_str(&format!(", {used} used by other pools in this process"));
+        if starting > 0 {
+            why.push_str(&format!(
+                ", {starting} of them the first connections of pools starting now"
+            ));
+        }
         if extras > 0 {
             why.push_str(&format!(
                 ", {extras} of them a replacement's momentary extra open now"
@@ -1686,12 +1784,7 @@ fn fit_or_wait(
             ));
         }
     }
-    if over
-        && let Some(other) = shares
-            .iter()
-            .filter(|e| e.server == server.id)
-            .find_map(|e| e.over.as_deref())
-    {
+    if over && let Some(other) = shares.iter().filter(others).find_map(|e| e.over.as_deref()) {
         return Err(Error::Config {
             message: format!(
                 "{pool} can't open: this process's other pools on this server use its whole \
@@ -1720,20 +1813,14 @@ fn fit_or_wait(
              Lower `max` on the other pools, or raise max_connections on the server"
         ));
     }
-    let id = NEXT_SHARE.fetch_add(1, Ordering::Relaxed);
-    shares.push(Entry {
-        server: server.id,
-        id,
-        max: new_max,
-        budget: budget.per_process,
-        extras: 0,
-        over: over.then(|| match name {
-            Some(name) => format!("pool `{name}`"),
-            None => "a pool with no name".to_owned(),
-        }),
-        closing: None,
+    let me = shares.iter_mut().find(|e| e.id == id).expect("starting");
+    me.max = new_max;
+    me.starting = false;
+    me.over = over.then(|| match name {
+        Some(name) => format!("pool `{name}`"),
+        None => "a pool with no name".to_owned(),
     });
-    Ok(Some((new_min, new_max, Share { id })))
+    Ok(Some((new_min, new_max)))
 }
 
 /// One connection checked out of the pool for one statement, returned when
@@ -1976,6 +2063,63 @@ mod tests {
 
     use super::*;
 
+    /// A pool that starts, its first connection open on `server`.
+    fn starts(server: &Server) -> Share {
+        let mut shares = shares();
+        let share = Share::add(&mut shares);
+        // Set here, so a test in another thread never sees it on its server.
+        let me = shares.last_mut().expect("added");
+        me.server = Some(server.id);
+        share
+    }
+
+    /// `opened`, as the pool `name`'s.
+    fn named(name: Option<&str>, opened: &Opened) -> Opened {
+        let mut opened = opened.clone();
+        opened.name = name.map(str::to_owned);
+        opened
+    }
+
+    /// Starts a pool and sizes it, or `None` if it would wait.
+    fn fit_or_wait(
+        name: Option<&str>,
+        server: &Server,
+        opened: &Opened,
+        min: u32,
+        max: u32,
+        may_wait: bool,
+    ) -> Result<Option<(u32, u32, Share)>> {
+        let share = starts(server);
+        let opened = named(name, opened);
+        let fitted = super::fit_or_wait(share.id, server, &opened, min, max, may_wait)?;
+        Ok(fitted.map(|(min, max)| (min, max, share)))
+    }
+
+    fn fit(
+        name: Option<&str>,
+        server: &Server,
+        opened: &Opened,
+        min: u32,
+        max: u32,
+    ) -> Result<(u32, u32, Share)> {
+        Ok(fit_or_wait(name, server, opened, min, max, false)?.expect("never waits"))
+    }
+
+    async fn fit_waiting(
+        name: Option<&str>,
+        server: &Server,
+        opened: &Opened,
+        min: u32,
+        max: u32,
+    ) -> Result<(u32, u32, Share)> {
+        let share = starts(server);
+        let opened = named(name, opened);
+        let deadline = places::after(opened.pool.wait_timeout);
+        let fitted = super::fit_waiting(share.id, server, &opened, min, max, deadline);
+        let (min, max) = fitted.await?;
+        Ok((min, max, share))
+    }
+
     fn opened(file: &str) -> Opened {
         Config::load_from(
             Some(File {
@@ -2050,6 +2194,127 @@ mod tests {
             },
             zone: "UTC".to_owned(),
             strings: "on".to_owned(),
+        }
+    }
+
+    // covers: R-0650, R-0652
+    #[test]
+    fn pools_that_start_at_once_leave_each_other_the_connection_they_have() {
+        let opened = opened("");
+        let name = |n: &str| named(Some(n), &opened);
+        let one = server(0x7e57_0009, false, 12);
+        // A budget of 4: two pools have their first connections open.
+        let (a, b) = (starts(&one), starts(&one));
+        let size = |share: &Share, n: &str, server| {
+            super::fit_or_wait(share.id, server, &name(n), 1, 4, true)
+        };
+        let capture = morm_core::warn::Capture::start();
+        // Neither waits for the other.
+        assert_eq!(size(&a, "a", &one).unwrap(), Some((1, 3)));
+        assert!(!a.take_extra(), "b has the fourth");
+        assert_eq!(size(&b, "b", &one).unwrap(), Some((1, 1)));
+        let why = "max_connections=12, reserved=3, margin=5";
+        assert_eq!(
+            capture.finish(),
+            [
+                format!(
+                    "pool `a` max 4 lowered to 3 ({why}, 1 used by other pools in this process, \
+                     1 of them the first connections of pools starting now)"
+                ),
+                format!(
+                    "pool `b` max 4 lowered to 1 ({why}, 3 used by other pools in this process)"
+                ),
+            ]
+        );
+        // A budget of 1: each has a connection, so the first one sized is in
+        // the budget, the second over it, and the third is refused.
+        let two = server(0x7e57_000a, false, 9);
+        let (a, b, c) = (starts(&two), starts(&two), starts(&two));
+        let capture = morm_core::warn::Capture::start();
+        assert_eq!(size(&a, "a", &two).unwrap(), Some((1, 1)));
+        assert_eq!(size(&b, "b", &two).unwrap(), Some((1, 1)));
+        assert!(size(&c, "c", &two).is_err());
+        let warnings = capture.finish();
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert!(warnings[0].starts_with("pool `a` max 4 lowered to 1"));
+        assert!(warnings[1].starts_with("pool `b` max 4 lowered to 1"));
+        assert!(warnings[2].starts_with("pool `b` keeps 1 connection over"));
+    }
+
+    // covers: R-0650
+    #[tokio::test(start_paused = true)]
+    async fn a_pool_starts_to_connect_only_where_what_goes_by_itself_leaves_room() {
+        let limit = Duration::from_secs(5);
+        let id = |system_identifier| ServerId {
+            system_identifier,
+            in_recovery: false,
+        };
+        let entry = |server: Option<ServerId>, max, budget| Entry {
+            server,
+            id: 0,
+            max,
+            starting: server.is_none(),
+            budget,
+            extras: 0,
+            over: None,
+            closing: None,
+        };
+        // A closed pool with one connection whose process hasn't ended.
+        let places = Places::<()>::new(1, limit);
+        let Ok(Got::Place(place)) = places.take(places::after(limit), || None, Some).await else {
+            panic!("a place");
+        };
+        let _socket = places::SocketPlace::new(place.place().unwrap()).unwrap();
+        places.close(false);
+        let closing = |max| Entry {
+            closing: Some(places.counting()),
+            ..entry(Some(id(1)), max, 4)
+        };
+        let extra = |max| Entry {
+            extras: 1,
+            ..entry(Some(id(1)), max, 4)
+        };
+        let live = |max| entry(Some(id(1)), max, 4);
+        let start = || entry(None, 1, 0);
+        for (waits, shares) in [
+            (false, vec![]),
+            // Full, and a closed pool's share or an extra goes by itself.
+            (true, vec![closing(4)]),
+            (true, vec![live(2), closing(2)]),
+            (true, vec![extra(3)]),
+            // A pool that has still to log in may be on that server.
+            (true, vec![closing(3), start()]),
+            // One that closed before it logged in.
+            (
+                true,
+                vec![Entry {
+                    server: None,
+                    ..closing(1)
+                }],
+            ),
+            // There is room.
+            (false, vec![closing(3)]),
+            (false, vec![extra(2)]),
+            (false, vec![closing(2), start()]),
+            // Nothing goes by itself, a pool that starts neither: that one
+            // over the budget, or refused, once its server is known.
+            (false, vec![live(4)]),
+            (false, vec![live(3), start()]),
+            (false, vec![start(), start()]),
+            // Full and closing, but on different servers.
+            (
+                false,
+                vec![
+                    live(4),
+                    Entry {
+                        server: Some(id(2)),
+                        ..closing(3)
+                    },
+                ],
+            ),
+        ] {
+            let all: Vec<_> = shares.iter().map(|e| (e.max, e.extras)).collect();
+            assert_eq!(start_waits(&shares), waits, "{all:?}");
         }
     }
 
