@@ -1074,7 +1074,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 33: Migration execution and recovery
 
-31 Decisions; 0 read, 31 in text.
+32 Decisions; 0 read, 32 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1105,6 +1105,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix 6 (2027-01-02) (IDs here: R-0600)
 - in text: PR #50's focused check (2027-01-02) (IDs here: R-1248)
 - in text: Owner answers (2027-01-02, evening) (IDs here: R-1248)
+- in text: Correction on composites (2027-01-02) (IDs here: R-1248)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's review 1 choices (2026-12-27) (names the step)
 
