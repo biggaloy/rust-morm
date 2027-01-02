@@ -1686,7 +1686,8 @@ async fn fit_waiting(
     }
 }
 
-/// One look at the budget table: the pool's `min` and `max`, or, with `may_wait`, `None` when it would find nothing left only because of
+/// One look at the budget table: the pool's `min` and `max`, or, with
+/// `may_wait`, `None` when it would find nothing left only because of
 /// momentary extras open now, or less than its `max` while a closed pool's
 /// share is still to come back.
 fn fit_or_wait(
