@@ -27,3 +27,4 @@
 - proto6 design: cached pooled run = client.query_typed_raw("", params); hook: drop P, Bind -> prepared name (from wire.record()), D S'' -> D P''. T passes through; driver builds columns. Type OIDs neither builtin nor in the statement's own columns -> Capture (as proto4), resolve, replay. No pausing, no stripping.  Without capture, every enum swap would cost each connection a loud error.
 - proto6 WORKS: 97 probe lines = proto4, stress 0 wrong. Now RECOMMENDED. running batch6.sh -> batch6.txt, suites6, bench6
 - bench6-18-*.txt done; db error x2 at 03:47 under load 65 not reproduced in 16 runs
+- resumed after limit; review written, pushing to main

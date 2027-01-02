@@ -1,0 +1,11 @@
+s15f4 stress chop 0 | 35 changes | right 8218 | WRONG 1325 | errors {"EP": 49} | inserts answered 2398 rows 2398
+s15f4 stress chop 0 | 35 changes | right 16247 | WRONG 1884 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 4533 rows 4533
+s15f4 stress chop 0 | 35 changes | right 13660 | WRONG 1839 | errors {"EP": 29} | inserts answered 3881 rows 3881
+proto6 stress chop 0 | 35 changes | right 15360 | WRONG 0 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 3839 rows 3839
+s15f4 stress chop 0 | 35 changes | right 13694 | WRONG 1919 | errors {"EP": 20} | inserts answered 3907 rows 3907
+proto6 stress chop 0 | 35 changes | right 13271 | WRONG 0 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 3319 rows 3319
+proto6 stress chop 0 | 35 changes | right 13624 | WRONG 0 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 3404 rows 3404
+proto6 stress chop 0 | 35 changes | right 21296 | WRONG 0 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 5323 rows 5323
+s15f4 stress chop 0 | 35 changes | right 17597 | WRONG 2184 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 4946 rows 4946
+s15f4 stress chop 0 | 35 changes | right 15681 | WRONG 2213 | errors {"EP": 39, "the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 4483 rows 4483
+proto6 stress chop 0 | 35 changes | right 17412 | WRONG 0 | errors {"the database doesn't match the models:\n- the statement's result.a: its type changed while the statement was on": 1} | inserts answered 4355 rows 4355
