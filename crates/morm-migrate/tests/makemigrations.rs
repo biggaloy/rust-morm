@@ -2750,7 +2750,7 @@ async fn a_new_objects_default_grants_are_managed_only_once_the_chain_sets_them(
     const READER: &str = "morm_mm_grants_reader";
     common::role(OWNER, "NOLOGIN").await;
     common::role(READER, "NOLOGIN").await;
-    common::role(ROLE, "LOGIN CREATEDB NOINHERIT").await;
+    common::role(ROLE, "LOGIN CREATEDB").await;
     common::admin()
         .await
         .batch_execute(&format!("GRANT {OWNER} TO {ROLE}"))
