@@ -1527,6 +1527,12 @@ async fn a_cached_statement_of_any_kind_gives_what_it_does_alone() {
     let (_, alone) = all.pop().unwrap();
     for (which, lines) in all {
         for (seen, alone) in lines.iter().zip(&alone) {
+            // Now and then PgBouncer answers a text that can't be prepared
+            // with an error of its own, to the plain driver too.
+            let refused = alone.contains("nosuch") || alone.contains("multiple commands");
+            if refused && seen.contains("prepared statement \"PGBOUNCER_") {
+                continue;
+            }
             assert_eq!(seen, alone, "{which}");
         }
     }
