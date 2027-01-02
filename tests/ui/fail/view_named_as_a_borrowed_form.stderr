@@ -1,0 +1,11 @@
+error: a view can't be named `MRef`: that's `M`'s borrowed form, which `fetch_ref` reads
+ --> ui/fail/view_named_as_a_borrowed_form.rs:7:12
+  |
+7 | #[view(pub MRef, fields = "id")]
+  |            ^^^^
+
+error: a view can't be named `MOutRef`: that's `MOut`'s borrowed form, which `fetch_ref` reads
+ --> ui/fail/view_named_as_a_borrowed_form.rs:9:12
+  |
+9 | #[view(pub MOutRef, fields = "id")]
+  |            ^^^^^^^

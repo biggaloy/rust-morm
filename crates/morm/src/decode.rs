@@ -210,6 +210,16 @@ impl<T: Decodes> Decodes for Option<T> {}
 impl<T: Decodes + Elem> Decodes for Vec<T> {}
 
 impl<T: Decodes> Probe<T> {
+    /// Whether a result column of type `ty` is the column `C` the field was
+    /// built against, so `from_row` reads it (R-1309).
+    #[inline]
+    pub fn accepts<'r, const C: u32>(ty: &Type) -> bool
+    where
+        T: Decode<'r>,
+    {
+        T::accepts(C, ty)
+    }
+
     /// Reads the field from `idx`, as the column `C` it was built against.
     #[inline]
     pub fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
@@ -247,6 +257,12 @@ impl<T: Decodes> Probe<T> {
 /// The `FromSql` path, for a type with no [`Decode`]: `#[model]` brings it
 /// into scope, and [`Probe`]'s inherent `read` comes first where it exists.
 pub trait ReadFromSql<T> {
+    /// Whether the field's own `FromSql` takes a result column of type `ty`
+    /// (R-1309).
+    fn accepts<'r, const C: u32>(ty: &Type) -> bool
+    where
+        T: FromSql<'r>;
+
     /// Reads the field from `idx` through its own `FromSql`.
     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
         row: &'r Row,
@@ -267,6 +283,14 @@ pub trait ReadFromSql<T> {
 }
 
 impl<T> ReadFromSql<T> for Probe<T> {
+    #[inline]
+    fn accepts<'r, const C: u32>(ty: &Type) -> bool
+    where
+        T: FromSql<'r>,
+    {
+        T::accepts(ty)
+    }
+
     #[inline]
     fn read<'r, I: RowIndex + fmt::Display, const C: u32>(
         row: &'r Row,

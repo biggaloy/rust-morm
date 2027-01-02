@@ -102,7 +102,15 @@ async fn every_session_shows_the_binarys_name_and_reports_utc_with_the_role_in_b
         role_settings[0].get(0),
         Some("TimeZone=Europe/Berlin,standard_conforming_strings=off")
     );
-    write_config(&config("morm_berlin", "min = 3\nmax = 3\n"));
+    // 1.20.1 keeps no prepared statements, so the caches are off there.
+    let caches = match std::env::var("MORM_TEST_PGBOUNCER_CACHES").as_deref() {
+        Ok("off") => "statement_cache = 0\nshape_cache = 0\n",
+        _ => "",
+    };
+    write_config(&config(
+        "morm_berlin",
+        &format!("min = 3\nmax = 3\n{caches}"),
+    ));
     let db = Db::connect().await.unwrap();
     // Plain clients of the role, sending no options, get its setting, and
     // each SETs it off again on a server session the pool's clients share.

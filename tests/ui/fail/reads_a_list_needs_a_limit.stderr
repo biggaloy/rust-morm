@@ -1,0 +1,47 @@
+error[E0599]: the method `fetch` exists for struct `morm::Filter<'_, C, P, morm::All, (), Unlimited>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_a_list_needs_a_limit.rs:14:30
+   |
+14 |     c.select::<P>().filter().fetch().await?;
+   |                              ^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/reads.rs
+   |
+   | pub struct Unlimited;
+   | -------------------- doesn't satisfy `Unlimited: morm::__private::Listable`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Unlimited: morm::__private::Listable`
+
+error[E0599]: the method `fetch_ref` exists for struct `morm::Filter<'_, C, P, Cols<(Column<P, i64, id>,)>, (), Unlimited>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_a_list_needs_a_limit.rs:15:45
+   |
+15 |     c.select::<P>().filter_cols((P::F.id,)).fetch_ref().await?;
+   |                                             ^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/reads.rs
+   |
+   | pub struct Unlimited;
+   | -------------------- doesn't satisfy `Unlimited: morm::__private::Listable`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Unlimited: morm::__private::Listable`
+
+error[E0599]: the method `fetch_json` exists for struct `morm::Filter<'_, C, P, morm::All, morm::__private::Then<(), morm::__private::By<'_, i64, {integer}>>, Unlimited>`, but its trait bounds were not satisfied
+  --> ui/fail/reads_a_list_needs_a_limit.rs:16:53
+   |
+16 |     c.select::<P>().filter().by(P::F.vendor_id, &7).fetch_json().await?;
+   |                                                     ^^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/morm/src/reads.rs
+   |
+   | pub struct Unlimited;
+   | -------------------- doesn't satisfy `Unlimited: morm::__private::Listable`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Unlimited: morm::__private::Listable`
+
+error[E0599]: no method named `fetch` found for struct `GetAllBy<'a, C, M, T, Cap, V>` in the current scope
+  --> ui/fail/reads_a_list_needs_a_limit.rs:17:38
+   |
+17 |     c.get_all_by(P::F.vendor_id, &7).fetch().await?;
+   |                                      ^^^^^ method not found in `GetAllBy<'_, C, P, i64, vendor_id, {integer}>`

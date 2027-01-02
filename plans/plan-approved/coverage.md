@@ -4,7 +4,7 @@ Generated from the frozen plan. Each requirement and test obligation lives in ex
 
 Kinds: `code` needs a tagged test, `doc` is checked in the README step, `info` is context with nothing to build.
 
-Totals: 1315 requirements, 348 test obligations.
+Totals: 1316 requirements, 352 test obligations.
 
 ## Requirements
 
@@ -1325,6 +1325,7 @@ Totals: 1315 requirements, 348 test obligations.
 | R-1313 | code | 17 | 0 | - **Returned rows decode by the column's real type.** The rows `RETURNING` sends back, to … |
 | R-1314 | code | 15 | 0 | - **Behind a pooler with the caches off, a column of a type that isn't built in is read fr… |
 | R-1315 | code | 31 | 0 | - **Accepted findings.** `morm.toml`'s `[lint]` table holds `accept`, a list of finding ke… |
+| R-1316 | code | 20 | 0 | - **Raw SQL in a transaction behind a pooler with the caches off** runs in that transactio… |
 
 ## Test obligations
 
@@ -1624,7 +1625,7 @@ Totals: 1315 requirements, 348 test obligations.
 | T-0292 | trybuild | 24 | **`Overrides` can't be written by hand:** an `impl Hooks` without `#[morm::hooks]` fails w… |
 | T-0293 | integration | 41 | **Casts checked at startup, on Postgres 15–18:** a model whose enum cast resolves to nothi… |
 | T-0294 | integration | 45 | **The typing pass, on Postgres 15–18:** at least 57 queries, as morm writes them with thei… |
-| T-0295 | integration | 45 | **`#[morm::test]`'s check:** a test that runs `.q("email = $1")` with a free `String` agai… |
+| T-0295 | integration | 45 | **`#[morm::test]`'s check:** a test that runs `.q("email = $1", &[&email])` with a free `S… |
 | T-0296 | integration | 45 | **The parameter matrix's free values are reported, on Postgres 15–18:** each free value fr… |
 | T-0297 | integration | 41 | **The session's zone at startup, on Postgres 15–18:** a pool with `pooler = "transaction"`… |
 | T-0298 | integration | 10 | **A `timezone` key is refused:** `timezone` in `[database]`, in `[database.migration]`, in… |
@@ -1678,3 +1679,7 @@ Totals: 1315 requirements, 348 test obligations.
 | T-0346 | trybuild | 56 | `#[pg_composite(sql = "..")]` is checked against its field's type: an instant on `date` or… |
 | T-0347 | integration | 15 | **Decoding follows the column's real type, on Postgres 15–18:** a cached statement on an `… |
 | T-0348 | integration | 15 | **Columns of a type that isn't built in behind a caches-off pooler, in the `pooler` job:**… |
+| T-0349 | integration | 14 | **An unnamed run of a type never looked up returns, on Postgres 15–18 and in the `pooler` … |
+| T-0350 | integration | 15 | **No unnamed run hangs or is misled when a type isn't what the binary knows, on Postgres 1… |
+| T-0351 | integration | 20 | **An unnamed run inside a transaction behind a caches-off pooler, in the `pooler` job:** t… |
+| T-0352 | integration | 15 | **A statement that may have committed runs once, on Postgres 15–18 and in the `pooler` job:*… |

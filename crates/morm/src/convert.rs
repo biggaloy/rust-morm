@@ -48,6 +48,10 @@ impl<T, V: Fits<T>> Fits<Option<T>> for Option<V> {
     fn is_list(&self) -> bool {
         self.as_ref().is_some_and(Fits::is_list)
     }
+
+    fn is_null(&self) -> bool {
+        self.as_ref().is_none_or(Fits::is_null)
+    }
 }
 
 /// One value of a query, with the carrier it's declared and encoded as.
@@ -107,6 +111,12 @@ impl<'a, T, V: Fits<T> + ?Sized> Field<'a, T, V> {
             carrier,
             field: PhantomData,
         }
+    }
+
+    /// Whether the value is `NULL`. Not public API.
+    #[doc(hidden)]
+    pub fn is_null(&self) -> bool {
+        self.value.is_null()
     }
 }
 
