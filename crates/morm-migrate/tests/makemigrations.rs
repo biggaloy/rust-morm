@@ -2856,7 +2856,7 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             ]),
             refused: None,
             left_out: &[
-                "1 of the 13 rows made up for public.line left out",
+                "1 of the 16 rows made up for public.line left out",
                 "the constraint line_item_fkey the migration adds to public.line",
             ],
         },
@@ -2892,7 +2892,7 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             left_out: &[
                 // A row with the same id went in once it was left out, and
                 // counts as there (S32-45).
-                "1 of the 14 rows made up for public.item left out",
+                "1 of the 16 rows made up for public.item left out",
                 "the NOT NULL the migration adds to public.item.name",
             ],
         },
@@ -2908,9 +2908,9 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             ]),
             refused: None,
             left_out: &[
-                "1 of the 13 rows made up for public.item left out",
+                "1 of the 16 rows made up for public.item left out",
                 "the constraint c the migration adds to public.item",
-                "2 of the 13 rows made up for public.line left out",
+                "2 of the 16 rows made up for public.line left out",
                 "the constraint l the migration adds to public.line",
             ],
         },
@@ -2932,7 +2932,7 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             refused: None,
             left_out: &[
                 "the constraint c the migration adds to public.item",
-                "an error in the trigger function f (ERROR: division by zero), as before",
+                "an error in the trigger function f (ERROR: division by zero)",
             ],
         },
     ];
@@ -2986,7 +2986,7 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             None,
             "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
             DROP_C,
-            Ok("1 of the 13 rows made up for public.item left out"),
+            Ok("1 of the 16 rows made up for public.item left out"),
         ),
         // The rows left still run the trigger.
         (
@@ -2995,7 +2995,7 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             broken,
             "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
             DROP_C,
-            Ok("an error in the trigger function f (ERROR: division by zero), as before"),
+            Ok("an error in the trigger function f (ERROR: division by zero)"),
         ),
         (
             "check",
@@ -3121,7 +3121,9 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             ),
             "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;",
             DROP_C,
-            Ok("left out when updated after the up, refused by an error in the trigger function f"),
+            Ok(
+                "16 of 16 when updated and 16 of 16 when changed, refused by an error in the trigger function f",
+            ),
         ),
         // S32-34: a schema's place in a publication, which a down written by
         // hand doesn't put back either.
@@ -3231,12 +3233,13 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
     const TO_AUDIT: &str = "INSERT INTO audit (item) VALUES (NEW.id);";
     const NO_PRICE: &str = "IF NEW.price IS NULL THEN RAISE EXCEPTION 'a price is needed'; END IF;";
     const NEEDED: &[&str] = &[
-        "1 of the 14 rows made up for public.item left out when inserted",
+        "rows made up for public.item left out after the up, 1 of 16 when inserted",
         "an error in the trigger function f (ERROR: a price is needed): once this",
     ];
     const AS_BEFORE: &[&str] = &[
-        "1 of the 14 rows made up for public.item left out when inserted after the up",
-        "an error in the trigger function f (ERROR: a price is needed), as before this migration",
+        "rows made up for public.item left out after the up, 1 of 16 when inserted, refused by an \
+         error in the trigger function f (ERROR: a price is needed)",
+        "before this migration, its triggers or an error refused 1 of 16 when inserted",
     ];
     const STRICT: &str = "DECLARE w bigint; BEGIN SELECT id INTO STRICT w FROM warehouse \
                           WHERE id = 1; END;";
@@ -3252,6 +3255,25 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                         $$ BEGIN WRITE RETURN NEW; END $$; \
                         CREATE TRIGGER vg INSTEAD OF INSERT ON v FOR EACH ROW \
                         EXECUTE FUNCTION vf();";
+    const CHANGED: &str = "FOR EACH ROW WHEN (OLD::text IS DISTINCT FROM NEW::text)";
+    const SEALED_OFF: &[&str] = &[
+        "rows made up for public.item left out after the up, 16 of 16 when changed, refused by an \
+         error in the trigger function f (ERROR: append only)",
+        "before this migration, its triggers or an error refused 0 of 16 when changed",
+    ];
+    const ALL_MADE_UP: &str = "those are the rows the proof made up, and not every row there is";
+    const STAY: &str = "CREATE TABLE stay (id bigint PRIMARY KEY, starts date NOT NULL, \
+                        ends date NOT NULL);";
+    const DATES: &str = "IF NEW.ends <= NEW.starts THEN RAISE EXCEPTION 'ends first'; END IF;";
+    const OFF_STAY: &str = "DROP TRIGGER g ON stay; DROP FUNCTION f();";
+    const SETTING: &str = "current_setting('...', true) and a value for when that's NULL or empty";
+    const CIRCLE: &str = "CREATE TABLE hen (id bigint PRIMARY KEY, egg bigint NOT NULL, note \
+                          text); CREATE TABLE egg (id bigint PRIMARY KEY, hen bigint NOT NULL \
+                          REFERENCES hen DEFERRABLE INITIALLY DEFERRED); ALTER TABLE hen ADD \
+                          FOREIGN KEY (egg) REFERENCES egg DEFERRABLE INITIALLY DEFERRED;";
+    const UNCIRCLE: &str = "ALTER TABLE hen DROP CONSTRAINT hen_egg_fkey; DROP TABLE egg; \
+                            DROP TABLE hen;";
+    const DROPS: &str = "weren't written when";
     const WRITER: &str = "morm_mm_writer";
     common::role(WRITER, "NOLOGIN").await;
     const EXPRESSION: &str = "CREATE FUNCTION h(numeric) RETURNS numeric IMMUTABLE LANGUAGE \
@@ -3418,7 +3440,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             format!("{keyed_log} {}", trigger(both, to_price_log)),
             models(vec![item(), log().check("c", "CHECK (p >= 0)")]),
             Goes(&[
-                "1 of the 13 rows made up for public.item left out",
+                "1 of the 16 rows made up for public.item left out",
                 "the constraint c the migration adds to public.log",
                 BY,
             ]),
@@ -3434,8 +3456,8 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                 &undo("DROP TABLE log;"),
             ),
             Goes(&[
-                "1 of the 14 rows made up for public.item left out when inserted after the up, and 1 \
-                 of 13 when updated, refused by the NOT NULL the migration adds to public.log.p, of what",
+                "rows made up for public.item left out after the up, 1 of 16 when inserted and 1 \
+                 of 16 when updated, refused by the NOT NULL the migration adds to public.log.p, of what",
                 "check that it should",
             ]),
         ),
@@ -3447,7 +3469,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                 OFF,
             ),
             Goes(&[
-                "1 of the 14 rows made up for public.item left out when inserted after the up, \
+                "rows made up for public.item left out after the up, 1 of 16 when inserted, \
                  refused by the NOT NULL of public.log.p, of what",
             ]),
         ),
@@ -3809,7 +3831,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                 )
             ),
             models(vec![with("slug", "text").check("c", "CHECK (slug <> '')")]),
-            Goes(&["(ERROR: no slug), as before this migration"]),
+            Goes(&["(ERROR: no slug)", "before this migration, its triggers or an error refused 1 of 16"]),
         ),
         // The up's own statement meets it.
         (
@@ -3817,7 +3839,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             trigger("BEFORE UPDATE", NO_PRICE),
             hand("UPDATE item SET name = name;", ""),
             Goes(&[
-                "1 of the 14 rows made up for public.item left out of the proof, refused by an \
+                "1 of the 16 rows made up for public.item left out of the proof, refused by an \
                  error in the trigger function f (ERROR: a price is needed)",
             ]),
         ),
@@ -3828,13 +3850,13 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             Refused(&[
                 "append only",
                 "it fails on every row the proof made up for public.item",
-                "WHEN (OLD.* IS DISTINCT FROM NEW.*)",
+                "WHEN (OLD::text IS DISTINCT FROM NEW::text)",
             ]),
         ),
         // S32-52: a new constraint on what the chain's trigger works out.
         (
             "slug-unique",
-            slug("lower(NEW.name)"),
+            slug("lower(left(NEW.name, 2))"),
             models(vec![unique(with("slug", "text"), "u", "slug")]),
             Goes(&[
                 "rows made up for public.item left out of the proof, refused by the constraint u \
@@ -3909,7 +3931,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                 .replace("AFTER INSERT", "AFTER UPDATE"),
             hand("UPDATE item SET name = name;", ""),
             Goes(&[
-                "1 of the 14 rows made up for public.item left out of the proof, refused by an \
+                "1 of the 16 rows made up for public.item left out of the proof, refused by an \
                  error in the trigger function f (ERROR: a price is needed)",
             ]),
         ),
@@ -3927,25 +3949,72 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             "append-only",
             trigger("BEFORE UPDATE", refuse_all),
             hand(COMMENT, UNCOMMENT),
-            Goes(&["13 of the 13 rows made up for public.item left out when updated"]),
+            Goes(&[
+                "16 of 16 when updated and 16 of 16 when changed, refused by an error in the trigger \
+                 function f (ERROR: append only)",
+                "before this migration, its triggers or an error refused 16 of 16 when updated",
+            ]),
         ),
         (
             "append-only-new",
             String::new(),
             hand(&trigger("BEFORE UPDATE", refuse_all), OFF),
-            Refused(&["append only", "WHEN (OLD.* IS DISTINCT FROM NEW.*)"]),
+            Refused(&[
+                "append only",
+                "AFTER UPDATE, FOR EACH ROW WHEN (OLD::text IS DISTINCT FROM NEW::text)",
+            ]),
+        ),
+        // And when it's told so, in each shape such a trigger has (S32-61).
+        (
+            "append-only-row",
+            String::new(),
+            hand(&trigger("BEFORE UPDATE OR DELETE", refuse_all), OFF),
+            Refused(&["append only", "leave any other event to the one it has"]),
+        ),
+        (
+            "append-only-statement",
+            String::new(),
+            hand(
+                &trigger("BEFORE UPDATE OR DELETE OR TRUNCATE", refuse_all)
+                    .replace("FOR EACH ROW", "FOR EACH STATEMENT"),
+                OFF,
+            ),
+            Refused(&["append only", "leave any other event to the one it has"]),
         ),
         (
             "append-only-when",
             String::new(),
             hand(
-                &trigger("BEFORE UPDATE", refuse_all).replace(
-                    "FOR EACH ROW",
-                    "FOR EACH ROW WHEN (OLD.* IS DISTINCT FROM NEW.*)",
-                ),
+                &trigger("AFTER UPDATE", refuse_all).replace("FOR EACH ROW", CHANGED),
                 OFF,
             ),
-            Goes(&[]),
+            Goes(SEALED_OFF),
+        ),
+        (
+            "append-only-row-when",
+            String::new(),
+            hand(
+                &format!(
+                    "{} CREATE TRIGGER g2 AFTER UPDATE ON item {CHANGED} EXECUTE FUNCTION f();",
+                    trigger("BEFORE DELETE", refuse_all)
+                ),
+                "DROP TRIGGER g2 ON item; DROP TRIGGER g ON item; DROP FUNCTION f();",
+            ),
+            Goes(SEALED_OFF),
+        ),
+        (
+            "append-only-statement-when",
+            "ALTER TABLE item ADD doc json, ADD twice numeric GENERATED ALWAYS AS (price * 2) STORED;"
+                .to_owned(),
+            hand(
+                &format!(
+                    "{} CREATE TRIGGER g2 AFTER UPDATE ON item {CHANGED} EXECUTE FUNCTION f();",
+                    trigger("BEFORE DELETE OR TRUNCATE", refuse_all)
+                        .replace("FOR EACH ROW", "FOR EACH STATEMENT")
+                ),
+                "DROP TRIGGER g2 ON item; DROP TRIGGER g ON item; DROP FUNCTION f();",
+            ),
+            Goes(SEALED_OFF),
         ),
         // The same of inserts.
         (
@@ -3973,7 +4042,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                 ),
                 "DROP TABLE ledger; DROP FUNCTION f();",
             ),
-            Goes(&["rows made up for public.ledger left out when updated"]),
+            Goes(&["rows made up for public.ledger left out after the up, 16 of 16 when updated"]),
         ),
         // A trigger that fails, on every row of a table the migration makes,
         // and on some of one it had.
@@ -4004,6 +4073,367 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             ),
             Goes(&["an error in the trigger function f (ERROR: record \"new\" has no field"]),
         ),
+        // S32-57: a condition over two columns that made-up rows meet; one
+        // that none does; and a setting, and what the refusal says of it.
+        (
+            "dates",
+            STAY.to_owned(),
+            hand(&trigger("BEFORE INSERT", DATES).replace("ON item", "ON stay"), OFF_STAY),
+            Goes(&["of 16 when inserted, refused by an error in the trigger function f (ERROR: ends"]),
+        ),
+        (
+            "dates-in-chain",
+            format!("{STAY} {}", trigger("BEFORE INSERT", DATES).replace("ON item", "ON stay")),
+            hand(COMMENT, UNCOMMENT),
+            Goes(&["(ERROR: ends first)", "before this migration"]),
+        ),
+        (
+            "dates-new-table",
+            String::new(),
+            hand(
+                &format!("{STAY} {}", trigger("BEFORE INSERT", DATES).replace("ON item", "ON stay")),
+                "DROP TABLE stay; DROP FUNCTION f();",
+            ),
+            Goes(&["(ERROR: ends first)"]),
+        ),
+        (
+            "nights",
+            format!(
+                "{STAY} ALTER TABLE stay ADD nights int; {}",
+                trigger(
+                    "BEFORE INSERT OR UPDATE",
+                    "NEW.nights := CASE WHEN isfinite(NEW.starts) AND isfinite(NEW.ends) \
+                     THEN NEW.ends - NEW.starts END;"
+                )
+                .replace("ON item", "ON stay")
+            ),
+            hand(
+                "ALTER TABLE stay ADD CONSTRAINT c CHECK (nights > 0);",
+                "ALTER TABLE stay DROP CONSTRAINT c;",
+            ),
+            Goes(&["the constraint c the migration adds to public.stay, of what"]),
+        ),
+        (
+            "equal",
+            STAY.to_owned(),
+            hand(
+                &trigger(
+                    "BEFORE INSERT",
+                    "IF NEW.ends <> NEW.starts THEN RAISE EXCEPTION 'one day only'; END IF;",
+                )
+                .replace("ON item", "ON stay"),
+                OFF_STAY,
+            ),
+            Goes(&["12 of 16 when inserted, refused by an error in the trigger function f"]),
+        ),
+        (
+            "code",
+            String::new(),
+            hand(
+                &trigger(
+                    "BEFORE INSERT",
+                    "IF NEW.name !~ '^[A-Z]{3}-[0-9]+$' THEN RAISE EXCEPTION 'no code'; END IF;",
+                ),
+                OFF,
+            ),
+            Refused(&["ERROR: no code", "no row the proof made up can be inserted", ALL_MADE_UP]),
+        ),
+        (
+            "setting",
+            LOG.to_owned(),
+            hand(
+                &trigger(
+                    "AFTER INSERT",
+                    "INSERT INTO log VALUES (current_setting('app.user'));",
+                ),
+                OFF,
+            ),
+            Refused(&["unrecognized configuration parameter", SETTING]),
+        ),
+        (
+            "setting-null",
+            LOG.to_owned(),
+            hand(
+                &trigger(
+                    "AFTER INSERT",
+                    "INSERT INTO log VALUES (current_setting('app.user', true));",
+                ),
+                OFF,
+            ),
+            Refused(&["the NOT NULL of public.log.who refuses what", SETTING]),
+        ),
+        (
+            "setting-fallback",
+            LOG.to_owned(),
+            hand(
+                &trigger(
+                    "AFTER INSERT",
+                    "INSERT INTO log VALUES (COALESCE(NULLIF(current_setting('app.user', true), \
+                     ''), 'nobody'));",
+                ),
+                OFF,
+            ),
+            Goes(&[]),
+        ),
+        // S32-58: what's right only when everything is in, beside a row
+        // that's wrong; and the deferred checks check 6 found right.
+        (
+            "deferred-beside-bad",
+            format!(
+                "{ORDERED} {}",
+                trigger(
+                    "AFTER INSERT",
+                    "IF NEW.price < 0 THEN RAISE EXCEPTION 'negative'; END IF;"
+                )
+                .replace("f()", "pf()")
+                .replace("TRIGGER g ", "TRIGGER pg ")
+            ),
+            hand(has_line, OFF),
+            Goes(&["1 of 16 when inserted, refused by an error in the trigger function pf"]),
+        ),
+        (
+            "circular",
+            String::new(),
+            hand(CIRCLE, UNCIRCLE),
+            Goes(&[]),
+        ),
+        (
+            "circular-in-chain",
+            CIRCLE.to_owned(),
+            hand(&trigger("AFTER INSERT", ""), OFF),
+            Goes(&[]),
+        ),
+        (
+            "circular-beside-bad",
+            CIRCLE.to_owned(),
+            hand(
+                &deferred
+                    .replace(
+                        "INSERT INTO log VALUES (NULL);",
+                        "IF NEW.note IS NULL THEN RAISE EXCEPTION 'no note'; END IF;",
+                    )
+                    .replace("ON item", "ON hen"),
+                "DROP TRIGGER g ON hen; DROP FUNCTION f();",
+            ),
+            Goes(&["1 of 16 when inserted, refused by an error in the trigger function f"]),
+        ),
+        (
+            "deferred-nested-bad",
+            "CREATE TABLE person (who numeric PRIMARY KEY); CREATE TABLE log (who numeric \
+             REFERENCES person DEFERRABLE INITIALLY DEFERRED);"
+                .to_owned(),
+            hand(
+                &deferred.replace(
+                    "INSERT INTO log VALUES (NULL);",
+                    "INSERT INTO log VALUES (CASE WHEN NEW.price < 0 THEN 7777 END);",
+                ),
+                OFF,
+            ),
+            Goes(&["1 of 16 when inserted, refused by the constraint log_who_fkey of public.log"]),
+        ),
+        (
+            "line-update",
+            format!("{ORDERED} {}", has_line.replace("AFTER INSERT", "AFTER UPDATE")),
+            hand(COMMENT, UNCOMMENT),
+            Goes(&[]),
+        ),
+        (
+            "line-new-tables",
+            String::new(),
+            hand(
+                &format!(
+                    "CREATE TABLE ord (id bigint PRIMARY KEY); {} {}",
+                    ORDERED.replace("REFERENCES item", "REFERENCES ord"),
+                    has_line.replace("ON item", "ON ord")
+                ),
+                "DROP TABLE line; DROP TABLE ord; DROP FUNCTION f();",
+            ),
+            Goes(&[]),
+        ),
+        (
+            "two-keys",
+            "CREATE TABLE pair (id bigint PRIMARY KEY, a bigint NOT NULL REFERENCES item \
+             DEFERRABLE INITIALLY DEFERRED, b bigint NOT NULL REFERENCES item DEFERRABLE \
+             INITIALLY DEFERRED);"
+                .to_owned(),
+            hand(
+                &deferred
+                    .replace(
+                        "INSERT INTO log VALUES (NULL);",
+                        "IF (SELECT count(*) FROM item WHERE id IN (NEW.a, NEW.b)) = 0 \
+                         THEN RAISE EXCEPTION 'none'; END IF;",
+                    )
+                    .replace("ON item", "ON pair"),
+                "DROP TRIGGER g ON pair; DROP FUNCTION f();",
+            ),
+            Goes(&[]),
+        ),
+        (
+            "deferred-unique",
+            "ALTER TABLE item ADD code numeric UNIQUE DEFERRABLE INITIALLY DEFERRED;".to_owned(),
+            hand(
+                &format!("{AUDIT} {}", trigger(both, TO_AUDIT)),
+                &undo("DROP TABLE audit;"),
+            ),
+            Goes(&[]),
+        ),
+        (
+            "ledger",
+            "CREATE TABLE entry (id bigint PRIMARY KEY, txn bigint NOT NULL, amount numeric NOT \
+             NULL);"
+                .to_owned(),
+            hand(
+                &deferred
+                    .replace(
+                        "INSERT INTO log VALUES (NULL);",
+                        "IF (SELECT sum(amount) FROM entry WHERE txn = NEW.txn) <> 0 THEN RAISE \
+                         EXCEPTION 'unbalanced'; END IF;",
+                    )
+                    .replace("ON item", "ON entry"),
+                "DROP TRIGGER g ON entry; DROP FUNCTION f();",
+            ),
+            Goes(&["15 of 16 when inserted, refused by an error in the trigger function f"]),
+        ),
+        // S32-59: the chain's trigger refuses more, through a function it
+        // calls: the line says how many it was before.
+        (
+            "helper",
+            format!(
+                "CREATE FUNCTION ok(numeric) RETURNS boolean LANGUAGE sql AS \
+                 'SELECT $1 IS NOT NULL'; {}",
+                trigger(
+                    "BEFORE INSERT OR UPDATE",
+                    "IF NOT ok(NEW.price) THEN RAISE EXCEPTION 'bad price'; END IF;"
+                )
+            ),
+            hand(
+                "CREATE OR REPLACE FUNCTION ok(numeric) RETURNS boolean LANGUAGE sql AS \
+                 'SELECT COALESCE($1 = 1.5, false)';",
+                "CREATE OR REPLACE FUNCTION ok(numeric) RETURNS boolean LANGUAGE sql AS \
+                 'SELECT $1 IS NOT NULL';",
+            ),
+            Goes(&[
+                "left out after the up, 15 of 16 when inserted and",
+                "before this migration, its triggers or an error refused 1 of 16 when inserted",
+            ]),
+        ),
+        // S32-60: writes that are dropped with no error, and changes; what
+        // the proof doesn't see is pinned too, as the README lists it.
+        (
+            "returns-null",
+            String::new(),
+            hand(&trigger("BEFORE INSERT OR UPDATE", "RETURN NULL;"), OFF),
+            Goes(&["16 of the 16 rows made up for public.item", DROPS, "0 of 16"]),
+        ),
+        (
+            "returns-null-update",
+            String::new(),
+            hand(&trigger("BEFORE UPDATE", "RETURN NULL;"), OFF),
+            Goes(&["16 of the 16 rows made up for public.item", DROPS, "changed after the up"]),
+        ),
+        (
+            "rule-instead",
+            String::new(),
+            hand(
+                "CREATE RULE g AS ON INSERT TO item DO INSTEAD NOTHING;",
+                "DROP RULE g ON item;",
+            ),
+            Goes(&["16 of the 16 rows made up for public.item", DROPS]),
+        ),
+        (
+            "suppress",
+            String::new(),
+            hand(
+                "CREATE TRIGGER g BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION \
+                 suppress_redundant_updates_trigger();",
+                "DROP TRIGGER g ON item;",
+            ),
+            Goes(&[]),
+        ),
+        (
+            "update-of",
+            LOG.to_owned(),
+            hand(&trigger("AFTER UPDATE OF price", TO_LOG), OFF),
+            Goes(&["16 of 16 when changed, refused by the NOT NULL of public.log.who, of what"]),
+        ),
+        (
+            "update-when",
+            LOG.to_owned(),
+            hand(
+                &trigger("AFTER UPDATE", TO_LOG).replace("FOR EACH ROW", CHANGED),
+                OFF,
+            ),
+            Goes(&["16 of 16 when changed, refused by the NOT NULL of public.log.who, of what"]),
+        ),
+        (
+            "update-if",
+            LOG.to_owned(),
+            hand(
+                &trigger(
+                    "AFTER UPDATE",
+                    &format!("IF NEW.price IS DISTINCT FROM OLD.price THEN {TO_LOG} END IF;"),
+                ),
+                OFF,
+            ),
+            Goes(&["when changed, refused by the NOT NULL of public.log.who, of what"]),
+        ),
+        (
+            "none-in",
+            String::new(),
+            hand(
+                &format!(
+                    "CREATE TABLE ledger (id int CHECK (id = 12345)); {}",
+                    trigger("BEFORE INSERT", typo).replace("ON item", "ON ledger")
+                ),
+                "DROP TABLE ledger; DROP FUNCTION f();",
+            ),
+            Goes(&["no row made up for public.ledger could be inserted after the up"]),
+        ),
+        (
+            "delete",
+            LOG.to_owned(),
+            hand(&trigger("AFTER DELETE", TO_LOG), OFF),
+            Goes(&[]),
+        ),
+        // Another table's made-up rows are why: the ids they hold are
+        // refused, or taken by what an update writes (S32-63).
+        (
+            "blocked",
+            "CREATE TABLE blocked (id bigint PRIMARY KEY);".to_owned(),
+            hand(
+                &trigger(
+                    "BEFORE INSERT",
+                    "IF EXISTS (SELECT 1 FROM blocked WHERE id = NEW.id) THEN \
+                     RAISE EXCEPTION 'blocked'; END IF;",
+                ),
+                OFF,
+            ),
+            Goes(&[]),
+        ),
+        (
+            "other-rows-update",
+            String::new(),
+            hand(
+                &format!(
+                    "CREATE TABLE a_seen (item bigint PRIMARY KEY); {}",
+                    trigger("AFTER UPDATE", "INSERT INTO a_seen VALUES (NEW.id);")
+                ),
+                &undo("DROP TABLE a_seen;"),
+            ),
+            Goes(&[]),
+        ),
+        // A write of one row that worked, and that nothing explains.
+        (
+            "expression-changed",
+            format!("{} {INDEX}", EXPRESSION.replace("1.5", "1.25")),
+            hand(
+                &EXPRESSION.replace("CREATE", "CREATE OR REPLACE"),
+                &EXPRESSION
+                    .replace("CREATE", "CREATE OR REPLACE")
+                    .replace("1.5", "1.25"),
+            ),
+            Refused(&["after the up failed: ERROR: division by zero"]),
+        ),
         // Something no trigger and no new constraint explains, and the same
         // in the chain.
         (
@@ -4019,61 +4449,70 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             "expression-in-chain",
             format!("{EXPRESSION} {INDEX}"),
             hand(COMMENT, UNCOMMENT),
-            Goes(&["refused by an error (ERROR: division by zero), as before this migration"]),
+            Goes(&[
+                "1 of 16 when inserted, refused by an error (ERROR: division by zero)",
+                "before this migration, its triggers or an error refused 1 of 16 when inserted",
+            ]),
         ),
     ];
     // A scratch server's role is usually no superuser.
     const ROLE: &str = "morm_mm_trigger";
     common::role(ROLE, "LOGIN CREATEDB").await;
-    let mut wrong = Vec::new();
-    for (name, more, by, want) in cases {
-        let dir = temp(&format!("trigger-{name}"));
-        prices(&dir, &more, None);
-        let (out, went) = match &by {
-            By::Hand(up, down) => {
-                let cfg = config_as(ROLE, "");
-                let none = manifest(vec![]);
-                let (up, down) = (
-                    format!("-- morm:step tx\n{up}"),
-                    format!("-- morm:step tx\n{down}"),
-                );
-                by_hand(&cfg, &dir, &none, &up, &down).await;
-                let out = mm(&cfg, &dir, &none, Options::default()).await;
-                let sealed = out.sealed.is_some();
-                (out, sealed)
-            }
-            By::Models(m) => {
-                let out = accepting_as(ROLE, &dir, m).await;
-                let written = matches!(out.status, Status::Written(_));
-                (out, written)
-            }
-        };
-        let right = match want {
-            Refused(parts) => {
-                !went
-                    && out.status == Status::Refused
-                    && out
-                        .refusals
-                        .iter()
-                        .any(|r| parts.iter().all(|p| r.contains(p)))
-            }
-            Goes(parts) => {
-                went && out.left_out.is_empty() == parts.is_empty()
-                    && (parts.is_empty()
-                        || out
-                            .left_out
+    // A few at a time.
+    let lane = async |k: usize| {
+        let mut wrong = Vec::new();
+        for (name, more, by, want) in cases.iter().skip(k).step_by(4) {
+            let dir = temp(&format!("trigger-{name}"));
+            prices(&dir, more, None);
+            let (out, went) = match &by {
+                By::Hand(up, down) => {
+                    let cfg = config_as(ROLE, "");
+                    let none = manifest(vec![]);
+                    let (up, down) = (
+                        format!("-- morm:step tx\n{up}"),
+                        format!("-- morm:step tx\n{down}"),
+                    );
+                    by_hand(&cfg, &dir, &none, &up, &down).await;
+                    let out = mm(&cfg, &dir, &none, Options::default()).await;
+                    let sealed = out.sealed.is_some();
+                    (out, sealed)
+                }
+                By::Models(m) => {
+                    let out = accepting_as(ROLE, &dir, m).await;
+                    let written = matches!(out.status, Status::Written(_));
+                    (out, written)
+                }
+            };
+            let right = match want {
+                Refused(parts) => {
+                    !went
+                        && out.status == Status::Refused
+                        && out
+                            .refusals
                             .iter()
-                            .any(|l| parts.iter().all(|p| l.contains(p))))
+                            .any(|r| parts.iter().all(|p| r.contains(p)))
+                }
+                Goes(parts) => {
+                    went && out.left_out.is_empty() == parts.is_empty()
+                        && (parts.is_empty()
+                            || out
+                                .left_out
+                                .iter()
+                                .any(|l| parts.iter().all(|p| l.contains(p))))
+                }
+            };
+            if !right {
+                wrong.push(format!(
+                    "{name}: went: {went}, {:?}\n  refusals: {:#?}\n  left out: {:#?}",
+                    out.status, out.refusals, out.left_out
+                ));
             }
-        };
-        if !right {
-            wrong.push(format!(
-                "{name}: went: {went}, {:?}\n  refusals: {:#?}\n  left out: {:#?}",
-                out.status, out.refusals, out.left_out
-            ));
+            std::fs::remove_dir_all(&dir).unwrap();
         }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
+        wrong
+    };
+    let (a, b, c, d) = tokio::join!(lane(0), lane(1), lane(2), lane(3));
+    let wrong = [a, b, c, d].concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

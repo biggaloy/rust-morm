@@ -243,25 +243,25 @@ pub fn values_for(type_name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// How many distinct values past [`VALUES`]'s a column of a number, text,
-/// `uuid` or date type gets, each more than the last, so each row's key is
-/// its own.
-const FILLERS: u32 = 8;
+/// How many rows a table gets at least, when it has a column of a number,
+/// text, `uuid` or date type: each such column gets values past
+/// [`VALUES`]'s, each more than the last, until it has one for every row, so
+/// a key has one of its own in each, and a row that references a table's
+/// finds it there.
+const ROWS: usize = 16;
 
-/// Those values, for `type_name`; none for other types.
-fn fillers(type_name: &str) -> Vec<String> {
-    let base = base_type(type_name);
-    (0..FILLERS)
-        .filter_map(|i| match base.as_str() {
-            "smallint" | "integer" | "bigint" | "numeric" => Some(format!("{}", 100 + i)),
-            "text" | "character varying" => Some(format!("'r{i}'")),
-            "uuid" => Some(format!("'00000000-0000-0000-0000-{:012}'", i + 1)),
-            "date" | "timestamp without time zone" | "timestamp with time zone" => {
-                Some(format!("'2024-01-{:02}'", i + 1))
-            }
-            _ => None,
-        })
-        .collect()
+/// The `i`th value past [`VALUES`]'s for the type `base`; `None` for a type
+/// that gets none.
+fn filler(base: &str, i: usize) -> Option<String> {
+    match base {
+        "smallint" | "integer" | "bigint" | "numeric" => Some(format!("{}", 100 + i)),
+        "text" | "character varying" => Some(format!("'r{i:02}'")),
+        "uuid" => Some(format!("'00000000-0000-0000-0000-{:012}'", i + 1)),
+        "date" | "timestamp without time zone" | "timestamp with time zone" => {
+            Some(format!("'2024-{:02}-{:02}'", 1 + i / 28 % 12, 1 + i % 28))
+        }
+        _ => None,
+    }
 }
 
 /// A string literal, under `standard_conforming_strings = on`.
@@ -370,9 +370,6 @@ async fn columns(
             }
             candidates.retain(|v| !rule.must_not.contains(v));
         }
-        // Distinct values past the type's own, so a key or a unique column
-        // has one for every row.
-        candidates.extend(fillers(&c.type_name));
         let through = fill.changes.get(&key).map(String::as_str);
         let mut values = Vec::new();
         for v in candidates {
@@ -380,28 +377,40 @@ async fn columns(
                 values.push(format!("({v})::{}", c.type_name));
             }
         }
-        if !c.not_null {
-            // In place of the first value, which goes in before the last, so
-            // the others stay beside the same ones of a column that takes
-            // no NULL.
-            let at = values.len().saturating_sub(1).max(1);
-            if let Some(v) = values.first_mut() {
-                let v = std::mem::replace(v, "NULL".to_owned());
-                values.insert(at.min(values.len()), v);
-            } else {
-                values.push("NULL".to_owned());
-            }
-        }
-        if values.is_empty() {
-            // Nothing this column can hold that the rows know: the table's
-            // rows would all fail, so it gets none.
-            return Vec::new();
-        }
         out.push(ColumnRows {
             name: column.clone(),
             base: base_type(&c.type_name),
             values,
         });
+    }
+    let has = |c: &ColumnRows| c.values.len() + usize::from(!table.columns[&c.name].not_null);
+    let most = out.iter().map(has).max().unwrap_or(0).max(ROWS);
+    for c in &mut out {
+        let column = &table.columns[&c.name];
+        let ty = &column.type_name;
+        let through = fill.changes.get(&(name.clone(), c.name.clone()));
+        let need = most - usize::from(!column.not_null);
+        for v in (0..2 * most).filter_map(|i| filler(&c.base, i)) {
+            if c.values.len() >= need {
+                break;
+            }
+            if fits(client, &v, ty, through.map(String::as_str)).await {
+                c.values.push(format!("({v})::{ty}"));
+            }
+        }
+        if !column.not_null {
+            // In place of the first value, which goes last, so the others
+            // stay beside the same ones of a column that takes no NULL.
+            let first = c.values.first().cloned();
+            c.values
+                .splice(..c.values.len().min(1), ["NULL".to_owned()]);
+            c.values.extend(first);
+        }
+    }
+    // One with nothing it can hold that the rows know: the table's rows
+    // would all fail, so it gets none.
+    if out.iter().any(|c| c.values.is_empty()) {
+        return Vec::new();
     }
     out
 }
