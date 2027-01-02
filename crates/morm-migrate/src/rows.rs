@@ -10,10 +10,13 @@
 //!   named, whatever refused it: a constraint the migration adds, `NOT
 //!   VALID` or not, whether it refuses the row itself or what a trigger
 //!   makes of it, or an error a trigger raises;
-//! - the proof fails only when a trigger makes every write fail for a table
-//!   that took such writes before, or that the migration makes; or when a
-//!   write that worked before the up fails, and no constraint the migration
-//!   adds and no trigger explains it.
+//! - the proof fails only when what a trigger does makes every write fail
+//!   for a table that took such writes before, or that the migration makes,
+//!   and not when the trigger raises the error itself, which it may be right
+//!   to (its check 6, S32-57); when the up fails on every row of a table by a
+//!   value it gives them itself, in a column it adds or writes (S32-42); or
+//!   when a write that worked before the up fails, and no constraint the
+//!   migration adds and no trigger explains it.
 //!
 //! When the up fails on rows, [`Ground::blame`] finds those it fails on by
 //! running it on copies of the chain's database, adding the table's rows
@@ -61,9 +64,9 @@ pub(crate) struct Constraints {
     columns: BTreeMap<(u32, String), (i16, bool)>,
     /// Whether one is checked, or may be, only when its transaction ends.
     pub(crate) deferrable: bool,
-    /// Each constraint of a domain some table's column has, by the domain
-    /// and its own name, empty for `NOT NULL`.
-    domains: BTreeSet<(QualifiedName, String)>,
+    /// The columns each constraint of a domain is on, by table and number:
+    /// by the domain and the constraint's own name, empty for `NOT NULL`.
+    domains: BTreeMap<(QualifiedName, String), BTreeSet<(u32, i16)>>,
 }
 
 impl Constraints {
@@ -158,20 +161,21 @@ impl Constraints {
         }
         for r in client
             .query(
-                "SELECT n.nspname::text, t.typname::text, k.name FROM pg_type t \
-                 JOIN pg_namespace n ON n.oid = t.typnamespace, LATERAL (\
+                "SELECT n.nspname::text, t.typname::text, k.name, a.attrelid, a.attnum \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+                 JOIN pg_attribute a ON a.atttypid = t.oid AND NOT a.attisdropped \
+                 JOIN pg_class c ON c.oid = a.attrelid AND c.relkind IN ('r', 'p'), LATERAL (\
                  SELECT conname::text AS name FROM pg_constraint WHERE contypid = t.oid \
-                 UNION ALL SELECT '' WHERE t.typnotnull) k \
-                 WHERE t.typtype = 'd' AND EXISTS (SELECT 1 FROM pg_attribute a \
-                 JOIN pg_class c ON c.oid = a.attrelid WHERE a.atttypid = t.oid \
-                 AND c.relkind IN ('r', 'p') AND NOT a.attisdropped)",
+                 UNION ALL SELECT '' WHERE t.typnotnull) k WHERE t.typtype = 'd'",
                 &[],
             )
             .await?
         {
             let (schema, name): (String, String) = (r.get(0), r.get(1));
             out.domains
-                .insert((QualifiedName::new(schema, name), r.get(2)));
+                .entry((QualifiedName::new(schema, name), r.get(2)))
+                .or_default()
+                .insert((r.get(3), r.get(4)));
         }
         Ok(out)
     }
@@ -439,9 +443,9 @@ pub(crate) struct Refusal {
     table: Option<u32>,
     /// What it is, as a message names it.
     pub(crate) what: String,
-    /// The columns of `table` it reads, by number; none when that isn't
+    /// The columns it reads, by table and number; none when that isn't
     /// known.
-    columns: BTreeSet<i16>,
+    reads: BTreeSet<(u32, i16)>,
     /// Whether the migration adds it: not one the chain's schema had
     /// already, under the same name or another.
     pub(crate) added: bool,
@@ -474,7 +478,10 @@ pub(crate) fn refusal(e: &DbError, before: &Constraints, after: &Constraints) ->
             return Some(Refusal {
                 table: Some(oid),
                 what: format!("the constraint {c} {} {name}", by(added)),
-                columns: a.or(b).map(|r| r.columns.clone()).unwrap_or_default(),
+                reads: a
+                    .or(b)
+                    .map(|r| r.columns.iter().map(|n| (oid, *n)).collect())
+                    .unwrap_or_default(),
                 added,
             });
         }
@@ -484,14 +491,14 @@ pub(crate) fn refusal(e: &DbError, before: &Constraints, after: &Constraints) ->
                 .columns
                 .get(&key)
                 .or_else(|| before.columns.get(&key))?;
-            let columns = BTreeSet::from([*number]);
+            let reads = BTreeSet::from([(oid, *number)]);
             if *e.code() != SqlState::NOT_NULL_VIOLATION {
                 return Some(Refusal {
                     table: Some(oid),
                     what: format!(
                         "the check the migration adds to the domain of {name}'s column {c}"
                     ),
-                    columns,
+                    reads,
                     added: true,
                 });
             }
@@ -502,7 +509,7 @@ pub(crate) fn refusal(e: &DbError, before: &Constraints, after: &Constraints) ->
             return Some(Refusal {
                 table: Some(oid),
                 what: format!("the NOT NULL {} {name}.{c}", by(added)),
-                columns,
+                reads,
                 added,
             });
         }
@@ -510,15 +517,16 @@ pub(crate) fn refusal(e: &DbError, before: &Constraints, after: &Constraints) ->
         return Some(Refusal {
             table: Some(oid),
             what: format!("the partition bound the migration gives {name}"),
-            columns: BTreeSet::new(),
+            reads: BTreeSet::new(),
             added: true,
         });
     }
     let domain = QualifiedName::new(schema, e.datatype()?);
     let rule = e.constraint().unwrap_or_default();
     let key = (domain.clone(), rule.to_owned());
-    let added = !before.domains.contains(&key);
-    if added && !after.domains.contains(&key) {
+    let added = !before.domains.contains_key(&key);
+    let now = after.domains.get(&key);
+    if added && now.is_none() {
         return None;
     }
     let gives = if added {
@@ -533,7 +541,7 @@ pub(crate) fn refusal(e: &DbError, before: &Constraints, after: &Constraints) ->
         } else {
             format!("the constraint {rule} of {domain}{gives}")
         },
-        columns: BTreeSet::new(),
+        reads: now.cloned().unwrap_or_default(),
         added,
     })
 }
@@ -560,7 +568,7 @@ fn excuse(e: &DbError, known: &Known) -> Option<(Refusal, bool)> {
         Refusal {
             table: None,
             what: format!("an error in the trigger function {f}"),
-            columns: BTreeSet::new(),
+            reads: BTreeSet::new(),
             added: false,
         },
         true,
@@ -961,8 +969,9 @@ impl<'a> Ground<'a> {
     }
 
     /// Leaves out the rows of `made` that `rule` refused, by `e` the first
-    /// time. When that's every row of a table, and a trigger's doing, the
-    /// refusal stays.
+    /// time. The refusal stays when that's every row of a table, and the
+    /// reason is what a trigger makes of them, and not an error it raises
+    /// itself (S32-57), or a value the up gives them (S32-42).
     async fn leave_out(
         &self,
         made: &mut MadeUp,
@@ -1040,7 +1049,7 @@ impl<'a> Ground<'a> {
             return Ok(STAYS);
         }
         let left = keep.iter().any(|i| rows[*i].table == *table);
-        if !left && self.fires_in_up(&rows, &base, &found, known, rule).await? {
+        if !left && !deliberate(e) && self.fires_in_up(&rows, &base, &found, known, rule).await? {
             let triggers = if known.before.triggers.none() {
                 known.after.triggers.on(table)
             } else {
@@ -1050,7 +1059,16 @@ impl<'a> Ground<'a> {
                 "it fails on every row the proof made up for {table}, and {triggers}, which the \
                  up's own statements fire, is why, so it fails on every database where {table} \
                  holds a row: {}",
-                crate::writes::way(deliberate(e), true)
+                crate::writes::WAY
+            ))));
+        }
+        if !left && let Some(given) = self.gives(&rows, &all, known, rule, made.by_hand).await? {
+            return Ok(Verdict::Stays(Some(format!(
+                "it fails on every row the proof made up for {table}, by the value this migration \
+                 gives {given}, which {} reads: give it one the constraint takes; or do it in two \
+                 migrations, the column and its values first and the constraint in the next, \
+                 whose run leaves out the rows it refuses and names them",
+                rule.what
             ))));
         }
         for (i, what) in found {
@@ -1058,6 +1076,97 @@ impl<'a> Ground<'a> {
             made.refused.insert(i, what);
         }
         Ok(Verdict::Again)
+    }
+
+    /// The columns `rule` reads that the up adds or writes, as a message
+    /// names them, when its first run fails on `rule` with the rows of
+    /// `keep` in. It's run on a copy where a trigger on each table `rule`
+    /// reads tells a write to those columns, in a sequence, which keeps it
+    /// when the up fails. A type change `USING` another value isn't a write
+    /// a trigger sees, so a hand-written one is read for.
+    async fn gives(
+        &self,
+        rows: &[Row],
+        keep: &BTreeSet<usize>,
+        known: &Known,
+        rule: &Refusal,
+        by_hand: bool,
+    ) -> Result<Option<String>> {
+        let (before, after) = (&known.before.constraints, &known.after.constraints);
+        let named = |reads: &[(u32, i16)]| {
+            let each = reads.iter().filter_map(|(t, n)| {
+                let of = |c: &Constraints| {
+                    let name = c.columns.iter().find(|((u, _), (m, _))| u == t && m == n)?;
+                    Some(format!("{}.{}", c.name(*t)?, name.0.1))
+                };
+                of(after).or_else(|| of(before))
+            });
+            each.collect::<Vec<_>>().join(", ")
+        };
+        let (had, adds): (Vec<_>, Vec<_>) = rule.reads.iter().partition(|(t, n)| {
+            let mut all = before.columns.iter();
+            all.any(|((u, _), (m, _))| u == t && m == n)
+        });
+        let sql: String = self.up.iter().map(|s| format!("{};\n", s.sql)).collect();
+        let retyped = if by_hand {
+            crate::effect::retyped(&sql)
+        } else {
+            BTreeSet::new()
+        };
+        let mut db = self.start().await?;
+        let tried = async {
+            let client = db.session().client();
+            proof::insert(client, rows, |i| keep.contains(&i)).await;
+            let mut told = client.batch_execute(TOLD).await.is_ok();
+            client.batch_execute("BEGIN").await?;
+            for table in had.iter().map(|(t, _)| *t).collect::<BTreeSet<u32>>() {
+                let numbers: Vec<String> = had
+                    .iter()
+                    .filter(|(t, _)| *t == table)
+                    .map(|(_, n)| n.to_string())
+                    .collect();
+                let Some(name) = before.name(table) else {
+                    continue;
+                };
+                let on = format!(
+                    "CREATE TRIGGER \"~morm_told\" BEFORE INSERT OR UPDATE ON {} FOR EACH ROW \
+                     EXECUTE FUNCTION pg_temp.morm_told('{{{}}}')",
+                    proof::qualified(name),
+                    numbers.join(",")
+                );
+                let owner = before.owners.get(name).map_or("", String::as_str);
+                told = told && as_owner(client, owner, &on).await?.is_none();
+            }
+            client.batch_execute("COMMIT").await?;
+            let steps: Vec<ChainStep> = self.up.iter().map(kept_on).collect();
+            let steps = if told { &steps[..] } else { self.up };
+            let failed = Self::run(&mut db, steps).await?;
+            if failed
+                .and_then(|e| excuse(&e, known))
+                .is_none_or(|(r, _)| r != *rule)
+            {
+                return Ok::<_, Error>(None);
+            }
+            if !adds.is_empty() {
+                return Ok(Some(named(&adds)));
+            }
+            let client = db.session().client();
+            let wrote = told
+                && client
+                    .query_one("SELECT is_called FROM pg_temp.morm_told", &[])
+                    .await?
+                    .get::<_, bool>(0);
+            let retyped = before
+                .columns
+                .iter()
+                .any(|((t, c), (n, _))| had.contains(&(*t, *n)) && retyped.contains(c));
+            Ok((wrote || retyped).then(|| named(&had)))
+        }
+        .await;
+        let dropped = db.drop().await;
+        let tried = tried?;
+        dropped?;
+        Ok(tried)
     }
 
     /// Whether a trigger the up fires is why the up fails on one of `found`,
@@ -1210,7 +1319,8 @@ impl<'a> Ground<'a> {
                 .map(|(_, c)| c)
                 .collect()
         };
-        let columns = gone(oid, &why.columns);
+        let of = |(t, n): &(u32, i16)| (*t == oid).then_some(*n);
+        let columns = gone(oid, &why.reads.iter().filter_map(of).collect());
         if !columns.is_empty() {
             return Ok(Undone::Columns(table.clone(), columns));
         }
@@ -1250,6 +1360,48 @@ impl<'a> Ground<'a> {
              alone and run makemigrations, then drop {drop} and run it again"
         )))
     }
+}
+
+/// What tells a write to the columns a trigger of [`Ground::gives`]' names by
+/// number, or to any when one of those is generated, and what turns such a
+/// trigger on again once the up has turned a table's off.
+const TOLD: &str = "CREATE EXTENSION IF NOT EXISTS plpgsql; \
+     CREATE TEMPORARY SEQUENCE morm_told; \
+     CREATE FUNCTION pg_temp.morm_told() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS \
+     $f$ BEGIN \
+     IF TG_OP = 'INSERT' OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a \
+     WHERE a.attrelid = TG_RELID AND a.attnum > 0 AND a.attgenerated = '' \
+     AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute r WHERE r.attrelid = TG_RELID \
+     AND r.attnum = ANY (TG_ARGV[0]::pg_catalog.int2[]) \
+     AND (r.attnum = a.attnum OR r.attgenerated <> '')) \
+     AND pg_catalog.to_jsonb(OLD) -> a.attname::text \
+     IS DISTINCT FROM pg_catalog.to_jsonb(NEW) -> a.attname::text) \
+     THEN PERFORM pg_catalog.nextval('pg_temp.morm_told'); END IF; \
+     RETURN NEW; END $f$; \
+     CREATE FUNCTION pg_temp.morm_tell() RETURNS void LANGUAGE plpgsql AS \
+     $f$ DECLARE t pg_catalog.regclass; BEGIN \
+     FOR t IN SELECT tgrelid FROM pg_catalog.pg_trigger \
+     WHERE tgname = '~morm_told' AND tgenabled = 'D' \
+     LOOP EXECUTE pg_catalog.format('ALTER TABLE %s ENABLE TRIGGER %I', t, '~morm_told'); \
+     END LOOP; END $f$";
+
+/// `step`, with [`TOLD`]'s trigger kept on past a statement that turns a
+/// table's triggers off.
+fn kept_on(step: &ChainStep) -> ChainStep {
+    let tokens = crate::features::tokens_at(&step.sql);
+    let off = |t: &(usize, Token)| matches!(&t.1, Token::Word(w) if w == "disable");
+    if step.kind == StepKind::NoTx || !tokens.iter().any(off) {
+        return step.clone();
+    }
+    let mut sql = String::new();
+    let mut from = 0;
+    for (at, _) in tokens.iter().filter(|(_, t)| *t == Token::Semi) {
+        sql.push_str(&step.sql[from..*at]);
+        sql.push_str("; SELECT pg_temp.morm_tell()");
+        from = *at;
+    }
+    sql.push_str(&step.sql[from..]);
+    ChainStep::new(step.kind, sql)
 }
 
 /// Whether `sql` may start or end a transaction itself, or change how its

@@ -14,6 +14,7 @@ use morm_core::manifest::Manifest;
 use morm_core::meta::{ColumnMeta, ConstraintKind, ConstraintMeta, IndexMeta, ModelMeta};
 use morm_migrate::decision::{Answers, Declared, Direction, Object};
 use morm_migrate::files::{self, Meta};
+use morm_migrate::fingerprint;
 use morm_migrate::makemigrations::{
     Options, Outcome, Rebased, Status, Stopped, guarded, makemigrations, rebase_chain,
 };
@@ -2541,6 +2542,20 @@ async fn by_hand(cfg: &Config, dir: &Path, models: &Manifest, up: &str, down: &s
     folder
 }
 
+/// Applies `chain` to `live` as step 33's gate does, checking both reads.
+async fn gated(live: &mut morm_migrate::scratch::ScratchDb, chain: &[files::Migration]) {
+    let mut parent: &[String] = &[];
+    for m in chain {
+        let before = live.read().await.unwrap().restrict(parent).fingerprint();
+        assert_eq!(before, m.meta.schema_before, "before {}", m.dir.display());
+        live.replay(&[m.chain_migration().unwrap()]).await.unwrap();
+        let objects = fingerprint::read_after(&m.meta.objects, parent);
+        let after = live.read().await.unwrap().restrict(&objects).fingerprint();
+        assert_eq!(after, m.meta.schema_after, "after {}", m.dir.display());
+        parent = &m.meta.objects;
+    }
+}
+
 // S32-35: what step 33's gate reads, the live database restricted to the
 // parent's `objects` before an up, none for the first, and to its own and
 // its parent's after it, gives each migration's fingerprints, on a database
@@ -2600,17 +2615,7 @@ async fn a_restricted_live_read_matches_every_migration_from_the_first() {
         "CREATE SCHEMA other; CREATE TABLE other.mine (a int); CREATE TABLE theirs (b text);",
     )
     .await;
-    let mut parent: Vec<String> = Vec::new();
-    for m in &chain {
-        let before = live.read().await.unwrap().restrict(&parent).fingerprint();
-        assert_eq!(before, m.meta.schema_before, "before {}", m.dir.display());
-        live.replay(&[m.chain_migration().unwrap()]).await.unwrap();
-        let mut objects = m.meta.objects.clone();
-        objects.append(&mut parent);
-        let after = live.read().await.unwrap().restrict(&objects).fingerprint();
-        assert_eq!(after, m.meta.schema_after, "after {}", m.dir.display());
-        parent = m.meta.objects.clone();
-    }
+    gated(&mut live, &chain).await;
     live.drop().await.unwrap();
 
     // A chain whose first migration is written by hand.
@@ -2695,20 +2700,6 @@ async fn a_database_whose_own_objects_an_administrator_changed_matches_too() {
             m.meta.objects
         );
     }
-    /// Applies `chain` to `live` as step 33's gate does, checking both reads.
-    async fn gated(live: &mut morm_migrate::scratch::ScratchDb, chain: &[files::Migration]) {
-        let mut parent: Vec<String> = Vec::new();
-        for m in chain {
-            let before = live.read().await.unwrap().restrict(&parent).fingerprint();
-            assert_eq!(before, m.meta.schema_before, "before {}", m.dir.display());
-            live.replay(&[m.chain_migration().unwrap()]).await.unwrap();
-            let mut objects = m.meta.objects.clone();
-            objects.append(&mut parent);
-            let after = live.read().await.unwrap().restrict(&objects).fingerprint();
-            assert_eq!(after, m.meta.schema_after, "after {}", m.dir.display());
-            parent = m.meta.objects.clone();
-        }
-    }
     for sql in [
         "",
         "REVOKE ALL ON SCHEMA public FROM PUBLIC",
@@ -2742,6 +2733,226 @@ async fn a_database_whose_own_objects_an_administrator_changed_matches_too() {
     gated(&mut live, &chain).await;
     live.drop().await.unwrap();
     for d in [dir, side, dir2] {
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+// Question 10 (owner: (a)): a grant Postgres gives a new object by itself is
+// in neither a migration's `objects` nor its fingerprints, so step 33's gate
+// takes each migration on a database whose `ALTER DEFAULT PRIVILEGES` gives
+// more or fewer. One the chain grants or revokes itself is, and one changed
+// by hand since is seen.
+// covers: R-0595, R-0596
+#[tokio::test]
+async fn a_new_objects_default_grants_are_managed_only_once_the_chain_sets_them() {
+    const ROLE: &str = "morm_mm_grants";
+    const OWNER: &str = "morm_mm_grants_owner";
+    const READER: &str = "morm_mm_grants_reader";
+    common::role(OWNER, "NOLOGIN").await;
+    common::role(READER, "NOLOGIN").await;
+    common::role(ROLE, "LOGIN CREATEDB NOINHERIT").await;
+    common::admin()
+        .await
+        .batch_execute(&format!("GRANT {OWNER} TO {ROLE}"))
+        .await
+        .unwrap();
+    let cfg = config_as(ROLE, "");
+    let dir = temp("grants");
+    let t = || {
+        manifest(vec![model(
+            "t",
+            vec![
+                id_col(),
+                labels(col("m", "public.mood", true), &["sad", "ok"]),
+            ],
+        )])
+    };
+    // The type by hand, and the table from the models, in the same run.
+    let type_up = "-- morm:step tx\nCREATE TYPE mood AS ENUM ('sad', 'ok');";
+    let type_down = "-- morm:step tx\nDROP TYPE mood;";
+    by_hand(&cfg, &dir, &t(), type_up, type_down).await;
+    let out = mm(&cfg, &dir, &t(), Options::default()).await;
+    assert!(matches!(out.status, Status::Written(_)), "{out:#?}");
+    let function =
+        |name: &str| format!("CREATE FUNCTION {name} RETURNS int LANGUAGE sql AS 'SELECT 1';");
+    for (up, down) in [
+        (
+            format!(
+                "{} CREATE PROCEDURE p() LANGUAGE sql AS 'SELECT 1'; CREATE DOMAIN d AS int; \
+                 CREATE TYPE c AS (a int); \
+                 {} GRANT EXECUTE ON FUNCTION granted() TO PUBLIC; \
+                 {} REVOKE EXECUTE ON FUNCTION revoked() FROM PUBLIC; \
+                 {} GRANT EXECUTE ON FUNCTION shared() TO {READER}; \
+                 CREATE SCHEMA s; GRANT ALL ON SCHEMA s TO {OWNER}; SET LOCAL ROLE {OWNER}; \
+                 {} GRANT EXECUTE ON FUNCTION s.theirs() TO {READER}; RESET ROLE;",
+                function("plain(a int)"),
+                function("granted()"),
+                function("revoked()"),
+                function("shared()"),
+                function("s.theirs()"),
+            ),
+            format!(
+                "SET LOCAL ROLE {OWNER}; DROP FUNCTION s.theirs(); RESET ROLE; DROP SCHEMA s; \
+                 DROP FUNCTION shared(), revoked(), granted(), plain(int); DROP PROCEDURE p(); \
+                 DROP TYPE c; DROP DOMAIN d;"
+            ),
+        ),
+        // Made again, a function has its default grants again.
+        (
+            format!(
+                "DROP FUNCTION granted(), revoked(); {} {}",
+                function("granted()"),
+                function("revoked()")
+            ),
+            format!(
+                "DROP FUNCTION granted(), revoked(); {} {} \
+                 GRANT EXECUTE ON FUNCTION granted() TO PUBLIC; \
+                 REVOKE EXECUTE ON FUNCTION revoked() FROM PUBLIC;",
+                function("granted()"),
+                function("revoked()")
+            ),
+        ),
+        (
+            "REVOKE EXECUTE ON FUNCTION plain(int) FROM PUBLIC; \
+             GRANT USAGE ON TYPE mood TO PUBLIC;"
+                .to_owned(),
+            "GRANT EXECUTE ON FUNCTION plain(int) TO PUBLIC;".to_owned(),
+        ),
+    ] {
+        let sql = |s: &str| format!("-- morm:step tx\n{s}");
+        by_hand(&cfg, &dir, &t(), &sql(&up), &sql(&down)).await;
+        let out = mm(&cfg, &dir, &t(), Options::default()).await;
+        assert!(out.sealed.is_some(), "{out:#?}");
+    }
+    let chain = files::read_chain(&dir).unwrap();
+    assert_eq!(chain.len(), 5);
+    let to = |kind: &str, schema: &str, name: &str, args: &str, who: &str| {
+        let privilege = if kind == "type" { "USAGE" } else { "EXECUTE" };
+        format!(
+            "grant \"{kind}\" \"{schema}\" \"{name}\" \"-\" \"{args}\" \"{who}\" \"{privilege}\" \"-\""
+        )
+    };
+    let reader = format!("role:{READER}");
+    let shared = [
+        to("function", "public", "shared", "", &reader),
+        to("function", "s", "theirs", "", &reader),
+    ];
+    let first = [
+        to("function", "public", "granted", "", "public"),
+        to("function", "public", "revoked", "", "public"),
+    ];
+    let last = [
+        to("function", "public", "plain", "a integer", "public"),
+        to("type", "public", "mood", "-", "public"),
+    ];
+    let none = &[][..];
+    for (i, own) in [none, none, &first[..], none, &last[..]]
+        .into_iter()
+        .enumerate()
+    {
+        let m = &chain[i];
+        let mut want = own.to_vec();
+        if i > 1 {
+            want.extend(shared.clone());
+            want.push(format!(
+                "grant \"schema\" \"s\" \"-\" \"-\" \"-\" \"role:{OWNER}\" \"CREATE\" \"-\""
+            ));
+            want.push(format!(
+                "grant \"schema\" \"s\" \"-\" \"-\" \"-\" \"role:{OWNER}\" \"USAGE\" \"-\""
+            ));
+        }
+        want.sort();
+        let got = m.meta.objects.iter().filter(|o| o.starts_with("grant "));
+        let got: Vec<&String> = got.collect();
+        assert_eq!(got, want.iter().collect::<Vec<_>>(), "{}", m.dir.display());
+    }
+    let less = |of: &str| {
+        format!(
+            "ALTER DEFAULT PRIVILEGES {of} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC; \
+             ALTER DEFAULT PRIVILEGES {of} REVOKE USAGE ON TYPES FROM PUBLIC;"
+        )
+    };
+    for sql in [
+        String::new(),
+        less(""),
+        less(&format!("FOR ROLE CURRENT_USER, {OWNER}")),
+        "ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM CURRENT_USER; \
+         ALTER DEFAULT PRIVILEGES REVOKE USAGE ON TYPES FROM CURRENT_USER; \
+         ALTER DEFAULT PRIVILEGES REVOKE TRUNCATE ON TABLES FROM CURRENT_USER;"
+            .to_owned(),
+        format!(
+            "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO {READER}; \
+             ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC;"
+        ),
+    ] {
+        let mut live = common::database(&sql).await;
+        gated(&mut live, &chain).await;
+        live.drop().await.unwrap();
+    }
+    // Changed by hand after the third, one it set itself is seen.
+    let meta = &chain[2].meta;
+    for (sql, seen) in [
+        ("REVOKE EXECUTE ON FUNCTION granted() FROM PUBLIC", true),
+        ("GRANT EXECUTE ON FUNCTION revoked() TO PUBLIC", true),
+        ("REVOKE EXECUTE ON FUNCTION plain(int) FROM PUBLIC", false),
+        ("REVOKE USAGE ON TYPE mood FROM PUBLIC", false),
+    ] {
+        let mut live = common::database("").await;
+        gated(&mut live, &chain[..3]).await;
+        common::run(live.session().client(), sql).await;
+        let now = live.read().await.unwrap().restrict(&meta.objects);
+        assert_eq!(now.fingerprint() != meta.schema_after, seen, "{sql}");
+        live.drop().await.unwrap();
+    }
+
+    // Moved after another branch's, a migration's grants stay its own.
+    let side = temp("grants-side");
+    for m in &chain[..2] {
+        copy_dir(&m.dir, &side.join(m.dir.file_name().unwrap()));
+    }
+    for m in &chain[2..] {
+        std::fs::remove_dir_all(&m.dir).unwrap();
+    }
+    for (dir, name, grant) in [
+        (
+            &dir,
+            "one()",
+            "REVOKE EXECUTE ON FUNCTION one() FROM PUBLIC;",
+        ),
+        (&side, "two()", "GRANT EXECUTE ON FUNCTION two() TO PUBLIC;"),
+    ] {
+        let up = format!("-- morm:step tx\n{} {grant}", function(name));
+        let down = format!("-- morm:step tx\nDROP FUNCTION {name};");
+        let named = Options {
+            empty: true,
+            name: Some(name[..3].to_owned()),
+            ..Options::default()
+        };
+        let Status::Written(folder) = mm(&cfg, dir, &t(), named).await.status else {
+            panic!("{name} isn't written");
+        };
+        std::fs::write(folder.join("up.sql"), up).unwrap();
+        std::fs::write(folder.join("down.sql"), down).unwrap();
+        let out = mm(&cfg, dir, &t(), Options::default()).await;
+        assert!(out.sealed.is_some(), "{out:#?}");
+    }
+    copy_dir(&side.join("0003_two"), &dir.join("0003_two"));
+    let scratch = Scratch::from_config(&cfg).unwrap();
+    let rebased = rebase_chain(&scratch, &dir).await.unwrap();
+    scratch.finish().await.unwrap();
+    assert!(matches!(rebased, Rebased::Moved { .. }), "{rebased:?}");
+    let chain = files::read_chain(&dir).unwrap();
+    let last = &chain.last().unwrap().meta.objects;
+    for name in ["one", "two"] {
+        assert!(
+            last.contains(&to("function", "public", name, "", "public")),
+            "{last:?}"
+        );
+    }
+    let mut live = common::database(&less("")).await;
+    gated(&mut live, &chain).await;
+    live.drop().await.unwrap();
+    for d in [dir, side] {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
@@ -2796,6 +3007,16 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
         manifest(vec![m])
     };
     let dropped = || model("item", vec![id_col(), col("price", "numeric(10,2)", true)]);
+    let coded = || {
+        let mut columns = item_columns();
+        columns.push(ColumnMeta {
+            default: Some("'x'"),
+            ..col("code", "text", false)
+        });
+        manifest(vec![
+            model("item", columns).check("c", "CHECK (code ~ '^[A-Z]{3}$')"),
+        ])
+    };
     let line = || {
         let mut m = model("line", vec![id_col(), col("item", "bigint", false)]);
         m.meta.constraints =
@@ -2923,6 +3144,24 @@ async fn made_up_rows_a_new_constraint_refuses_are_left_out() {
             models: manifest(vec![model("item", item_columns())]),
             refused: None,
             left_out: &["no rows made up for public.item, since the down makes code again"],
+        },
+        // A column whose own default its new constraint refuses (S32-42), and
+        // what the refusal says to do, the constraint in the next one.
+        Case {
+            name: "default",
+            more: "",
+            trigger: None,
+            models: coded(),
+            refused: Some("gives public.item.code, which the constraint c"),
+            left_out: &[],
+        },
+        Case {
+            name: "default-then",
+            more: "ALTER TABLE item ADD code text NOT NULL DEFAULT 'x';",
+            trigger: None,
+            models: coded(),
+            refused: None,
+            left_out: &["refused by the constraint c", "none is left"],
         },
         Case {
             name: "broken-trigger",
@@ -3072,14 +3311,211 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             "-- morm:step tx\nALTER DOMAIN money2 DROP CONSTRAINT d;",
             Ok("the check the migration adds to the domain of public.item's column m"),
         ),
-        // No row fits a required column with no value to give it.
+        // The values the constraint reads are the up's own, and none is right
+        // (S32-42): of a column it adds, with nothing to fill it, a backfill
+        // that matches no row, or a wrong default;
         (
             "required-added",
             "",
             None,
             "-- morm:step tx\nALTER TABLE item ADD m integer NOT NULL;",
             "-- morm:step tx\nALTER TABLE item DROP m;",
-            Ok("the NOT NULL the migration adds to public.item.m"),
+            Err(
+                "by the value this migration gives public.item.m, which the NOT NULL the \
+                 migration adds to public.item.m reads: give it one the constraint takes; or do \
+                 it in two migrations",
+            ),
+        ),
+        (
+            "backfill-none",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD m int; UPDATE item SET m = 1 WHERE false; \
+             ALTER TABLE item ALTER m SET NOT NULL;",
+            "-- morm:step tx\nALTER TABLE item DROP m;",
+            Err("gives public.item.m"),
+        ),
+        (
+            "default",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD code text NOT NULL DEFAULT 'x', \
+             ADD CONSTRAINT c CHECK (code ~ '^[A-Z]{3}$');",
+            "-- morm:step tx\nALTER TABLE item DROP code;",
+            Err("gives public.item.code, which the constraint c"),
+        ),
+        // and what it says to do then, the constraint in the next one.
+        (
+            "default-then",
+            "ALTER TABLE item ADD code text NOT NULL DEFAULT 'x';",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (code ~ '^[A-Z]{3}$');",
+            DROP_C,
+            Ok("the constraint c the migration adds to public.item"),
+        ),
+        (
+            "domain-added",
+            "CREATE DOMAIN code AS text CONSTRAINT d CHECK (VALUE ~ '^[A-Z]{3}$');",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD m code DEFAULT 'x';",
+            "-- morm:step tx\nALTER TABLE item DROP m;",
+            Err("gives public.item.m, which the constraint d of public.code"),
+        ),
+        // of one it had, before the constraint or after it;
+        (
+            "backfill",
+            "",
+            None,
+            "-- morm:step tx\nUPDATE item SET price = -5; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err("gives public.item.price"),
+        ),
+        (
+            "backfill-after",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0) NOT VALID;\n\
+             -- morm:step tx\nDO $$ BEGIN UPDATE item SET price = -5; END $$;",
+            DROP_C,
+            Err("gives public.item.price"),
+        ),
+        // with the table's triggers off, by a trigger it makes, by another
+        // table's key, under a new name or with the type;
+        (
+            "backfill-off",
+            "",
+            Some("PERFORM 1;"),
+            "-- morm:step tx\nALTER TABLE item DISABLE TRIGGER USER; UPDATE item SET price = -5; \
+             ALTER TABLE item ENABLE TRIGGER USER; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err("gives public.item.price"),
+        ),
+        (
+            "backfill-trigger",
+            "",
+            None,
+            "-- morm:step tx\nCREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN NEW.price := -1; RETURN NEW; END $$; CREATE TRIGGER h BEFORE UPDATE ON item \
+             FOR EACH ROW EXECUTE FUNCTION h(); UPDATE item SET name = name; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c; DROP TRIGGER h ON item; \
+             DROP FUNCTION h();",
+            Err("gives public.item.price"),
+        ),
+        (
+            "backfill-cascade",
+            "CREATE TABLE kind (id text PRIMARY KEY); \
+             ALTER TABLE item ADD kind text NOT NULL REFERENCES kind ON UPDATE CASCADE;",
+            None,
+            "-- morm:step tx\nUPDATE kind SET id = '#' || id; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (kind !~ '^#');",
+            "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c; \
+             UPDATE kind SET id = substr(id, 2);",
+            Err("gives public.item.kind"),
+        ),
+        (
+            "backfill-renamed",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item RENAME price TO cost; UPDATE item SET cost = -5; \
+             ALTER TABLE item RENAME TO items; \
+             ALTER TABLE items ADD CONSTRAINT c CHECK (cost >= 0);",
+            "-- morm:step tx\nALTER TABLE items RENAME TO item; \
+             ALTER TABLE item DROP CONSTRAINT c; ALTER TABLE item RENAME cost TO price;",
+            Err("gives public.items.cost"),
+        ),
+        (
+            "backfill-type",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ALTER price TYPE numeric(11,2) USING -1, \
+             ADD CONSTRAINT c CHECK (price >= 0);",
+            "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c, \
+             ALTER price TYPE numeric(10,2);",
+            Err("gives public.item.price"),
+        ),
+        // through a partitioned table; through a generated column; and of
+        // another table, one it makes or
+        // one it had.
+        (
+            "backfill-partition",
+            "CREATE TABLE parts (id bigint PRIMARY KEY, price numeric) PARTITION BY RANGE (id); \
+             CREATE TABLE parts_all PARTITION OF parts DEFAULT;",
+            None,
+            "-- morm:step tx\nUPDATE parts SET price = -5; \
+             ALTER TABLE parts ADD CONSTRAINT c CHECK (price >= 0);",
+            "-- morm:step tx\nALTER TABLE parts DROP CONSTRAINT c;",
+            Err("gives public.parts"),
+        ),
+        (
+            "backfill-generated",
+            "ALTER TABLE item ADD total numeric GENERATED ALWAYS AS (price * 2) STORED;",
+            None,
+            "-- morm:step tx\nUPDATE item SET price = -5; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (total >= 0);",
+            DROP_C,
+            Err("gives public.item.total"),
+        ),
+        (
+            "backfill-copied",
+            "",
+            None,
+            "-- morm:step tx\nCREATE TABLE archive (id bigint, label text NOT NULL); \
+             INSERT INTO archive SELECT id, NULL FROM item;",
+            "-- morm:step tx\nDROP TABLE archive;",
+            Err("gives public.archive.label"),
+        ),
+        (
+            "backfill-copied-to",
+            "CREATE TABLE archive (id bigint, label text);",
+            None,
+            "-- morm:step tx\nINSERT INTO archive SELECT id, NULL FROM item; \
+             ALTER TABLE archive ALTER label SET NOT NULL;",
+            "-- morm:step tx\nDELETE FROM archive; \
+             ALTER TABLE archive ALTER label DROP NOT NULL;",
+            Err("gives public.archive.label"),
+        ),
+        // Some of its values are right, so it's named.
+        (
+            "backfill-sign",
+            "",
+            None,
+            "-- morm:step tx\nUPDATE item SET price = -price; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c; UPDATE item SET price = -price;",
+            Ok("where up.sql itself writes the value the constraint refuses"),
+        ),
+        // No row is left either, but by the rows' own values: what it writes
+        // is another column, the same value, or a cast of it.
+        (
+            "no-row-fits",
+            "",
+            None,
+            "-- morm:step tx\nUPDATE item SET name = lower(name), price = price; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price IS NOT NULL AND price = 1234.5);",
+            DROP_C,
+            Ok("the constraint c the migration adds to public.item"),
+        ),
+        (
+            "no-row-casts",
+            "CREATE DOMAIN code AS text CONSTRAINT d CHECK (VALUE ~ '^[A-Z]{3}$');",
+            None,
+            "-- morm:step tx\nALTER TABLE item ALTER name TYPE code USING name::code;",
+            "-- morm:step tx\nALTER TABLE item ALTER name TYPE text;",
+            Ok("the constraint d of public.code"),
+        ),
+        // The up itself runs on every database: a column added with a check
+        // of it that's `NOT VALID` is filled later.
+        (
+            "filled-later",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item ADD m int, \
+             ADD CONSTRAINT c CHECK (m IS NOT NULL) NOT VALID;",
+            "-- morm:step tx\nALTER TABLE item DROP m;",
+            Ok("the constraint c the migration adds to public.item"),
         ),
         // A constraint the chain had already refuses what the up writes.
         (
@@ -3164,7 +3600,13 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
                         "none is left, so nothing about public.item's rows or its triggers was \
                          proven"
                     )),
-                    ["domain-check", "required-added"].contains(&name),
+                    [
+                        "domain-check",
+                        "default-then",
+                        "no-row-fits",
+                        "no-row-casts"
+                    ]
+                    .contains(&name),
                     "{name}: {out:#?}"
                 );
             }
@@ -3255,13 +3697,17 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                         $$ BEGIN WRITE RETURN NEW; END $$; \
                         CREATE TRIGGER vg INSTEAD OF INSERT ON v FOR EACH ROW \
                         EXECUTE FUNCTION vf();";
+    const EVERY_UPDATE: &[&str] = &[
+        "rows made up for public.item left out after the up, 16 of 16 when updated",
+        "(ERROR: append only): that's every row the proof made up",
+        "before this migration, its triggers or an error refused 0 of 16 when updated",
+    ];
     const CHANGED: &str = "FOR EACH ROW WHEN (OLD::text IS DISTINCT FROM NEW::text)";
     const SEALED_OFF: &[&str] = &[
         "rows made up for public.item left out after the up, 16 of 16 when changed, refused by an \
          error in the trigger function f (ERROR: append only)",
         "before this migration, its triggers or an error refused 0 of 16 when changed",
     ];
-    const ALL_MADE_UP: &str = "those are the rows the proof made up, and not every row there is";
     const STAY: &str = "CREATE TABLE stay (id bigint PRIMARY KEY, starts date NOT NULL, \
                         ends date NOT NULL);";
     const DATES: &str = "IF NEW.ends <= NEW.starts THEN RAISE EXCEPTION 'ends first'; END IF;";
@@ -3274,8 +3720,6 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
     const UNCIRCLE: &str = "ALTER TABLE hen DROP CONSTRAINT hen_egg_fkey; DROP TABLE egg; \
                             DROP TABLE hen;";
     const DROPS: &str = "weren't written when";
-    const WRITER: &str = "morm_mm_writer";
-    common::role(WRITER, "NOLOGIN").await;
     const EXPRESSION: &str = "CREATE FUNCTION h(numeric) RETURNS numeric IMMUTABLE LANGUAGE \
                               plpgsql AS 'BEGIN RETURN 1 / ($1 + 1.5); END';";
     const INDEX: &str = "CREATE INDEX i ON item (h(price));";
@@ -3847,10 +4291,11 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             "raises-in-up-all",
             trigger("BEFORE UPDATE", refuse_all),
             hand("UPDATE item SET name = name;", ""),
-            Refused(&[
-                "append only",
-                "it fails on every row the proof made up for public.item",
-                "WHEN (OLD::text IS DISTINCT FROM NEW::text)",
+            Goes(&[
+                "16 of the 16 rows made up for public.item left out of the proof, refused by an \
+                 error in the trigger function f (ERROR: append only)",
+                "this migration fails, so look for them first",
+                "; none is left",
             ]),
         ),
         // S32-52: a new constraint on what the chain's trigger works out.
@@ -3970,17 +4415,14 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             "append-only-new",
             String::new(),
             hand(&trigger("BEFORE UPDATE", refuse_all), OFF),
-            Refused(&[
-                "append only",
-                "AFTER UPDATE, FOR EACH ROW WHEN (OLD::text IS DISTINCT FROM NEW::text)",
-            ]),
+            Goes(EVERY_UPDATE),
         ),
-        // And when it's told so, in each shape such a trigger has (S32-61).
+        // In each shape such a trigger has (S32-61).
         (
             "append-only-row",
             String::new(),
             hand(&trigger("BEFORE UPDATE OR DELETE", refuse_all), OFF),
-            Refused(&["append only", "leave any other event to the one it has"]),
+            Goes(EVERY_UPDATE),
         ),
         (
             "append-only-statement",
@@ -3990,7 +4432,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                     .replace("FOR EACH ROW", "FOR EACH STATEMENT"),
                 OFF,
             ),
-            Refused(&["append only", "leave any other event to the one it has"]),
+            Goes(EVERY_UPDATE),
         ),
         (
             "append-only-when",
@@ -4032,16 +4474,12 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             "frozen",
             String::new(),
             hand(&trigger("BEFORE INSERT", refuse_all), OFF),
-            Refused(&["append only", "revoke INSERT from the roles that write"]),
-        ),
-        (
-            "frozen-revoked",
-            format!("GRANT INSERT ON item TO {WRITER};"),
-            hand(
-                &format!("REVOKE INSERT ON item FROM {WRITER};"),
-                &format!("GRANT INSERT ON item TO {WRITER};"),
-            ),
-            Goes(&[]),
+            Goes(&[
+                "left out after the up, 16 of 16 when inserted",
+                "(ERROR: append only): that's every row the proof made up",
+                "before this migration, its triggers or an error refused 0 of 16 when inserted",
+                "none is left, so nothing about public.item's rows or its triggers was proven",
+            ]),
         ),
         (
             "append-only-table",
@@ -4147,7 +4585,7 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                 ),
                 OFF,
             ),
-            Refused(&["ERROR: no code", "no row the proof made up can be inserted", ALL_MADE_UP]),
+            Goes(&["(ERROR: no code): that's every row the proof made up", "the wrong way round"]),
         ),
         (
             "setting",
@@ -4644,9 +5082,16 @@ async fn what_a_trigger_refusal_says_to_do_works() {
         (
             "required",
             false,
-            "ALTER TABLE s.item ADD m int NOT NULL;",
-            "ALTER TABLE s.item DROP m;",
-            Ok("the NOT NULL the migration adds to s.item.m"),
+            "ALTER TABLE s.item ALTER price SET NOT NULL;",
+            "ALTER TABLE s.item ALTER price DROP NOT NULL;",
+            Ok("the NOT NULL the migration adds to s.item.price"),
+        ),
+        (
+            "backfill",
+            false,
+            "UPDATE s.item SET price = -5; ALTER TABLE s.item ADD CONSTRAINT c CHECK (price >= 0);",
+            "ALTER TABLE s.item DROP CONSTRAINT c;",
+            Err("gives s.item.price"),
         ),
         (
             "locked-check",
@@ -4708,9 +5153,9 @@ async fn what_a_trigger_refusal_says_to_do_works() {
             Err(says) => {
                 assert_eq!(out.status, Status::Refused, "{name}: {out:#?}");
                 assert!(out.refusals[0].contains(says), "{name}: {out:#?}");
-                // What it says to do.
+                // What it says to do, where the role is why.
                 let out = run_as(user()).await;
-                assert!(out.sealed.is_some(), "{name}: {out:#?}");
+                assert_eq!(out.sealed.is_some(), locked, "{name}: {out:#?}");
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();

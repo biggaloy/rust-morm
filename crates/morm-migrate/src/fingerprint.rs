@@ -27,12 +27,14 @@
 //! changed, as `meta.json`'s `objects` records them, and
 //! [`Schema::restrict`] keeps only the objects a list names, so step 33
 //! fingerprints a live database's managed objects alone (R-0600): the
-//! parent migration's before an up, and the migration's own with its
-//! parent's after it. What database A holds of its own before the chain,
+//! parent migration's before an up, and [`read_after`]'s after it. What database A holds of its own before the chain,
 //! such as the schema `public`, its comment and grants, and the extension
 //! `plpgsql`, is in neither fingerprint until a migration changes it, since
 //! an administrator may have locked it down, changed it or dropped it on
-//! the live database (step 32's check 4, S32-43).
+//! the live database (step 32's check 4, S32-43). A new object's default
+//! grants are in neither too, until a migration grants or revokes them
+//! itself: an `ALTER DEFAULT PRIVILEGES` there may keep them from it (step
+//! 32's question 10).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -498,8 +500,8 @@ impl Schema {
     /// are fingerprints of what the chain manages ([`managed`]) of database
     /// A before and after a migration's up, and step 33 builds the same on
     /// the live database, restricted ([`Schema::restrict`]) to the parent
-    /// migration's `objects` for `schema_before`, and to the migration's own
-    /// and its parent's for `schema_after`.
+    /// migration's `objects` for `schema_before`, and to [`read_after`]'s
+    /// for `schema_after`.
     pub fn fingerprint(&self) -> String {
         let mut out = format!("v{VERSION}:");
         for b in morm_core::names::sha256(self.canonical().as_bytes()) {
@@ -614,19 +616,114 @@ fn blocks(text: &str) -> std::collections::BTreeMap<String, Vec<String>> {
     out
 }
 
+/// To whom `head` is a grant that Postgres gives a new object by itself: its
+/// owner, or `PUBLIC` for a function or a type. Another database may not
+/// give it, after an `ALTER DEFAULT PRIVILEGES` there.
+fn default_to(head: &str) -> Option<Grantee> {
+    let rest = head.strip_prefix("grant \"")?;
+    let kind = rest.split('"').next().unwrap_or_default();
+    let mut last = rest.rsplit("\" \"");
+    let plain = last.next() == Some("-\"");
+    match last.nth(1) {
+        Some("owner") if plain && kind != "column" => Some(Grantee::Owner),
+        Some("public") if plain && ["function", "procedure", "type"].contains(&kind) => {
+            Some(Grantee::Public)
+        }
+        _ => None,
+    }
+}
+
+/// Of [`Schema::objects`], the grants to `PUBLIC` that Postgres gives by
+/// itself: on a database that was told not to, those the chain grants
+/// itself, [`managed`]'s `granted`.
+pub(crate) fn granted(schema: &Schema) -> BTreeSet<String> {
+    let all = schema.objects().into_iter();
+    all.filter(|o| default_to(o) == Some(Grantee::Public))
+        .collect()
+}
+
+/// The grants Postgres gives each function and type of `schema` by itself,
+/// whether it holds them or not.
+fn defaults(schema: &Schema) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut add = |kind: &str, n: &QualifiedName, arguments: Option<&String>, privilege: &str| {
+        for grantee in [Grantee::Public, Grantee::Owner] {
+            let parts = grant_parts(&Grant {
+                kind: kind.to_owned(),
+                schema: n.schema.clone(),
+                name: Some(n.name.clone()),
+                column: None,
+                arguments: arguments.cloned(),
+                grantee,
+                privilege: privilege.to_owned(),
+                grantable: false,
+            });
+            let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+            out.insert(line("grant", &parts));
+        }
+    };
+    for (n, r) in &schema.routines {
+        let kind = match r.kind {
+            RoutineKind::Function => "function",
+            RoutineKind::Procedure => "procedure",
+        };
+        let name = QualifiedName::new(&n.schema, &n.name);
+        add(kind, &name, Some(&n.arguments), "EXECUTE");
+    }
+    let (enums, domains) = (schema.enums.keys(), schema.domains.keys());
+    for n in enums.chain(domains).chain(schema.composites.keys()) {
+        add("type", n, None, "USAGE");
+    }
+    out
+}
+
 /// The objects the chain manages once a migration's up has taken database A
 /// from `before` to `after`, named as [`Schema::objects`] names them: each
 /// of `parents`, those its parent's up left managed, that's still there,
 /// and each that the up made or changed. So one a fresh database has of its
 /// own, which no migration changed, isn't among them (S32-43).
-pub fn managed(before: &Schema, after: &Schema, parents: &[String]) -> Vec<String> {
+///
+/// Nor is a grant Postgres gives a new object by itself, its owner's and
+/// `PUBLIC`'s on a function or a type, since an administrator's `ALTER
+/// DEFAULT PRIVILEGES` may keep it from one. One to `PUBLIC` the chain grants
+/// itself, which `granted` names, is. So is one on a function or a type that
+/// the chain takes away, though `after` doesn't hold it, so that one granted
+/// again by hand is seen.
+pub fn managed(
+    before: &Schema,
+    after: &Schema,
+    parents: &[String],
+    granted: &BTreeSet<String>,
+) -> Vec<String> {
     let parents: BTreeSet<&str> = parents.iter().map(String::as_str).collect();
     let before = blocks(&before.canonical());
-    blocks(&after.canonical())
+    let now = blocks(&after.canonical());
+    let mut out: BTreeSet<String> = defaults(after)
         .into_iter()
-        .filter(|(head, lines)| parents.contains(head.as_str()) || before.get(head) != Some(lines))
-        .map(|(head, _)| head)
-        .collect()
+        .filter(|head| !now.contains_key(head))
+        .collect();
+    out.extend(
+        now.into_iter()
+            .filter(|(head, lines)| {
+                if default_to(head).is_some() {
+                    granted.contains(head)
+                } else {
+                    parents.contains(head.as_str()) || before.get(head) != Some(lines)
+                }
+            })
+            .map(|(head, _)| head),
+    );
+    out.into_iter().collect()
+}
+
+/// What the read after a migration's up, and the one before its down, is
+/// restricted to (R-0600, R-0601): its own `objects` and its `parents`', so
+/// that one it drops is seen when it's still there. Of its parent's, a grant
+/// Postgres gives by itself is left out: its own says which of those the
+/// chain still manages, and a function made again has the others anew.
+pub fn read_after(objects: &[String], parents: &[String]) -> Vec<String> {
+    let parents = parents.iter().filter(|o| default_to(o).is_none());
+    objects.iter().chain(parents).cloned().collect()
 }
 
 /// A head line for a person: its kind, then its name's parts joined by
@@ -1088,16 +1185,17 @@ mod tests {
             extensions: fresh(comment).extensions,
             ..sample()
         };
-        let first = managed(&fresh("own"), &with_table("own"), &[]);
+        let none = BTreeSet::new();
+        let first = managed(&fresh("own"), &with_table("own"), &[], &none);
         assert_eq!(first, sample().objects());
         let public = "schema \"public\"".to_owned();
-        let second = managed(&with_table("own"), &with_table("mine"), &first);
+        let second = managed(&with_table("own"), &with_table("mine"), &first, &none);
         assert!(second.contains(&public), "{second:?}");
         assert!(!second.iter().any(|o| o.contains("plpgsql")), "{second:?}");
-        let third = managed(&with_table("mine"), &with_table("mine"), &second);
+        let third = managed(&with_table("mine"), &with_table("mine"), &second, &none);
         assert_eq!(third, second);
         // One the up dropped is gone.
-        assert!(managed(&with_table("mine"), &sample(), &second) == first);
+        assert!(managed(&with_table("mine"), &sample(), &second, &none) == first);
     }
 
     // Restricted to its own objects a schema reads the same; a live

@@ -242,6 +242,44 @@ pub fn losses(sql: &str, volatile: &BTreeSet<String>) -> Vec<String> {
     out
 }
 
+/// The columns whose type `sql` changes `USING` anything but a cast of the
+/// column itself.
+pub(crate) fn retyped(sql: &str) -> BTreeSet<String> {
+    let (at, all): (Vec<usize>, Vec<Token>) = tokens_at(sql).into_iter().unzip();
+    let mut out = BTreeSet::new();
+    let mut name: Option<&String> = None;
+    for (i, t) in all.iter().enumerate() {
+        if *t == Token::Semi {
+            name = None;
+        }
+        if !matches!(t, Token::Word(w) if w == "type") {
+            if let (Some(n), true) = (name, is(Some(t), "using")) {
+                let itself = matches!(all.get(i + 1), Some(Token::Word(c) | Token::Quoted(c)) if c == n)
+                    && at.get(i + 2).is_some_and(|a| sql[*a..].starts_with("::"));
+                if !itself {
+                    out.insert(n.clone());
+                }
+                name = None;
+            }
+            continue;
+        }
+        // `ALTER [COLUMN] name [SET DATA] TYPE ...`.
+        let mut before = &all[..i];
+        if let [rest @ .., a, b] = before
+            && is(Some(a), "set")
+            && is(Some(b), "data")
+        {
+            before = rest;
+        }
+        if let [.., a, Token::Word(n) | Token::Quoted(n)] = before
+            && (is(Some(a), "alter") || is(Some(a), "column"))
+        {
+            name = Some(n);
+        }
+    }
+    out
+}
+
 /// A statement on one line, its end cut off when it's long.
 fn shown(statement: &str) -> String {
     const LONG: usize = 100;

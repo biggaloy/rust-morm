@@ -1088,14 +1088,89 @@ pub async fn makemigrations(
 /// the chain manages then ([`managed`]), as R-0600's reads before and after
 /// an up are restricted, so a live database's own objects, its schema
 /// `public` and its extension `plpgsql` among them, are in neither (S32-35,
-/// S32-43).
-fn prints(before: &Schema, after: &Schema, parents: &[String]) -> (String, String, Vec<String>) {
-    let objects = managed(before, after, parents);
+/// S32-43). `granted` is [`granted`]'s.
+fn prints(
+    before: &Schema,
+    after: &Schema,
+    parents: &[String],
+    granted: &BTreeSet<String>,
+) -> (String, String, Vec<String>) {
+    let objects = managed(before, after, parents, granted);
     (
         before.restrict(parents).fingerprint(),
         after.restrict(&objects).fingerprint(),
         objects,
     )
+}
+
+/// The grants to `PUBLIC` on functions and types that `chain`, which leaves
+/// `schema`, makes itself: those there once it's replayed on a database told
+/// to give none by default, neither for the session's role nor for any other
+/// that `chain` makes one as. It's only replayed when `schema` has any and
+/// its SQL says `GRANT`; one that fails so names none.
+async fn granted(
+    scratch: &Scratch,
+    chain: &[ChainMigration],
+    schema: &Schema,
+) -> Result<BTreeSet<String>> {
+    let mut steps = chain.iter().flat_map(|m| &m.steps);
+    if crate::fingerprint::granted(schema).is_empty()
+        || !steps.any(|s| s.sql.to_ascii_lowercase().contains("grant"))
+    {
+        return Ok(BTreeSet::new());
+    }
+    let mut owners = BTreeSet::from(["NONE".to_owned()]);
+    loop {
+        let mut db = scratch.create().await?;
+        let read = async {
+            for o in &owners {
+                // One only given an object, which the session may not act
+                // as, makes none.
+                let sql = format!(
+                    "SET LOCAL ROLE {o}; ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS \
+                     FROM PUBLIC; ALTER DEFAULT PRIVILEGES REVOKE USAGE ON TYPES FROM PUBLIC"
+                );
+                let client = db.session().client();
+                client.batch_execute("BEGIN").await?;
+                let _ = proof::in_savepoint(client, &sql).await?;
+                client.batch_execute("COMMIT").await?;
+            }
+            match db.replay(chain).await {
+                Err(e) if replay_error(&e).is_some() => return Ok(None),
+                replayed => replayed?,
+            }
+            let others: BTreeSet<String> = db
+                .session()
+                .client()
+                .query(
+                    "SELECT DISTINCT pg_catalog.quote_ident(r.rolname) FROM \
+                     (SELECT proowner AS o FROM pg_catalog.pg_proc WHERE oid >= 16384 \
+                     UNION SELECT typowner FROM pg_catalog.pg_type WHERE oid >= 16384) x \
+                     JOIN pg_catalog.pg_roles r ON r.oid = x.o \
+                     WHERE r.rolname <> session_user",
+                    &[],
+                )
+                .await?
+                .iter()
+                .map(|r| r.get(0))
+                .collect();
+            Ok::<_, Error>(Some((
+                crate::fingerprint::granted(&db.read().await?),
+                others,
+            )))
+        }
+        .await;
+        let dropped = db.drop().await;
+        let Some((found, others)) = read? else {
+            dropped?;
+            return Ok(BTreeSet::new());
+        };
+        dropped?;
+        if others.is_subset(&owners) {
+            return Ok(found);
+        }
+        owners.extend(others);
+    }
 }
 
 /// Each column's rows' checksum ([`proof::checksums`] of that column
@@ -1164,6 +1239,7 @@ async fn prove_hand_written(
                 &down,
                 m,
                 parents,
+                (scratch, replay),
                 &mut made,
             )
             .await;
@@ -1254,6 +1330,7 @@ async fn prove_hand_written_on(
     down: &[crate::scratch::ChainStep],
     m: &Migration,
     parents: &[String],
+    (scratch, replay): (&Scratch, &[ChainMigration]),
     made: &mut MadeUp,
 ) -> Result<std::result::Result<(Meta, Vec<Effect>), (Vec<String>, Option<Blocked>)>> {
     let before = db.read().await?;
@@ -1421,7 +1498,12 @@ async fn prove_hand_written_on(
         };
     let mut meta = m.meta.clone();
     meta.pg_major = version.parse::<u32>().unwrap_or(0) / 10000;
-    (meta.schema_before, meta.schema_after, meta.objects) = prints(&before, &after, parents);
+    (meta.schema_before, meta.schema_after, meta.objects) = prints(
+        &before,
+        &after,
+        parents,
+        &granted(scratch, replay, &after).await?,
+    );
     let effects = vec![
         effect(Direction::Up, &before, &after, &m.up, changed),
         effect(Direction::Down, &after, &before, &m.down, down_changed),
@@ -1548,6 +1630,14 @@ async fn run(
         return Ok(out);
     }
     let before_fp = before.restrict(parents).fingerprint();
+    // No op of morm's grants, so the chain before it says all.
+    let granted = match granted(scratch, replay, &before).await {
+        Ok(g) => g,
+        Err(e) => {
+            let _ = a.drop().await;
+            return Err(e);
+        }
+    };
     if options.empty {
         a.drop().await?;
         let id = hash16(&format!(
@@ -1556,7 +1646,7 @@ async fn run(
         ));
         let empty = Plan { steps: Vec::new() };
         let up = files::render(&empty);
-        let (schema_before, schema_after, objects) = prints(&before, &before, parents);
+        let (schema_before, schema_after, objects) = prints(&before, &before, parents, &granted);
         let mut meta = Meta {
             format: files::FORMAT,
             id,
@@ -1743,7 +1833,7 @@ async fn run(
     decisions.dedup();
     let (schema_after, objects) = match &after {
         Some(after) => {
-            let (_, print, objects) = prints(&before, after, parents);
+            let (_, print, objects) = prints(&before, after, parents, &granted);
             (print, objects)
         }
         None => (String::new(), Vec::new()),
@@ -2674,7 +2764,12 @@ pub async fn rebase_chain(scratch: &Scratch, dir: &Path) -> Result<Rebased> {
             }
             if i >= first_moved {
                 let after = db.read().await?;
-                let printed = prints(&before, &after, &parents);
+                let chain: Vec<ChainMigration> = order[..=i]
+                    .iter()
+                    .map(Migration::chain_migration)
+                    .collect::<Result<_>>()?;
+                let granted = granted(scratch, &chain, &after).await?;
+                let printed = prints(&before, &after, &parents, &granted);
                 parents.clone_from(&printed.2);
                 moved.push((std::mem::replace(&mut before, after), printed));
             }

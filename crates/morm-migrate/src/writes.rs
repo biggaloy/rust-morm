@@ -4,8 +4,8 @@
 //! and not in production.
 //!
 //! The rule is `rows`': a row that can't be written is left out and named,
-//! and the proof fails only when a trigger leaves a table no row to write,
-//! or when something no new constraint and no trigger explains stops a write
+//! and the proof fails only when what a trigger does leaves a table no row
+//! to write, and not an error it raises itself (S32-57), or when something no new constraint and no trigger explains stops a write
 //! that worked before the up. What's tried, and no more:
 //!
 //! - a [`Rules::round`]: the rows of every table are put in together, and
@@ -32,12 +32,6 @@ use crate::rows::{
     none_left, refusal,
 };
 use crate::schema::{QualifiedName, Schema};
-
-/// Whether a trigger that raises an error of its own for every row the proof
-/// made up fails the proof, on a table that took some before. With the owner
-/// (step 32's check 6, S32-57): `false` names it instead, as on a table the
-/// migration makes.
-const OWN_ERROR_FAILS: bool = true;
 
 /// What refuses a write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,7 +192,15 @@ impl Left {
         if let Some(by) = &self.by {
             out.push_str(&format!(", of what {by} makes of them or writes for them"));
         }
-        if self.by.is_some() || self.error.is_some() {
+        let every = |k: Kind| self.counts[k as usize].is_some_and(|(n, all)| n == all);
+        if self.error.is_some() && (every(Kind::Insert) || every(Kind::Update)) {
+            out.push_str(
+                ": that's every row the proof made up, so either none of them is one it should \
+                 take, or it's wrong, such as a condition the wrong way round, and every such \
+                 write fails once this migration has run: try rows it should take on a copy of \
+                 production",
+            );
+        } else if self.by.is_some() || self.error.is_some() {
             out.push_str(
                 ": once this migration has run, a write like theirs fails, so check that it should",
             );
@@ -220,32 +222,17 @@ impl Left {
                 "; whether {triggers} or the row itself is why couldn't be told"
             ));
         }
-        if self.counts[0].is_some_and(|(n, all)| n == all) {
+        if every(Kind::Insert) {
             out.push_str(&none_left(table, 0));
         }
         out
     }
 }
 
-/// How to go on from a trigger that refuses every row, `on_purpose` when it
-/// raises the error itself, and on an `update`.
-pub(crate) fn way(on_purpose: bool, update: bool) -> String {
-    let mut out = "change the trigger's function so that the rows it should take go through, in \
-                   this migration when it makes or changes the trigger, and otherwise first, in a \
-                   migration of your own, written with makemigrations --empty"
-        .to_owned();
-    if on_purpose {
-        out.push_str(if update {
-            "; if it's there to refuse every update, give the update a trigger of its own, AFTER \
-             UPDATE, FOR EACH ROW WHEN (OLD::text IS DISTINCT FROM NEW::text), so that one that \
-             changes nothing goes through, and leave any other event to the one it has"
-        } else {
-            "; if it's there to refuse every insert, revoke INSERT from the roles that write, in \
-             place of the trigger"
-        });
-    }
-    out
-}
+/// How to go on from a trigger that fails on every row.
+pub(crate) const WAY: &str = "change the trigger's function so that the rows it should take go \
+     through, in this migration when it makes or changes the trigger, and otherwise first, in a \
+     migration of your own, written with makemigrations --empty";
 
 /// What a database's tables refuse and fire, `now`, and the constraints it
 /// had before the migration, `was`.
@@ -726,21 +713,23 @@ fn judge(
     };
     let fails = |f: &Failed| format!("{doing} after the up failed: {}", error_text(&f.error));
     let of = |kinds: &[Fault]| way.failed.iter().find(|f| kinds.contains(&f.fault));
-    if all && way.passed() == 0 {
-        // One made to refuse a kind of write raises the error itself.
-        let own = way.failed.iter().all(|f| deliberate(&f.error));
-        let (took, could) = match was {
-            Some(was) => (
-                was.way(kind).passed() > 0 && (OWN_ERROR_FAILS || !own),
-                "though some could before this migration",
-            ),
-            None => (!own, "which this migration makes"),
+    // One that raises the error itself may be right to, for rows none of
+    // which a person wrote (S32-57).
+    let own = way.failed.iter().all(|f| deliberate(&f.error));
+    let took = was.is_none_or(|was| was.way(kind).passed() > 0);
+    if all && way.passed() == 0 && took && !own {
+        let of = |kinds: &[Fault]| {
+            let mut all = way.failed.iter().filter(|f| !deliberate(&f.error));
+            all.find(|f| kinds.contains(&f.fault))
+        };
+        let could = if was.is_some() {
+            "though some could before this migration"
+        } else {
+            "which this migration makes"
         };
         let triggers = known.after.triggers.on(table);
-        if took && let Some(f) = of(&[Fault::Trigger]) {
-            let on_purpose = deliberate(&f.error);
-            let held = proof::integrity(Some(f.error.code())) && !on_purpose;
-            let (why, or) = if held {
+        if let Some(f) = of(&[Fault::Trigger]) {
+            let (why, or) = if proof::integrity(Some(f.error.code())) {
                 (
                     format!(
                         "{} refuses what {triggers} makes of each row or writes for it",
@@ -752,9 +741,8 @@ fn judge(
                 (format!("{triggers} fails on each"), "")
             };
             let mut out = format!(
-                "{}; no row the proof made up can be {written} {table}, {could}: {why}; {}{or}",
-                fails(f),
-                way_of(kind, &f.error)
+                "{}; no row the proof made up can be {written} {table}, {could}: {why}; {WAY}{or}",
+                fails(f)
             );
             if known.after.triggers.settings {
                 out.push_str(
@@ -762,17 +750,9 @@ fn judge(
                      current_setting('...', true) and a value for when that's NULL or empty",
                 );
             }
-            if on_purpose {
-                out.push_str(
-                    "; those are the rows the proof made up, and not every row there is: a \
-                     trigger that's right to refuse them all is refused too, since nothing shows \
-                     that it takes any",
-                );
-            }
             return Some(out);
         }
-        if took
-            && was.is_some()
+        if was.is_some()
             && let Some(f) = of(&[Fault::Unknown])
         {
             return Some(format!(
@@ -784,7 +764,7 @@ fn judge(
                 f.unable.as_deref().unwrap_or_default()
             ));
         }
-        if took && let Some(f) = of(&[Fault::Other]) {
+        if let Some(f) = of(&[Fault::Other]) {
             return Some(fails(f));
         }
     }
@@ -795,10 +775,6 @@ fn judge(
     }?;
     was.is_some_and(|was| !was.met(own.error.code().code()))
         .then(|| fails(own))
-}
-
-fn way_of(kind: Kind, e: &DbError) -> String {
-    way(deliberate(e), kind == Kind::Update)
 }
 
 impl MadeUp {
