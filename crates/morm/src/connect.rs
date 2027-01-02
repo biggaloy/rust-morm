@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
-use crate::wire::{Layer, Wire, Writer};
+use crate::wire::{Layer, Reader, Wire, Writer};
 use crate::{Error, Result};
 
 /// The README notice every TLS refusal names.
@@ -594,6 +594,7 @@ pub(crate) struct Tracked {
     sock: Option<Sock>,
     back: Option<oneshot::Sender<Sock>>,
     wire: Option<Arc<Wire>>,
+    reader: Reader,
     writer: Writer,
 }
 
@@ -605,14 +606,11 @@ impl Tracked {
                 sock: Some(sock),
                 back: Some(tx),
                 wire,
+                reader: Reader::default(),
                 writer: Writer::default(),
             },
             rx,
         )
-    }
-
-    fn sock(&mut self) -> Pin<&mut Sock> {
-        self.parts().0
     }
 
     fn parts(&mut self) -> (Pin<&mut Sock>, &mut Writer, Option<&Wire>) {
@@ -637,12 +635,9 @@ impl AsyncRead for Tracked {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        let before = buf.filled().len();
-        let read = this.sock().poll_read(cx, buf);
-        if let (Some(wire), Poll::Ready(Ok(()))) = (&this.wire, &read) {
-            wire.got(Layer::Socket, &buf.filled()[before..]);
-        }
-        read
+        let sock = Pin::new(this.sock.as_mut().expect("held until it drops"));
+        this.reader
+            .poll_read(this.wire.as_deref(), Layer::Socket, sock, cx, buf)
     }
 }
 

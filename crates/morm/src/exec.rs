@@ -13,7 +13,7 @@ use std::sync::Arc;
 use bytes::BytesMut;
 use deadpool::managed::{self, Object};
 use tokio_postgres::types::{ToSql, Type};
-use tokio_postgres::{Client, SimpleQueryMessage, Statement};
+use tokio_postgres::{Client, Column, SimpleQueryMessage, Statement};
 
 use crate::conn::{Cache, Query, RowSink};
 use crate::param::Params;
@@ -56,6 +56,11 @@ impl Caches {
         (lru.cap > 0).then_some(lru)
     }
 
+    /// Whether either is on.
+    fn any(&self) -> bool {
+        self.statements.cap > 0 || self.shapes.cap > 0
+    }
+
     /// Clears both caches: each statement is closed as it drops, which frees
     /// its Postgres memory too.
     pub(crate) fn clear(&mut self) {
@@ -86,6 +91,9 @@ struct Lru {
 struct Cached {
     text: Box<str>,
     statement: Statement,
+    /// The name the driver gave it, behind a pooler, where each run is sent
+    /// by way of [`crate::wire::Wire::follow`].
+    name: Option<Arc<str>>,
     /// The statement's choice of decoders, made once when it was prepared
     /// (R-1309).
     choice: Choice,
@@ -101,12 +109,12 @@ impl Lru {
         }
     }
 
-    fn get(&mut self, hash: u64, text: &str) -> Option<(Statement, Choice)> {
+    fn get(&mut self, hash: u64, text: &str) -> Option<&Cached> {
         self.tick += 1;
         let tick = self.tick;
         let c = self.map.get_mut(&hash).filter(|c| &*c.text == text)?;
         c.used = tick;
-        Some((c.statement.clone(), c.choice.clone()))
+        Some(c)
     }
 
     /// Keeps another choice with a statement, when a sink of another model
@@ -119,7 +127,14 @@ impl Lru {
 
     /// Inserts a statement, evicting the least recently used at the cap;
     /// the evicted one closes when it drops (R-0703).
-    fn insert(&mut self, hash: u64, text: &str, statement: Statement, choice: Choice) {
+    fn insert(
+        &mut self,
+        hash: u64,
+        text: &str,
+        statement: Statement,
+        name: Option<Arc<str>>,
+        choice: Choice,
+    ) {
         if self.map.len() >= self.cap && !self.map.contains_key(&hash) {
             let oldest = self
                 .map
@@ -135,6 +150,7 @@ impl Lru {
             Cached {
                 text: text.into(),
                 statement,
+                name,
                 choice,
                 used: self.tick,
             },
@@ -320,6 +336,9 @@ struct Counted<S> {
     sink: S,
     delivered: u64,
     chosen: bool,
+    /// The run's result hadn't the columns its cached statement was prepared
+    /// with.
+    changed: bool,
 }
 
 /// One run of `q` on `h`, rows to `sink`: the rows it affected or returned.
@@ -333,7 +352,10 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
 ) -> std::result::Result<u64, Fail> {
     let pooled = machine.cfg.pooled;
     let slot = h.slot();
-    let cached_in = slot.caches.lru(q.cache).is_some();
+    let lookups = sink.sink.lookups();
+    let cached_in = slot.caches.lru(q.cache).is_some()
+        // morm's own reads never do.
+        && (lookups.is_some() || !crate::lookup::borrows(q.text));
     let prepared = match mode {
         Mode::Unnamed => false,
         Mode::Fresh => cached_in && !pooled,
@@ -350,7 +372,6 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
     // S15-14: behind a pooler with the caches off, a model with a type the
     // driver would have to look up is refused before anything is sent.
     let pinned = pooled && !machine.cfg.marker;
-    let lookups = sink.sink.lookups();
     if !prepared
         && pinned
         && let Some(list) = lookups
@@ -364,7 +385,7 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
         }
     }
     h.in_flight(true);
-    sink.chosen = false;
+    (sink.chosen, sink.changed) = (false, false);
     let result = if prepared {
         prepared_run(h, machine, q, sink, hash).await
     } else {
@@ -414,8 +435,9 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
     };
     let slot = h.slot();
     let found = slot.caches.lru(q.cache).expect("on").get(hash, q.text);
-    let statement = match found {
-        Some((s, choice)) => {
+    let found = found.map(|c| (c.statement.clone(), c.name.clone(), c.choice.clone()));
+    let (statement, name) = match found {
+        Some((s, name, choice)) => {
             if !sink.sink.chosen(&choice) {
                 let choice = sink.sink.choose(s.columns());
                 sink.sink.chosen(&choice);
@@ -425,7 +447,7 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
                     .set_choice(hash, choice);
             }
             sink.chosen = true;
-            s
+            (s, name)
         }
         None => {
             // Behind PgBouncer the text starts with the marker, read after
@@ -439,29 +461,46 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
                 }
                 None => std::borrow::Cow::Borrowed(q.text),
             };
-            let s = slot
+            let naming = slot.wire.as_ref().map(|wire| (wire, wire.naming(&text)));
+            let prepared = slot
                 .client()
                 .prepare_typed(&text, &carriers(q.params))
-                .await
-                .map_err(prepare_failed)?;
+                .await;
+            let name = naming.and_then(|(wire, id)| wire.named(id));
+            let s = prepared.map_err(prepare_failed)?;
+            if let Some(wire) = &slot.wire {
+                wire.met(s.columns());
+            }
             // R-1309: the choice is made once, from the description the
             // prepare returned, and kept with the statement.
             let choice = sink.sink.choose(s.columns());
             sink.sink.chosen(&choice);
             sink.chosen = true;
-            slot.caches
-                .lru(q.cache)
-                .expect("on")
-                .insert(hash, q.text, s.clone(), choice);
-            s
+            slot.caches.lru(q.cache).expect("on").insert(
+                hash,
+                q.text,
+                s.clone(),
+                name.clone(),
+                choice,
+            );
+            (s, name)
         }
     };
+    if pooled {
+        let name = name.expect("the driver sent its `Parse`");
+        let rows = described_run(slot, q, sink, Some((name, &statement))).await;
+        if sink.changed {
+            // Its next use prepares it again.
+            slot.caches.lru(q.cache).expect("on").remove(hash);
+        }
+        return rows;
+    }
     let stream = slot
         .client()
         .query_raw(&statement, q.params.bind().map(|(v, _)| v))
         .await
         .map_err(pg)?;
-    drain(stream, sink, true).await
+    drain(stream, sink, true, None).await
 }
 
 /// An unnamed run (R-0716): a fresh parse, kept in no cache, on which the
@@ -474,8 +513,8 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
 /// - Behind a pooler with the caches on, the text is described, then run
 ///   through `query_typed`, for the same round trips. The two can reach two
 ///   server sessions, so the rows are decoded by what the run's own answer
-///   describes (S15-30), and the run is watched: a type changed in between
-///   to one the connection has never met is an error, never a hang.
+///   describes (S15-30), a type changed in between included
+///   ([`described_run`]).
 /// - Behind a pooler with the caches off, raw SQL is described and run in a
 ///   transaction of its own, and morm's own reads run through `query_typed`
 ///   in one round trip, watched for a lookup.
@@ -540,10 +579,10 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
         let _described = crate::lookup::describe(slot.client(), wire, q.text, &carriers(q.params))
             .await
             .map_err(fresh_failed)?;
-        return watched_run(slot, q, sink, true).await;
+        return described_run(slot, q, sink, None).await;
     }
     match raw(q.text) {
-        _ if own => watched_run(slot, q, sink, false).await,
+        _ if own => watched_run(slot, q, sink).await,
         Raw::InTransaction => transaction_run(slot, q, sink).await,
         Raw::Alone => {
             // For its `INOUT` parameters' types only.
@@ -551,9 +590,9 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
             crate::lookup::end(slot.client(), begun, true)
                 .await
                 .map_err(fresh_failed)?;
-            watched_run(slot, q, sink, true).await
+            described_run(slot, q, sink, None).await
         }
-        Raw::Utility => watched_run(slot, q, sink, false).await,
+        Raw::Utility => watched_run(slot, q, sink).await,
     }
 }
 
@@ -581,7 +620,7 @@ async fn statement_run<P: Params + ?Sized, S: RowSink>(
         .query_raw(statement, q.params.bind().map(|(v, _)| v))
         .await
         .map_err(fresh_failed)?;
-    drain(stream, sink, false).await
+    drain(stream, sink, false, None).await
 }
 
 /// Starts a transaction behind a pooler with the caches off and describes
@@ -631,13 +670,10 @@ async fn transaction_run<P: Params + ?Sized, S: RowSink>(
 /// An unnamed run behind a pooler in one round trip, decoded by what its own
 /// answer describes, and watched for the driver's type lookup, which ends
 /// the connection and becomes an error naming the column (S15-19).
-/// `described` is a run described just before, so the connection has met
-/// every type it had then.
 async fn watched_run<P: Params + ?Sized, S: RowSink>(
     slot: &mut Slot,
     q: &Query<'_, P>,
     sink: &mut Counted<S>,
-    described: bool,
 ) -> std::result::Result<u64, Fail> {
     let wire = slot.wire.clone().expect("behind a pooler");
     wire.arm();
@@ -648,18 +684,87 @@ async fn watched_run<P: Params + ?Sized, S: RowSink>(
         return Err(Fail::Sink(crate::lookup::mismatch(
             sink.sink.table(),
             columns,
-            described,
         )));
     }
-    drain(stream.map_err(fresh_failed)?, sink, false).await
+    drain(stream.map_err(fresh_failed)?, sink, false, None).await
+}
+
+/// A run behind a pooler in one round trip, decoded by what its own answer
+/// describes (R-1317): one of a prepared statement, whose server session can
+/// have prepared it after a schema change, so its columns aren't always the
+/// ones in `cached`, or an unnamed one described just before, on another
+/// session maybe. A result of a type the connection has never met is kept
+/// aside while the driver looks the type up, then read: the statement runs
+/// once.
+///
+/// A dropped call's run stays in `wire`, and its connection is closed.
+async fn described_run<P: Params + ?Sized, S: RowSink>(
+    slot: &mut Slot,
+    q: &Query<'_, P>,
+    sink: &mut Counted<S>,
+    cached: Option<(Arc<str>, &Statement)>,
+) -> std::result::Result<u64, Fail> {
+    let wire = slot.wire.clone().expect("behind a pooler");
+    let (name, prepared) = cached.unzip();
+    let text = if name.is_some() { "" } else { q.text };
+    let run = wire.follow(name);
+    let rows = match slot.client().query_typed_raw(text, q.params.bind()).await {
+        Ok(stream) => drain(stream, sink, prepared.is_some(), prepared).await,
+        Err(error) => Err(Fail::Pg {
+            error,
+            cached: prepared.is_some(),
+            delivered: 0,
+        }),
+    };
+    let Some(kept) = wire.finish(run) else {
+        return rows;
+    };
+    // An error, such as a lost connection, leaves nothing to read.
+    rows?;
+    sink.changed = true;
+    if kept.over {
+        return Err(Fail::Sink(Error::SchemaChanged));
+    }
+    let client = slot.client.as_ref().expect("open until it retires");
+    let cached = slot.caches.any();
+    match crate::lookup::learn(&mut slot.types, client, &wire, &kept.types, cached).await {
+        Ok(()) => {}
+        // The statement has run, so this is no error of its own, which
+        // would have it run again: the types are gone already, or a lookup
+        // failed.
+        Err(crate::lookup::Failed::Pg(error)) if error.as_db_error().is_none() => {
+            return Err(fresh_failed(error));
+        }
+        Err(_) => return Err(Fail::Sink(Error::SchemaChanged)),
+    }
+    wire.replay(kept);
+    let none: [(&(dyn ToSql + Sync), Type); 0] = [];
+    let stream = client
+        .query_typed_raw("", none)
+        .await
+        .map_err(fresh_failed)?;
+    sink.chosen = false;
+    drain(stream, sink, false, None).await
+}
+
+/// Whether a run's columns are the ones its statement was prepared with. The
+/// names count: in a `SELECT *`, one column can have taken another's place.
+fn same(now: &[Column], then: &[Column]) -> bool {
+    now.len() == then.len()
+        && now
+            .iter()
+            .zip(then)
+            .all(|(a, b)| a.type_().oid() == b.type_().oid() && a.name() == b.name())
 }
 
 /// Takes a run's rows; an error among them is from a cached statement when
-/// `cached`.
+/// `cached`. `prepared` is that statement when the rows come with columns of
+/// their own, which decide how they're read (R-1317).
 async fn drain<S: RowSink>(
     stream: tokio_postgres::RowStream,
     sink: &mut Counted<S>,
     cached: bool,
+    mut prepared: Option<&Statement>,
 ) -> std::result::Result<u64, Fail> {
     let mut stream = pin!(stream);
     let mut count = 0_u64;
@@ -671,8 +776,13 @@ async fn drain<S: RowSink>(
             cached,
             delivered: sink.delivered,
         })?;
-        // An unnamed run chooses once, from its own result's description,
-        // before its first row (R-1309).
+        if let Some(s) = prepared.take()
+            && !same(row.columns(), s.columns())
+        {
+            (sink.chosen, sink.changed) = (false, true);
+        }
+        // An unnamed run, and one whose result changed, chooses once, from
+        // its own result's description, before its first row (R-1309).
         if !sink.chosen {
             let choice = sink.sink.choose(row.columns());
             sink.sink.chosen(&choice);
@@ -709,6 +819,7 @@ pub(crate) async fn run<H: Hand, P: Params + ?Sized, S: RowSink>(
         sink,
         delivered: 0,
         chosen: false,
+        changed: false,
     };
     let hash = stale::hash(q.text.as_bytes());
     let r = cached_run(h, &machine, &q, &mut sink, hash).await;

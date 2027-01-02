@@ -12,10 +12,10 @@
 //!
 //! Behind a pooler the two can reach two server sessions, so the run is a
 //! `query_typed` of its own, decoded by what its own answer describes, and
-//! [`crate::wire`] catches a lookup in the middle of it: a type that changed
-//! since the describe, to one the connection has never met. With the caches
-//! off, a statement the driver prepares is on one server session only, and so
-//! are its lookup statements:
+//! when a type changed since the describe to one the connection has never
+//! met, [`crate::wire`] keeps the answer aside until [`learn`] has had the
+//! type looked up. With the caches off, a statement the driver prepares is on
+//! one server session only, and so are its lookup statements:
 //!
 //! - raw SQL is described and run inside one transaction ([`Types::begin`],
 //!   [`end`]), which keeps one session, and whose lock has an `ALTER` of a
@@ -23,8 +23,9 @@
 //!   statements are put back when a session lacks them, and removed before
 //!   the transaction ends;
 //! - a read through morm's select lists, which cast every type the driver
-//!   doesn't know to `text`, isn't described: a column whose type isn't the
-//!   one the model was built with ends it in [`mismatch`]'s error instead. A
+//!   doesn't know to `text`, isn't described: [`crate::wire`] catches the
+//!   lookup of a column whose type isn't the one the model was built with,
+//!   and [`mismatch`]'s error ends the read instead. A
 //!   model with a type that has no text form is refused before anything is
 //!   sent ([`refuse`]).
 
@@ -32,7 +33,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use tokio_postgres::error::SqlState;
-use tokio_postgres::types::Type;
+use tokio_postgres::types::{Kind, Type};
 use tokio_postgres::{Client, SimpleQueryMessage, Statement};
 
 use crate::reads::quote_ident;
@@ -68,29 +69,17 @@ pub(crate) fn refuse(list: &'static [&'static str]) -> Result<(), Error> {
     }
 }
 
-/// The error of a run behind a pooler that met a type the driver doesn't
-/// know: one finding for each such column, or one for the whole result when
-/// the columns can't be told. `described` is a run that was described first,
-/// so the type changed in between.
-pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>, described: bool) -> Error {
-    let (expected, problem) = if described {
-        (
-            "the type it had when the statement was described",
-            "its type changed while the statement was on its way, as a migration does, so morm \
-             closed the connection rather than decode it by the old one, and a write may have \
-             taken effect: run a read again, and check a write first",
-        )
-    } else {
-        (
-            "a built-in type, or one it casts to text",
-            "its type isn't the one this binary was built with, or its `expr` returns a \
-             type that isn't built in, and behind `pooler = \"transaction\"` with \
-             `statement_cache` and `shape_cache` at 0 such a column can't be read, so morm \
-             closed the connection, and a write may have taken effect: build with the \
-             column's new type, cast the `expr` to text, or turn the caches on behind a \
-             PgBouncer that keeps prepared statements",
-        )
-    };
+/// The error of a run behind a pooler with the caches off that met a type
+/// the driver doesn't know: one finding for each such column, or one for the
+/// whole result when the columns can't be told.
+pub(crate) fn mismatch(table: &'static str, columns: Vec<Unknown>) -> Error {
+    let expected = "a built-in type, or one it casts to text";
+    let problem = "its type isn't the one this binary was built with, or its `expr` returns a \
+                   type that isn't built in, and behind `pooler = \"transaction\"` with \
+                   `statement_cache` and `shape_cache` at 0 such a column can't be read, so \
+                   morm closed the connection, and a write may have taken effect: build with \
+                   the column's new type, cast the `expr` to text, or turn the caches on \
+                   behind a PgBouncer that keeps prepared statements";
     let finding = |column: Option<String>, found: String| SchemaFinding {
         table: if table.is_empty() {
             "the statement's result".to_owned()
@@ -154,6 +143,14 @@ pub(crate) fn raw(text: &str) -> Raw {
     }
 }
 
+/// Whether `text` returns the rows of another statement, a cursor's or an
+/// SQL-level `PREPARE`'s, whose columns can change with no error from
+/// Postgres, straight to it too: it's never cached (S15-36, choice C).
+pub(crate) fn borrows(text: &str) -> bool {
+    let word = first_word(text);
+    word.eq_ignore_ascii_case("FETCH") || word.eq_ignore_ascii_case("EXECUTE")
+}
+
 fn first_word(text: &str) -> &str {
     let mut rest = text;
     loop {
@@ -206,10 +203,37 @@ pub(crate) async fn describe(
 ) -> Result<Statement, tokio_postgres::Error> {
     wire.unname(text);
     let result = client.prepare_typed(text, params).await;
-    if result.is_err() {
-        wire.forget();
+    match &result {
+        Ok(statement) => wire.met(statement.columns()),
+        Err(_) => wire.forget(),
     }
     result
+}
+
+/// Has the driver look up `oids`, types a result kept aside is of, by the
+/// parameters of a statement that is described and never run. `cached`: the
+/// caches are on, so the driver's lookup statements may have names.
+pub(crate) async fn learn(
+    types: &mut Types,
+    client: &Client,
+    wire: &Wire,
+    oids: &[u32],
+    cached: bool,
+) -> Result<(), Failed> {
+    let mut text = String::from("SELECT");
+    let mut params = Vec::with_capacity(oids.len());
+    for (i, &oid) in oids.iter().enumerate() {
+        let _ = write!(text, "{} ${}", if i == 0 { "" } else { "," }, i + 1);
+        // Only its OID is sent.
+        params.push(Type::new(String::new(), oid, Kind::Simple, String::new()));
+    }
+    if cached {
+        describe(client, wire, &text, &params).await?;
+    } else {
+        let begun = types.begin(client, wire, &text, &params).await?;
+        end(client, begun, true).await?;
+    }
+    Ok(())
 }
 
 /// What a run in a transaction of its own failed on.

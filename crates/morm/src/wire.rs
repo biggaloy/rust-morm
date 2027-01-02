@@ -1,5 +1,5 @@
 //! Follows the driver's messages on a connection behind a pooler, for what
-//! the driver has no call for (R-0716). It does three things:
+//! the driver has no call for (R-0716, R-1317). It does four things:
 //!
 //! - **Describing a text with no statement left behind** ([`Wire::unname`],
 //!   S15-28, S15-29). The driver's `prepare` is the only call that returns a
@@ -25,17 +25,35 @@
 //!   never sent: the write fails, which ends the connection, and the run
 //!   returns an error naming the column.
 //!
+//! - **Having a run describe its own result** ([`Wire::follow`], S15-36).
+//!   PgBouncer prepares a cached statement again on each new server session,
+//!   after a schema change too, so its columns can be others than the ones
+//!   the driver learned when it prepared it, with no error from Postgres.
+//!   The driver's `query_typed` reads a result by that run's own
+//!   description, but parses a text. So a cached run is a `query_typed` of
+//!   no text, whose `Parse` isn't sent, whose `Bind` is given the prepared
+//!   statement's name, and whose `Describe` asks for the portal's columns.
+//!   The driver skips the `Parse`'s answer and never needs it.
+//!
+//!   When such a run's columns hold a type the connection has never met, the
+//!   driver would look it up in the middle of the result, as above. So the
+//!   answer is kept aside ([`Kept`]) and the driver told it has no columns.
+//!   Once the types have been looked up, [`Wire::replay`] hands it over as
+//!   the answer to one more `query_typed`, which isn't sent: the statement
+//!   itself runs once.
+//!
 //! The messages are followed from the connection's first byte, where the
 //! driver hands them over: inside the TLS stream when there is one, else at
-//! the socket ([`Writer`]).
+//! the socket ([`Reader`], [`Writer`]).
 
 use std::io;
 use std::pin::Pin;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 
-use tokio::io::AsyncWrite;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_postgres::types::Type;
 
 /// A connection's watch.
 #[derive(Default)]
@@ -54,21 +72,360 @@ pub(crate) enum Layer {
     Tls,
 }
 
+/// The most a result of a type the connection has never met may take while
+/// the type is looked up (owner decision, 2027-01-02, choice B).
+pub(crate) const KEPT_MAX: usize = 16 << 20;
+
 #[derive(Default)]
 struct State {
     /// A run whose lookups must be caught is on.
     armed: bool,
     sent: Sent,
     got: Got,
-    /// The armed run's row description.
+    /// The armed run's row description, the whole message.
     fields: Option<Vec<u8>>,
     /// The lookup caught: the type it asked for, when the message says.
     caught: Option<Option<u32>>,
     /// The statements prepared by name since [`Wire::record`].
     prepared: Option<Vec<Prepared>>,
-    /// A `Parse` being kept for it, as far as it has been sent.
-    parse: Option<Vec<u8>>,
     unnamed: Unnamed,
+    /// The prepares whose statement's name is wanted ([`Wire::naming`]).
+    naming: Vec<Naming>,
+    /// The runs followed, in the order the driver sends them.
+    runs: Vec<Run>,
+    /// What becomes of the run being sent.
+    sending: Sending,
+    /// How many `ReadyForQuery`s the messages sent ask for, after the
+    /// login's, and how many have come, the login's too.
+    asked: u64,
+    answered: u64,
+    /// The last id given to a run or a prepare.
+    last: u64,
+    /// The types met that aren't built in, which the driver has looked up
+    /// and keeps.
+    met: Vec<u32>,
+    /// Part of a row description, until the rest of it comes.
+    held: Vec<u8>,
+}
+
+/// A prepare whose statement's name is wanted.
+struct Naming {
+    id: u64,
+    text: Box<str>,
+    name: Option<Arc<str>>,
+}
+
+/// A run whose answer is read by its own description.
+struct Run {
+    id: u64,
+    stage: Stage,
+}
+
+enum Stage {
+    /// Not sent yet: to go as a run of the prepared statement of this name,
+    /// or as it is.
+    Ready(Option<Arc<str>>),
+    /// Sent: its answer comes after this many `ReadyForQuery`s.
+    Sent(u64),
+    /// The same, and its rows are being kept aside.
+    Keeping(u64, Kept),
+    /// All of its answer is.
+    Kept(Kept),
+    /// The driver's next run: not to be sent, but answered from this.
+    Replay(Kept),
+    /// The same, once this many `ReadyForQuery`s have come.
+    Answer(u64, Kept),
+}
+
+/// What becomes of the messages of the run being sent, from its `Parse` on.
+#[derive(Default)]
+enum Sending {
+    /// They go out.
+    #[default]
+    AsTheyAre,
+    /// They go out as a run of the prepared statement of this name.
+    Of(Arc<str>),
+    /// None does.
+    Nothing,
+}
+
+/// The answer of a run whose columns hold a type the connection had never
+/// met, kept until the type has been looked up.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// The messages that answer the driver's `query_typed`, as the server
+    /// sent them.
+    raw: Vec<u8>,
+    /// Those types.
+    pub(crate) types: Vec<u32>,
+    /// It took more than [`KEPT_MAX`], so its rows are gone.
+    pub(crate) over: bool,
+}
+
+impl Kept {
+    fn keep(&mut self, piece: &[u8]) {
+        if !self.over && self.raw.len() + piece.len() > KEPT_MAX {
+            (self.over, self.raw) = (true, Vec::new());
+        }
+        if !self.over {
+            self.raw.extend_from_slice(piece);
+        }
+    }
+}
+
+/// `ParseComplete` and `BindComplete`, which come before a row description.
+const BOUND: [u8; 10] = [b'1', 0, 0, 0, 4, b'2', 0, 0, 0, 4];
+/// `NoData`: the run returns no columns.
+const NO_DATA: [u8; 5] = [b'n', 0, 0, 0, 4];
+
+/// Writes one message: its tag, its length, and its body's parts.
+fn put(out: &mut Vec<u8>, tag: u8, body: &[&[u8]]) {
+    let len = 4 + body.iter().map(|part| part.len()).sum::<usize>();
+    out.push(tag);
+    out.extend(
+        u32::try_from(len)
+            .expect("a message's length")
+            .to_be_bytes(),
+    );
+    for part in body {
+        out.extend_from_slice(part);
+    }
+}
+
+impl State {
+    /// Whether any message the driver sends now must be read whole.
+    fn rewrites(&self) -> bool {
+        !self.unnamed.idle()
+            || self.prepared.is_some()
+            || !self.naming.is_empty()
+            || !matches!(self.sending, Sending::AsTheyAre)
+            || self.runs.iter().any(Run::unsent)
+    }
+
+    /// Takes all of `buf`, and writes what goes out in its place.
+    fn rewrite(&mut self, buf: &[u8], out: &mut Vec<u8>) -> Result<(), Cut> {
+        let mut at = 0;
+        // The rest of a message partly written before.
+        while at < buf.len() && !self.sent.between() {
+            let n = self.sent.skip.clamp(1, buf.len() - at);
+            let asked = &mut self.asked;
+            self.sent.follow(&buf[at..at + n], &mut false, |tag, _, _| {
+                *asked += u64::from(asks(tag));
+            });
+            at += n;
+        }
+        out.extend_from_slice(&buf[..at]);
+        while at < buf.len() {
+            // The driver offers whole messages, so this is never cut; if it
+            // ever were, a name it holds must not reach the server.
+            let end = buf
+                .get(at + 1..at + 5)
+                .map(|len| at + 1 + u32::from_be_bytes(len.try_into().expect("four")) as usize)
+                .filter(|&end| end <= buf.len() && end >= at + 5)
+                .ok_or(Cut)?;
+            self.message(&buf[at..end], out)?;
+            at = end;
+        }
+        Ok(())
+    }
+
+    /// Writes what goes out in place of one message of the driver's.
+    fn message(&mut self, whole: &[u8], out: &mut Vec<u8>) -> Result<(), Cut> {
+        let (tag, body) = (whole[0], &whole[5..]);
+        let named = body.first().is_some_and(|&b| b != 0);
+        if tag == b'P' && !named {
+            self.start();
+        }
+        match (&self.sending, tag) {
+            (Sending::AsTheyAre, _) => {}
+            (Sending::Of(_), b'P') => return Ok(()),
+            // To the unnamed portal, of the unnamed statement.
+            (Sending::Of(name), b'B') if body.starts_with(&[0, 0]) => {
+                put(out, tag, &[&[0], name.as_bytes(), &body[1..]]);
+                return Ok(());
+            }
+            (Sending::Of(_), b'D') if body == b"S\0" => {
+                self.sending = Sending::AsTheyAre;
+                put(out, tag, &[b"P\0"]);
+                return Ok(());
+            }
+            // Another version of the driver sends something else: an error,
+            // never a run of the wrong statement.
+            (Sending::Of(_), _) => return Err(Cut),
+            (Sending::Nothing, _) => {
+                if tag == b'S' {
+                    self.sending = Sending::AsTheyAre;
+                }
+                return Ok(());
+            }
+        }
+        self.asked += u64::from(asks(tag));
+        if tag == b'P' && named {
+            self.prepares(body);
+        }
+        if !self.unnamed.message(tag, body, out) {
+            out.extend_from_slice(whole);
+        }
+        Ok(())
+    }
+
+    /// The driver sends a `query_typed`: the next run followed, if any.
+    fn start(&mut self) {
+        let Some(run) = self.runs.iter_mut().find(|run| run.unsent()) else {
+            return;
+        };
+        // The login's comes first.
+        let after = self.asked + 1;
+        (run.stage, self.sending) = match std::mem::replace(&mut run.stage, Stage::Sent(after)) {
+            Stage::Ready(Some(name)) => (Stage::Sent(after), Sending::Of(name)),
+            Stage::Replay(kept) => (Stage::Answer(after, kept), Sending::Nothing),
+            _ => (Stage::Sent(after), Sending::AsTheyAre),
+        };
+    }
+
+    /// The driver prepares a statement under a name.
+    fn prepares(&mut self, body: &[u8]) {
+        let Some(new) = prepared(body) else { return };
+        let mut wanted = self.naming.iter_mut();
+        if let Some(n) = wanted.find(|n| n.name.is_none() && *n.text == *new.text) {
+            n.name = Some(new.name.as_str().into());
+        }
+        if let Some(all) = &mut self.prepared {
+            all.push(new);
+        }
+    }
+
+    /// Follows `buf`, which was read. `true` when the driver is to get what
+    /// `out` holds then, which may be nothing, instead of it.
+    fn read(&mut self, buf: &[u8], out: &mut Vec<u8>) -> bool {
+        let (mut at, mut differs) = (0, false);
+        while at < buf.len() {
+            let (n, tag, ends) = self.got.piece(&buf[at..]);
+            let piece = &buf[at..at + n];
+            match self.sift(tag, piece, ends) {
+                None if differs => out.extend_from_slice(piece),
+                None => {}
+                Some(instead) => {
+                    if !differs {
+                        out.extend_from_slice(&buf[..at]);
+                        differs = true;
+                    }
+                    out.extend_from_slice(&instead);
+                }
+            }
+            at += n;
+            if !ends {
+                continue;
+            }
+            match tag {
+                b'Z' => {
+                    self.answered += 1;
+                    while let Some(raw) = self.answer() {
+                        if !differs {
+                            out.extend_from_slice(&buf[..at]);
+                            differs = true;
+                        }
+                        out.extend_from_slice(&raw);
+                    }
+                }
+                // A `COPY FROM STDIN` has begun. The driver sent a `Sync`
+                // with it and sends another at its end, and Postgres ignores
+                // the first.
+                b'G' => self.asked -= 1,
+                _ => {}
+            }
+        }
+        differs
+    }
+
+    /// What the driver gets in place of a piece of a message, `None` for the
+    /// piece itself.
+    fn sift(&mut self, tag: u8, piece: &[u8], ends: bool) -> Option<Vec<u8>> {
+        if tag == b'T' && self.armed && self.fields.is_none() {
+            self.held.extend_from_slice(piece);
+            if ends {
+                self.fields = Some(std::mem::take(&mut self.held));
+            }
+            return None;
+        }
+        let now = self.answered;
+        let i = self.runs.iter().position(
+            |run| matches!(run.stage, Stage::Sent(after) | Stage::Keeping(after, _) if after == now),
+        )?;
+        let stage = &mut self.runs[i].stage;
+        match (stage, tag) {
+            (Stage::Sent(_), b'T') => {
+                // Nothing of it may reach the driver before all of it is
+                // read.
+                let whole = if ends && self.held.is_empty() {
+                    None
+                } else {
+                    self.held.extend_from_slice(piece);
+                    if !ends {
+                        return Some(Vec::new());
+                    }
+                    Some(std::mem::take(&mut self.held))
+                };
+                let all = whole.as_deref().unwrap_or(piece);
+                let unmet = |oid: &u32| Type::from_oid(*oid).is_none() && !self.met.contains(oid);
+                let types: Vec<u32> = fields(all).map(|(_, oid)| oid).filter(unmet).collect();
+                if types.is_empty() {
+                    self.runs.remove(i);
+                    return whole;
+                }
+                let kept = Kept {
+                    raw: [&BOUND, all].concat(),
+                    types,
+                    over: false,
+                };
+                self.runs[i].stage = Stage::Keeping(now, kept);
+                Some(NO_DATA.to_vec())
+            }
+            (Stage::Keeping(_, kept), b'D') => {
+                kept.keep(piece);
+                Some(Vec::new())
+            }
+            (Stage::Keeping(_, kept), b'C') => {
+                kept.keep(piece);
+                None
+            }
+            (Stage::Keeping(_, kept), b'Z') => {
+                kept.keep(piece);
+                if ends {
+                    self.runs[i].stage = Stage::Kept(std::mem::take(kept));
+                }
+                None
+            }
+            // It failed, or returns no columns.
+            (_, b'E' | b'n') if ends => {
+                self.runs.remove(i);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The answer kept for a run that is answered now, if any.
+    fn answer(&mut self) -> Option<Vec<u8>> {
+        let now = self.answered;
+        let due = |run: &Run| matches!(run.stage, Stage::Answer(after, _) if after == now);
+        let i = self.runs.iter().position(due)?;
+        match self.runs.remove(i).stage {
+            Stage::Answer(_, kept) => Some(kept.raw),
+            _ => None,
+        }
+    }
+}
+
+impl Run {
+    fn unsent(&self) -> bool {
+        matches!(self.stage, Stage::Ready(_) | Stage::Replay(_))
+    }
+}
+
+/// Whether the server answers a message with a `ReadyForQuery`.
+fn asks(tag: u8) -> bool {
+    matches!(tag, b'S' | b'Q')
 }
 
 /// Which statements go out without their names.
@@ -81,108 +438,60 @@ struct Unnamed {
     names: Vec<Vec<u8>>,
 }
 
-/// A message rewritten, or cut off where it can't be read.
-struct Cut;
-
 impl Unnamed {
     fn idle(&self) -> bool {
         self.text.is_none() && self.names.is_empty()
     }
 
-    /// The message `tag` and `body` to send in place of one of these
-    /// statements' own, `None` for any other message.
-    fn message(&mut self, tag: u8, body: &[u8]) -> Option<Vec<u8>> {
+    /// Writes what goes out in place of one of these statements' own
+    /// messages; `false` for any other.
+    fn message(&mut self, tag: u8, body: &[u8], out: &mut Vec<u8>) -> bool {
         let string = |at: usize| {
             let rest = body.get(at..)?;
             Some(&rest[..rest.iter().position(|&b| b == 0)?])
         };
-        let (kept, name, kind) = match tag {
-            b'P' => {
-                let name = string(0)?;
+        // What's before the name, the name, and what takes the former's
+        // place.
+        let parts = match tag {
+            b'P' => string(0).and_then(|name| {
                 let text = string(name.len() + 1)?;
                 if name.is_empty() || self.text.as_deref().map(str::as_bytes) != Some(text) {
                     return None;
                 }
                 self.text = None;
                 self.names.push(name.to_vec());
-                (0, name, None)
-            }
-            b'B' => {
-                let portal = string(0)?;
-                (portal.len() + 1, string(portal.len() + 1)?, None)
-            }
-            b'D' | b'C' if body.first() == Some(&b'S') => {
-                // The unnamed statement may be another run's by the time the
-                // driver closes this one, which can be long after, when its
-                // last row drops, and its name could be another client's. So
-                // the unnamed portal is closed instead, which no run keeps
-                // past its own messages, and gives the same answer.
-                let kind = if tag == b'C' { b'P' } else { b'S' };
-                (1, string(1)?, Some(kind))
-            }
-            _ => return None,
+                Some((0, name, &[][..]))
+            }),
+            b'B' => string(0).and_then(|portal| {
+                let kept = portal.len() + 1;
+                Some((kept, string(kept)?, &body[..kept]))
+            }),
+            // The unnamed statement may be another run's by the time the
+            // driver closes this one, which can be long after, when its last
+            // row drops, and its name could be another client's. So the
+            // unnamed portal is closed instead, which no run keeps past its
+            // own messages, and gives the same answer.
+            b'C' if body.first() == Some(&b'S') => string(1).map(|name| (1, name, &b"P"[..])),
+            b'D' if body.first() == Some(&b'S') => string(1).map(|name| (1, name, &b"S"[..])),
+            _ => None,
         };
-        let known = self.names.iter().position(|n| n == name)?;
+        let Some((kept, name, before)) = parts else {
+            return false;
+        };
+        let Some(known) = self.names.iter().position(|n| n == name) else {
+            return false;
+        };
         if tag == b'C' {
             self.names.remove(known);
         }
-        let mut out = Vec::with_capacity(5 + body.len());
-        out.push(tag);
-        let len = body.len() - name.len() + 4;
-        out.extend(
-            u32::try_from(len)
-                .expect("no longer than it was")
-                .to_be_bytes(),
-        );
-        out.extend(&body[..kept]);
-        if let Some(kind) = kind {
-            out[5] = kind;
-        }
-        out.extend(&body[kept + name.len()..]);
-        Some(out)
-    }
-
-    /// `buf` with these statements' messages rewritten, `None` when it holds
-    /// none of them. `sent` is where the bytes before it ended.
-    fn rewrite(&mut self, mut sent: Sent, buf: &[u8]) -> Result<Option<Vec<u8>>, Cut> {
-        // Past the end of a message partly written before.
-        let mut at = 0;
-        while at < buf.len() && !sent.between() {
-            let n = sent.skip.clamp(1, buf.len() - at);
-            sent.follow(&buf[at..at + n], &mut false, |_, _, _| {}, |_, _| {});
-            at += n;
-        }
-        let mut out: Option<Vec<u8>> = None;
-        let mut copied = 0;
-        while at < buf.len() {
-            let ours = matches!(buf[at], b'P' | b'B' | b'D' | b'C');
-            let end = buf
-                .get(at + 1..at + 5)
-                .map(|len| at + 1 + u32::from_be_bytes(len.try_into().expect("four")) as usize)
-                .filter(|&end| end <= buf.len() && end >= at + 5);
-            let Some(end) = end else {
-                // The driver offers whole messages, so this is never one of
-                // these statements' own; if it ever were, its name must not
-                // reach the server.
-                if ours {
-                    return Err(Cut);
-                }
-                break;
-            };
-            if ours && let Some(new) = self.message(buf[at], &buf[at + 5..end]) {
-                let out = out.get_or_insert_default();
-                out.extend(&buf[copied..at]);
-                out.extend(new);
-                copied = end;
-            }
-            at = end;
-        }
-        if let Some(out) = &mut out {
-            out.extend(&buf[copied..]);
-        }
-        Ok(out)
+        put(out, tag, &[before, &body[kept + name.len()..]]);
+        true
     }
 }
+
+/// A message cut off where it can't be read, or not one the driver sends
+/// there.
+struct Cut;
 
 /// A statement the driver prepared under a name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,22 +530,14 @@ impl Sent {
     }
 
     /// Follows `buf`; `on` gets each message's tag, the two bytes its body
-    /// starts with, and its offset in `buf` just past them, and `rest` what
-    /// follows, with whether that ends the message. `ssl` is set by an
-    /// `SSLRequest`.
-    fn follow(
-        &mut self,
-        mut buf: &[u8],
-        ssl: &mut bool,
-        mut on: impl FnMut(u8, [u8; 2], usize),
-        mut rest: impl FnMut(&[u8], bool),
-    ) {
+    /// starts with, and its offset in `buf` just past them. `ssl` is set by
+    /// an `SSLRequest`.
+    fn follow(&mut self, mut buf: &[u8], ssl: &mut bool, mut on: impl FnMut(u8, [u8; 2], usize)) {
         let whole = buf.len();
         while !buf.is_empty() {
             if self.skip > 0 {
                 let n = self.skip.min(buf.len());
                 self.skip -= n;
-                rest(&buf[..n], self.skip == 0);
                 buf = &buf[n..];
                 continue;
             }
@@ -315,63 +616,63 @@ struct Got {
     head: [u8; 5],
     have: usize,
     skip: usize,
-    /// A row description being kept.
-    keep: Option<Vec<u8>>,
 }
 
 impl Got {
-    /// Follows `buf`, and returns the first row description that ends in it
-    /// when `armed`.
-    fn follow(&mut self, mut buf: &[u8], armed: bool) -> Option<Vec<u8>> {
-        let mut found = None;
-        if self.answer && !buf.is_empty() {
-            self.answer = false;
-            buf = &buf[1..];
+    /// The next piece of `buf`, which isn't empty: how many bytes, the tag
+    /// of the message they're of, and whether they end it. A message that
+    /// `buf` holds all of is one piece.
+    fn piece(&mut self, buf: &[u8]) -> (usize, u8, bool) {
+        if std::mem::take(&mut self.answer) {
+            return (1, 0, true);
         }
-        while !buf.is_empty() {
-            if self.skip > 0 {
-                let n = self.skip.min(buf.len());
-                self.skip -= n;
-                if let Some(keep) = &mut self.keep {
-                    keep.extend_from_slice(&buf[..n]);
-                    if self.skip == 0 {
-                        let kept = self.keep.take();
-                        found = found.or(kept);
-                    }
-                }
-                buf = &buf[n..];
-                continue;
+        let len = |head: &[u8]| u32::from_be_bytes(head.try_into().expect("four bytes")) as usize;
+        if self.skip == 0 {
+            if self.have == 0
+                && let Some(head) = buf.get(1..5)
+                && let Some(whole) = buf.get(..1 + len(head).max(4))
+            {
+                return (whole.len(), buf[0], true);
             }
-            self.head[self.have] = buf[0];
-            self.have += 1;
-            buf = &buf[1..];
+            let n = (5 - self.have).min(buf.len());
+            self.head[self.have..self.have + n].copy_from_slice(&buf[..n]);
+            self.have += n;
             if self.have == 5 {
                 self.have = 0;
-                let len = u32::from_be_bytes(self.head[1..5].try_into().expect("four bytes"));
-                self.skip = (len as usize).saturating_sub(4);
-                self.keep = (armed && self.head[0] == b'T').then(Vec::new);
+                self.skip = len(&self.head[1..]).saturating_sub(4);
+                return (n, self.head[0], self.skip == 0);
             }
+            return (n, self.head[0], false);
         }
-        found
+        let n = self.skip.min(buf.len());
+        self.skip -= n;
+        (n, self.head[0], self.skip == 0)
     }
 }
 
-/// The columns of a `RowDescription`'s body, by name and type.
-fn columns(body: &[u8]) -> Option<Vec<Unknown>> {
-    let mut rest = body.get(2..)?;
-    let count = u16::from_be_bytes(body.get(..2)?.try_into().ok()?);
-    let mut out = Vec::new();
-    for _ in 0..count {
+/// Each column's name and type in a `RowDescription`, the whole message.
+fn fields(message: &[u8]) -> impl Iterator<Item = (&[u8], u32)> {
+    // Its tag, its length, and how many columns there are.
+    let mut rest = message.get(7..).unwrap_or(&[]);
+    std::iter::from_fn(move || {
         let end = rest.iter().position(|&b| b == 0)?;
-        let column = String::from_utf8_lossy(&rest[..end]).into_owned();
+        let name = &rest[..end];
         // The table's oid, the column's number, then the type's oid, its
         // size, its modifier and the format.
         let after = rest.get(end + 1..end + 19)?;
-        let oid = u32::from_be_bytes(after[6..10].try_into().ok()?);
-        out.push(Unknown { column, oid });
         rest = &rest[end + 19..];
-    }
-    Some(out)
+        Some((name, u32::from_be_bytes(after[6..10].try_into().ok()?)))
+    })
+}
+
+/// The columns of a `RowDescription`, by name and type.
+fn columns(message: &[u8]) -> Vec<Unknown> {
+    fields(message)
+        .map(|(name, oid)| Unknown {
+            column: String::from_utf8_lossy(name).into_owned(),
+            oid,
+        })
+        .collect()
 }
 
 impl Wire {
@@ -432,6 +733,7 @@ impl Wire {
         let mut state = self.state();
         state.armed = true;
         state.fields = None;
+        state.held.clear();
     }
 
     /// Ends [`arm`](Self::arm): the columns the driver would have looked up,
@@ -442,10 +744,10 @@ impl Wire {
         state.armed = false;
         let fields = state.fields.take();
         let asked = state.caught?;
-        let mut columns = fields.as_deref().and_then(columns).unwrap_or_default();
+        let mut columns = fields.as_deref().map(columns).unwrap_or_default();
         columns.retain(|c| match asked {
             Some(oid) => c.oid == oid,
-            None => tokio_postgres::types::Type::from_oid(c.oid).is_none(),
+            None => Type::from_oid(c.oid).is_none(),
         });
         Some(columns)
     }
@@ -455,14 +757,81 @@ impl Wire {
         self.state().caught.is_some()
     }
 
-    /// Before `buf` is written: refuses it when it holds a type lookup, and
-    /// returns what to write in place of the whole of it when it holds a
-    /// statement to send without its name.
-    fn sending(&self, layer: Layer, buf: &[u8]) -> io::Result<Option<Vec<u8>>> {
-        if !self.watches(layer) {
-            return Ok(None);
+    /// Keeps the name the driver gives the next statement it prepares with
+    /// the text `text`, for [`named`](Self::named).
+    pub(crate) fn naming(&self, text: &str) -> u64 {
+        let state = &mut *self.state();
+        state.last += 1;
+        state.naming.push(Naming {
+            id: state.last,
+            text: text.into(),
+            name: None,
+        });
+        state.last
+    }
+
+    /// Ends [`naming`](Self::naming): the name, when the statement was sent.
+    pub(crate) fn named(&self, id: u64) -> Option<Arc<str>> {
+        let naming = &mut self.state().naming;
+        let i = naming.iter().position(|n| n.id == id)?;
+        naming.swap_remove(i).name
+    }
+
+    /// The driver has looked up every type of these columns.
+    pub(crate) fn met(&self, columns: &[tokio_postgres::Column]) {
+        let met = &mut self.state().met;
+        for column in columns {
+            let oid = column.type_().oid();
+            if Type::from_oid(oid).is_none() && !met.contains(&oid) {
+                met.push(oid);
+            }
         }
-        let mut state = self.state();
+    }
+
+    /// Follows the driver's next `query_typed`, until
+    /// [`finish`](Self::finish): its answer is kept aside when its columns
+    /// hold a type the connection has never met. Given a prepared
+    /// statement's name, it's sent as a run of that one, and its text, which
+    /// is then empty, isn't.
+    pub(crate) fn follow(&self, statement: Option<Arc<str>>) -> u64 {
+        self.expect(Stage::Ready(statement))
+    }
+
+    fn expect(&self, stage: Stage) -> u64 {
+        let state = &mut *self.state();
+        state.last += 1;
+        state.runs.push(Run {
+            id: state.last,
+            stage,
+        });
+        state.last
+    }
+
+    /// Ends [`follow`](Self::follow), once the run's rows have been read or
+    /// it has failed: its answer, when it was kept aside.
+    pub(crate) fn finish(&self, id: u64) -> Option<Kept> {
+        let runs = &mut self.state().runs;
+        let i = runs.iter().position(|run| run.id == id)?;
+        match runs.remove(i).stage {
+            Stage::Kept(kept) => Some(kept),
+            _ => None,
+        }
+    }
+
+    /// Answers the driver's next `query_typed`, which isn't sent, with a
+    /// result that was kept aside, once its types have been looked up.
+    pub(crate) fn replay(&self, kept: Kept) {
+        self.expect(Stage::Replay(kept));
+    }
+
+    /// Before `buf` is written: refuses it when it holds a type lookup, and
+    /// when it may hold a message to change, takes all of it and writes what
+    /// goes in its place to `out`.
+    fn sending(&self, layer: Layer, buf: &[u8], out: &mut Vec<u8>) -> io::Result<Write> {
+        if !self.watches(layer) {
+            return Ok(Write::AsItIs);
+        }
+        let state = &mut *self.state();
         if state.armed && state.caught.is_none() {
             // On a copy: the write may take only part of `buf`.
             let mut sent = state.sent;
@@ -474,7 +843,7 @@ impl Wire {
                     caught = Some(named.flatten());
                 }
             };
-            sent.follow(buf, &mut false, look, |_, _| {});
+            sent.follow(buf, &mut false, look);
             state.caught = caught;
         }
         if state.caught.is_some() {
@@ -483,53 +852,94 @@ impl Wire {
                  in the middle of the result",
             ));
         }
-        if state.unnamed.idle() {
-            return Ok(None);
+        if !state.rewrites() {
+            return Ok(Write::AsItIs);
         }
-        let sent = state.sent;
-        state.unnamed.rewrite(sent, buf).map_err(|Cut| {
-            io::Error::other("morm closed the connection: the driver sent part of a message")
+        state.rewrite(buf, out).map_err(|Cut| {
+            io::Error::other("morm closed the connection: the driver sent a message it can't read")
+        })?;
+        let answers = |run: &Run| matches!(run.stage, Stage::Answer(..));
+        Ok(Write::Instead {
+            answer: state.runs.iter().any(answers),
         })
     }
 
-    /// `buf` was written.
+    /// `buf` was written as it was.
     fn sent(&self, layer: Layer, buf: &[u8]) {
         if self.watches(layer) {
             let state = &mut *self.state();
-            let mut ssl = false;
-            let recording = state.prepared.is_some();
-            let parse = std::cell::RefCell::new(state.parse.take());
-            let on = |tag, body: [u8; 2], _| {
-                if recording && tag == b'P' && body[0] != 0 {
-                    *parse.borrow_mut() = Some(body.to_vec());
-                }
-            };
-            let rest = |bytes: &[u8], ends| {
-                let mut parse = parse.borrow_mut();
-                if let Some(kept) = parse.as_mut() {
-                    kept.extend_from_slice(bytes);
-                    if ends {
-                        let statement = parse.take().as_deref().and_then(prepared);
-                        if let (Some(all), Some(new)) = (&mut state.prepared, statement) {
-                            all.push(new);
-                        }
-                    }
-                }
-            };
-            state.sent.follow(buf, &mut ssl, on, rest);
-            state.parse = parse.into_inner();
+            let (mut ssl, mut asked) = (false, 0);
+            let on = |tag, _, _| asked += u64::from(asks(tag));
+            state.sent.follow(buf, &mut ssl, on);
+            state.asked += asked;
             state.got.answer |= ssl;
         }
     }
 
-    /// `buf` was read.
-    pub(crate) fn got(&self, layer: Layer, buf: &[u8]) {
-        if self.watches(layer) {
-            let state = &mut *self.state();
-            let found = state.got.follow(buf, state.armed);
-            if state.fields.is_none() {
-                state.fields = found;
+    /// `buf` was read: `true` when the driver is to get what `out` holds
+    /// then, which may be nothing, instead of it.
+    fn got(&self, layer: Layer, buf: &[u8], out: &mut Vec<u8>) -> bool {
+        self.watches(layer) && self.state().read(buf, out)
+    }
+
+    /// The answer of a run that wasn't sent, when it's the next to come.
+    fn answer(&self, layer: Layer) -> Option<Vec<u8>> {
+        self.watches(layer).then(|| self.state().answer()).flatten()
+    }
+}
+
+/// What a write becomes.
+#[derive(Debug, PartialEq, Eq)]
+enum Write {
+    AsItIs,
+    /// All of it is replaced. `answer`: a run that isn't sent has an answer
+    /// for the driver to read.
+    Instead {
+        answer: bool,
+    },
+}
+
+/// Reads the driver's messages from a stream, by way of a [`Wire`] when
+/// there is one.
+#[derive(Default)]
+pub(crate) struct Reader {
+    /// What the driver hasn't taken yet of what it gets in place of the
+    /// stream's bytes, from `at` on.
+    out: Vec<u8>,
+    at: usize,
+}
+
+impl Reader {
+    pub(crate) fn poll_read<S: AsyncRead + Unpin>(
+        &mut self,
+        wire: Option<&Wire>,
+        layer: Layer,
+        mut from: Pin<&mut S>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let Some(wire) = wire else {
+            return from.poll_read(cx, buf);
+        };
+        loop {
+            if self.at == self.out.len() {
+                (self.out, self.at) = (wire.answer(layer).unwrap_or_default(), 0);
             }
+            if self.at < self.out.len() {
+                let n = buf.remaining().min(self.out.len() - self.at);
+                buf.put_slice(&self.out[self.at..self.at + n]);
+                self.at += n;
+                return Poll::Ready(Ok(()));
+            }
+            let before = buf.filled().len();
+            ready!(from.as_mut().poll_read(cx, buf))?;
+            let new = &buf.filled()[before..];
+            if new.is_empty() || !wire.got(layer, new, &mut self.out) {
+                return Poll::Ready(Ok(()));
+            }
+            // With nothing for the driver yet, the stream is read again:
+            // returning no bytes would say that it ended.
+            buf.set_filled(before);
         }
     }
 }
@@ -542,6 +952,9 @@ pub(crate) struct Writer {
     out: Vec<u8>,
     at: usize,
 }
+
+/// What a [`Writer`] keeps for its next rewritten bytes.
+const SMALL: usize = 4096;
 
 impl Writer {
     pub(crate) fn poll_write<S: AsyncWrite + Unpin>(
@@ -556,12 +969,15 @@ impl Writer {
             return to.poll_write(cx, buf);
         };
         ready!(self.poll_out(to.as_mut(), cx))?;
-        if let Some(out) = wire.sending(layer, buf)? {
+        if let Write::Instead { answer } = wire.sending(layer, buf, &mut self.out)? {
+            if answer {
+                // The driver's task reads before it writes: once more, for
+                // the answer, which no stream wakes it for.
+                cx.waker().wake_by_ref();
+            }
             // All of `buf` is taken: what the stream doesn't take now goes
             // before anything else, at the latest in the flush that the
             // driver ends each batch with.
-            (self.out, self.at) = (out, 0);
-            wire.sent(layer, buf);
             if let Poll::Ready(Err(e)) = self.poll_out(to, cx) {
                 return Poll::Ready(Err(e));
             }
@@ -585,9 +1001,12 @@ impl Writer {
                 n => self.at += n,
             }
         }
-        if !self.out.is_empty() {
-            (self.out, self.at) = (Vec::new(), 0);
+        // A cached run's few bytes need no allocation of their own.
+        if self.out.capacity() > SMALL {
+            self.out = Vec::new();
         }
+        self.out.clear();
+        self.at = 0;
         Poll::Ready(Ok(()))
     }
 }

@@ -29,7 +29,7 @@ use rustls::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_postgres::tls::{ChannelBinding, TlsConnect, TlsStream};
 
-use crate::wire::{Layer, Wire, Writer};
+use crate::wire::{Layer, Reader, Wire, Writer};
 use crate::{Error, Result};
 
 /// A connection's TLS settings, loaded once.
@@ -263,6 +263,7 @@ where
             Ok(Stream {
                 inner: stream,
                 wire: self.wire,
+                reader: Reader::default(),
                 writer: Writer::default(),
             })
         })
@@ -274,6 +275,7 @@ where
 pub(crate) struct Stream<S> {
     inner: tokio_rustls::client::TlsStream<S>,
     wire: Option<Arc<Wire>>,
+    reader: Reader,
     writer: Writer,
 }
 
@@ -289,12 +291,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<S> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let before = buf.filled().len();
-        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
-        if let (Some(wire), Poll::Ready(Ok(()))) = (&self.wire, &read) {
-            wire.got(Layer::Tls, &buf.filled()[before..]);
-        }
-        read
+        let this = &mut *self;
+        let inner = Pin::new(&mut this.inner);
+        this.reader
+            .poll_read(this.wire.as_deref(), Layer::Tls, inner, cx, buf)
     }
 }
 
