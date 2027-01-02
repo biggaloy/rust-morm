@@ -653,9 +653,17 @@ async fn with_the_caches_off_raw_sql_runs_as_it_does_alone() {
     )
     .await;
     for i in 20..23 {
-        let sql = |i, fail| format!("SELECT drops({i}, {fail}), 'x'::label2");
+        // Each returns a type the connection hasn't met, so there are lookup
+        // statements to remove when it ends, which the SQL has dropped.
+        s.sql(&format!(
+            "CREATE TYPE met{i} AS ENUM ('x'); CREATE TYPE met{} AS ENUM ('x')",
+            i + 10
+        ))
+        .await;
+        let sql = |i, fail| format!("SELECT drops({i}, {fail}), 'x'::met{i}");
         let rows = session::rows(&db, &sql(i, false)).await.unwrap();
         assert_eq!(rows[0].columns()[0].type_().name(), "label");
+        assert_eq!(rows[0].columns()[1].type_().name(), format!("met{i}"));
         let e = session::rows(&db, &sql(i + 10, true)).await.unwrap_err();
         assert!(format!("{e:?}").contains("told to"), "{e:?}");
         // No transaction is left open: another client sees the one row.

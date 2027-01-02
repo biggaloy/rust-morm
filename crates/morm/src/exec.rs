@@ -535,11 +535,9 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
         return statement_run(client, &statement, q, sink).await;
     }
     if machine.cfg.marker {
-        slot.wire.as_ref().expect("behind a pooler").unname(q.text);
+        let wire = slot.wire.as_ref().expect("behind a pooler");
         // Held to the run's end, so its close is sent after the run.
-        let _described = slot
-            .client()
-            .prepare_typed(q.text, &carriers(q.params))
+        let _described = crate::lookup::describe(slot.client(), wire, q.text, &carriers(q.params))
             .await
             .map_err(fresh_failed)?;
         return watched_run(slot, q, sink, true).await;

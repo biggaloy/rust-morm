@@ -76,7 +76,8 @@ struct State {
 struct Unnamed {
     /// The text [`Wire::unname`] gave, until the `Parse` that holds it.
     text: Option<Box<str>>,
-    /// Each such statement's name for the driver, until its `Close`.
+    /// Each such statement's name for the driver, until its `Close` or
+    /// [`Wire::forget`], the newest last.
     names: Vec<Vec<u8>>,
 }
 
@@ -123,7 +124,7 @@ impl Unnamed {
         };
         let known = self.names.iter().position(|n| n == name)?;
         if tag == b'C' {
-            self.names.swap_remove(known);
+            self.names.remove(known);
         }
         let mut out = Vec::with_capacity(5 + body.len());
         out.push(tag);
@@ -392,6 +393,25 @@ impl Wire {
     /// with no name, for as long as the driver holds it.
     pub(crate) fn unname(&self, text: &str) {
         self.state().unnamed.text = Some(text.into());
+    }
+
+    /// The prepare [`unname`](Self::unname) was for returned an error. The
+    /// driver never closes a statement it didn't get, so its name would stay
+    /// for the connection's life, and every later message be searched for it
+    /// (S15-39).
+    pub(crate) fn forget(&self) {
+        let unnamed = &mut self.state().unnamed;
+        // The text is still here when the driver sent nothing.
+        if unnamed.text.take().is_none() {
+            unnamed.names.pop();
+        }
+    }
+
+    /// How many statements go without their names now.
+    #[cfg(test)]
+    pub(crate) fn unnamed(&self) -> usize {
+        let unnamed = &self.state().unnamed;
+        unnamed.names.len() + usize::from(unnamed.text.is_some())
     }
 
     /// Keeps each statement the driver prepares under a name from here on,

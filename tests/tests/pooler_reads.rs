@@ -680,22 +680,24 @@ pub struct P15Tagged {
 // through each PgBouncer, over 20,000 rows, for a read already run and a
 // `.custom_plan()` one, and raw SQL. With the caches on (1.26.1) a list
 // returns the rows, or the decoder's error for an enum; with them off
-// (1.20.1, or max_prepared_statements = 0) each list is an error naming the
-// column, and the client's next call gets a new connection. Raw SQL returns
+// (1.20.1, and 1.26.1 keeping prepared statements and not) each list is an
+// error naming the column, and the client's next call gets a new connection. Raw SQL returns
 // either way, a wrong statement keeps its own error and position, and no
-// server session of a caches-off PgBouncer keeps a statement.
+// server session of a PgBouncer that keeps none is left with a statement.
 // covers: T-0350, R-0716
 #[tokio::test]
 async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
     let _serial = SERIAL.lock().await;
     let d = direct().await;
     let (host, port, which) = no_prepared();
-    let mut modes = vec![(false, which)];
+    // With the caches, and whether PgBouncer keeps prepared statements.
+    let mut modes = vec![(false, false, (host, port), which)];
     if !caches_off() {
-        modes.push((true, "1.26.1"));
+        modes.push((true, true, target_address(), "1.26.1"));
+        modes.push((false, true, target_address(), "1.26.1, caches off"));
     }
     let bound = morm_tests::binary::BOUND;
-    for (caches, which) in modes {
+    for (caches, keeps, (host, port), which) in modes {
         for to in ["public.citext", "p15_label"] {
             simple_rows(
                 &d,
@@ -712,6 +714,7 @@ async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
             } else {
                 pool(&host, &port, false, 2).await
             };
+            let missing = missing_statements();
             let list = async |custom: bool| {
                 let q = db.select::<P15Tagged>().filter();
                 let read = async {
@@ -749,13 +752,11 @@ async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
                 }
             }
             let mut pids = BTreeSet::new();
-            let (host, port) = if caches {
-                target_address()
-            } else {
-                (host.clone(), port.clone())
-            };
             let mut held = Held::all(&host, &port).await;
             for i in 0..6 {
+                // Of a type this connection hasn't met, the first time: the
+                // driver's lookup statements are on the session under their
+                // own names only where PgBouncer keeps none (S15-38).
                 let sql = "/* a /* b */ c */ SELECT tag, pg_backend_pid() FROM p15_tagged";
                 let (rows, free) = held.only(i, raw_rows(&db, sql, which)).await;
                 assert_eq!(rows.len(), 20_000, "{which}");
@@ -778,7 +779,11 @@ async fn a_changed_column_and_raw_sql_never_hang_behind_pgbouncer() {
                 Some(&tokio_postgres::error::ErrorPosition::Original(8)),
                 "{which}"
             );
-            if !caches {
+            if keeps && !caches {
+                // Nothing was asked of a session that it doesn't have.
+                assert_eq!(missing_statements(), missing, "{which}");
+            }
+            if !keeps {
                 let mut seen = BTreeSet::new();
                 for _ in 0..20 {
                     seen.extend(sessions(&db, 1, 5).await);

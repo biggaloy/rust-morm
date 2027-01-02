@@ -99,8 +99,9 @@ impl Connector {
         self
     }
 
-    /// Watches each connection's messages for the driver's own type
-    /// lookups: for a pool behind a pooler with the caches off (S15-19).
+    /// Follows each connection's messages (`wire.rs`): for a pool behind a
+    /// pooler, whether its caches are on or off, to send a described text
+    /// without a name and catch the driver's own type lookups (R-0716).
     pub(crate) fn watching(mut self, watched: bool) -> Connector {
         self.watched = watched;
         self

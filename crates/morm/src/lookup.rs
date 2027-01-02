@@ -195,6 +195,23 @@ fn after_comment(text: &str) -> &str {
     ""
 }
 
+/// Describes `text` through the driver's `prepare`, behind a pooler: sent
+/// with no name, so nothing of it stays there, and every result type is
+/// looked up before this returns.
+pub(crate) async fn describe(
+    client: &Client,
+    wire: &Wire,
+    text: &str,
+    params: &[Type],
+) -> Result<Statement, tokio_postgres::Error> {
+    wire.unname(text);
+    let result = client.prepare_typed(text, params).await;
+    if result.is_err() {
+        wire.forget();
+    }
+    result
+}
+
 /// What a run in a transaction of its own failed on.
 pub(crate) enum Failed {
     /// The server refused a statement, or the connection was lost.
@@ -220,7 +237,7 @@ pub(crate) struct Types {
 
 /// A text described in a transaction of its own.
 pub(crate) struct Begun {
-    /// Sent with no name ([`Wire::unname`]), so the session's unnamed
+    /// Sent with no name ([`describe`]), so the session's unnamed
     /// statement until its next simple query or unnamed `Parse`.
     pub(crate) statement: Statement,
     /// The driver's lookup statements made or put back in the transaction,
@@ -301,9 +318,8 @@ impl Types {
         let mut taken = before.len();
         let mut put_back = false;
         loop {
-            wire.unname(text);
             wire.record();
-            let result = client.prepare_typed(text, params).await;
+            let result = describe(client, wire, text, params).await;
             let mut sent = wire.recorded();
             // `text`'s own, which goes first, with no name.
             sent.drain(..sent.len().min(1));
@@ -426,7 +442,134 @@ async fn simple_rows(
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+
+    use tokio::io::{
+        AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, DuplexStream, ReadBuf,
+    };
+
     use super::*;
+    use crate::wire::{Layer, Writer};
+
+    /// A connection's stream, by way of its wire, as `connect.rs` has it.
+    struct Through {
+        to: DuplexStream,
+        wire: Arc<Wire>,
+        writer: Writer,
+    }
+
+    impl AsyncRead for Through {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.to).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Through {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let this = self.get_mut();
+            let to = Pin::new(&mut this.to);
+            this.writer
+                .poll_write(Some(&this.wire), Layer::Socket, to, cx, buf)
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let this = self.get_mut();
+            this.writer.poll_out(Pin::new(&mut this.to), cx)
+        }
+
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.to).poll_shutdown(cx)
+        }
+    }
+
+    /// A server that takes any statement but one naming `nosuch`, and
+    /// returns the body of each `Parse` and `Close` it got.
+    async fn server(mut sock: DuplexStream) -> Vec<Vec<u8>> {
+        let len = sock.read_u32().await.unwrap() as usize;
+        sock.read_exact(&mut vec![0; len - 4]).await.unwrap();
+        sock.write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I")
+            .await
+            .unwrap();
+        let (mut seen, mut failed) = (Vec::new(), false);
+        while let Ok(tag) = sock.read_u8().await {
+            let len = sock.read_u32().await.unwrap() as usize;
+            let mut body = vec![0; len - 4];
+            sock.read_exact(&mut body).await.unwrap();
+            let answer: &[u8] = match tag {
+                b'S' => {
+                    failed = false;
+                    b"Z\0\0\0\x05I"
+                }
+                b'P' if body.windows(6).any(|w| w == b"nosuch") => {
+                    failed = true;
+                    b"E\0\0\0\x1dSERROR\0VERROR\0C42P01\0Mx\0\0"
+                }
+                _ if failed => b"",
+                b'P' => b"1\0\0\0\x04",
+                b'D' => b"t\0\0\0\x06\0\0n\0\0\0\x04",
+                b'C' => b"3\0\0\0\x04",
+                _ => break,
+            };
+            if matches!(tag, b'P' | b'C') {
+                seen.push(body);
+            }
+            sock.write_all(answer).await.unwrap();
+        }
+        seen
+    }
+
+    // A describe that fails leaves nothing behind that later messages are
+    // searched for, whether the server refused the text or the driver never
+    // sent it, and touches no statement described before it.
+    // covers: R-0716
+    #[tokio::test]
+    async fn a_failed_describe_is_forgotten() {
+        let (to, end) = tokio::io::duplex(1 << 16);
+        let wire = Arc::new(Wire::default());
+        let through = Through {
+            to,
+            wire: wire.clone(),
+            writer: Writer::default(),
+        };
+        let server = tokio::spawn(server(end));
+        let (client, connection) = tokio_postgres::Config::new()
+            .user("x")
+            .connect_raw(through, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        let connection = tokio::spawn(connection);
+        let describe = |text: &'static str| super::describe(&client, &wire, text, &[]);
+        for text in ["SELECT nosuch", "SELECT nosuch", "SELECT '\0'"] {
+            let e = describe(text).await.unwrap_err();
+            assert_eq!(e.code().is_some(), text.contains("nosuch"), "{e:?}");
+            assert_eq!(wire.unnamed(), 0, "{text}");
+        }
+        let (first, second) = (describe("SELECT 1").await, describe("SELECT 2").await);
+        drop(first.unwrap());
+        // Its close went out before this, and the second's hasn't.
+        describe("SELECT nosuch").await.unwrap_err();
+        assert_eq!(wire.unnamed(), 1);
+        drop(second.unwrap());
+        describe("SELECT nosuch").await.unwrap_err();
+        assert_eq!(wire.unnamed(), 0);
+        drop(client);
+        connection.await.unwrap().unwrap();
+        let seen = server.await.unwrap();
+        // No name reached the server, in a `Parse` or a `Close`.
+        assert_eq!(seen.len(), 8, "{seen:?}");
+        assert!(seen.iter().all(|b| b[0] == 0 || b == b"P\0"), "{seen:?}");
+    }
 
     // covers: R-0716, R-0983
     #[test]
