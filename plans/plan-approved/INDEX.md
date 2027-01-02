@@ -32,7 +32,7 @@ The frozen plan was split word for word into requirements (`R-nnnn`) and test ob
 | 12 | [`db.hold()`, jobs and PgBouncer](steps/12-hold-pooler.md) | Runtime | 11 | done |
 | 13 | [Numbers and special types](steps/13-types.md) | Runtime | 05 | done |
 | 14 | [Statement caches and fragments](steps/14-statements.md) | Runtime | 11, 12, 13, 56 | done |
-| 15 | [Reads](steps/15-reads.md) | Runtime | 14, 07 | todo |
+| 15 | [Reads](steps/15-reads.md) | Runtime | 14, 07 | done |
 | 16 | [Raw SQL, related rows and keyset pages](steps/16-reads-more.md) | Runtime | 15 | todo |
 | 17 | [Inserts](steps/17-inserts.md) | Runtime | 14, 07, 15 | todo |
 | 18 | [Updates and deletes](steps/18-updates.md) | Runtime | 16, 17 | todo |
