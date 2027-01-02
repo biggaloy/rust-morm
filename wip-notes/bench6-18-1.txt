@@ -1,0 +1,40 @@
+warning: field `0` is never read
+  --> crates/morm/src/describe.rs:36:10
+   |
+36 |     Body(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+36 -     Body(bool),
+36 +     Body(()),
+   |
+
+warning: field `1` is never read
+   --> crates/morm/src/describe.rs:102:21
+    |
+102 |     Answer(Changed, u32),
+    |     ------          ^^^
+    |     |
+    |     field in this variant
+    |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+102 -     Answer(Changed, u32),
+102 +     Answer(Changed, ()),
+    |
+
+
+running 1 test
+1 row, 10 columns: best block and lower quartile of block medians, us: described (114.7, 145.0) not (105.0, 134.3) plain (98.6, 131.8) plain query_typed, parsed each run (134.0, 147.8)
+1 row, 10 columns: median us described 161.7 not 151.2 plain driver 143.6 | p95 412.6 402.9 343.1 | per read (allocs, alloc bytes, sent, received) described (27.172, 1716.384, 53.0, 354.0) not (11.068, 1124.896, 46.0, 137.0)
+50 rows, 10 columns: best block and lower quartile of block medians, us: described (167.1, 176.6) not (165.1, 183.0) plain (151.0, 160.2) plain query_typed, parsed each run (172.2, 194.3)
+50 rows, 10 columns: median us described 196.5 not 197.2 plain driver 181.1 | p95 284.5 261.0 251.3 | per read (allocs, alloc bytes, sent, received) described (83.61, 25018.56, 53.0, 5843.0) not (67.455, 24001.152, 46.0, 5626.0)
+200,000 rows, 10 columns: best block and lower quartile of block medians, us: described (118198.4, 140274.9) not (119601.5, 143002.9) plain (126450.1, 148369.3) plain query_typed, parsed each run (126546.7, 151311.2)
+200,000 rows, 10 columns: median us described 148302.6 not 145429.5 plain driver 150088.5 | p95 190488.2 178547.5 202825.7 | per read (allocs, alloc bytes, sent, received) described (215539.85416666666, 104135161.33333333, 53.0, 22400247.0) not (216321.75, 106876784.33333333, 46.0, 22400030.0)
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 114.87s
+

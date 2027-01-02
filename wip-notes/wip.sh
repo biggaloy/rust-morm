@@ -3,7 +3,7 @@ cd /run/media/jahid/lincom/homecom/Git/Github/neurobin/rust-morm/.claude/worktre
 if git rev-parse -q --verify wip/cached-types-design >/dev/null; then git checkout -q wip/cached-types-design; else git checkout -q -b wip/cached-types-design 2f623d95; fi
 
 cp .claude/scratch/proto/tests/tests/probe36*.rs tests/tests/
-mkdir -p wip-notes; cp .claude/scratch/NOTES.md .claude/scratch/*.sh .claude/scratch/out-*.txt .claude/scratch/batch6.txt .claude/scratch/suites6.txt .claude/scratch/dberr.txt wip-notes/ 2>/dev/null || true
+mkdir -p wip-notes; cp .claude/scratch/NOTES.md .claude/scratch/*.sh .claude/scratch/out-*.txt .claude/scratch/batch6.txt .claude/scratch/suites6.txt .claude/scratch/dberr.txt .claude/scratch/bench6-18-*.txt wip-notes/ 2>/dev/null || true
 [ -f .claude/scratch/cached-types-design.md ] && cp .claude/scratch/cached-types-design.md wip-notes/
 for p in proto4 proto5 proto6; do diff -ruN .claude/scratch/s15f4/crates .claude/scratch/$p/crates > wip-notes/$p-onto-b834826c.patch || true; done; rm -f wip-notes/onto-b834826c.patch
 cp .claude/scratch/probe36*.rs .claude/scratch/casts.sql .claude/scratch/casts-18.txt .claude/scratch/bench-*.txt wip-notes/ 2>/dev/null || true
