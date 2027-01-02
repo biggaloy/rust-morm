@@ -129,6 +129,11 @@ pub enum Error {
     /// change, inside a transaction or on a held connection; the next attempt
     /// may succeed. Inside a transaction it fails the whole transaction, a
     /// savepoint's included. `.retry(n)` retries it.
+    ///
+    /// Behind a pooler also, once, a result over 16 MB with a column of a
+    /// type this connection had never met, such as an enum made by a
+    /// migration. Outside a transaction that statement ran: **a write may
+    /// have taken effect, so check before you repeat it.**
     SchemaChanged,
     /// The database returned an enum label this binary's enum doesn't have.
     UnknownEnumValue {
@@ -225,9 +230,10 @@ impl fmt::Display for Error {
             Error::Decimal { field } => {
                 with_field(f, "a numeric value doesn't fit Decimal exactly", *field)
             }
-            Error::SchemaChanged => {
-                f.write_str("the schema changed under a cached statement or session; try again")
-            }
+            Error::SchemaChanged => f.write_str(
+                "the schema changed under a statement or session: try again, but outside a \
+                     transaction check a write first, which may have taken effect",
+            ),
             Error::UnknownEnumValue { type_name, label } => {
                 write!(
                     f,

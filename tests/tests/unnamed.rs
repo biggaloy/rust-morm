@@ -478,26 +478,12 @@ async fn each_mode_takes_the_round_trips_the_readme_says() {
     }
 }
 
-/// The one column of a run behind a pooler whose type changed after it was
-/// described, to one the connection hadn't met.
-fn changed(what: &str, e: &Error) -> String {
-    let Error::SchemaMismatch(findings) = e else {
-        panic!("{what}: {e:?}");
-    };
-    assert_eq!(findings.len(), 1, "{what}: {e}");
-    for part in ["its type changed while", "a write may have"] {
-        assert!(findings[0].problem.contains(part), "{what}: {e}");
-    }
-    findings[0].column.clone().expect("the column")
-}
-
 // A type changed between a run's prepare and the run itself: straight to
 // Postgres the run is made once more and reads the new type; behind a pooler
-// with the caches on the rows are decoded by the run's own description, and
-// a type the connection hasn't met is an error, never a hang, after which
-// the same call reads it; with the caches off the transaction's lock makes
-// the change wait.
-// covers: T-0350, R-0716
+// with the caches on the rows are decoded by the run's own description, a
+// type the connection hasn't met included, with no second run; with the
+// caches off the transaction's lock makes the change wait.
+// covers: T-0350, R-0716, R-1317
 #[tokio::test]
 async fn a_type_changed_between_the_prepare_and_the_run() {
     let s = scene("unnamed_window", None).await;
@@ -516,11 +502,7 @@ async fn a_type_changed_between_the_prepare_and_the_run() {
         };
         let what = format!("{mode:?}");
         let run = session::rows(&db, sql);
-        let (mut rows, altered) = bounded(&what, proxy.between(run, change)).await;
-        if mode == Mode::Pooled {
-            assert_eq!(changed(&what, &rows.unwrap_err()), "tag");
-            rows = bounded(&what, session::rows(&db, sql)).await;
-        }
+        let (rows, altered) = bounded(&what, proxy.between(run, change)).await;
         let rows = rows.unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(rows.len(), 20_000, "{what}");
         let ty = rows[0].columns()[1].type_().name().to_owned();
@@ -546,9 +528,9 @@ async fn a_type_changed_between_the_prepare_and_the_run() {
         db.close().await;
     }
     // No lock covers a function's result type. Straight to Postgres a run on
-    // its own is made once more, and behind a pooler with the caches on it's
-    // the error above; one inside a transaction, morm's with the caches off
-    // or a held connection's own, keeps what it prepared.
+    // its own is made once more, and behind a pooler with the caches on it
+    // reads the new type; one inside a transaction, morm's with the caches
+    // off or a held connection's own, keeps what it prepared.
     let make = |ty: &str| {
         format!(
             "DROP FUNCTION IF EXISTS f();
@@ -560,11 +542,7 @@ async fn a_type_changed_between_the_prepare_and_the_run() {
         s.sql(&make("text")).await;
         let db = mode.db(&s, None, Some(&proxy)).await;
         let run = session::rows(&db, sql);
-        let (mut rows, ()) = bounded("f", proxy.between(run, s.sql(&make("citext")))).await;
-        if mode == Mode::Pooled {
-            assert_eq!(changed("f", &rows.unwrap_err()), "f");
-            rows = bounded("f", session::rows(&db, sql)).await;
-        }
+        let (rows, ()) = bounded("f", proxy.between(run, s.sql(&make("citext")))).await;
         let rows = rows.unwrap_or_else(|e| panic!("{mode:?}: {e}"));
         let want = if mode == Mode::Off { "text" } else { "citext" };
         assert_eq!(rows[0].columns()[0].type_().name(), want, "{mode:?}");

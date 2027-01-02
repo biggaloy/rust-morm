@@ -15,11 +15,12 @@
 use std::collections::BTreeSet;
 
 use morm::{Cache, Conn, Db, PgComposite, PgDomain, PgEnum, model};
-use morm_tests::proxy::Proxy;
+use morm_tests::bouncer::{
+    Held, SERVER_POOL, Setup, caches_off, direct, no_prepared, pool, reconnect, target_address,
+};
 use morm_tests::session;
-use morm_tests::{connect_to, simple_rows, target};
+use morm_tests::simple_rows;
 use tokio::sync::Mutex;
-use tokio_postgres::Client;
 
 static SERIAL: Mutex<()> = Mutex::const_new(());
 
@@ -72,180 +73,6 @@ pub struct P15Swap {
     pub dstate: P15DState,
 }
 
-async fn direct() -> Client {
-    connect_to(&std::env::var("MORM_TEST_DIRECT_DSN").expect("MORM_TEST_DIRECT_DSN")).await
-}
-
-fn caches_off() -> bool {
-    std::env::var("MORM_TEST_PGBOUNCER_CACHES").as_deref() == Ok("off")
-}
-
-/// The `host:port` of a PgBouncer with no prepared statements, with whether
-/// it's 1.20.1.
-fn no_prepared() -> (String, String, &'static str) {
-    if caches_off() {
-        let (host, port) = target_address();
-        return (host, port, "1.20.1");
-    }
-    let at = std::env::var("MORM_TEST_PGBOUNCER_NO_PREPARED").expect(
-        "this test runs behind 1.20.1 (MORM_TEST_PGBOUNCER_CACHES=off) or 1.26.1 with \
-         MORM_TEST_PGBOUNCER_NO_PREPARED",
-    );
-    let (host, port) = at.split_once(':').expect("host:port");
-    (
-        host.to_owned(),
-        port.to_owned(),
-        "1.26.1 max_prepared_statements = 0",
-    )
-}
-
-/// A PgBouncer, and how morm's caches are set behind it.
-struct Setup {
-    host: String,
-    port: String,
-    caches: bool,
-    which: &'static str,
-}
-
-impl Setup {
-    /// Every one this run can reach: 1.20.1 with the caches off; or 1.26.1,
-    /// keeping no prepared statements with the caches off, and keeping them
-    /// with the caches off and on.
-    fn all() -> Vec<Setup> {
-        let (host, port, which) = no_prepared();
-        let mut all = vec![Setup {
-            host,
-            port,
-            caches: false,
-            which,
-        }];
-        if !caches_off() {
-            let (host, port) = target_address();
-            for (caches, which) in [(false, "1.26.1, caches off"), (true, "1.26.1, caches on")] {
-                all.push(Setup {
-                    host: host.clone(),
-                    port: port.clone(),
-                    caches,
-                    which,
-                });
-            }
-        }
-        all
-    }
-
-    async fn pool(&self) -> Db {
-        pool(&self.host, &self.port, self.caches, 1).await
-    }
-
-    /// A pool of one connection through a proxy to it.
-    async fn proxied(&self) -> (Proxy, Db) {
-        let proxy = Proxy::to(&self.host, self.port.parse().unwrap()).await;
-        let db = pool("127.0.0.1", &proxy.port.to_string(), self.caches, 1).await;
-        (proxy, db)
-    }
-}
-
-/// The host and port of `MORM_TEST_DSN`.
-fn target_address() -> (String, String) {
-    let dsn = &target().dsn;
-    let field = |key: &str| {
-        dsn.split_whitespace()
-            .find_map(|kv| kv.strip_prefix(key))
-            .unwrap_or_else(|| panic!("MORM_TEST_DSN names no {key}"))
-            .to_owned()
-    };
-    (field("host="), field("port="))
-}
-
-/// Has the PgBouncer at `MORM_TEST_DSN` open new server sessions, with
-/// nothing prepared on them, and waits until one answers: it may answer a
-/// login with the reconnect's cached error for a moment.
-async fn reconnect() {
-    let admin = std::env::var("MORM_TEST_PGBOUNCER_ADMIN_DSN").expect("the admin console");
-    simple_rows(&connect_to(&admin).await, "RECONNECT postgres").await;
-    for _ in 0..100 {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let client = connect_to(&target().dsn).await;
-        if client.simple_query("SELECT 1").await.is_ok() {
-            return;
-        }
-    }
-    panic!("PgBouncer doesn't answer after RECONNECT");
-}
-
-/// Every server session of the PgBouncer at `host:port`, each held by a
-/// plain client's open transaction, so a test says which one answers.
-struct Held(Vec<(Client, i32)>);
-
-impl Held {
-    async fn all(host: &str, port: &str) -> Held {
-        let dsn = format!("host={host} port={port} user=postgres dbname=postgres");
-        let mut held = Vec::new();
-        for _ in 0..SERVER_POOL {
-            let client = connect_to(&dsn).await;
-            let pid = Held::take(&client).await;
-            held.push((client, pid));
-        }
-        Held(held)
-    }
-
-    async fn take(client: &Client) -> i32 {
-        simple_rows(client, "BEGIN").await;
-        let rows = simple_rows(client, "SELECT pg_backend_pid()").await;
-        rows[0].get(0).unwrap().parse().unwrap()
-    }
-
-    /// Runs `call` while session `i`, counted round them, is the one free,
-    /// and returns what it gives and that session's pid.
-    async fn only<T>(&mut self, i: usize, call: impl Future<Output = T>) -> (T, i32) {
-        let n = self.0.len();
-        let (client, pid) = &mut self.0[i % n];
-        simple_rows(client, "COMMIT").await;
-        let free = *pid;
-        let out = call.await;
-        *pid = Held::take(client).await;
-        (out, free)
-    }
-
-    /// Gives session `i` back.
-    async fn free(&self, i: usize) {
-        simple_rows(&self.0[i].0, "COMMIT").await;
-    }
-
-    /// Takes the one free session back, which must be `i`'s.
-    async fn retake(&self, i: usize) {
-        assert_eq!(Held::take(&self.0[i].0).await, self.0[i].1, "session {i}");
-    }
-
-    /// Gives every session back as it is. A client that just left would have
-    /// PgBouncer close its session, and what was prepared there with it.
-    async fn let_go(self) {
-        for (client, _) in &self.0 {
-            simple_rows(client, "COMMIT").await;
-        }
-    }
-}
-
-/// A pool on `host:port` in transaction mode, its caches off or on.
-async fn pool(host: &str, port: &str, caches: bool, max: u32) -> Db {
-    let caches = if caches {
-        ""
-    } else {
-        "statement_cache = 0\nshape_cache = 0\n"
-    };
-    let text = format!(
-        "[database]\nhost = \"{host}\"\nport = {port}\nuser = \"postgres\"\nname = \"postgres\"\n\
-         sslmode = \"disable\"\npooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = {max}\n{caches}"
-    );
-    let dir = std::env::temp_dir().join(format!("morm-pooler-reads-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("morm.toml");
-    std::fs::write(&path, text).unwrap();
-    // SAFETY: every test here holds SERIAL while it touches the environment.
-    unsafe { std::env::set_var("MORM_CONFIG", &path) };
-    Db::connect().await.unwrap()
-}
-
 const TYPES: &str = "
     CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
     DROP TABLE IF EXISTS p15_t, p15_s;
@@ -260,10 +87,6 @@ const TYPES: &str = "
     CREATE DOMAIN p15_dstate AS p15_state;
     CREATE DOMAIN p15_pos AS integer CHECK (VALUE > 0);
 ";
-
-/// How many server sessions each PgBouncer here keeps for the test
-/// database: `default_pool_size` in `.github/pgbouncer/*.ini`.
-const SERVER_POOL: usize = 3;
 
 /// How many server sessions answered in `seen`.
 fn server_pids(seen: &BTreeSet<(i32, i64)>) -> usize {
@@ -947,12 +770,12 @@ async fn raw_sql_pushes_no_cached_statement_out_of_pgbouncer() {
 
 // A type changed between an unnamed run's describe and its run, which then
 // reaches another server session: with the caches on, each value is read by
-// the type it has now, and a type this connection has never met is an error
-// naming the column, after which the same call reads it. With them off both
-// are on one session in one transaction, whose lock has the change wait.
+// the type it has now, one this connection has never met included. With them
+// off both are on one session in one transaction, whose lock has the change
+// wait.
 // Before S15-30's fix the second session prepared the text afresh, and the
 // bytes of a `bigint` were read as a `double precision`.
-// covers: T-0350, R-0716
+// covers: T-0350, R-0716, R-1317
 #[tokio::test]
 async fn a_type_changed_while_a_run_moves_to_another_session_is_read_by_the_new_one() {
     let _serial = SERIAL.lock().await;
@@ -1009,14 +832,7 @@ async fn a_type_changed_while_a_run_moves_to_another_session_is_read_by_the_new_
                 continue;
             }
             altered.unwrap();
-            let rows = match (to, rows) {
-                ("public.citext", Err(morm::Error::SchemaMismatch(found))) => {
-                    assert_eq!(found[0].column.as_deref(), Some("a"), "{which}");
-                    assert!(found[0].problem.contains("its type changed"), "{which}");
-                    raw_rows(&db, sql, &which).await
-                }
-                (_, rows) => rows.unwrap_or_else(|e| panic!("{which}: {e}")),
-            };
+            let rows = rows.unwrap_or_else(|e| panic!("{which}: {e}"));
             assert_eq!(rows[0].get::<_, i32>(1), held.0[1].1, "{which}");
             let ty = rows[0].columns()[0].type_();
             assert_eq!(ty.name(), to.trim_start_matches("public."), "{which}");

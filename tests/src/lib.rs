@@ -33,6 +33,7 @@
 
 pub mod bases;
 pub mod binary;
+pub mod bouncer;
 pub mod contracts;
 pub mod groups;
 pub mod models;
