@@ -817,7 +817,7 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
                 false => BOUND,
             };
             tokio::spawn(async move {
-                let (mut right, mut went, mut i) = (0_u64, 0_u64, task);
+                let (mut right, mut went, mut stale, mut i) = (0_u64, 0_u64, 0_u64, task);
                 while !stop.load(Ordering::Relaxed) {
                     i += 1;
                     let cache = if i % 7 == 0 {
@@ -848,6 +848,14 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
                             went += 1;
                             continue;
                         }
+                        // Postgres refused it each time it was made, the
+                        // columns having changed again: nothing has run.
+                        Ok(Err(Error::Postgres(e)))
+                            if e.code().is_some_and(|code| code.code() == "0A000") =>
+                        {
+                            stale += 1;
+                            continue;
+                        }
                         Ok(all) => all.unwrap_or_else(|e| panic!("{which}: {sql}: {e:?}")),
                         Err(_) if how.dropped => continue,
                         Err(_) => panic!("{which}: {sql}: hung"),
@@ -873,7 +881,7 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
                         done.lock().unwrap().push(key);
                     }
                 }
-                (right, went)
+                (right, went, stale)
             })
         })
         .collect();
@@ -901,10 +909,10 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
         }
     }
     stop.store(true, Ordering::Relaxed);
-    let (mut right, mut went) = (0, 0);
+    let (mut right, mut went, mut stale) = (0, 0, 0);
     for task in tasks {
-        let (r, w) = task.await.unwrap();
-        (right, went) = (right + r, went + w);
+        let (r, w, s) = task.await.unwrap();
+        (right, went, stale) = (right + r, went + w, stale + s);
     }
     let twice = "SELECT count(*) FROM (SELECT k FROM p36_log GROUP BY k HAVING count(*) > 1) t";
     assert_eq!(simple_rows(&d, twice).await[0].get(0), Some("0"), "{which}");
@@ -918,8 +926,12 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
     if !how.dropped {
         assert_eq!(done.len(), kept.len(), "{which}");
     }
-    println!("{which}: {right} right, {went} enums gone, through {changes} changes");
+    println!("{which}: {right} right, {went} enums gone, {stale} stale, {changes} changes");
     assert!(right > 20, "{which}: {right}");
+    assert!(
+        stale == 0 || (!setup.pooler && stale * 20 < right),
+        "{which}: {stale}"
+    );
     assert!(
         went == 0 || (setup.pooler && setup.caches),
         "{which}: {went}"
