@@ -1418,12 +1418,14 @@ async fn a_composite_read_by_hand_can_tell_that_an_attribute_changed() {
             let which = format!("{}, {cache:?}", setup.which);
             simple_rows(
                 &d,
-                "DROP TYPE IF EXISTS p36_hand; CREATE TYPE p36_hand AS (v float8)",
+                "DROP TYPE IF EXISTS p36_hand CASCADE; CREATE TYPE p36_hand AS (v float8);
+                 CREATE FUNCTION p36_hand_f() RETURNS p36_hand LANGUAGE plpgsql
+                     AS 'DECLARE r p36_hand; BEGIN r.v := 7; RETURN r; END'",
             )
             .await;
             let db = setup.pool().await;
             let run = async || {
-                let rows = query(&db, "SELECT ROW(7)::p36_hand AS v", &(), cache).await;
+                let rows = query(&db, "SELECT p36_hand_f() AS v", &(), cache).await;
                 let rows = rows.unwrap_or_else(|e| panic!("{which}: {e:?}"));
                 let Kind::Composite(fields) = rows[0].columns()[0].type_().kind() else {
                     panic!("{which}");
@@ -1443,7 +1445,7 @@ async fn a_composite_read_by_hand_can_tell_that_an_attribute_changed() {
             db.close().await;
         }
     }
-    simple_rows(&d, "DROP TYPE p36_hand").await;
+    simple_rows(&d, "DROP TYPE p36_hand CASCADE").await;
 }
 
 // A cached run behind a pooler goes through the driver's other call, so
