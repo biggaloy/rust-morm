@@ -1628,6 +1628,14 @@ async fn a_pool_is_sized_beside_one_still_in_its_first_login() {
         let first = wait::within("its login", first).await.unwrap();
         assert_eq!((first.__limits().1, second.__limits().1), (1, 3));
     }
+    // Or once `wait_timeout` has passed since the login was dropped, as its
+    // process hangs on.
+    let door = Door::new().await;
+    drop(in_login(&s, &door, &settings("700ms")).await);
+    s.file(&s.config(&settings("5m")));
+    let second = wait::within("its start", Db::connect()).await.unwrap();
+    wait::until("its whole max", async || second.__limits().1 == 4).await;
+    drop((door, second));
     // With nothing left whatever that login reaches, no pool waits for it.
     let _live = s.db(&settings("5m")).await;
     let door = Door::new().await;
