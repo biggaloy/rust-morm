@@ -192,6 +192,18 @@ fn after_comment(text: &str) -> &str {
     ""
 }
 
+/// How often a text is prepared again when a type went ([`gone`]).
+pub(crate) const TRIES: u32 = 3;
+
+/// Whether a prepare failed because a type its text returned was dropped
+/// before the driver looked it up, as when a migration swaps an enum: the
+/// lookup gave no row, which the driver calls an unexpected message, the one
+/// error it has with no cause on an open connection. The text hasn't run, so
+/// it can be prepared again, which then finds the new type.
+pub(crate) fn gone(client: &Client, error: &tokio_postgres::Error) -> bool {
+    !client.is_closed() && std::error::Error::source(error).is_none()
+}
+
 /// Describes `text` through the driver's `prepare`, behind a pooler: sent
 /// with no name, so nothing of it stays there, and every result type is
 /// looked up before this returns.
@@ -341,6 +353,7 @@ impl Types {
         // once for each.
         let mut taken = before.len();
         let mut put_back = false;
+        let mut tries = TRIES;
         loop {
             wire.record();
             let result = describe(client, wire, text, params).await;
@@ -357,7 +370,7 @@ impl Types {
             };
             let code = error.code();
             let missing = code == Some(&SqlState::INVALID_SQL_STATEMENT_NAME) && !put_back;
-            if sent.is_empty() && !missing {
+            if sent.is_empty() && !missing && !gone(client, &error) {
                 // The text's own error, or the connection's.
                 return Err(Failed::Pg(error));
             }
@@ -387,6 +400,8 @@ impl Types {
                 client.simple_query(&sql).await?;
             } else if code == Some(&SqlState::DUPLICATE_PSTATEMENT) && taken > 0 {
                 taken -= 1;
+            } else if gone(client, &error) && tries > 0 {
+                tries -= 1;
             } else {
                 return Err(Failed::Pg(error));
             }

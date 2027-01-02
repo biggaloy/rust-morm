@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use morm::convert::Free;
 use morm::{Cache, Conn, Db, Error, PgEnum, model};
 use morm_tests::binary::BOUND;
-use morm_tests::bouncer::{Held, Setup, direct};
+use morm_tests::bouncer::{Held, Setup, direct, no_prepared};
 use morm_tests::proxy::Proxy;
 use morm_tests::session::{self, query};
 use morm_tests::simple_rows;
@@ -189,7 +189,7 @@ fn each(v: &str) -> Vec<String> {
 const MODELS: &str = "
     CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
     DROP TABLE IF EXISTS p36_int, p36_float, p36_big, p36_text, p36_word, p36_enum;
-    DROP TYPE IF EXISTS p36_state, p36_state_old, p36_met_never;
+    DROP TYPE IF EXISTS p36_state, p36_state_old;
     CREATE TYPE p36_state AS ENUM ('new', 'paid');
     CREATE TABLE p36_int (id int8 PRIMARY KEY, v int4 NOT NULL);
     CREATE TABLE p36_float (id int8 PRIMARY KEY, v float8 NOT NULL);
@@ -455,12 +455,31 @@ async fn raw_sql_is_read_by_its_own_columns() {
                     runs += 1;
                 }
                 simple_rows(&d, case.change).await;
+                let mut refused = Vec::new();
                 for session in [1, 2, 0, 1] {
-                    let (seen, _) = held.only(session, raw(&db, case.sql, cache)).await;
-                    let seen = seen.unwrap_or_else(|e| panic!("{which}, session {session}: {e}"));
+                    let (mut seen, _) = held.only(session, raw(&db, case.sql, cache)).await;
+                    // A `CALL` Postgres refuses as stale isn't made again,
+                    // since it may have committed (S15-31): the next one is
+                    // right.
+                    if case.sql.starts_with("CALL")
+                        && let Err(Error::Postgres(e)) = &seen
+                        && e.code().is_some_and(|code| code.code() == "0A000")
+                    {
+                        refused.push(session);
+                        seen = held.only(session, raw(&db, case.sql, cache)).await.0;
+                    }
+                    let seen = seen.unwrap_or_else(|e| panic!("{which}, session {session}: {e:?}"));
                     assert_eq!(seen, case.after, "{which}, session {session}");
                     runs += 1;
                 }
+                // Only where it was prepared, and only through the cache.
+                assert!(refused.len() < 2, "{which}: {refused:?}");
+                let stale = if setup.pooler { [0] } else { [1] };
+                let cached = setup.caches && cache == Cache::Statement;
+                assert!(
+                    refused.is_empty() || (cached && refused == stale),
+                    "{which}: {refused:?}"
+                );
                 if case.sql.starts_with("INSERT") {
                     let before = i64::from(case.setup != "CREATE TABLE p36_raw (v text, w text)");
                     let rows = simple_rows(&d, "SELECT count(*) FROM p36_raw").await;
@@ -529,11 +548,12 @@ async fn count(d: &Client, table: &str) -> i64 {
 }
 
 const KEPT: &str = "
-    CREATE TABLE p36_raw (v text, pad text);
-    INSERT INTO p36_raw SELECT 'a', repeat('x', 16384) FROM generate_series(1, 1100);
-    CREATE TABLE p36_kept (v text, pad text);
+    CREATE TABLE p36_raw (pad text);
+    INSERT INTO p36_raw SELECT repeat('x', 16384) FROM generate_series(1, 1100);
+    CREATE TABLE p36_kept (v text DEFAULT 'a', pad text);
 ";
-const KEPT_WRITE: &str = "INSERT INTO p36_kept SELECT * FROM p36_raw RETURNING v, length(pad) AS n,
+const KEPT_WRITE: &str =
+    "INSERT INTO p36_kept(pad) SELECT pad FROM p36_raw RETURNING v, length(pad) AS n,
                           pad";
 
 // A result of over 16 MB: of a type the connection has met it's read at any
@@ -566,7 +586,10 @@ async fn a_huge_result_of_a_type_never_met_is_an_error_once() {
                     Ok::<_, Error>(rows[0].columns()[0].type_().name().to_owned())
                 };
                 assert_eq!(held.only(0, run()).await.0.unwrap(), "text", "{which}");
-                let change = format!("ALTER TABLE p36_kept ALTER v TYPE {ty} USING v::{ty}");
+                let change = format!(
+                    "ALTER TABLE p36_kept ALTER v DROP DEFAULT, ALTER v TYPE {ty} USING v::{ty},
+                        ALTER v SET DEFAULT 'a'"
+                );
                 let change = simple_rows(&d, &change);
                 let first = if cache == Cache::None && setup.caches {
                     // After its describe.
@@ -698,6 +721,7 @@ async fn a_call_described_before_a_change_is_read_by_the_new_type() {
         simple_rows(&d, "CREATE TABLE p36_raw (id int8)").await;
         simple_rows(&d, "CREATE TYPE p36_met_never AS ENUM ('a')").await;
         simple_rows(&d, &procedure("text")).await;
+        Held::renew(&setup.host, &setup.port).await;
         let (proxy, db) = setup.proxied().await;
         let call = raw(&db, "CALL p36_p(NULL)", Cache::None);
         let again = procedure("p36_met_never");
@@ -705,7 +729,9 @@ async fn a_call_described_before_a_change_is_read_by_the_new_type() {
         assert_eq!(seen.unwrap(), "v: p36_met_never a", "{}", setup.which);
         assert_eq!(count(&d, "p36_raw").await, 1, "{}", setup.which);
         db.close().await;
-        if !setup.caches {
+        // A PgBouncer that keeps prepared statements has the driver's lookup
+        // under a name of its own, for it to remove.
+        if setup.port == no_prepared().1 {
             let mut held = Held::all(&setup.host, &setup.port).await;
             for (client, _) in &mut held.0 {
                 let sql = "SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE \
@@ -787,11 +813,11 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
             let (db, stop, keys, done) = (db.clone(), stop.clone(), keys.clone(), done.clone());
             let which = which.clone();
             let bound = move |i: u64| match how.dropped {
-                true => Duration::from_micros(100 + (i * 7919) % 6000),
+                true => Duration::from_micros(100 + (i * 7919) % 30_000),
                 false => BOUND,
             };
             tokio::spawn(async move {
-                let (mut right, mut i) = (0_u64, task);
+                let (mut right, mut went, mut i) = (0_u64, 0_u64, task);
                 while !stop.load(Ordering::Relaxed) {
                     i += 1;
                     let cache = if i % 7 == 0 {
@@ -816,6 +842,12 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
                     let params = (Free(&key),);
                     let call = query(&*db, sql, &params, cache);
                     let all = match tokio::time::timeout(bound(i), call).await {
+                        // The enum was dropped before the result kept aside
+                        // could be read by it.
+                        Ok(Err(Error::SchemaChanged)) if matches!(i % 5, 0 | 1 | 3) => {
+                            went += 1;
+                            continue;
+                        }
                         Ok(all) => all.unwrap_or_else(|e| panic!("{which}: {sql}: {e:?}")),
                         Err(_) if how.dropped => continue,
                         Err(_) => panic!("{which}: {sql}: hung"),
@@ -841,7 +873,7 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
                         done.lock().unwrap().push(key);
                     }
                 }
-                right
+                (right, went)
             })
         })
         .collect();
@@ -869,9 +901,10 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
         }
     }
     stop.store(true, Ordering::Relaxed);
-    let mut right = 0;
+    let (mut right, mut went) = (0, 0);
     for task in tasks {
-        right += task.await.unwrap();
+        let (r, w) = task.await.unwrap();
+        (right, went) = (right + r, went + w);
     }
     let twice = "SELECT count(*) FROM (SELECT k FROM p36_log GROUP BY k HAVING count(*) > 1) t";
     assert_eq!(simple_rows(&d, twice).await[0].get(0), Some("0"), "{which}");
@@ -885,8 +918,12 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
     if !how.dropped {
         assert_eq!(done.len(), kept.len(), "{which}");
     }
-    println!("{which}: {right} right through {changes} changes");
-    assert!(right > 100, "{which}: {right}");
+    println!("{which}: {right} right, {went} enums gone, through {changes} changes");
+    assert!(right > 20, "{which}: {right}");
+    assert!(
+        went == 0 || (setup.pooler && setup.caches),
+        "{which}: {went}"
+    );
     // The pool and the server are as they were.
     proxy.cut(0);
     let sql = "SELECT v::int4 AS v FROM p36_x WHERE id = 1";

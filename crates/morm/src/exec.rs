@@ -461,12 +461,19 @@ async fn prepared_run<H: Hand, P: Params + ?Sized, S: RowSink>(
                 }
                 None => std::borrow::Cow::Borrowed(q.text),
             };
-            let naming = slot.wire.as_ref().map(|wire| (wire, wire.naming(&text)));
-            let prepared = slot
-                .client()
-                .prepare_typed(&text, &carriers(q.params))
-                .await;
-            let name = naming.and_then(|(wire, id)| wire.named(id));
+            let mut tries = crate::lookup::TRIES;
+            let (prepared, name) = loop {
+                let naming = slot.wire.as_ref().map(|wire| (wire, wire.naming(&text)));
+                let prepared = slot
+                    .client()
+                    .prepare_typed(&text, &carriers(q.params))
+                    .await;
+                let name = naming.and_then(|(wire, id)| wire.named(id));
+                match &prepared {
+                    Err(e) if tries > 0 && crate::lookup::gone(slot.client(), e) => tries -= 1,
+                    _ => break (prepared, name),
+                }
+            };
             let s = prepared.map_err(prepare_failed)?;
             if let Some(wire) = &slot.wire {
                 wire.met(s.columns());
@@ -567,18 +574,27 @@ async fn fresh_once<P: Params + ?Sized, S: RowSink>(
     use crate::lookup::{Raw, raw};
     if !machine.cfg.pooled {
         let client = slot.client();
-        let statement = client
-            .prepare_typed(q.text, &carriers(q.params))
-            .await
-            .map_err(fresh_failed)?;
+        let mut tries = crate::lookup::TRIES;
+        let statement = loop {
+            match client.prepare_typed(q.text, &carriers(q.params)).await {
+                Err(e) if tries > 0 && crate::lookup::gone(client, &e) => tries -= 1,
+                statement => break statement.map_err(fresh_failed)?,
+            }
+        };
         return statement_run(client, &statement, q, sink).await;
     }
     if machine.cfg.marker {
         let wire = slot.wire.as_ref().expect("behind a pooler");
         // Held to the run's end, so its close is sent after the run.
-        let _described = crate::lookup::describe(slot.client(), wire, q.text, &carriers(q.params))
-            .await
-            .map_err(fresh_failed)?;
+        let client = slot.client();
+        let mut tries = crate::lookup::TRIES;
+        let _described = loop {
+            let params = carriers(q.params);
+            match crate::lookup::describe(client, wire, q.text, &params).await {
+                Err(e) if tries > 0 && crate::lookup::gone(client, &e) => tries -= 1,
+                described => break described.map_err(fresh_failed)?,
+            }
+        };
         return described_run(slot, q, sink, None).await;
     }
     match raw(q.text) {
@@ -732,7 +748,9 @@ async fn described_run<P: Params + ?Sized, S: RowSink>(
         // The statement has run, so this is no error of its own, which
         // would have it run again: the types are gone already, or a lookup
         // failed.
-        Err(crate::lookup::Failed::Pg(error)) if error.as_db_error().is_none() => {
+        Err(crate::lookup::Failed::Pg(error))
+            if error.as_db_error().is_none() && !crate::lookup::gone(client, &error) =>
+        {
             return Err(fresh_failed(error));
         }
         Err(_) => return Err(Fail::Sink(Error::SchemaChanged)),
