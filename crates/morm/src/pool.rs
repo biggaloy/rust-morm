@@ -1820,19 +1820,21 @@ impl crate::exec::Hand for Pooled<'_> {
             pause.wait().await;
         }
         let got = take(&self.pool.deadpool, &self.pool.shared).await?;
-        if Some(got.watch.id) == gave && self.pool.deadpool.status().available > 0 {
+        let same = Some(got.watch.id) == gave;
+        // Held here from now on, so a call dropped below gives it back as any
+        // other does: to a call waiting for a server process to end, if any.
+        self.object = Some(got);
+        if same && self.pool.deadpool.status().available > 0 {
             // Another is idle: take it without waiting, and give this one
             // back.
             // Nor for a server process to end, when that one must be
             // replaced.
             let other = self.pool.deadpool.timeout_get(&AT_ONCE);
             if let Ok(other) = DEADLINE.scope(places::after(Duration::ZERO), other).await {
+                let got = self.object.replace(other).expect("held since above");
                 give(&self.pool.deadpool, got);
-                self.object = Some(other);
-                return Ok(());
             }
         }
-        self.object = Some(got);
         Ok(())
     }
 }

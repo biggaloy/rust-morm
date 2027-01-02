@@ -151,26 +151,71 @@ async fn in_use(s: &Scene, gate: &Gate) -> Exit {
     Exit::held(s.client().await, pid).await
 }
 
-/// Stops each login to `s`'s database in its server process, until the
-/// transaction this begins on `lock` ends: the login checks the database's own
-/// `default_text_search_config`, which reads the table locked here. Logins to
-/// other databases go on, such as another test's or a health check's.
-async fn stop_logins(s: &Scene, lock: &Client) {
-    let setting = format!(
-        "ALTER DATABASE \"{}\" SET default_text_search_config = 'pg_catalog.simple'",
+/// Makes `role` again, for a pool of one test's own, with `options`.
+async fn role(client: &Client, role: &str, options: &str) {
+    for sql in [
+        format!("DROP ROLE IF EXISTS {role}"),
+        format!("CREATE ROLE {role} LOGIN {options}"),
+    ] {
+        morm_tests::simple_rows(client, &sql).await;
+    }
+}
+
+/// Drops `role` once morm's sessions on `s`'s database, which are its own,
+/// have ended and taken their temporary tables with them.
+async fn drop_role(s: &Scene, client: &Client, role: &str) {
+    wait::until("the role's sessions gone", async || {
+        count(s, client).await == 0
+    })
+    .await;
+    morm_tests::simple_rows(client, &format!("DROP ROLE {role}")).await;
+}
+
+/// `config` with the pool logging in as `role`.
+fn logs_in_as(role: &str, config: &str) -> String {
+    let user = format!("user = \"{}\"", morm_tests::endpoints().user);
+    assert!(config.contains(&user));
+    config.replace(&user, &format!("user = \"{role}\""))
+}
+
+/// The role whose logins [`stop_logins`] stops.
+const STOPPED: &str = "morm_exits_stopped";
+
+/// Makes [`STOPPED`] again, whose logins to `s`'s database check an option of
+/// its own there, which reads `pg_ts_config`. Nothing else has it: not
+/// another test's login, a health check's, or an autovacuum worker, which
+/// gets what's set on the database itself.
+async fn stoppable(s: &Scene, client: &Client) {
+    role(client, STOPPED, "SUPERUSER").await;
+    let option = format!(
+        "ALTER ROLE {STOPPED} IN DATABASE \"{}\" \
+         SET default_text_search_config = 'pg_catalog.simple'",
         s.name
     );
-    morm_tests::simple_rows(lock, &setting).await;
+    morm_tests::simple_rows(client, &option).await;
+}
+
+/// Stops each such login in its server process, until the transaction this
+/// begins on `lock` ends.
+async fn stop_logins(lock: &Client) {
     let stop = "BEGIN; LOCK TABLE pg_catalog.pg_ts_config IN ACCESS EXCLUSIVE MODE";
     morm_tests::simple_rows(lock, stop).await;
 }
 
 /// The logins stopped there.
 async fn logins(client: &Client) -> usize {
-    let sql = "SELECT count(*) FROM pg_locks WHERE NOT granted \
-         AND relation = 'pg_catalog.pg_ts_config'::regclass \
-         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
-    morm_tests::simple_rows(client, sql).await[0]
+    stopped_at(client, "pg_ts_config").await
+}
+
+/// How many sessions wait for a lock on `table`, one of this database's own
+/// catalogs. Autovacuum passes over a table it can't lock at once.
+async fn stopped_at(client: &Client, table: &str) -> usize {
+    let sql = format!(
+        "SELECT count(*) FROM pg_locks WHERE NOT granted \
+         AND relation = 'pg_catalog.{table}'::regclass \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    );
+    morm_tests::simple_rows(client, &sql).await[0]
         .get(0)
         .unwrap()
         .parse()
@@ -583,13 +628,18 @@ async fn an_open_dropped_after_its_login_counts_for_wait_timeout_at_most() {
     // before its call gets it, which a lock on pg_description stops.
     let lock = s.client().await;
     let close = "BEGIN; LOCK TABLE pg_catalog.pg_description IN ACCESS EXCLUSIVE MODE";
+    let read_stopped = || {
+        wait::until("its read of <n> stopped", async || {
+            stopped_at(&counter, "pg_description").await > 0
+        })
+    };
     let db = s
         .db("max = 1\nservers = \"several\"\nwait_timeout = \"500ms\"\n")
         .await;
     let old = pid(&db).await.unwrap();
     db.__raise_generation();
     morm_tests::simple_rows(&lock, close).await;
-    wait::dropped_once(pid(&db), wait::blocked(&counter)).await;
+    wait::dropped_once(pid(&db), read_stopped()).await;
     let start = Instant::now();
     wait::until("the old process gone", async || {
         count(&s, &counter).await == 1
@@ -633,14 +683,14 @@ async fn an_open_dropped_after_its_login_counts_for_wait_timeout_at_most() {
         assert_eq!(room(&db), free - 1, "the extra taken");
         morm_tests::simple_rows(&lock, close).await;
         pause.release();
-        wait::dropped_once(call, wait::blocked(&counter)).await;
+        wait::dropped_once(call, read_stopped()).await;
     }
     let start = Instant::now();
     assert_eq!(room(&db), free - 1, "its process hasn't ended");
     wait::until("the extra given back", async || room(&db) == free).await;
     let after = start.elapsed();
     assert!((wait..wait * 40).contains(&after), "{after:?}");
-    wait::blocked(&counter).await;
+    read_stopped().await;
     morm_tests::simple_rows(&lock, "COMMIT").await;
     pid(&db).await.unwrap();
 }
@@ -651,14 +701,17 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
     let s = setup("login").await;
     let counter = s.client().await;
     let lock = s.client().await;
-    s.file(&config(
-        &s,
+    let stopped_config = |timeout, pool| logs_in_as(STOPPED, &config(&s, timeout, pool));
+    stoppable(&s, &lock).await;
+    // `wait_timeout` is far longer than the test waits for anything, so what
+    // ends did so because its process had.
+    s.file(&stopped_config(
         "300ms",
-        "max = 1\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n",
+        "max = 1\nwait_timeout = \"5m\"\nstale_cooldown = \"60s\"\n",
     ));
     let db = Db::connect().await.unwrap();
     db.__raise_generation();
-    stop_logins(&s, &lock).await;
+    stop_logins(&lock).await;
     // Cut off by connect_timeout: its server process is still in the login.
     let r = pid(&db).await;
     assert!(matches!(r, Err(Error::Connect(_))), "{r:?}");
@@ -677,14 +730,13 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
     drop(db);
     // Cut off as its call is dropped: a checkout's, then a replacement's,
     // which has the extra.
-    s.file(&config(
-        &s,
+    s.file(&stopped_config(
         "60s",
-        "max = 1\nwait_timeout = \"60s\"\nstale_cooldown = \"60s\"\n",
+        "max = 1\nwait_timeout = \"5m\"\nstale_cooldown = \"60s\"\n",
     ));
     let db = Db::connect().await.unwrap();
     db.__raise_generation();
-    stop_logins(&s, &lock).await;
+    stop_logins(&lock).await;
     let begun = || wait::until("a login stopped", async || logins(&counter).await == 1);
     wait::dropped_once(pid(&db), begun()).await;
     let mut next = Box::pin(pid(&db));
@@ -700,7 +752,7 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
             r = &mut call => panic!("before its replacement opened: {r:?}"),
             () = pause.reached() => {}
         }
-        stop_logins(&s, &lock).await;
+        stop_logins(&lock).await;
         pause.release();
         wait::dropped_once(call, begun()).await;
     }
@@ -708,6 +760,8 @@ async fn a_login_cut_off_counts_until_its_process_has_ended() {
     assert_eq!(room(&db), free - 1, "the extra's process is in its login");
     morm_tests::simple_rows(&lock, "COMMIT").await;
     wait::until("the extra given back", async || room(&db) == free).await;
+    drop(db);
+    drop_role(&s, &lock, STOPPED).await;
 }
 
 // covers: R-0643, R-0650, R-0637, T-0311
@@ -790,6 +844,77 @@ async fn a_checkout_waiting_for_an_old_process_takes_a_connection_that_comes_bac
     assert!(ages.len() >= 3 && ages[..3].is_sorted(), "{ages:?}");
 }
 
+// covers: R-0643, R-0650, R-1246
+#[tokio::test]
+async fn a_second_checkout_dropped_as_it_opens_gives_its_connection_to_the_waiting_call() {
+    let s = setup("second_checkout").await;
+    let counter = s.client().await;
+    let lock = s.client().await;
+    stoppable(&s, &lock).await;
+    s.file(&logs_in_as(
+        STOPPED,
+        &s.config("max = 3\nwait_timeout = \"5m\"\n"),
+    ));
+    let db = Db::connect().await.unwrap();
+    warm(&s, &db, 3).await;
+    // One connection's process is slow to exit and keeps its place.
+    let exit = {
+        let hold = db.hold().await.unwrap();
+        let pid = session::rows(&hold, "SELECT pg_backend_pid()")
+            .await
+            .unwrap()[0]
+            .get(0);
+        Exit::held(s.client().await, pid).await
+    };
+    exit.begun().await;
+    // Of the two left, the one a call takes second has died, so it opens
+    // another in its place, and its login stops.
+    let first = pid(&db).await.unwrap();
+    let dead: i32 = morm_tests::simple_rows(
+        &counter,
+        &format!(
+            "SELECT pid FROM pg_stat_activity WHERE usename = '{STOPPED}' \
+             AND datname = current_database() AND pid NOT IN ({first}, {})",
+            exit.pid
+        ),
+    )
+    .await[0]
+        .get(0)
+        .unwrap()
+        .parse()
+        .unwrap();
+    wait::end_backend(&counter, dead).await;
+    stop_logins(&lock).await;
+    let mut again = Box::pin(morm::__private::checkout_again(&db));
+    tokio::select! {
+        r = &mut again => panic!("before its login stopped: {r:?}"),
+        () = wait::until("a login stopped", async || logins(&counter).await == 1) => {}
+    }
+    // All three places are taken, so the next call waits.
+    let mut waiting = Box::pin(pid(&db));
+    still_waits("a call with no place", waiting.as_mut()).await;
+    let gate = Gate::new(s.client().await);
+    let sql = format!("SELECT 1 FROM {}", Gate::WAIT);
+    let mut later = Box::pin(session::rows(&db, &sql));
+    gate.close().await;
+    // Dropped then, the first call gives back the connection it held. A later
+    // call that asks at once doesn't get it ahead of the waiting one.
+    drop(again);
+    tokio::select! {
+        biased;
+        r = &mut later => panic!("before the gate: {r:?}"),
+        r = wait::within("the waiting call", &mut waiting) => assert_eq!(r.unwrap(), first),
+        () = gate.reached(1) => panic!("a later call got it"),
+    }
+    gate.open().await;
+    drop(waiting);
+    wait::within("the later call", later).await.unwrap();
+    morm_tests::simple_rows(&lock, "COMMIT").await;
+    exit.let_go().await;
+    drop(db);
+    drop_role(&s, &lock, STOPPED).await;
+}
+
 // covers: R-0650, R-0981, R-0652, T-0311
 #[tokio::test]
 async fn a_pool_opened_again_waits_for_the_closed_ones_share_and_gets_its_max() {
@@ -843,17 +968,10 @@ async fn a_pool_opened_again_waits_for_the_closed_ones_share_and_gets_its_max() 
 async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_comes_back() {
     let s = setup("one_wait_53300").await;
     let admin = s.client().await;
-    let role = "morm_exits_limited";
-    for sql in [
-        format!("DROP ROLE IF EXISTS {role}"),
-        format!("CREATE ROLE {role} LOGIN"),
-    ] {
-        morm_tests::simple_rows(&admin, &sql).await;
-    }
-    let user = format!("user = \"{}\"", morm_tests::endpoints().user);
+    let limited = "morm_exits_limited";
+    role(&admin, limited, "").await;
     let connect = async |pool: &str| {
-        let config = s.config(pool);
-        s.file(&config.replace(&user, &format!("user = \"{role}\"")));
+        s.file(&logs_in_as(limited, &s.config(pool)));
         Db::connect().await.unwrap()
     };
     let db = connect("max = 1\nmax_queries = 1\nwait_timeout = \"4s\"\n").await;
@@ -865,7 +983,7 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_c
         r = &mut busy => panic!("before the gate: {r:?}"),
         () = gate.reached(1) => {}
     }
-    let limit = format!("ALTER ROLE {role} CONNECTION LIMIT 0");
+    let limit = format!("ALTER ROLE {limited} CONNECTION LIMIT 0");
     morm_tests::simple_rows(&admin, &limit).await;
     // Three of its four seconds go by for its slot, and the server then has
     // room for none: with four more for that it would take seven.
@@ -884,7 +1002,7 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_c
     assert!(waited < Duration::from_millis(5500), "{waited:?}");
     drop(db);
     // While it retries, it takes a connection that comes back.
-    let limit = format!("ALTER ROLE {role} CONNECTION LIMIT 1");
+    let limit = format!("ALTER ROLE {limited} CONNECTION LIMIT 1");
     morm_tests::simple_rows(&admin, &limit).await;
     wait::until("the role's sessions gone", async || {
         count(&s, &admin).await == 0
@@ -904,11 +1022,7 @@ async fn too_many_clients_is_retried_within_the_same_wait_timeout_or_until_one_c
     let came_back: i32 = busy.await.unwrap()[0].get(0);
     assert_eq!(wait::within("it", next).await.unwrap(), came_back);
     drop(db);
-    wait::until("the role's sessions gone", async || {
-        count(&s, &admin).await == 0
-    })
-    .await;
-    morm_tests::simple_rows(&admin, &format!("DROP ROLE {role}")).await;
+    drop_role(&s, &admin, limited).await;
 }
 
 // covers: R-0981, R-0650, T-0311

@@ -1232,6 +1232,66 @@ mod tests {
         port
     }
 
+    // covers: R-0650
+    #[tokio::test]
+    async fn a_login_cut_off_ends_its_side_at_once_and_waits_for_the_server_only_so_long() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // A server that takes the connection and never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connector = Connector::new(connection(&format!(
+            "[database]\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"app\"\nname = \"app\"\n\
+             sslmode = \"disable\"\nconnect_timeout = \"60s\"\n"
+        )))
+        .unwrap();
+        let limit = Duration::from_secs(60);
+        let places = crate::places::Places::<()>::new(1, limit);
+        let end = crate::places::after(limit);
+        let Ok(crate::places::Got::Place(slot)) = places.take(end, || None, Some).await else {
+            panic!("a place");
+        };
+        let place = Arc::downgrade(slot.place().unwrap());
+        // The server has the whole startup message before the call is dropped.
+        let mut server = {
+            let mut open = std::pin::pin!(connector.open_in(slot.place()));
+            let started = async {
+                let (mut server, _) = listener.accept().await.unwrap();
+                let len = server.read_u32().await.unwrap();
+                let mut startup = vec![0; len as usize - 4];
+                server.read_exact(&mut startup).await.unwrap();
+                server
+            };
+            tokio::select! {
+                _ = &mut open => panic!("the server never answers"),
+                server = started => server,
+            }
+        };
+        let cut = tokio::time::Instant::now();
+        drop(slot);
+        // morm's side closes now, not once its time is up, which ends a real
+        // server's process.
+        let ended = tokio::time::timeout(limit / 2, server.read(&mut [0])).await;
+        assert_eq!(ended.expect("morm's side closed").unwrap(), 0);
+        // It still waits for the server's. Only timers are left from here, so
+        // the clock can be stopped and moved.
+        tokio::time::pause();
+        let now = tokio::time::Instant::now();
+        assert!(place.upgrade().is_some(), "its process counts");
+        tokio::time::sleep_until(cut + limit - Duration::from_millis(10)).await;
+        assert!(place.upgrade().is_some(), "it waits {limit:?}");
+        tokio::time::sleep_until(now + limit + Duration::from_millis(10)).await;
+        assert!(place.upgrade().is_none(), "and no longer");
+        tokio::time::resume();
+        // The socket has closed too: the server's next byte is refused.
+        let refused = async {
+            while server.write_all(&[0]).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let refused = tokio::time::timeout(limit, refused).await;
+        refused.expect("the socket closed");
+    }
+
     // covers: R-0603
     #[tokio::test]
     async fn a_server_below_15_is_refused_at_login() {
