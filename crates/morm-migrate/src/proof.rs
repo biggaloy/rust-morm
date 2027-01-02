@@ -22,8 +22,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tokio_postgres::Client;
 use tokio_postgres::error::{DbError, SqlState};
+use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::decision::Declared;
 use crate::ops::{StoredValue, TxMode};
@@ -243,8 +243,9 @@ pub fn values_for(type_name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// How many distinct values past [`VALUES`]'s a column of an integer, text
-/// or `uuid` type gets, so each row's key is its own.
+/// How many distinct values past [`VALUES`]'s a column of a number, text,
+/// `uuid` or date type gets, each more than the last, so each row's key is
+/// its own.
 const FILLERS: u32 = 8;
 
 /// Those values, for `type_name`; none for other types.
@@ -255,6 +256,9 @@ fn fillers(type_name: &str) -> Vec<String> {
             "smallint" | "integer" | "bigint" | "numeric" => Some(format!("{}", 100 + i)),
             "text" | "character varying" => Some(format!("'r{i}'")),
             "uuid" => Some(format!("'00000000-0000-0000-0000-{:012}'", i + 1)),
+            "date" | "timestamp without time zone" | "timestamp with time zone" => {
+                Some(format!("'2024-01-{:02}'", i + 1))
+            }
             _ => None,
         })
         .collect()
@@ -277,6 +281,8 @@ pub(crate) fn qualified(name: &QualifiedName) -> String {
 #[derive(Clone, Debug, Default)]
 struct ColumnRows {
     name: String,
+    /// Its type, without a length.
+    base: String,
     values: Vec<String>,
 }
 
@@ -375,7 +381,16 @@ async fn columns(
             }
         }
         if !c.not_null {
-            values.insert(0, "NULL".to_owned());
+            // In place of the first value, which goes in before the last, so
+            // the others stay beside the same ones of a column that takes
+            // no NULL.
+            let at = values.len().saturating_sub(1).max(1);
+            if let Some(v) = values.first_mut() {
+                let v = std::mem::replace(v, "NULL".to_owned());
+                values.insert(at.min(values.len()), v);
+            } else {
+                values.push("NULL".to_owned());
+            }
         }
         if values.is_empty() {
             // Nothing this column can hold that the rows know: the table's
@@ -384,22 +399,50 @@ async fn columns(
         }
         out.push(ColumnRows {
             name: column.clone(),
+            base: base_type(&c.type_name),
             values,
         });
     }
     out
 }
 
+/// The place, in a list of `len` values, of the one row `i` takes for the
+/// column that's the `k`th of its type in its table. Of every four rows, the
+/// first takes each such column's value from one place, and the others turn
+/// three values round, so that a rule such as `ends > starts`, or one that
+/// two are equal, holds for some row (S32-57). Each place is still taken
+/// once.
+fn place_of(i: usize, k: usize, len: usize) -> usize {
+    let i = i % len;
+    let (block, at) = (i / 4 * 4, i % 4);
+    let turn = (len - block).min(4) - 1;
+    if at == 0 {
+        return i;
+    }
+    // The other way round in every second four, for a third column's sake.
+    let k = if block % 8 == 0 { k } else { k * (turn - 1) };
+    block + 1 + (at - 1 + k) % turn
+}
+
 /// The `INSERT`s that fill `table`: as many rows as its longest list of
-/// values, row `i` taking each column's value `i`, wrapping round.
+/// values, row `i` taking each column's value at [`place_of`], wrapping
+/// round.
 fn inserts(name: &QualifiedName, cols: &[ColumnRows]) -> Vec<Row> {
     let rows = cols.iter().map(|c| c.values.len()).max().unwrap_or(0);
     let names: Vec<String> = cols.iter().map(|c| quote(&c.name)).collect();
+    let nth = |at: usize| {
+        cols[..at]
+            .iter()
+            .filter(|c| c.base == cols[at].base)
+            .count()
+    };
+    let nths: Vec<usize> = (0..cols.len()).map(nth).collect();
     (0..rows)
         .map(|i| {
             let values: Vec<&str> = cols
                 .iter()
-                .map(|c| c.values[i % c.values.len()].as_str())
+                .zip(&nths)
+                .map(|(c, k)| c.values[place_of(i, *k, c.values.len())].as_str())
                 .collect();
             Row {
                 table: name.clone(),
@@ -469,55 +512,160 @@ pub async fn insert(
     }
 }
 
-/// Why a row was refused, the first time it was tried and the last.
-#[derive(Clone, Debug)]
-pub(crate) struct Refused {
-    pub(crate) first: Box<DbError>,
-    pub(crate) last: Box<DbError>,
+/// What came of [`place`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Placed {
+    /// Each row refused, with why the last time it was tried.
+    pub(crate) refused: BTreeMap<usize, Box<DbError>>,
+    /// Those that were taken and wrote no row.
+    pub(crate) dropped: BTreeSet<usize>,
 }
 
 /// [`insert`] in the transaction `client` is in, of the rows `order` names,
-/// in that order, with each one's deferred checks made at once when `now`:
-/// each row still refused.
+/// in that order, as they'd stand once it commits: what's checked only then,
+/// a deferred constraint's or a deferred trigger's, is checked with all of
+/// them in (S32-53), and a row that fails it is taken out alone, and the
+/// rest tried again (S32-58). Called once in a transaction.
 pub(crate) async fn place(
     client: &Client,
     rows: &[Row],
     order: &[usize],
-    now: bool,
-) -> Result<BTreeMap<usize, Refused>, tokio_postgres::Error> {
-    let mut left = order.to_vec();
-    let mut before: BTreeMap<usize, Refused> = BTreeMap::new();
+) -> Result<Placed, tokio_postgres::Error> {
+    let deferrable: bool = client
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE condeferrable)",
+            &[],
+        )
+        .await?
+        .get(0);
+    if deferrable {
+        client.batch_execute(MARKS).await?;
+    }
+    let mut late: BTreeMap<usize, Box<DbError>> = BTreeMap::new();
     loop {
-        let mut refused = BTreeMap::new();
-        let mut again = Vec::new();
-        for i in &left {
-            let sql = &rows[*i].sql;
-            let e = if now {
-                in_savepoint(client, &format!("{sql}; {CHECK_NOW}")).await?
-            } else {
-                in_savepoint(client, sql).await?
-            };
-            if let Some(e) = e {
-                let Some(d) = e.as_db_error() else {
-                    return Err(e);
+        client.batch_execute("SAVEPOINT morm_all").await?;
+        let mut out = Placed::default();
+        let mut went = Vec::new();
+        let mut left: Vec<usize> = order.to_vec();
+        left.retain(|i| !late.contains_key(i));
+        loop {
+            out.refused.clear();
+            for i in &left {
+                let sql = &rows[*i].sql;
+                let sql = if deferrable {
+                    format!("{sql}; INSERT INTO pg_temp.morm_mark VALUES (1)")
+                } else {
+                    sql.clone()
                 };
-                let last = Box::new(d.clone());
-                let first = before.remove(i).map_or_else(|| last.clone(), |r| r.first);
-                refused.insert(*i, Refused { first, last });
-                again.push(*i);
+                match written(client, &sql, true).await? {
+                    Ok(n) => {
+                        went.push(*i);
+                        out.dropped.extend((n == 0).then_some(*i));
+                    }
+                    Err(e) => {
+                        out.refused.insert(*i, e);
+                    }
+                }
             }
+            if out.refused.is_empty() || out.refused.len() == left.len() {
+                break;
+            }
+            left = out.refused.keys().copied().collect();
+            left.sort_by_key(|i| order.iter().position(|o| o == i));
         }
-        if again.is_empty() || again.len() == left.len() {
-            return Ok(refused);
+        let checked = if deferrable {
+            written(client, CHECK_NOW, true).await?
+        } else {
+            Ok(0)
+        };
+        let Err(e) = checked else {
+            client.batch_execute("RELEASE SAVEPOINT morm_all").await?;
+            out.refused.extend(late);
+            return Ok(out);
+        };
+        // A sequence keeps what it counted when the rest is taken back: how
+        // many rows' checks were made before the one that failed.
+        let passed: i64 = client
+            .query_one(
+                "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM pg_temp.morm_passed",
+                &[],
+            )
+            .await?
+            .get(0);
+        client
+            .batch_execute(
+                "ROLLBACK TO SAVEPOINT morm_all; RELEASE SAVEPOINT morm_all; \
+                 SELECT pg_catalog.setval('pg_temp.morm_passed', 1, false)",
+            )
+            .await?;
+        let row = usize::try_from(passed).ok().and_then(|n| went.get(n));
+        match row {
+            Some(i) => {
+                late.insert(*i, e);
+            }
+            None => late.extend(went.iter().map(|i| (*i, e.clone()))),
         }
-        left = again;
-        before = refused;
     }
 }
 
-/// Makes every check a transaction would make only when it commits, a
-/// deferred constraint's or a deferred trigger's (S32-53).
-pub(crate) const CHECK_NOW: &str = "SET CONSTRAINTS ALL IMMEDIATE";
+/// Counts the rows whose deferred checks have been made: they're made in the
+/// order of the rows, and each is followed by a mark, whose own deferred
+/// trigger takes a number. It's made in the transaction that's taken back.
+const MARKS: &str = "CREATE EXTENSION IF NOT EXISTS plpgsql; \
+     CREATE TEMPORARY SEQUENCE morm_passed; \
+     CREATE TEMPORARY TABLE morm_mark (n pg_catalog.int4); \
+     CREATE FUNCTION pg_temp.morm_mark() RETURNS trigger LANGUAGE plpgsql AS \
+     'BEGIN PERFORM pg_catalog.nextval(''pg_temp.morm_passed''); RETURN NULL; END'; \
+     CREATE CONSTRAINT TRIGGER morm_mark AFTER INSERT ON pg_temp.morm_mark \
+     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.morm_mark()";
+
+/// Makes every check a transaction would make only when it commits.
+const CHECK_NOW: &str = "SET CONSTRAINTS ALL IMMEDIATE";
+
+/// Runs `sql` in the transaction `client` is in, its deferred checks too,
+/// and takes it back: how many rows its first statement wrote, or why it's
+/// refused.
+pub(crate) async fn trial(
+    client: &Client,
+    sql: &str,
+) -> Result<std::result::Result<u64, Box<DbError>>, tokio_postgres::Error> {
+    written(client, &format!("{sql}; {CHECK_NOW}"), false).await
+}
+
+/// Runs `sql` in the transaction `client` is in, and takes it back when it
+/// fails, or unless `keep`: how many rows its first statement wrote, or why
+/// it's refused.
+async fn written(
+    client: &Client,
+    sql: &str,
+    keep: bool,
+) -> Result<std::result::Result<u64, Box<DbError>>, tokio_postgres::Error> {
+    const BACK: &str = "ROLLBACK TO SAVEPOINT morm_row; RELEASE SAVEPOINT morm_row";
+    let end = if keep {
+        "RELEASE SAVEPOINT morm_row"
+    } else {
+        BACK
+    };
+    let ran = client
+        .simple_query(&format!("SAVEPOINT morm_row; {sql}; {end}"))
+        .await;
+    match ran {
+        Ok(messages) => {
+            let mut counts = messages.iter().filter_map(|m| match m {
+                SimpleQueryMessage::CommandComplete(n) => Some(*n),
+                _ => None,
+            });
+            Ok(Ok(counts.nth(1).unwrap_or_default()))
+        }
+        Err(e) => {
+            let Some(d) = e.as_db_error().cloned() else {
+                return Err(e);
+            };
+            client.batch_execute(BACK).await?;
+            Ok(Err(Box::new(d)))
+        }
+    }
+}
 
 /// Fills every table of `schema` with its synthetic rows ([`rows`],
 /// [`insert`]) on `client`.
@@ -684,10 +832,12 @@ mod tests {
         let cols = [
             ColumnRows {
                 name: "a".into(),
+                base: "integer".into(),
                 values: vec!["NULL".into(), "1".into(), "2".into()],
             },
             ColumnRows {
                 name: "b".into(),
+                base: "text".into(),
                 values: vec!["'x'".into()],
             },
         ];

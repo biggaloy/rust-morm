@@ -1,32 +1,43 @@
 //! What writes after the up come to (R-0593): every row the proof holds is
-//! updated, and rows made up for the schema the up leaves are inserted and
-//! updated, so a trigger the migration breaks fails on scratch and not in
-//! production.
+//! updated, and rows made up for the schema the up leaves are inserted,
+//! updated and changed, so a trigger the migration breaks fails on scratch
+//! and not in production.
 //!
 //! The rule is `rows`': a row that can't be written is left out and named,
 //! and the proof fails only when a trigger leaves a table no row to write,
 //! or when something no new constraint and no trigger explains stops a write
-//! that worked before the up. Each row gets every chance to go in, since
-//! what the proof made up must not be what stops it: beside the rows of
-//! every other table, tried again once later ones are in; before them;
-//! without those of the table whose constraint refused it, which may hold
-//! the key its trigger writes; and, where a check is deferred, all at once.
+//! that worked before the up. What's tried, and no more:
+//!
+//! - a [`Rules::round`]: the rows of every table are put in together, and
+//!   then, for each table with a trigger, each row is updated to what it
+//!   holds and changed to what the next one holds. A change that's refused
+//!   is named and never fails the proof, since its value is made up;
+//! - another round for a table whose trigger writes what another table's
+//!   made-up rows hold already, without those; and one with the table's own
+//!   rows first, when none of them went in.
+//!
 //! A trigger is told from the row by trying the row with every trigger and
-//! rule off ([`Fault`]), and a deferred check is made at each row. Most
-//! tables need none of this: [`Rules::suspects`] finds those that do.
+//! rule off ([`Fault`]). A write no trigger refuses but that wrote nothing
+//! is named too.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use tokio_postgres::Client;
-use tokio_postgres::error::DbError;
+use tokio_postgres::error::{DbError, SqlState};
 
-use crate::error::{Error, Result};
-use crate::proof::{self, CHECK_NOW, Row};
+use crate::error::Result;
+use crate::proof::{self, Row, trial};
 use crate::rows::{
-    Constraints, Ground, Guards, Known, MadeUp, as_owner, deliberate, error_text, none_left,
-    refusal,
+    Constraints, Ground, Guards, Known, MadeUp, Progress, as_owner, deliberate, error_text,
+    none_left, refusal,
 };
 use crate::schema::{QualifiedName, Schema};
+
+/// Whether a trigger that raises an error of its own for every row the proof
+/// made up fails the proof, on a table that took some before. With the owner
+/// (step 32's check 6, S32-57): `false` names it instead, as on a table the
+/// migration makes.
+const OWN_ERROR_FAILS: bool = true;
 
 /// What refuses a write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,41 +72,86 @@ struct Failed {
 struct Way {
     all: usize,
     failed: Vec<Failed>,
+    /// How many wrote no row, with no error.
+    dropped: usize,
 }
 
 impl Way {
     fn passed(&self) -> usize {
         self.all - self.failed.len()
     }
+
+    /// How many a trigger refused, or an error no constraint gave.
+    fn refused(&self) -> usize {
+        let itself = |f: &&Failed| !matches!(f.fault, Fault::Itself(_));
+        self.failed.iter().filter(itself).count()
+    }
 }
 
-/// A kind of write.
+/// A kind of write: a row put in, one updated to what it holds, and one
+/// changed to what the next one holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Insert,
     Update,
+    Change,
 }
 
-/// What came of writing a table's rows.
-#[derive(Clone, Debug, Default)]
-struct Outcome {
-    inserts: Way,
-    updates: Way,
+const KINDS: [Kind; 3] = [Kind::Insert, Kind::Update, Kind::Change];
+
+impl Kind {
+    fn done(self) -> &'static str {
+        match self {
+            Kind::Insert => "inserted",
+            Kind::Update => "updated",
+            Kind::Change => "changed",
+        }
+    }
+
+    /// Whether a refusal says nothing of it: an insert a constraint refuses
+    /// itself, such as a second row with one key, or one the up's own run
+    /// named; and a change that a made-up value is why of, such as one that
+    /// gives two rows one slug.
+    fn skips(self, f: &Failed) -> bool {
+        match self {
+            Kind::Insert => matches!(f.fault, Fault::Itself(_)),
+            Kind::Update => false,
+            Kind::Change => f.fault != Fault::Trigger || clash(&f.error),
+        }
+    }
 }
+
+/// What came of writing a table's rows, by [`Kind`].
+#[derive(Clone, Debug, Default)]
+struct Outcome([Way; 3]);
 
 impl Outcome {
     fn way(&self, kind: Kind) -> &Way {
-        match kind {
-            Kind::Insert => &self.inserts,
-            Kind::Update => &self.updates,
-        }
+        &self.0[kind as usize]
     }
 
     /// Whether a write was refused with `code`.
     fn met(&self, code: &str) -> bool {
-        let all = self.inserts.failed.iter().chain(&self.updates.failed);
-        all.into_iter().any(|f| f.error.code().code() == code)
+        let mut all = self.0.iter().flat_map(|w| &w.failed);
+        all.any(|f| f.error.code().code() == code)
     }
+
+    /// The tables but `table` whose rows hold already what a trigger writes
+    /// there.
+    fn taken(&self, table: &QualifiedName) -> BTreeSet<QualifiedName> {
+        self.0
+            .iter()
+            .flat_map(|w| &w.failed)
+            .filter(|f| f.fault == Fault::Trigger && clash(&f.error))
+            .filter_map(|f| Some(QualifiedName::new(f.error.schema()?, f.error.table()?)))
+            .filter(|t| t != table)
+            .collect()
+    }
+}
+
+/// Whether `e` is that another row holds the key already.
+fn clash(e: &DbError) -> bool {
+    [SqlState::UNIQUE_VIOLATION, SqlState::EXCLUSION_VIOLATION].contains(e.code())
 }
 
 /// Rows of a table left out of what's written after the up, for one thing
@@ -111,54 +167,38 @@ pub(crate) struct Left {
     pub(crate) by: Option<String>,
     /// The triggers, and why they couldn't be turned off to tell.
     unknown: Option<String>,
-    /// How many, of how many, when inserted and when updated.
-    inserts: Option<(usize, usize)>,
-    updates: Option<(usize, usize)>,
-    /// Whether the chain's own trigger and constraint refuse them, as
-    /// before the migration.
-    same: bool,
+    /// How many, of how many, by [`Kind`].
+    counts: [Option<(usize, usize)>; 3],
+    /// The same of every row a trigger or an error refused before the
+    /// migration, when the table was there.
+    before: Option<[(usize, usize); 3]>,
 }
 
 impl Left {
-    fn count(&self, kind: Kind) -> Option<(usize, usize)> {
-        match kind {
-            Kind::Insert => self.inserts,
-            Kind::Update => self.updates,
-        }
-    }
-
     /// The line the run prints, with what a hand-written migration's adds.
     pub(crate) fn note(&self, own: &str) -> String {
         let table = &self.table;
-        let rows = |(n, all): (usize, usize)| {
-            format!("{n} of the {all} rows made up for {table} left out when")
+        let some = || {
+            KINDS
+                .into_iter()
+                .filter(|k| self.counts[*k as usize].is_some())
         };
-        let mut out = match (self.inserts, self.updates) {
-            (Some(i), Some(u)) if i == u => {
-                format!("{} inserted and when updated after the up", rows(i))
-            }
-            (Some(i), Some(u)) => format!(
-                "{} inserted after the up, and {} of {} when updated",
-                rows(i),
-                u.0,
-                u.1
-            ),
-            (Some(i), None) => format!("{} inserted after the up", rows(i)),
-            (None, u) => format!("{} updated after the up", rows(u.unwrap_or_default())),
-        };
-        out.push_str(&format!(", refused by {}", self.what));
+        let of = |k: Kind, (n, all): (usize, usize)| format!("{n} of {all} when {}", k.done());
+        let counts: Vec<String> = some()
+            .map(|k| of(k, self.counts[k as usize].unwrap_or_default()))
+            .collect();
+        let mut out = format!(
+            "rows made up for {table} left out after the up, {}, refused by {}",
+            counts.join(" and "),
+            self.what
+        );
         if let Some(e) = &self.error {
             out.push_str(&format!(" ({e})"));
         }
         if let Some(by) = &self.by {
             out.push_str(&format!(", of what {by} makes of them or writes for them"));
         }
-        if self.same {
-            out.push_str(
-                ", as before this migration: a write like theirs fails, and nothing about such \
-                 rows was proven",
-            );
-        } else if self.by.is_some() || self.error.is_some() {
+        if self.by.is_some() || self.error.is_some() {
             out.push_str(
                 ": once this migration has run, a write like theirs fails, so check that it should",
             );
@@ -168,17 +208,19 @@ impl Left {
                  fails, so look for them first{own}"
             ));
         }
+        if let Some(before) = &self.before {
+            let was: Vec<String> = some().map(|k| of(k, before[k as usize])).collect();
+            out.push_str(&format!(
+                "; before this migration, its triggers or an error refused {}",
+                was.join(" and ")
+            ));
+        }
         if let Some(triggers) = &self.unknown {
             out.push_str(&format!(
                 "; whether {triggers} or the row itself is why couldn't be told"
             ));
         }
-        let none = match (self.inserts, self.updates) {
-            (Some((n, all)), _) => n == all,
-            (None, Some((n, all))) => n == all && self.by.is_none() && self.error.is_none(),
-            (None, None) => false,
-        };
-        if none {
+        if self.counts[0].is_some_and(|(n, all)| n == all) {
             out.push_str(&none_left(table, 0));
         }
         out
@@ -194,33 +236,15 @@ pub(crate) fn way(on_purpose: bool, update: bool) -> String {
         .to_owned();
     if on_purpose {
         out.push_str(if update {
-            "; if the trigger is there to refuse every update, let one that changes nothing \
-             through, with WHEN (OLD.* IS DISTINCT FROM NEW.*) on the trigger"
+            "; if it's there to refuse every update, give the update a trigger of its own, AFTER \
+             UPDATE, FOR EACH ROW WHEN (OLD::text IS DISTINCT FROM NEW::text), so that one that \
+             changes nothing goes through, and leave any other event to the one it has"
         } else {
-            "; to refuse every insert on purpose, revoke INSERT from the roles that write, in \
+            "; if it's there to refuse every insert, revoke INSERT from the roles that write, in \
              place of the trigger"
         });
     }
     out
-}
-
-/// Runs `sql` in the transaction `client` is in, its deferred checks too,
-/// and takes it back: why it's refused, if it is.
-async fn trial(client: &Client, sql: &str) -> Result<Option<Box<DbError>>> {
-    let ran = client
-        .batch_execute(&format!("SAVEPOINT morm_trial; {sql}; {CHECK_NOW}"))
-        .await;
-    let why = match ran {
-        Ok(()) => None,
-        Err(e) => match e.as_db_error() {
-            Some(d) => Some(Box::new(d.clone())),
-            None => return Err(Error::Postgres(Box::new(e))),
-        },
-    };
-    client
-        .batch_execute("ROLLBACK TO SAVEPOINT morm_trial; RELEASE SAVEPOINT morm_trial")
-        .await?;
-    Ok(why)
 }
 
 /// What a database's tables refuse and fire, `now`, and the constraints it
@@ -230,368 +254,308 @@ struct Rules<'k> {
     now: &'k Guards,
 }
 
+/// A write that was refused, before what refused it is known.
+struct Refused {
+    table: QualifiedName,
+    kind: Kind,
+    sql: String,
+    error: Box<DbError>,
+}
+
 impl Rules<'_> {
-    /// What refused `sql`, a write to `table`, with `error`.
+    /// What refused each of `refused`, in the transaction `client` is in,
+    /// whose rows are in.
+    async fn blame(
+        &self,
+        client: &Client,
+        refused: Vec<Refused>,
+    ) -> Result<Vec<(Refused, Failed)>> {
+        if refused.is_empty() {
+            return Ok(Vec::new());
+        }
+        client.batch_execute("SAVEPOINT morm_blame").await?;
+        let found = async {
+            let unable = self.now.triggers.silence(client).await?;
+            let mut out = Vec::new();
+            for r in refused {
+                let failed = self.failed(client, &r, unable.as_ref()).await?;
+                out.push((r, failed));
+            }
+            Ok(out)
+        }
+        .await;
+        client
+            .batch_execute("ROLLBACK TO SAVEPOINT morm_blame; RELEASE SAVEPOINT morm_blame")
+            .await?;
+        found
+    }
+
+    /// What refused `r`, with every trigger off, or `unable` saying why
+    /// they aren't.
     async fn failed(
         &self,
         client: &Client,
-        table: &QualifiedName,
-        sql: &str,
-        error: Box<DbError>,
+        r: &Refused,
+        unable: Option<&String>,
     ) -> Result<Failed> {
-        let why = refusal(&error, self.was, &self.now.constraints);
-        let raised = self.now.triggers.raised(&error);
-        let (fault, unable) = if raised.is_none() && !self.now.triggers.tables.contains_key(table) {
-            (plain(why.as_ref().map(|w| w.added)), None)
-        } else {
-            client.batch_execute("SAVEPOINT morm_fault").await?;
-            let fault = self.fault(client, sql, &error).await;
-            client
-                .batch_execute("ROLLBACK TO SAVEPOINT morm_fault; RELEASE SAVEPOINT morm_fault")
-                .await?;
-            fault?
+        let why = refusal(&r.error, self.was, &self.now.constraints);
+        let raised = self.now.triggers.raised(&r.error);
+        let added = why.as_ref().is_some_and(|w| w.added);
+        let otherwise = match (&why, raised) {
+            (_, Some(_)) => Fault::Trigger,
+            (Some(_), None) => Fault::Itself(added),
+            (None, None) => Fault::Other,
         };
-        let what = match (&why, raised) {
-            (Some(why), _) => why.what.clone(),
-            (None, Some(f)) => format!("an error in the trigger function {f}"),
-            (None, None) => "an error".to_owned(),
+        let watched = raised.is_some() || self.now.triggers.tables.contains_key(&r.table);
+        let fault = match (watched, unable, otherwise) {
+            (false, ..) | (_, Some(_), Fault::Trigger) => otherwise,
+            (_, Some(_), _) => Fault::Unknown,
+            (_, None, _) => {
+                client.batch_execute("SAVEPOINT morm_fault").await?;
+                let fault = self.alone(client, r, otherwise).await;
+                client
+                    .batch_execute("ROLLBACK TO SAVEPOINT morm_fault; RELEASE SAVEPOINT morm_fault")
+                    .await?;
+                fault?
+            }
         };
         Ok(Failed {
+            what: match (&why, raised) {
+                (Some(why), _) => why.what.clone(),
+                (None, Some(f)) => format!("an error in the trigger function {f}"),
+                (None, None) => "an error".to_owned(),
+            },
+            added,
+            error: r.error.clone(),
+            unable: unable.filter(|_| fault == Fault::Unknown).cloned(),
             fault,
-            what,
-            added: why.is_some_and(|w| w.added),
-            error,
-            unable,
         })
     }
 
-    /// [`Rules::failed`]'s fault, leaving every trigger off. A row that goes
-    /// in only with a trigger's help is refused by another constraint
-    /// without it: those are dropped one by one, until the row goes in or
-    /// the same one refuses it.
-    async fn fault(
-        &self,
-        client: &Client,
-        sql: &str,
-        error: &DbError,
-    ) -> Result<(Fault, Option<String>)> {
+    /// [`Rules::failed`]'s fault, with every trigger off. A row that goes in
+    /// only with a trigger's help is refused by another constraint without
+    /// it: those are dropped one by one, until the row goes in or the same
+    /// one refuses it.
+    async fn alone(&self, client: &Client, r: &Refused, otherwise: Fault) -> Result<Fault> {
         let constraints = &self.now.constraints;
-        let why = refusal(error, self.was, constraints);
-        let raised = self.now.triggers.raised(error).is_some();
-        let otherwise = if raised {
-            Fault::Trigger
-        } else {
-            plain(why.as_ref().map(|w| w.added))
-        };
-        if let Some(e) = self.now.triggers.silence(client).await? {
-            return Ok(match otherwise {
-                Fault::Itself(_) | Fault::Other => (Fault::Unknown, Some(e)),
-                known => (known, None),
-            });
-        }
+        let why = refusal(&r.error, self.was, constraints);
         for _ in 0..50 {
-            let Some(e) = trial(client, sql).await? else {
-                return Ok((Fault::Trigger, None));
+            let Err(e) = trial(client, &r.sql).await? else {
+                return Ok(Fault::Trigger);
             };
             let Some(alone) = refusal(&e, self.was, constraints) else {
-                return Ok((otherwise, None));
+                break;
             };
             if alone.added || why.as_ref() == Some(&alone) {
-                return Ok((Fault::Itself(alone.added), None));
+                return Ok(Fault::Itself(alone.added));
             }
             let Some((table, drop)) = constraints.unbind(&e) else {
-                return Ok((otherwise, None));
+                break;
             };
             let owner = constraints.owners.get(&table).map_or("", String::as_str);
             if as_owner(client, owner, &drop).await?.is_some() {
-                return Ok((otherwise, None));
+                break;
             }
         }
-        Ok((otherwise, None))
+        Ok(otherwise)
     }
 
-    /// Updates each row `table` holds, and takes each back.
-    async fn updates(
+    /// Updates each row `table` holds, to what it holds or, for
+    /// [`Kind::Change`], to what the next one that differs holds, and takes
+    /// each back. Those refused go to `refused`.
+    async fn update(
         &self,
         client: &Client,
         schema: &Schema,
         table: &QualifiedName,
+        kind: Kind,
+        refused: &mut Vec<Refused>,
     ) -> Result<Way> {
-        let Some(sql) = schema
-            .tables
-            .get(table)
-            .and_then(|t| proof::update(table, t))
-        else {
+        let Some(t) = schema.tables.get(table) else {
             return Ok(Way::default());
         };
+        let on = proof::qualified(table);
+        let keys = self.now.constraints.keys(table);
+        let free: Vec<String> = t
+            .columns
+            .iter()
+            .filter(|(n, c)| c.generated.is_none() && c.identity.is_none() && !keys.contains(*n))
+            .map(|(n, _)| proof::quote(n))
+            .collect();
+        let free = free.join(", ");
         // An up may have written any number of its own.
-        let rows = client
+        let rows: Vec<(u32, String, String)> = client
             .query(
                 &format!(
-                    "SELECT tableoid, ctid::text FROM {} ORDER BY tableoid, ctid LIMIT 1000",
-                    proof::qualified(table)
+                    "SELECT tableoid, ctid::text, pg_catalog.md5(ROW({free})::text) FROM {on} \
+                     ORDER BY tableoid, ctid LIMIT 1000"
                 ),
                 &[],
             )
-            .await?;
-        let mut way = Way {
-            all: rows.len(),
-            failed: Vec::new(),
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect();
+        let at = |(part, at, _): &(u32, String, String)| {
+            format!("tableoid = {part}::pg_catalog.oid AND ctid = '{at}'")
         };
-        if trial(client, &sql).await?.is_none() {
-            return Ok(way);
-        }
-        for r in rows {
-            let (part, at): (u32, String) = (r.get(0), r.get(1));
-            let sql = format!("{sql} WHERE tableoid = {part}::pg_catalog.oid AND ctid = '{at}'");
-            if let Some(e) = trial(client, &sql).await? {
-                way.failed.push(self.failed(client, table, &sql, e).await?);
+        let each: Vec<String> = if kind == Kind::Change {
+            let next = |i: usize| {
+                let later = rows[i + 1..].iter().chain(&rows[..i]);
+                later.into_iter().find(|n| n.2 != rows[i].2)
+            };
+            (0..rows.len())
+                .filter_map(|i| {
+                    let (this, next) = (at(&rows[i]), at(next(i)?));
+                    Some(format!(
+                        "UPDATE {on} SET ({free}) = (SELECT {free} FROM {on} WHERE {next}) \
+                         WHERE {this}"
+                    ))
+                })
+                .collect()
+        } else {
+            let Some(sql) = proof::update(table, t) else {
+                return Ok(Way::default());
+            };
+            // All at once first, which is nearly always enough.
+            if trial(client, &sql).await?.is_ok() {
+                return Ok(Way {
+                    all: rows.len(),
+                    ..Way::default()
+                });
+            }
+            let each = rows.iter().map(|r| format!("{sql} WHERE {}", at(r)));
+            each.collect()
+        };
+        let mut way = Way {
+            all: each.len(),
+            ..Way::default()
+        };
+        for sql in each {
+            match trial(client, &sql).await? {
+                // A trigger may drop an update that changes nothing.
+                Ok(n) => way.dropped += usize::from(n == 0 && kind == Kind::Change),
+                Err(error) => refused.push(Refused {
+                    table: table.clone(),
+                    kind,
+                    sql,
+                    error,
+                }),
             }
         }
         Ok(way)
     }
 
-    /// Row `i`'s refusal by a constraint the migration adds beside the rows
-    /// `rest`, when they all go in with every trigger and rule off: what a
-    /// trigger made of them meets there, such as two names with one slug.
-    async fn beside(
-        &self,
-        client: &Client,
-        rows: &[Row],
-        rest: &[usize],
-        i: usize,
-    ) -> Result<Option<Failed>> {
-        let sql = &rows[i].sql;
-        let refused = async |quiet: bool| -> Result<Option<Box<DbError>>> {
-            client.batch_execute("BEGIN").await?;
-            let tried = async {
-                if quiet && self.now.triggers.silence(client).await?.is_some() {
-                    return Ok(None);
-                }
-                proof::place(client, rows, rest, true).await?;
-                trial(client, sql).await
-            }
-            .await;
-            client.batch_execute("ROLLBACK").await?;
-            tried
-        };
-        let Some(error) = refused(false).await? else {
-            return Ok(None);
-        };
-        let why = refusal(&error, self.was, &self.now.constraints).filter(|w| w.added);
-        let Some(why) = why else {
-            return Ok(None);
-        };
-        if refused(true).await?.is_some() {
-            return Ok(None);
-        }
-        Ok(Some(Failed {
-            fault: Fault::Trigger,
-            what: why.what,
-            added: true,
-            error,
-            unable: None,
-        }))
-    }
-
-    /// Puts the rows `order` names in, each with its checks made at once, or
-    /// all of them with the checks left to the end: those refused.
-    async fn put_in(
-        &self,
-        client: &Client,
-        rows: &[Row],
-        order: &[usize],
-        together: bool,
-    ) -> Result<BTreeMap<usize, Box<DbError>>> {
-        let refused = proof::place(client, rows, order, !together).await?;
-        if together
-            && let Some(e) = proof::in_savepoint(client, CHECK_NOW).await?
-            && let Some(e) = e.as_db_error()
-        {
-            return Ok(order.iter().map(|i| (*i, Box::new(e.clone()))).collect());
-        }
-        Ok(refused.into_iter().map(|(i, r)| (i, r.last)).collect())
-    }
-
-    /// The tables with a trigger that may have a part in what's refused
-    /// when every row of every table is written once: those with a row an
-    /// update fails on, and with one an insert of which fails otherwise than
-    /// by a constraint that refuses it with every trigger off too.
-    async fn suspects(
+    /// Puts the rows `order` names in, then updates and changes those of
+    /// each table in `tables`, and takes everything back: what came of each
+    /// of those tables, and of any other that refuses a row for no
+    /// constraint.
+    async fn round(
         &self,
         client: &Client,
         schema: &Schema,
         rows: &[Row],
-    ) -> Result<BTreeSet<QualifiedName>> {
-        let watched = &self.now.triggers.tables;
-        let mut out = BTreeSet::new();
+        order: &[usize],
+        tables: &BTreeSet<QualifiedName>,
+    ) -> Result<BTreeMap<QualifiedName, Outcome>> {
         client.batch_execute("BEGIN").await?;
-        let looked = async {
-            let order: Vec<usize> = (0..rows.len()).collect();
-            let refused = proof::place(client, rows, &order, true).await?;
-            for table in watched.keys() {
-                let all = schema
-                    .tables
-                    .get(table)
-                    .and_then(|t| proof::update(table, t));
-                if let Some(sql) = all
-                    && trial(client, &sql).await?.is_some()
-                {
-                    out.insert(table.clone());
-                }
-            }
-            let may = self.now.triggers.silence(client).await?.is_none();
-            for (i, r) in &refused {
-                let table = &rows[*i].table;
-                if !watched.contains_key(table) || out.contains(table) {
+        let tried = async {
+            let placed = proof::place(client, rows, order).await?;
+            let odd = placed
+                .refused
+                .iter()
+                .filter(|(_, e)| !proof::integrity(Some(e.code())))
+                .map(|(i, _)| &rows[*i].table);
+            let mut out: BTreeMap<QualifiedName, Outcome> = tables
+                .iter()
+                .chain(odd)
+                .map(|t| (t.clone(), Outcome::default()))
+                .collect();
+            let mut refused = Vec::new();
+            for i in order {
+                let Some(o) = out.get_mut(&rows[*i].table) else {
                     continue;
-                }
-                let why = |e: &DbError| refusal(e, self.was, &self.now.constraints);
-                let first = why(&r.first);
-                let alone = match &first {
-                    Some(f) if may && !f.added => trial(client, &rows[*i].sql).await?,
-                    _ => None,
                 };
-                if alone.and_then(|e| why(&e)).is_none_or(|a| Some(a) != first) {
-                    out.insert(table.clone());
+                o.0[0].all += 1;
+                o.0[0].dropped += usize::from(placed.dropped.contains(i));
+                refused.extend(placed.refused.get(i).map(|error| Refused {
+                    table: rows[*i].table.clone(),
+                    kind: Kind::Insert,
+                    sql: rows[*i].sql.clone(),
+                    error: error.clone(),
+                }));
+            }
+            for (table, o) in &mut out {
+                for kind in [Kind::Update, Kind::Change] {
+                    o.0[kind as usize] = self
+                        .update(client, schema, table, kind, &mut refused)
+                        .await?;
                 }
             }
-            Ok::<_, Error>(())
+            for (r, f) in self.blame(client, refused).await? {
+                if let Some(o) = out.get_mut(&r.table) {
+                    o.0[r.kind as usize].failed.push(f);
+                }
+            }
+            Ok(out)
         }
         .await;
         client.batch_execute("ROLLBACK").await?;
-        looked?;
-        Ok(out)
+        tried
     }
 
-    /// Writes the rows of `table` among `rows`, in every way the module's
-    /// description gives, and takes them back.
-    async fn outcome(
+    /// What came of writing the rows of `tables`, each in the rounds the
+    /// module's description gives. `say` is told of each round past the
+    /// first.
+    async fn outcomes(
         &self,
         client: &Client,
         schema: &Schema,
         rows: &[Row],
-        table: &QualifiedName,
-    ) -> Result<Outcome> {
-        let (mine, others): (Vec<usize>, Vec<usize>) =
-            (0..rows.len()).partition(|i| rows[*i].table == *table);
-        // Each way to put them in, and whether every check waits for the
-        // last one.
-        let mut ways = vec![([&others[..], &mine].concat(), false)];
-        let mut apart: BTreeSet<QualifiedName> = BTreeSet::new();
-        let mut went: BTreeSet<usize> = BTreeSet::new();
-        let mut best = (0, ways[0].clone());
-        let mut updates: Option<Way> = None;
-        let mut at = 0;
-        while let Some((order, together)) = ways.get(at).cloned() {
-            client.batch_execute("BEGIN").await?;
-            let tried = async {
-                let refused = self.put_in(client, rows, &order, together).await?;
-                let way = self.updates(client, schema, table).await?;
-                Ok::<_, Error>((refused, way))
+        tables: &BTreeSet<QualifiedName>,
+        say: Option<&Progress>,
+    ) -> Result<BTreeMap<QualifiedName, Outcome>> {
+        let all: Vec<usize> = (0..rows.len()).collect();
+        let mut out = self.round(client, schema, rows, &all, tables).await?;
+        for (table, best) in &mut out {
+            let only = BTreeSet::from([table.clone()]);
+            let again = async |order: Vec<usize>| -> Result<Outcome> {
+                if let Some(say) = say {
+                    say(&format!(
+                        "trying the rows made up for {table} again, apart from other tables' \
+                         rows that may be why its triggers refuse them"
+                    ));
+                }
+                let mut o = self.round(client, schema, rows, &order, &only).await?;
+                Ok(o.remove(table).unwrap_or_default())
+            };
+            let passed = |o: &Outcome| o.0.iter().map(Way::passed).sum::<usize>();
+            let mut apart = BTreeSet::new();
+            loop {
+                let more = best.taken(table);
+                if more.is_subset(&apart) {
+                    break;
+                }
+                apart.extend(more);
+                let order = all.iter().filter(|i| !apart.contains(&rows[**i].table));
+                let o = again(order.copied().collect()).await?;
+                if passed(&o) <= passed(best) {
+                    break;
+                }
+                *best = o;
             }
-            .await;
-            client.batch_execute("ROLLBACK").await?;
-            let (refused, way) = tried?;
-            let here: BTreeSet<usize> = mine
-                .iter()
-                .filter(|i| !refused.contains_key(i))
-                .copied()
-                .collect();
-            if here.len() > best.0 {
-                best = (here.len(), (order, together));
-            }
-            went.extend(here);
-            if updates
-                .as_ref()
-                .is_none_or(|u| u.all == 0 || way.all > 0 && way.passed() > u.passed())
-            {
-                updates = Some(way);
-            }
-            if went.len() == mine.len() && updates.as_ref().is_some_and(|u| u.failed.is_empty()) {
-                break;
-            }
-            if at == 0 {
-                ways.push(([&mine[..], &others].concat(), false));
-                if self.now.constraints.deferrable {
-                    ways.push(([&others[..], &mine].concat(), true));
+            let inserts = best.way(Kind::Insert);
+            if inserts.passed() == 0 && inserts.refused() > 0 {
+                let (mine, others): (Vec<usize>, Vec<usize>) =
+                    all.iter().partition(|i| rows[**i].table == *table);
+                let o = again([mine, others].concat()).await?;
+                if passed(&o) > passed(best) {
+                    *best = o;
                 }
             }
-            for e in mine.iter().filter_map(|i| refused.get(i)) {
-                let (Some(s), Some(t)) = (e.schema(), e.table()) else {
-                    continue;
-                };
-                let on = QualifiedName::new(s, t);
-                if on != *table && apart.insert(on.clone()) {
-                    let rest = others.iter().filter(|i| rows[**i].table != on);
-                    ways.push((rest.chain(&mine).copied().collect(), false));
-                }
-            }
-            at += 1;
         }
-        let mut inserts = Way {
-            all: mine.len(),
-            failed: Vec::new(),
-        };
-        // One still out may only have met another of the table's rows, which
-        // took its key: it goes before them. One that only then goes in, and
-        // that a constraint the migration adds keeps out beside them for
-        // what a trigger makes of it, is left out all the same.
-        let (order, together) = best.1;
-        let late: Vec<usize> = mine.iter().filter(|i| !went.contains(i)).copied().collect();
-        for i in late {
-            let mut ahead: Vec<usize> = order.iter().filter(|o| **o != i).copied().collect();
-            let place = ahead
-                .iter()
-                .position(|o| rows[*o].table == *table)
-                .unwrap_or(ahead.len());
-            ahead.insert(place, i);
-            client.batch_execute("BEGIN").await?;
-            let tried = self.put_in(client, rows, &ahead, together).await;
-            client.batch_execute("ROLLBACK").await?;
-            if tried?.contains_key(&i) {
-                continue;
-            }
-            went.insert(i);
-            if !together {
-                let rest: Vec<usize> = order.iter().filter(|o| **o != i).copied().collect();
-                let beside = self.beside(client, rows, &rest, i).await?;
-                inserts.failed.extend(beside);
-            }
-        }
-        if went.len() < mine.len() {
-            let first: Vec<usize> = order
-                .iter()
-                .filter(|i| rows[**i].table != *table)
-                .copied()
-                .collect();
-            client.batch_execute("BEGIN").await?;
-            let tried = async {
-                proof::place(client, rows, &first, true).await?;
-                for i in mine.iter().filter(|i| !went.contains(i)) {
-                    let sql = &rows[*i].sql;
-                    if let Some(e) = trial(client, sql).await? {
-                        let failed = self.failed(client, table, sql, e).await?;
-                        inserts.failed.push(failed);
-                    }
-                }
-                Ok::<_, Error>(())
-            }
-            .await;
-            client.batch_execute("ROLLBACK").await?;
-            tried?;
-        }
-        Ok(Outcome {
-            inserts,
-            updates: updates.unwrap_or_default(),
-        })
+        Ok(out)
     }
-}
-
-/// The fault of a constraint, when there's one and `added` says whether the
-/// migration adds it, that no trigger has a part in.
-fn plain(added: Option<bool>) -> Fault {
-    added.map_or(Fault::Other, Fault::Itself)
 }
 
 impl Ground<'_> {
@@ -606,16 +570,17 @@ impl Ground<'_> {
         fill: &proof::Fill<'_>,
     ) -> Result<Vec<String>> {
         made.writes.clear();
+        made.unseen.clear();
         // Each column's values are checked before a transaction, which a
         // value its type refuses would abort.
         let rows = proof::rows(client, schema, fill, &[]).await;
         proof::past_made_up(client).await?;
-        let watched = Ground::watched(client).await?;
+        let watched = !crate::rows::Triggers::read(client).await?.none();
         client.batch_execute("BEGIN").await?;
-        let first = first(client, schema, &rows).await;
+        let first = first(client, schema, &rows, watched).await;
         client.batch_execute("ROLLBACK").await?;
-        let (stuck, mut odd) = first?;
-        if !watched && stuck.is_empty() && odd.is_empty() {
+        let (stuck, odd) = first?;
+        if !watched && stuck.is_empty() && !odd {
             return Ok(Vec::new());
         }
         let Some(known) = self.ends().await? else {
@@ -628,123 +593,107 @@ impl Ground<'_> {
             was: &known.before.constraints,
             now: &known.after,
         };
+        // Updates of the rows that came through the up come first, and
+        // aren't counted again with those inserted after it.
         let mut found: Vec<(QualifiedName, Kind, Way)> = Vec::new();
         client.batch_execute("BEGIN").await?;
         let tried = async {
             for table in stuck {
-                let way = rules.updates(client, schema, &table).await?;
+                let mut refused = Vec::new();
+                let mut way = rules
+                    .update(client, schema, &table, Kind::Update, &mut refused)
+                    .await?;
+                let blamed = rules.blame(client, refused).await?;
+                way.failed = blamed.into_iter().map(|(_, f)| f).collect();
                 found.push((table, Kind::Update, way));
             }
-            Ok::<_, Error>(())
+            Ok::<_, crate::error::Error>(())
         }
         .await;
         client.batch_execute("ROLLBACK").await?;
         tried?;
+        let say = self.progress.clone();
+        let say = say.as_ref();
         if let Some(ended) = &self.ended {
             let client = ended.session().client();
             proof::past_made_up(client).await?;
-            odd.extend(rules.suspects(client, schema, &rows).await?);
-            for table in odd {
-                let o = rules.outcome(client, schema, &rows, &table).await?;
-                found.push((table.clone(), Kind::Insert, o.inserts));
-                found.push((table, Kind::Update, o.updates));
+            let on = known.after.triggers.tables.keys();
+            let tables = on.filter(|t| schema.tables.contains_key(*t)).cloned();
+            let outcomes = rules
+                .outcomes(client, schema, &rows, &tables.collect(), say)
+                .await?;
+            for (table, Outcome(ways)) in outcomes {
+                found.extend(
+                    KINDS
+                        .into_iter()
+                        .zip(ways)
+                        .map(|(k, w)| (table.clone(), k, w)),
+                );
             }
         }
-        let mut before: BTreeMap<QualifiedName, Option<Outcome>> = BTreeMap::new();
+        // The same writes before the migration, to the tables it had.
+        let asked: BTreeMap<QualifiedName, QualifiedName> = found
+            .iter()
+            .filter(|(_, kind, way)| way.dropped > 0 || !way.failed.iter().all(|f| kind.skips(f)))
+            .filter_map(|(table, ..)| {
+                let oid = known.after.constraints.tables.get(table)?;
+                let was = known.before.constraints.name(*oid)?;
+                Some((table.clone(), was.clone()))
+            })
+            .collect();
+        let mut before = BTreeMap::new();
+        if !asked.is_empty() {
+            let client = self.bench(&known).await?.session().client();
+            let rules = Rules {
+                was: &known.before.constraints,
+                now: &known.before,
+            };
+            proof::past_made_up(client).await?;
+            let tables = asked.values().cloned().collect();
+            before = rules
+                .outcomes(client, &known.was, made.rows(), &tables, say)
+                .await?;
+        }
+        let was = |table: &QualifiedName| asked.get(table).and_then(|t| before.get(t));
         let mut refusals = Vec::new();
-        for (table, kind, way) in found {
-            if way.failed.iter().all(|f| skipped(kind, f.fault)) {
-                continue;
-            }
-            if !before.contains_key(&table) {
-                let was = self.before(&known, made, &table).await?;
-                before.insert(table.clone(), was);
-            }
-            let was = before.get(&table).and_then(Option::as_ref);
-            let refused = judge(&table, kind, &way, was, &known);
+        for (table, kind, way) in &found {
+            let refused = judge(table, *kind, way, was(table), &known);
             if let Some(refusal) = refused {
                 if !refusals.contains(&refusal) {
                     refusals.push(refusal);
                 }
                 continue;
             }
-            // Updates of the rows that came through the up come first, and
-            // aren't counted again with those inserted after it.
-            let counted: BTreeSet<String> = made
-                .writes
-                .iter()
-                .filter(|l| l.table == table && l.count(kind).is_some())
-                .map(|l| l.what.clone())
-                .collect();
-            for f in way.failed.iter() {
-                if skipped(kind, f.fault) || counted.contains(&f.what) {
-                    continue;
-                }
-                let met = was.is_some_and(|was| was.met(f.error.code().code()));
-                leave(&mut made.writes, &table, kind, way.all, f, met, &known);
-            }
+            made.leave(table, *kind, way, was(table), &known);
         }
         Ok(refusals)
-    }
-
-    /// Whether `client`'s database has a trigger or a rule someone wrote.
-    async fn watched(client: &Client) -> Result<bool> {
-        Ok(!crate::rows::Triggers::read(client).await?.none())
-    }
-
-    /// What came of the same writes before the migration, to the table it
-    /// leaves as `table`; `None` for one it makes.
-    async fn before(
-        &mut self,
-        known: &Known,
-        made: &MadeUp,
-        table: &QualifiedName,
-    ) -> Result<Option<Outcome>> {
-        let oid = known.after.constraints.tables.get(table);
-        let Some(was) = oid.and_then(|o| known.before.constraints.name(*o)) else {
-            return Ok(None);
-        };
-        let client = self.bench(known).await?.session().client();
-        let rules = Rules {
-            was: &known.before.constraints,
-            now: &known.before,
-        };
-        proof::past_made_up(client).await?;
-        let outcome = rules.outcome(client, &known.was, made.rows(), was).await?;
-        Ok(Some(outcome))
     }
 }
 
 /// A quick look at every table in the transaction `client` is in: those
-/// with a row an update of them all fails on, and those an insert into fails
-/// on something other than a constraint.
+/// with a row an update of them all fails on, and, when nothing is
+/// `watched`, whether an insert fails on something other than a constraint.
 async fn first(
     client: &Client,
     schema: &Schema,
     rows: &[Row],
-) -> Result<(Vec<QualifiedName>, BTreeSet<QualifiedName>)> {
+    watched: bool,
+) -> Result<(Vec<QualifiedName>, bool)> {
     let mut stuck = Vec::new();
     for (name, table) in &schema.tables {
         if let Some(sql) = proof::update(name, table)
-            && trial(client, &sql).await?.is_some()
+            && trial(client, &sql).await?.is_err()
         {
             stuck.push(name.clone());
         }
     }
+    if watched {
+        return Ok((stuck, false));
+    }
     let order: Vec<usize> = (0..rows.len()).collect();
-    let odd = proof::place(client, rows, &order, true)
-        .await?
-        .into_iter()
-        .filter(|(_, r)| !proof::integrity(Some(r.last.code())))
-        .map(|(i, _)| rows[i].table.clone())
-        .collect();
+    let refused = proof::place(client, rows, &order).await?.refused;
+    let odd = refused.values().any(|e| !proof::integrity(Some(e.code())));
     Ok((stuck, odd))
-}
-
-/// Whether a refusal says nothing: an insert a constraint refuses itself,
-/// such as a second row with one key, or one the up's own run named.
-fn skipped(kind: Kind, fault: Fault) -> bool {
-    kind == Kind::Insert && matches!(fault, Fault::Itself(_))
 }
 
 /// The proof's failure, when what came of the writes to `table` is one:
@@ -757,31 +706,28 @@ fn judge(
     was: Option<&Outcome>,
     known: &Known,
 ) -> Option<String> {
-    let doing = match kind {
-        Kind::Insert => format!("inserting a row into {table}"),
-        Kind::Update => format!("updating {table}'s rows"),
+    let (doing, written) = match kind {
+        Kind::Insert => (format!("inserting a row into {table}"), "inserted into"),
+        Kind::Update => (format!("updating {table}'s rows"), "updated in"),
+        Kind::Change => return None,
     };
     let fails = |f: &Failed| format!("{doing} after the up failed: {}", error_text(&f.error));
     let of = |kinds: &[Fault]| way.failed.iter().find(|f| kinds.contains(&f.fault));
     if way.passed() == 0 {
+        // One made to refuse a kind of write raises the error itself.
+        let own = way.failed.iter().all(|f| deliberate(&f.error));
         let (took, could) = match was {
             Some(was) => (
-                was.way(kind).passed() > 0,
+                was.way(kind).passed() > 0 && (OWN_ERROR_FAILS || !own),
                 "though some could before this migration",
             ),
-            // One made to refuse a kind of write raises the error itself.
-            None => (
-                !way.failed.iter().all(|f| deliberate(&f.error)),
-                "which this migration makes",
-            ),
+            None => (!own, "which this migration makes"),
         };
-        let written = match kind {
-            Kind::Insert => "inserted into",
-            Kind::Update => "updated in",
-        };
+        let triggers = known.after.triggers.on(table);
         if took && let Some(f) = of(&[Fault::Trigger]) {
-            let triggers = known.after.triggers.on(table);
-            let (why, or) = if proof::integrity(Some(f.error.code())) && !deliberate(&f.error) {
+            let on_purpose = deliberate(&f.error);
+            let held = proof::integrity(Some(f.error.code())) && !on_purpose;
+            let (why, or) = if held {
                 (
                     format!(
                         "{} refuses what {triggers} makes of each row or writes for it",
@@ -792,23 +738,36 @@ fn judge(
             } else {
                 (format!("{triggers} fails on each"), "")
             };
-            return Some(format!(
+            let mut out = format!(
                 "{}; no row the proof made up can be {written} {table}, {could}: {why}; {}{or}",
                 fails(f),
                 way_of(kind, &f.error)
-            ));
+            );
+            if known.after.triggers.settings {
+                out.push_str(
+                    "; the proof sets no setting of yours, so a function that reads one needs \
+                     current_setting('...', true) and a value for when that's NULL or empty",
+                );
+            }
+            if on_purpose {
+                out.push_str(
+                    "; those are the rows the proof made up, and not every row there is: a \
+                     trigger that's right to refuse them all is refused too, since nothing shows \
+                     that it takes any",
+                );
+            }
+            return Some(out);
         }
         if took
             && was.is_some()
             && let Some(f) = of(&[Fault::Unknown])
         {
             return Some(format!(
-                "{}; no row the proof made up can be {written} {table}, {could}, and whether {} is \
-                 why couldn't be told, since the scratch role may not turn it off ({}): give the \
-                 role what it lacks, or set one that has it, such as a superuser of a scratch \
-                 server of your own, and run makemigrations again",
+                "{}; no row the proof made up can be {written} {table}, {could}, and whether \
+                 {triggers} is why couldn't be told, since the scratch role may not turn it off \
+                 ({}): give the role what it lacks, or set one that has it, such as a superuser \
+                 of a scratch server of your own, and run makemigrations again",
                 fails(f),
-                known.after.triggers.on(table),
                 f.unable.as_deref().unwrap_or_default()
             ));
         }
@@ -819,7 +778,7 @@ fn judge(
     // Nothing explains it: new, unless the same was refused before.
     let own = match kind {
         Kind::Insert => of(&[Fault::Other]),
-        Kind::Update => of(&[Fault::Other, Fault::Itself(false)]),
+        _ => of(&[Fault::Other, Fault::Itself(false)]),
     }?;
     was.is_some_and(|was| !was.met(own.error.code().code()))
         .then(|| fails(own))
@@ -829,51 +788,88 @@ fn way_of(kind: Kind, e: &DbError) -> String {
     way(deliberate(e), kind == Kind::Update)
 }
 
-/// Adds `f`, a write of one of `all` rows to `table`, to what's left out;
-/// `met` when its error was there before the migration.
-fn leave(
-    left: &mut Vec<Left>,
-    table: &QualifiedName,
-    kind: Kind,
-    all: usize,
-    f: &Failed,
-    met: bool,
-    known: &Known,
-) {
-    let at = left
-        .iter()
-        .position(|l| l.table == *table && l.what == f.what)
-        .unwrap_or_else(|| {
-            let constraint = f.what.starts_with("the ");
-            left.push(Left {
-                table: table.clone(),
-                what: f.what.clone(),
-                error: (!constraint).then(|| error_text(&f.error)),
-                by: None,
-                unknown: None,
-                inserts: None,
-                updates: None,
-                same: met
-                    && !f.added
-                    && known.before.triggers.bodies == known.after.triggers.bodies,
-            });
-            left.len() - 1
-        });
-    let l = &mut left[at];
-    let triggers = known.after.triggers.on(table);
-    match f.fault {
-        Fault::Trigger if l.error.is_none() => l.by = Some(triggers),
-        Fault::Unknown => {
-            l.unknown = Some(match &f.unable {
-                Some(e) => format!("{triggers}, which the scratch role may not turn off ({e}),"),
-                None => triggers,
-            });
+impl MadeUp {
+    /// Adds what of `way`, writes to `table`, was left out, and what of them
+    /// shows nothing.
+    fn leave(
+        &mut self,
+        table: &QualifiedName,
+        kind: Kind,
+        way: &Way,
+        was: Option<&Outcome>,
+        known: &Known,
+    ) {
+        let triggers = known.after.triggers.on(table);
+        let at = kind as usize;
+        let counted: BTreeSet<String> = self
+            .writes
+            .iter()
+            .filter(|l| l.table == *table && l.counts[at].is_some())
+            .map(|l| l.what.clone())
+            .collect();
+        for f in &way.failed {
+            if kind.skips(f) || counted.contains(&f.what) {
+                continue;
+            }
+            let place = self
+                .writes
+                .iter()
+                .position(|l| l.table == *table && l.what == f.what)
+                .unwrap_or_else(|| {
+                    let constraint = f.what.starts_with("the ");
+                    self.writes.push(Left {
+                        table: table.clone(),
+                        what: f.what.clone(),
+                        error: (!constraint).then(|| error_text(&f.error)),
+                        by: None,
+                        unknown: None,
+                        counts: [None; 3],
+                        before: was
+                            .filter(|_| !f.added)
+                            .map(|o| KINDS.map(|k| (o.way(k).refused(), o.way(k).all))),
+                    });
+                    self.writes.len() - 1
+                });
+            let l = &mut self.writes[place];
+            match &f.unable {
+                _ if f.fault == Fault::Trigger && l.error.is_none() => {
+                    l.by = Some(triggers.clone());
+                }
+                Some(e) => {
+                    l.unknown = Some(format!(
+                        "{triggers}, which the scratch role may not turn off ({e}),"
+                    ));
+                }
+                None => {}
+            }
+            l.counts[at].get_or_insert((0, way.all)).0 += 1;
         }
-        _ => {}
+        if way.dropped > 0 {
+            let before = was.map_or(String::new(), |o| {
+                let w = o.way(kind);
+                format!(" (before this migration, {} of {})", w.dropped, w.all)
+            });
+            self.unseen.push((
+                table.clone(),
+                format!(
+                    "{} of the {} rows made up for {table} weren't written when {} after the \
+                     up{before}, and nothing said so: {triggers} drops such a write, as one that \
+                     returns NULL before it does, so check that it should",
+                    way.dropped,
+                    way.all,
+                    kind.done()
+                ),
+            ));
+        }
+        let quiet = way.failed.iter().all(|f| kind.skips(f));
+        if kind == Kind::Insert && way.passed() == 0 && quiet {
+            self.unseen.push((
+                table.clone(),
+                format!(
+                    "no row made up for {table} could be inserted after the up, with the \
+                     constraints it has, so nothing about what {triggers} does then was proven"
+                ),
+            ));
+        }
     }
-    let count = match kind {
-        Kind::Insert => &mut l.inserts,
-        Kind::Update => &mut l.updates,
-    };
-    count.get_or_insert((0, all)).0 += 1;
 }
