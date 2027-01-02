@@ -472,7 +472,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-129 Decisions; 0 read, 129 in text.
+130 Decisions; 0 read, 130 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -598,6 +598,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: PR #49's fixes (2027-01-02) (IDs here: R-0981, T-0311)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (names the step)
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: R-0716)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: R-0716, R-0718, R-0982, R-0983, R-1245, R-1246, R-1262, R-1289)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -606,7 +607,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-35 Decisions; 0 read, 35 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -642,6 +643,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (IDs here: R-1309)
 - in text: Step 15's focused check 5 (2027-01-02) (names the step)
+- in text: Step 15's fix 5 (2027-01-02) (names the step)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
@@ -1343,7 +1345,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-107 Decisions; 3 read, 104 in text.
+108 Decisions; 3 read, 105 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -1451,6 +1453,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's focused check 5 (2026-12-23) (IDs here: R-1306)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-1306)
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-1253)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: R-1253)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
