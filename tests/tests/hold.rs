@@ -18,9 +18,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt as _;
 use morm::{Conn, Db, Error, Held, Query, RowSink};
 use morm_core::warn::Capture;
 use morm_tests::session;
+use morm_tests::wait::{self, Gate, HANG};
 use morm_tests::{connect, endpoints, restart_server, simple_rows};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio_postgres::{Client, Row};
@@ -165,28 +167,24 @@ async fn alive(admin: &Client, pid: i32) -> bool {
         == "1"
 }
 
-/// Waits up to `limit` for backend `pid` to be gone from the server and
-/// advisory lock `key` to be free.
-async fn gone(admin: &Client, pid: i32, key: i64, limit: Duration) {
-    let start = Instant::now();
-    loop {
-        let held = one(
-            admin,
-            &format!(
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = {key} \
+/// Waits for backend `pid` to be gone from the server and advisory lock
+/// `key` to be free: nothing but the hold's end makes that so.
+async fn gone(admin: &Client, pid: i32, key: i64) {
+    wait::until(
+        &format!("backend {pid} and its lock {key} gone"),
+        async || {
+            let held = one(
+                admin,
+                &format!(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = {key} \
                  AND granted"
-            ),
-        )
-        .await;
-        if !alive(admin, pid).await && held == "0" {
-            return;
-        }
-        assert!(
-            start.elapsed() < limit,
-            "backend {pid} or its lock {key} still there after {limit:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+                ),
+            )
+            .await;
+            held == "0" && !alive(admin, pid).await
+        },
+    )
+    .await;
 }
 
 /// Takes a hold that holds advisory lock `key`: its backend pid.
@@ -214,7 +212,6 @@ async fn a_held_connection_is_released_on_every_exit_path() {
     let mut s = scene().await;
     let db = s.db("max = 8\n").await;
     let admin = connect().await;
-    let release_now = Duration::from_secs(5);
 
     // db.release(held)
     let held = db.hold().await.unwrap();
@@ -222,13 +219,13 @@ async fn a_held_connection_is_released_on_every_exit_path() {
     assert_eq!(db.pool_stats().holds.len(), 1);
     db.release(held).await;
     assert!(db.pool_stats().holds.is_empty());
-    gone(&admin, pid, 1201, release_now).await;
+    gone(&admin, pid, 1201).await;
 
     // held.release()
     let held = db.hold().await.unwrap();
     let pid = holding_lock(&held, 1202).await;
     held.release().await;
-    gone(&admin, pid, 1202, release_now).await;
+    gone(&admin, pid, 1202).await;
 
     // Forgotten: dropped at the end of its scope.
     let pid = {
@@ -236,7 +233,7 @@ async fn a_held_connection_is_released_on_every_exit_path() {
         holding_lock(&held, 1203).await
     };
     assert!(db.pool_stats().holds.is_empty());
-    gone(&admin, pid, 1203, release_now).await;
+    gone(&admin, pid, 1203).await;
 
     // An early return through `?`.
     let mut pid = 0;
@@ -245,7 +242,7 @@ async fn a_held_connection_is_released_on_every_exit_path() {
     };
     assert_eq!(e.code().unwrap().code(), "22012");
     assert!(db.pool_stats().holds.is_empty());
-    gone(&admin, pid, 1204, release_now).await;
+    gone(&admin, pid, 1204).await;
 
     // A panic in a task, with panic = "unwind".
     let db = std::sync::Arc::new(db);
@@ -261,7 +258,7 @@ async fn a_held_connection_is_released_on_every_exit_path() {
     let pid = rx.await.unwrap();
     assert!(task.await.unwrap_err().is_panic());
     assert!(db.pool_stats().holds.is_empty());
-    gone(&admin, pid, 1205, release_now).await;
+    gone(&admin, pid, 1205).await;
 
     // A task cancelled while a statement runs on its hold: a cancel request
     // stops the statement, and the connection closes.
@@ -271,25 +268,14 @@ async fn a_held_connection_is_released_on_every_exit_path() {
         async move {
             let held = db.hold().await.unwrap();
             tx.send(holding_lock(&held, 1206).await).unwrap();
-            exec(&held, "SELECT pg_sleep(60)").await.unwrap();
+            exec(&held, "SELECT pg_sleep(600)").await.unwrap();
         }
     });
     let pid = rx.await.unwrap();
-    // Until the statement is running.
-    let start = Instant::now();
-    while one(
-        &admin,
-        &format!("SELECT count(*) FROM pg_stat_activity WHERE pid = {pid} AND state = 'active'"),
-    )
-    .await
-        != "1"
-    {
-        assert!(start.elapsed() < release_now, "the sleep never started");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait::sleeping(&admin, "SELECT pg_sleep(600)").await;
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    gone(&admin, pid, 1206, release_now).await;
+    gone(&admin, pid, 1206).await;
     assert!(db.pool_stats().holds.is_empty());
 }
 
@@ -312,13 +298,12 @@ async fn a_released_connection_is_closed_never_reused_and_its_slot_is_free_at_on
     exec(&held, "SELECT pg_advisory_lock(1210)").await.unwrap();
     // Holds count against max: with one held and one busy with a statement,
     // the pool is full.
-    let sleeping = session::rows(&db, "SELECT pg_sleep(1.5)");
+    let gate = Gate::new(connect().await);
+    gate.close().await;
+    let gated = format!("SELECT 1 FROM {}", Gate::WAIT);
+    let busy = session::rows(&db, &gated);
     let checks = async {
-        let start = Instant::now();
-        while db.pool_stats().size < 2 {
-            assert!(start.elapsed() < Duration::from_secs(5));
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        gate.reached(1).await;
         assert!(matches!(
             session::rows(&db, "SELECT 1").await,
             Err(Error::PoolBusy)
@@ -326,28 +311,26 @@ async fn a_released_connection_is_closed_never_reused_and_its_slot_is_free_at_on
         assert_eq!(db.pool_stats().size, 2);
         held.release().await;
         // The slot is free at once: the pool has one connection less, and a
-        // checkout gets a new one without waiting.
+        // checkout gets a new one, while the other is still busy, so it can
+        // only be the released one's slot.
         assert_eq!(db.pool_stats().size, 1);
-        let start = Instant::now();
         let next = pooled_pid(&db).await;
-        assert!(start.elapsed() < Duration::from_millis(250));
         assert_ne!(next, held_pid);
+        gate.open().await;
     };
-    let (slept, ()) = tokio::join!(sleeping, checks);
-    slept.unwrap();
-    gone(&admin, held_pid, 1210, Duration::from_secs(5)).await;
+    let (ran, ()) = tokio::join!(busy, checks);
+    ran.unwrap();
+    gone(&admin, held_pid, 1210).await;
     // Never reused: no connection the pool hands out is that session, and
     // none carries its state: two statements at once, on both connections.
-    let rows = futures_util::future::join_all((0..2).map(|_| {
-        session::rows(
-            &db,
-            "SELECT pg_backend_pid(), current_setting('work_mem'), \
-             (SELECT count(*) FROM pg_listening_channels()), \
-             to_regclass('pg_temp.held_scratch')::text FROM pg_sleep(0.2)",
-        )
-    }))
-    .await;
-    for rows in rows {
+    let state = format!(
+        "SELECT pg_backend_pid(), current_setting('work_mem'), \
+         (SELECT count(*) FROM pg_listening_channels()), \
+         to_regclass('pg_temp.held_scratch')::text FROM {}",
+        Gate::WAIT
+    );
+    let both = futures_util::future::join_all((0..2).map(|_| session::rows(&db, &state)));
+    for rows in gate.together(2, both).await {
         let row = &rows.unwrap()[0];
         assert_ne!(row.get::<_, i32>(0), held_pid);
         assert_ne!(row.get::<_, String>(1), "7MB");
@@ -387,10 +370,8 @@ async fn max_holds_caps_holds_at_a_quarter_of_max_by_default() {
     let db = s.db("max = 8\n").await;
     let a = db.hold().await.unwrap();
     let b = db.hold_options().hold().await.unwrap();
-    let start = Instant::now();
-    assert!(matches!(db.hold().await, Err(Error::PoolBusy)));
     assert!(
-        start.elapsed() < Duration::from_millis(500),
+        matches!(db.hold().now_or_never(), Some(Err(Error::PoolBusy))),
         "refused at once, not after a wait"
     );
     // Queries still get connections.
@@ -432,11 +413,7 @@ async fn a_lost_held_connection_returns_connection_lost_and_frees_its_slot() {
     let held = db.hold().await.unwrap();
     let first = pid(&held).await;
     let size = db.pool_stats().size;
-    one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
-    while alive(&admin, first).await {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait::end_backend(&admin, first).await;
     let Err(Error::ConnectionLost { recovery_conflict }) = exec(&held, "SELECT 1").await else {
         panic!("the next use of a terminated hold is ConnectionLost");
     };
@@ -463,7 +440,7 @@ async fn a_lost_held_connection_returns_connection_lost_and_frees_its_slot() {
     let start = Instant::now();
     while let Err(e) = exec(&held, "SELECT 1").await {
         assert!(
-            start.elapsed() < Duration::from_secs(60),
+            start.elapsed() < HANG,
             "no new session after the restart: {e}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -499,11 +476,7 @@ async fn on_connect_and_listen_are_applied_again_after_a_lost_connection() {
     let channels = "(SELECT string_agg(c, ',' ORDER BY c) FROM pg_listening_channels() c)";
     assert_eq!(text(&held, channels).await, "Order \"Events\",orders");
     let first = pid(&held).await;
-    one(&admin, &format!("SELECT pg_terminate_backend({first})")).await;
-    while alive(&admin, first).await {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait::end_backend(&admin, first).await;
     assert!(matches!(
         exec(&held, "SELECT 1").await,
         Err(Error::ConnectionLost { .. })
@@ -532,25 +505,33 @@ async fn on_connect_and_listen_are_applied_again_after_a_lost_connection() {
 #[tokio::test]
 async fn pool_stats_lists_each_hold_with_its_age_and_where_it_was_made_and_old_ones_warn() {
     let mut s = scene().await;
-    let db = s.db("max = 8\nhold_warn_after = \"150ms\"\n").await;
+    let db = s.db("max = 8\nhold_warn_after = \"3h\"\n").await;
     let capture = Capture::start();
     let (first, line) = (db.hold().await.unwrap(), line!());
     tokio::time::sleep(Duration::from_millis(30)).await;
+    let before_second = Instant::now();
     let (second, second_line) = (db.hold_options().hold().await.unwrap(), line!());
     let holds = db.pool_stats().holds;
     assert_eq!(holds.len(), 2);
     // Oldest first, each with the file and line that took it.
     assert!(holds[0].age > holds[1].age);
-    assert!(holds[1].age < Duration::from_millis(150));
+    assert!(holds[1].age <= before_second.elapsed());
     assert_eq!(
         (holds[0].created_at.file(), holds[0].created_at.line()),
         (file!(), line)
     );
     assert_eq!(holds[1].created_at.line(), second_line);
     second.release().await;
-    // Past hold_warn_after: one warning, naming where it was taken. It only
-    // warns: the hold still works.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // On tokio's clock, moved: nothing before hold_warn_after, which isn't
+    // its default of an hour here. Past it, one warning, naming where it was
+    // taken, and none for the one released before. It only warns: the hold
+    // still works.
+    wait::pass(Duration::from_hours(2)).await;
+    pid(&first).await;
+    let early = capture.finish();
+    assert!(early.is_empty(), "{early:?}");
+    let capture = Capture::start();
+    wait::pass(Duration::from_hours(2)).await;
     pid(&first).await;
     let warnings = capture.finish();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
@@ -654,7 +635,7 @@ async fn a_crashed_process_s_hold_is_ended_by_the_server_and_its_locks_released(
         }
         let status = child.wait().unwrap();
         assert!(!status.success(), "{how}: {status}");
-        gone(&admin, pid, key, Duration::from_secs(10)).await;
+        gone(&admin, pid, key).await;
     }
 }
 
@@ -732,12 +713,12 @@ async fn several_processes_share_one_budget_through_processes() {
 #[tokio::test]
 async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
     let mut s = scene().await;
-    let db = s.db("max = 4\nshutdown_timeout = \"300ms\"\n").await;
+    let db = s.db("max = 4\nshutdown_timeout = \"1h\"\n").await;
     let admin = connect().await;
-    // A hold released during the wait: close returns once it's back. The
-    // release frees the slot at once, then waits for the server to close
-    // the connection, so the time taken is when the release starts (fix
-    // round 3, S14-22).
+    // A hold released during the wait: close returns once it's back, far from
+    // the end of shutdown_timeout. The release frees the slot at once, then
+    // waits for the server to close the connection, so the time taken is when
+    // the release starts (fix round 3, S14-22).
     let held = db.hold().await.unwrap();
     let (released, close) = tokio::join!(
         async {
@@ -747,7 +728,9 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
             at
         },
         async {
-            db.close().await;
+            tokio::time::timeout(HANG, db.close())
+                .await
+                .expect("close returns once the hold is back");
             Instant::now()
         }
     );
@@ -766,7 +749,7 @@ async fn close_stops_checkouts_waits_for_holds_then_closes_every_connection() {
     let start = Instant::now();
     db.close().await;
     assert!(start.elapsed() >= Duration::from_millis(300));
-    gone(&admin, pid, 1230, Duration::from_secs(5)).await;
+    gone(&admin, pid, 1230).await;
     assert!(matches!(
         exec(&held, "SELECT 1").await,
         Err(Error::ConnectionLost { .. })
@@ -799,11 +782,7 @@ async fn hold_with_work_mem(db: &Db) -> Held {
 /// returns `ConnectionLost`.
 async fn lose(admin: &Client, held: &Held) {
     let pid = pid(held).await;
-    one(admin, &format!("SELECT pg_terminate_backend({pid})")).await;
-    while alive(admin, pid).await {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    wait::end_backend(admin, pid).await;
     assert!(matches!(
         exec(held, "SELECT 1").await,
         Err(Error::ConnectionLost { .. })
@@ -815,19 +794,17 @@ async fn lose(admin: &Client, held: &Held) {
 /// `work_mem`, a `LISTEN`, the server keepalive or user timeout a hold over
 /// TCP sets, or a failed transaction.
 async fn pool_is_clean(db: &Db, n: usize, context: &str) {
-    // n statements at once, each holding its connection a while, so every
-    // connection the pool has runs one.
-    let all = futures_util::future::join_all((0..n).map(|_| {
-        session::rows(
-            db,
-            "SELECT current_setting('work_mem'), \
-             (SELECT count(*) FROM pg_listening_channels())::int, \
-             current_setting('tcp_keepalives_idle'), \
-             current_setting('tcp_user_timeout') FROM pg_sleep(0.2)",
-        )
-    }))
-    .await;
-    for rows in all {
+    // n statements at once, each holding its connection until all are there,
+    // so every connection the pool has runs one.
+    let state = format!(
+        "SELECT current_setting('work_mem'), \
+         (SELECT count(*) FROM pg_listening_channels())::int, \
+         current_setting('tcp_keepalives_idle'), \
+         current_setting('tcp_user_timeout') FROM {}",
+        Gate::WAIT
+    );
+    let all = futures_util::future::join_all((0..n).map(|_| session::rows(db, &state)));
+    for rows in Gate::new(connect().await).together(n, all).await {
         let rows = rows.unwrap_or_else(|e| panic!("{context}: {e}"));
         let row = &rows[0];
         assert_ne!(
@@ -1021,11 +998,11 @@ async fn a_connection_taken_for_a_hold_never_goes_back_to_the_pool() {
 // ---------------------------------------------------------------------------
 // Reading notifications (owner decision, review 1's question 1 (a)).
 
-/// The next notification, within 5 s.
+/// The next notification or error; fails instead of hanging.
 async fn next(held: &Held) -> morm::Result<morm::Notification> {
-    tokio::time::timeout(Duration::from_secs(5), held.notification())
+    tokio::time::timeout(HANG, held.notification())
         .await
-        .expect("a notification or an error within 5 s")
+        .expect("a notification or an error")
 }
 
 // covers: R-1303, R-0699, R-0689
@@ -1086,14 +1063,17 @@ async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_
             recovery_conflict: false
         })
     ));
-    let (got, ()) = tokio::join!(next(&held), async {
+    let got = tokio::select! {
+        got = next(&held) => got,
         // Until the new session listens, a notification is lost; keep
         // sending until one arrives.
-        for _ in 0..100 {
-            simple_rows(&admin, "NOTIFY \"Order \"\"Events\"\"\", 'again'").await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
+        () = async {
+            loop {
+                simple_rows(&admin, "NOTIFY \"Order \"\"Events\"\"\", 'again'").await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } => unreachable!("it sends until the select ends"),
+    };
     assert_eq!(got.unwrap().payload, "again");
     // The listener's ConnectionLost isn't the other uses': the next one is
     // told too (review 3's S12-14).
@@ -1102,11 +1082,9 @@ async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_
         Err(Error::ConnectionLost { .. })
     ));
     assert_ne!(pid(&held).await, first);
-    // Drain the rest of the burst.
-    while tokio::time::timeout(Duration::from_millis(100), held.notification())
-        .await
-        .is_ok()
-    {}
+    // Drain the rest of the burst, up to one sent after all of it.
+    simple_rows(&admin, "NOTIFY orders, 'drained'").await;
+    while next(&held).await.unwrap().payload != "drained" {}
 
     // Lost and reconnected by another use first: the listener still gets
     // ConnectionLost once, then what the new session receives.
@@ -1146,10 +1124,7 @@ async fn a_hold_reads_the_notifications_on_its_channels_and_learns_when_it_lost_
     // db.close() ends a hold still open: a waiting listener gets
     // ConnectionLost, and its next call PoolClosed, which ends its loop.
     db.close().await;
-    tokio::time::timeout(Duration::from_secs(5), listener)
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(HANG, listener).await.unwrap().unwrap();
     assert!(matches!(next(&held).await, Err(Error::PoolClosed)));
 }
 
@@ -1475,56 +1450,57 @@ async fn a_hold_whose_on_connect_abandons_a_statement_never_puts_the_pool_over_m
     ));
     let db = Db::connect().await.unwrap();
     let admin = connect().await;
-    let held = db
+    let sql = "SELECT pg_sleep(600)";
+    let running = std::sync::Arc::new(tokio::sync::Notify::new());
+    let abandon = std::sync::Arc::clone(&running);
+    let hold = db
         .hold_options()
-        .on_connect(|held| {
+        .on_connect(move |held| {
+            let abandon = std::sync::Arc::clone(&abandon);
             Box::pin(async move {
-                // Cut off: the statement still runs on the server.
-                let _ = tokio::time::timeout(
-                    Duration::from_millis(50),
-                    exec(held, "SELECT pg_sleep(3)"),
-                )
-                .await;
+                // Cut off once it runs: it goes on running on the server.
+                wait::dropped_once(exec(held, sql), abandon.notified()).await;
                 Ok(())
             })
         })
-        .hold()
-        .await
-        .unwrap();
+        .hold();
+    let (held, ()) = tokio::join!(hold, async {
+        wait::sleeping(&admin, sql).await;
+        running.notify_one();
+    });
+    let held = held.unwrap();
     held.release().await;
-    // Two checkouts at once, the app's backends counted all the while.
+    // Two checkouts at once, the app's backends counted all the while, and
+    // once more after.
+    let gate = Gate::new(connect().await);
+    let gated = format!("SELECT pg_backend_pid() FROM {}", Gate::WAIT);
+    let both = futures_util::future::join_all((0..2).map(|_| session::rows(&db, &gated)));
     let count = format!("SELECT count(*) FROM pg_stat_activity WHERE application_name = '{app}'");
-    let start = Instant::now();
-    let (most, ()) = tokio::join!(
-        async {
-            let mut most = 0_u32;
-            while start.elapsed() < Duration::from_millis(1500) {
-                most = most.max(one(&admin, &count).await.parse().unwrap());
-                tokio::time::sleep(Duration::from_millis(5)).await;
+    let mut most = 0_u32;
+    {
+        let mut two = std::pin::pin!(gate.together(2, both));
+        loop {
+            most = most.max(one(&admin, &count).await.parse().unwrap());
+            if let Ok(rows) = tokio::time::timeout(Duration::from_millis(5), &mut two).await {
+                for r in rows {
+                    r.unwrap();
+                }
+                break;
             }
-            most
-        },
-        async {
-            // Two statements at once, each holding its connection 300 ms.
-            let (a, b) = tokio::join!(
-                session::rows(&db, "SELECT pg_backend_pid() FROM pg_sleep(0.3)"),
-                session::rows(&db, "SELECT pg_backend_pid() FROM pg_sleep(0.3)")
-            );
-            a.unwrap();
-            b.unwrap();
         }
-    );
+    }
+    most = most.max(one(&admin, &count).await.parse().unwrap());
     assert!(most <= 2, "{most} backends on a pool of max = 2");
-    // The abandoned statement was cancelled, not left to run its 3 s.
-    assert!(start.elapsed() < Duration::from_secs(3));
-    assert_eq!(
+    // The abandoned statement was cancelled, not left to run its 600 s.
+    wait::until("the abandoned statement ended", async || {
         one(
             &admin,
-            "SELECT count(*) FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(3)'"
+            &format!("SELECT count(*) FROM pg_stat_activity WHERE query = '{sql}'"),
         )
-        .await,
-        "0"
-    );
+        .await
+            == "0"
+    })
+    .await;
 }
 
 // ---------------------------------------------------------------------------
@@ -1571,20 +1547,11 @@ async fn server_notices_are_logged_at_info_from_pooled_and_held_connections() {
         "WARNING: morm notice from the pool",
         "NOTICE: morm notice from a hold",
     ] {
-        let start = Instant::now();
-        while !LOGGED
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .any(|l| l == want)
-        {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "{want} not logged"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait::until(&format!("{want} logged"), async || {
+            let logged = LOGGED.0.lock().unwrap_or_else(|e| e.into_inner());
+            logged.iter().any(|l| l == want)
+        })
+        .await;
     }
     held.release().await;
 }

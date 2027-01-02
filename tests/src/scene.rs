@@ -12,6 +12,9 @@ use crate::{connect, connect_to, endpoints, simple_rows};
 
 static SERIAL: Mutex<()> = Mutex::const_new(());
 
+/// The `application_name` of [`Scene::client`]'s connections.
+pub const PLAIN: &str = "morm-tests-plain";
+
 /// One test's database and its `morm.toml`.
 pub struct Scene {
     _serial: MutexGuard<'static, ()>,
@@ -84,11 +87,12 @@ impl Scene {
         Db::connect().await.unwrap()
     }
 
-    /// A plain client on this database, for setup and checks.
+    /// A plain client on this database, for setup and checks. It names
+    /// itself [`PLAIN`], so a count of server processes can leave it out.
     pub async fn client(&self) -> Client {
         let e = endpoints();
         connect_to(&format!(
-            "host={} port={} user={} dbname={}",
+            "host={} port={} user={} dbname={} application_name={PLAIN}",
             e.socket.0.display(),
             e.socket.1,
             e.user,

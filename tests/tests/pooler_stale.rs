@@ -15,6 +15,7 @@ use morm::__private::StaleClock;
 use morm::convert::Free;
 use morm::{Cache, Db, Error};
 use morm_tests::session::{self, last_ms, stop_clock, window_ends};
+use morm_tests::wait::log_so_far;
 use morm_tests::{connect_to, simple_rows, target};
 use tokio::sync::Mutex;
 use tokio_postgres::Client;
@@ -338,31 +339,6 @@ async fn reconnect() {
             start.elapsed() < std::time::Duration::from_secs(30),
             "PgBouncer answers again after RECONNECT"
         );
-    }
-}
-
-/// Postgres's log, once it holds everything logged so far: `docker logs`
-/// shows a line a moment after Postgres wrote it, so this logs a line of its
-/// own and reads the log until that line is there.
-async fn log_so_far(direct: &Client) -> String {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let line = format!(
-        "p14 log mark {}-{} ends",
-        std::process::id(),
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
-    simple_rows(direct, &format!("DO $$ BEGIN RAISE LOG '{line}'; END $$")).await;
-    let start = std::time::Instant::now();
-    loop {
-        let log = morm_tests::server_log();
-        if log.contains(&line) {
-            return log;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "the server's log never showed {line:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
