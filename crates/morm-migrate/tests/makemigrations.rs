@@ -3874,6 +3874,19 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                     CREATE CONSTRAINT TRIGGER g AFTER INSERT ON item DEFERRABLE INITIALLY DEFERRED \
                     FOR EACH ROW EXECUTE FUNCTION f();";
     let refuse_all = "RAISE EXCEPTION 'append only';";
+    // One function guards `item` against one event and `line` against
+    // another, and `line` follows `item`'s key.
+    let guarded = |item: &str, line: &str, more: &str| {
+        format!(
+            "CREATE TABLE line (id bigint PRIMARY KEY, item bigint NOT NULL REFERENCES item \
+             ON UPDATE CASCADE ON DELETE CASCADE) {more}; \
+             CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN {refuse_all} END $$; \
+             CREATE TRIGGER r BEFORE {item} ON item FOR EACH ROW EXECUTE FUNCTION f(); \
+             CREATE TRIGGER r BEFORE {line} ON line FOR EACH ROW EXECUTE FUNCTION f();"
+        )
+    };
+    const PARTED: &str = "PARTITION BY RANGE (id); CREATE TABLE line_all PARTITION OF line DEFAULT";
     let typo = "NEW.updatd_at := now();";
     let cases: Vec<(&str, String, By, Want)> = vec![
         // Check 4's faults, that stop every write to `item`.
@@ -4392,7 +4405,8 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             ]),
         ),
         // Another table's trigger that runs the same function isn't named
-        // (S32-67), nor is one on no table the line is about.
+        // (S32-67), nor is one the error doesn't show, as a write through a
+        // view fires.
         (
             "raises-in-up-shared",
             format!(
@@ -4409,9 +4423,9 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
         (
             "raises-in-up-elsewhere",
             format!(
-                "CREATE TABLE pay (id bigint PRIMARY KEY); {} \
+                "CREATE TABLE pay (id bigint PRIMARY KEY); CREATE VIEW pays AS SELECT id FROM pay; {} \
                  CREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
-                 $$ BEGIN INSERT INTO pay VALUES (1000); RETURN NEW; END $$; \
+                 $$ BEGIN INSERT INTO pays VALUES (1000); RETURN NEW; END $$; \
                  CREATE TRIGGER h BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION h();",
                 trigger("BEFORE INSERT", refuse_all).replace("ON item", "ON pay")
             ),
@@ -4422,6 +4436,102 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                  public.item holds a row: change the trigger, which isn't on public.item itself, \
                  or, if the migration may do what it stops, turn it off for that statement, in the \
                  same `tx` step; none is left",
+            ]),
+        ),
+        // A write to another table fired it: a key's `CASCADE`, or a
+        // trigger's own statement, though `item` has one on the same
+        // function (S32-72).
+        (
+            "raises-in-up-cascade",
+            guarded("DELETE", "UPDATE", ""),
+            hand("UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-delete",
+            guarded("UPDATE", "DELETE", ""),
+            hand("DELETE FROM item;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-partition",
+            guarded("DELETE", "UPDATE", PARTED),
+            hand("UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-part",
+            guarded("DELETE", "UPDATE", PARTED).replace("UPDATE ON line", "UPDATE ON line_all"),
+            hand("UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line_all DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line_all ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-copy",
+            guarded(
+                "DELETE",
+                "UPDATE",
+                &format!(
+                    "{PARTED}; ALTER TABLE line DROP CONSTRAINT line_item_fkey; ALTER TABLE \
+                     line_all ADD FOREIGN KEY (item) REFERENCES item ON UPDATE CASCADE"
+                ),
+            ),
+            hand(
+                "UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;",
+                "",
+            ),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        // The last write is the one that counts.
+        (
+            "raises-in-up-cascade-twice",
+            format!(
+                "{} CREATE TABLE sub (id bigint PRIMARY KEY, line bigint NOT NULL \
+                 REFERENCES line ON DELETE CASCADE); \
+                 CREATE TRIGGER r BEFORE DELETE ON sub FOR EACH ROW EXECUTE FUNCTION f(); \
+                 CREATE SCHEMA s; CREATE TABLE s.sub (id bigint PRIMARY KEY); \
+                 CREATE TRIGGER r BEFORE DELETE ON s.sub FOR EACH ROW EXECUTE FUNCTION f();",
+                guarded("UPDATE", "UPDATE", "")
+            ),
+            hand("DELETE FROM item;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.sub DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.sub ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-inner",
+            format!(
+                "{} CREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN WITH n AS (SELECT 1) UPDATE line SET id = id; RETURN NEW; END $$; \
+                 CREATE TRIGGER h BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION h();",
+                guarded("DELETE", "UPDATE", "")
+            ),
+            hand("UPDATE item SET name = name;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
             ]),
         ),
         // A partition's copy goes off with its parent's (S32-71).

@@ -382,6 +382,11 @@ impl Triggers {
     /// The function of one of them that `e` was raised in, as the error's
     /// context names it.
     pub(crate) fn raised(&self, e: &DbError) -> Option<&str> {
+        self.raised_at(e).map(|(_, f)| f)
+    }
+
+    /// [`Triggers::raised`], with where the context names it.
+    fn raised_at(&self, e: &DbError) -> Option<(usize, &str)> {
         let at = e.where_()?;
         self.functions
             .keys()
@@ -393,7 +398,6 @@ impl Triggers {
                 Some((found.0, f.as_str()))
             })
             .min()
-            .map(|(_, f)| f)
     }
 
     /// Those a write to `table` fires, as a message names them.
@@ -615,7 +619,7 @@ pub(crate) struct MadeUp {
     /// Each row a constraint the migration adds refuses, with what it is.
     refused: BTreeMap<usize, String>,
     /// Of those, by table, each that an error a trigger raises itself
-    /// refuses, with the table's own triggers that may have.
+    /// refuses, with the triggers that may have.
     raised: BTreeMap<(QualifiedName, String), BTreeSet<Switch>>,
     /// Each table that gets no rows, with the columns its down can't give
     /// their values back.
@@ -729,8 +733,7 @@ impl MadeUp {
                     .filter_map(|w| self.raised.get(&(table.clone(), (*w).to_owned())))
                     .collect();
                 let then = if refused.len() == had && raised.len() == whats.len() {
-                    // One that a write to another table fired, as a key's
-                    // `CASCADE` does, isn't among the table's.
+                    // None where another table's can't be told from the error.
                     let (which, how) = if raised.iter().any(|s| s.is_empty()) {
                         (format!(", which isn't on {table} itself"), String::new())
                     } else {
@@ -857,17 +860,41 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    /// The triggers on `table`, or on one it's a partition of, that run the
-    /// function `e` was raised in, or `None` when it wasn't in one.
+    /// The triggers that run the function `e` was raised in, or `None` when
+    /// it wasn't in one: those on the table a statement inside the up wrote,
+    /// as a key's `CASCADE` does, when that fired it (S32-72), or those on
+    /// `table` or on one it's a partition of.
     fn switches(&self, e: &DbError, table: &QualifiedName) -> Option<BTreeSet<Switch>> {
         if refusal(e, &self.before.constraints, &self.after.constraints).is_some() {
             return None;
         }
         let of = |t: &Triggers| {
-            let within = t.within.get(table);
-            let all = t.functions.get(t.raised(e)?)?.iter();
-            let on = all.filter(|(own, _)| within.is_some_and(|w| w.contains(own)));
-            Some(on.map(|(_, s)| s.clone()).collect::<BTreeSet<_>>())
+            let (at, f) = t.raised_at(e)?;
+            let all = t.functions.get(f)?;
+            let on = |own: &QualifiedName, is: &dyn Fn(&QualifiedName) -> bool| {
+                let mut tables = t.within.iter();
+                tables.any(|(t, within)| is(t) && within.contains(own))
+            };
+            let inner = written(e.where_()?.get(at..)?);
+            let is = |t: &QualifiedName| {
+                let mut all = inner.iter();
+                all.any(|(s, n)| t.name == *n && s.as_ref().is_none_or(|s| t.schema == *s))
+            };
+            // A partition's own trigger too, when its parent is written.
+            let part = |own: &QualifiedName| {
+                let within = t.within.get(own);
+                within.is_some_and(|w| w.iter().any(&is))
+            };
+            let pick = |hit: &dyn Fn(&QualifiedName) -> bool| -> BTreeSet<Switch> {
+                let hits = all.iter().filter(|(own, _)| hit(own));
+                hits.map(|(_, s)| s.clone()).collect()
+            };
+            let inner = pick(&|own| on(own, &is) || part(own));
+            Some(if inner.is_empty() {
+                pick(&|own| on(own, &|t| t == table))
+            } else {
+                inner
+            })
         };
         let before = of(&self.before.triggers);
         if before.as_ref().is_some_and(|s| !s.is_empty()) {
@@ -875,6 +902,37 @@ impl Known {
         }
         of(&self.after.triggers).or(before)
     }
+}
+
+/// Each table, with its schema where that's given, that the statement an
+/// error's context names after `at`'s first line writes: the one that fired
+/// the trigger of that line, when it isn't the up's own.
+fn written(at: &str) -> Vec<(Option<String>, String)> {
+    let next = at.split_once('\n').and_then(|(_, n)| n.split_once('"'));
+    // Not the statements outside it, each on a line of its own.
+    let sql = next.and_then(|(_, sql)| sql.split("\"\n").next());
+    let t = crate::features::tokens(sql.unwrap_or_default());
+    let is = |i: usize, words: &[&str]| match t.get(i) {
+        Some(Token::Word(w)) => words.contains(&w.as_str()),
+        _ => false,
+    };
+    let name = |i: usize| match t.get(i) {
+        Some(Token::Word(w) | Token::Quoted(w)) => Some(w.clone()),
+        _ => None,
+    };
+    let writes = (0..t.len()).filter(|i| is(*i, &["update", "insert", "delete", "merge"]));
+    let tables = writes.filter_map(|i| {
+        let mut i = i + 1;
+        while is(i, &["from", "into", "only"]) {
+            i += 1;
+        }
+        let first = name(i)?;
+        if t.get(i + 1) == Some(&Token::Dot) {
+            return Some((Some(first), name(i + 2)?));
+        }
+        Some((None, first))
+    });
+    tables.collect()
 }
 
 /// What a constraint's refusal of made-up rows comes to.
