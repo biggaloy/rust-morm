@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
+use futures_util::SinkExt as _;
 use morm::convert::Free;
 use morm::{Cache, Conn, Db, Error, PgEnum, model};
 use morm_tests::binary::BOUND;
 use morm_tests::bouncer::{Held, Setup, direct, no_prepared};
 use morm_tests::proxy::Proxy;
 use morm_tests::session::{self, query};
-use morm_tests::simple_rows;
+use morm_tests::{connect_to, simple_rows};
 use tokio::sync::Mutex;
 use tokio_postgres::types::{FromSql, Type};
 use tokio_postgres::{Client, Row};
@@ -1002,6 +1003,74 @@ async fn a_result_with_no_rows_or_no_columns_is_right() {
             assert_eq!(changed.unwrap(), 1, "{}", setup.which);
         }
         db.close().await;
+    }
+    simple_rows(&d, CLEAR).await;
+}
+
+// A type made again between a prepare and the driver's lookup of it, as when
+// a migration swaps an enum: nothing has run, so the text is prepared again
+// and returns the new type. The driver's own error for it is "unexpected
+// message from server".
+// covers: R-1317, T-0353
+#[tokio::test]
+async fn a_type_gone_before_its_looked_up_is_prepared_again() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    for setup in setups() {
+        for cache in [Cache::Statement, Cache::None] {
+            simple_rows(&d, CLEAR).await;
+            let make = "CREATE TYPE p36_swapped AS ENUM ('a');
+                        CREATE TABLE p36_raw (id int8);
+                        CREATE FUNCTION p36_f() RETURNS p36_swapped LANGUAGE plpgsql
+                            AS 'BEGIN INSERT INTO p36_raw VALUES (1); RETURN ''a''; END'";
+            simple_rows(&d, make).await;
+            Held::renew(&setup.host, &setup.port).await;
+            let (proxy, db) = setup.proxied().await;
+            // No lock covers a function's result type.
+            let swap = "DROP FUNCTION p36_f(); DROP TYPE p36_swapped;
+                        CREATE TYPE p36_swapped AS ENUM ('b', 'a');
+                        CREATE FUNCTION p36_f() RETURNS p36_swapped LANGUAGE plpgsql
+                            AS 'BEGIN INSERT INTO p36_raw VALUES (1); RETURN ''a''; END'";
+            let call = raw(&db, "SELECT p36_f() AS v", cache);
+            let (seen, _) = proxy.preparing(call, simple_rows(&d, swap)).await;
+            let which = format!("{}, {cache:?}", setup.which);
+            let seen = seen.unwrap_or_else(|e| panic!("{which}: {e:?}"));
+            assert_eq!(seen, "v: p36_swapped a", "{which}");
+            assert_eq!(count(&d, "p36_raw").await, 1, "{which}");
+            db.close().await;
+        }
+    }
+    simple_rows(&d, CLEAR).await;
+}
+
+// Which answer is which run's is told by counting the `Sync`s sent and the
+// `ReadyForQuery`s that answer them, and `COPY FROM STDIN` is the one
+// statement that sends two and gets one.
+// covers: R-1317, T-0353
+#[tokio::test]
+async fn a_copy_gets_one_answer_for_its_two_syncs() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    for setup in setups() {
+        simple_rows(&d, CLEAR).await;
+        simple_rows(&d, "CREATE TABLE p36_raw (id int8)").await;
+        let proxy = Proxy::to(&setup.host, setup.port.parse().unwrap()).await;
+        let dsn = format!(
+            "host=127.0.0.1 port={} user=postgres dbname=postgres",
+            proxy.port
+        );
+        let client = connect_to(&dsn).await;
+        let copy = async {
+            let sink = client.copy_in("COPY p36_raw FROM STDIN").await.unwrap();
+            let mut sink = std::pin::pin!(sink);
+            sink.send(bytes::Bytes::from_static(b"7\n")).await.unwrap();
+            sink.finish().await.unwrap()
+        };
+        let ((rows, answers), sent, _) = proxy.messages(proxy.trips(copy)).await;
+        let syncs = sent.matches('S').count();
+        // The first of each is the prepare's.
+        assert_eq!((rows, syncs, answers), (1, 3, 2), "{}: {sent}", setup.which);
+        assert_eq!(count(&d, "p36_raw").await, 1);
     }
     simple_rows(&d, CLEAR).await;
 }
