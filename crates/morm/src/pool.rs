@@ -1480,6 +1480,15 @@ impl Entry {
     fn on(&self, server: ServerId) -> bool {
         self.server.is_none_or(|s| s == server)
     }
+
+    /// A starting pool's first connection has logged in, on `server`. It's on
+    /// no other, so a pool that waits for room on another looks again.
+    fn learned(&mut self, server: ServerId, budget: u32) {
+        self.budget = budget;
+        if self.server.replace(server).is_none() {
+            EXTRAS_BACK.notify_waiters();
+        }
+    }
 }
 
 /// Whether a pool that starts should wait before it opens its first
@@ -1706,12 +1715,7 @@ fn fit_or_wait(
     ));
     let mut shares = shares();
     let me = shares.iter_mut().find(|e| e.id == id).expect("starting");
-    me.budget = budget.per_process;
-    if me.server.is_none() {
-        me.server = Some(server.id);
-        // It's on no other server, so a pool that waits for room there may go on.
-        EXTRAS_BACK.notify_waiters();
-    }
+    me.learned(server.id, budget.per_process);
     // The others there. One that hasn't logged in yet may be elsewhere, and is
     // sized after this one if not; a closed one that never did goes soon.
     let others = |e: &&Entry| {
@@ -2240,6 +2244,31 @@ mod tests {
         assert!(warnings[0].starts_with("pool `a` max 4 lowered to 1"));
         assert!(warnings[1].starts_with("pool `b` max 4 lowered to 1"));
         assert!(warnings[2].starts_with("pool `b` keeps 1 connection over"));
+    }
+
+    // covers: R-0650
+    #[tokio::test]
+    async fn a_start_that_learns_its_server_wakes_the_pools_waiting_for_room() {
+        let mut entry = Entry {
+            server: None,
+            id: 0,
+            max: 1,
+            starting: true,
+            budget: 0,
+            extras: 0,
+            over: None,
+            closing: None,
+        };
+        let one = server(0x7e57_000b, false, 12).id;
+        let other = server(0x7e57_000c, false, 12).id;
+        assert!(entry.on(one) && entry.on(other));
+        let mut back = std::pin::pin!(EXTRAS_BACK.notified());
+        back.as_mut().enable();
+        entry.learned(one, 4);
+        let woken = tokio::time::timeout(Duration::from_secs(5), back).await;
+        assert!(woken.is_ok());
+        assert!(entry.on(one) && !entry.on(other));
+        assert_eq!(entry.budget, 4);
     }
 
     // covers: R-0650
