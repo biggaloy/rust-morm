@@ -612,7 +612,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-38 Decisions; 0 read, 38 in text.
+39 Decisions; 0 read, 39 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -651,6 +651,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's focused check 6 (2027-01-02) (names the step)
 - in text: The cached types fix built (2027-01-02) (IDs here: R-1309, T-0350)
+- in text: PR #50's review 1 (2027-01-02) (IDs here: R-1309)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
