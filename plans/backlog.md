@@ -335,9 +335,8 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 ### From step 15's focused check 3 (`reviews/step-15-check-3.md`, 2026-12-31), nits (S15-26 to be fixed in fix 3)
 
 - **S15-24** (README): with the caches off, `.count()`, `.exists()` and `.filter_cols(..)` are refused too on a model with a `READ_AS = ""` column; the notice doesn't say so.
-- **S15-25** (`Types::at_open`): one type missing from a database fails the whole lookup and logs a server error at each open; goes away if by-name lookups go.
-- **S15-26** (step 20's text): inside a transaction behind a pooler, step 20 must pass `Route::Direct`, or the describe's COMMIT commits the user's transaction.
-- **S15-27** (`DESCRIBES`): a leftover `_morm_describe_<n>` on a PgBouncer session can make another process's describe fail with 42P05.
+- S15-25 to S15-27 were fixed in PR #40 (checks 4 and 5).
+- **S15-41** (`a_failed_describe_is_forgotten`, from `reviews/step-15-check-6.md`): passes with two parts of `forget` undone; the review gives a small addition.
 
 ### From step 32's review 2 (`reviews/step-32-review-2.md`, 2026-12-31), nits (all fixed in fix round 2)
 
@@ -355,3 +354,7 @@ Each entry: where it came from (review file and finding), what's wrong, the reco
 - **S32-39** (README): `pg_attver` is stock Postgres's own option, not "some server builds'".
 - **S32-40** (`features.rs`): false hits on `json_object(keys, value)` and `json(format)`.
 - **S32-41** (PR #41's body): says no open question; Q8 is open.
+
+### From PR #48's focused check (`reviews/pr-48-check.md`, 2027-01-01), nit
+
+- **P48-10** (T-0147's test, `raising_the_generation…`): passes with a bare `Sync` at every checkout; compare the three backends' `state_change` before and after a `db.hold()` (about seven lines, tried).

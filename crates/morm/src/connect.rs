@@ -7,7 +7,7 @@ use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use morm_core::config::{Connection, Host, HostKind, Pooler, SslMode, TargetSessionAttrs};
@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, NoTls};
 
 use crate::places::{Place, SocketPlace};
+use crate::wire::{Layer, Wire, Writer};
 use crate::{Error, Result};
 
 /// The README notice every TLS refusal names.
@@ -31,6 +32,8 @@ pub(crate) struct Connector {
     /// How long a connection's task waits for the server to close its
     /// socket once the session has ended ([`CLOSE_LIMIT`]).
     close_limit: Duration,
+    /// Whether each connection's messages go by way of a [`Wire`].
+    watched: bool,
     #[cfg(feature = "tls")]
     tls: Option<crate::tls::Tls>,
 }
@@ -70,6 +73,7 @@ impl Connector {
             Ok(Connector {
                 connection,
                 close_limit: CLOSE_LIMIT,
+                watched: false,
             })
         }
         #[cfg(feature = "tls")]
@@ -82,6 +86,7 @@ impl Connector {
             Ok(Connector {
                 connection,
                 close_limit: CLOSE_LIMIT,
+                watched: false,
                 tls,
             })
         }
@@ -99,6 +104,14 @@ impl Connector {
     #[cfg(test)]
     pub(crate) async fn open(&self) -> Result<Link> {
         self.open_in(None).await
+    }
+
+    /// Follows each connection's messages (`wire.rs`): for a pool behind a
+    /// pooler, whether its caches are on or off, to send a described text
+    /// without a name and catch the driver's own type lookups (R-0716).
+    pub(crate) fn watching(mut self, watched: bool) -> Connector {
+        self.watched = watched;
+        self
     }
 
     /// Opens one connection, trying each host in order, and returns the first
@@ -203,7 +216,9 @@ impl Connector {
             Err(e) => return Err(connect_error(e).await),
         };
         let limit = self.close_limit;
-        let (stream, back) = Tracked::new(sock);
+        let wire = self.watched.then(Arc::<Wire>::default);
+        let (stream, back) = Tracked::new(sock, wire.clone());
+        let ending = wire.clone();
         let mut login = Login {
             back: Some(back),
             place,
@@ -215,14 +230,15 @@ impl Connector {
                 && let Some(tls) = &self.tls
                 && let HostKind::Tcp(name) = &host.kind
             {
-                let connect = match tls.connect_for(name) {
+                let connect = match tls.connect_for(name, wire.clone()) {
                     Ok(connect) => connect,
                     Err(e) => return Err(io_error(e).await),
                 };
                 let (client, connection) = config.connect_raw(stream, connect).await?;
                 let version = connection.parameter("server_version").and_then(version_num);
                 let (back, place) = login.done();
-                let task = tokio::spawn(drive(connection, kept, back, stopped, limit, place));
+                let task =
+                    tokio::spawn(drive(connection, kept, back, stopped, limit, place, ending));
                 return Ok::<_, tokio_postgres::Error>((client, version, task, true));
             }
             #[cfg(not(feature = "tls"))]
@@ -230,7 +246,7 @@ impl Connector {
             let (client, connection) = config.connect_raw(stream, NoTls).await?;
             let version = connection.parameter("server_version").and_then(version_num);
             let (back, place) = login.done();
-            let task = tokio::spawn(drive(connection, kept, back, stopped, limit, place));
+            let task = tokio::spawn(drive(connection, kept, back, stopped, limit, place, ending));
             Ok((client, version, task, false))
         }
         .await?;
@@ -273,6 +289,7 @@ impl Connector {
             tcp: !host.is_socket(),
             peer: Arc::new(peer),
             watch,
+            wire,
         }))
     }
 }
@@ -381,6 +398,8 @@ pub(crate) struct Link {
     /// What its socket task shares with the client's side: the error that
     /// closed it, and where a hold's notifications go.
     pub(crate) watch: Arc<Watch>,
+    /// What its messages go by way of, behind a pooler.
+    pub(crate) wire: Option<Arc<Wire>>,
 }
 
 /// What a connection's socket task shares with the client's side.
@@ -504,6 +523,7 @@ async fn drive<T>(
     stop: oneshot::Receiver<()>,
     limit: Duration,
     place: Option<SocketPlace>,
+    wire: Option<Arc<Wire>>,
 ) where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -549,7 +569,14 @@ async fn drive<T>(
         if let Ok(sock) = back.await {
             cut_off(sock, place).await;
         }
-    } else if let Ok(sock) = back.await {
+    } else if let Ok(mut sock) = back.await {
+        // A connection morm ended itself over a type lookup sent no
+        // `Terminate`: closing the write side has the server end it, once
+        // it has sent the run's rows, which the read below takes.
+        if wire.is_some_and(|w| w.caught()) {
+            use tokio::io::AsyncWriteExt;
+            let _ = sock.shutdown().await;
+        }
         drain(sock, limit, place).await;
     }
 }
@@ -669,22 +696,31 @@ impl AsyncWrite for Sock {
 pub(crate) struct Tracked {
     sock: Option<Sock>,
     back: Option<oneshot::Sender<Sock>>,
+    wire: Option<Arc<Wire>>,
+    writer: Writer,
 }
 
 impl Tracked {
-    fn new(sock: Sock) -> (Tracked, oneshot::Receiver<Sock>) {
+    fn new(sock: Sock, wire: Option<Arc<Wire>>) -> (Tracked, oneshot::Receiver<Sock>) {
         let (tx, rx) = oneshot::channel();
         (
             Tracked {
                 sock: Some(sock),
                 back: Some(tx),
+                wire,
+                writer: Writer::default(),
             },
             rx,
         )
     }
 
     fn sock(&mut self) -> Pin<&mut Sock> {
-        Pin::new(self.sock.as_mut().expect("held until it drops"))
+        self.parts().0
+    }
+
+    fn parts(&mut self) -> (Pin<&mut Sock>, &mut Writer, Option<&Wire>) {
+        let sock = Pin::new(self.sock.as_mut().expect("held until it drops"));
+        (sock, &mut self.writer, self.wire.as_deref())
     }
 }
 
@@ -704,7 +740,13 @@ impl AsyncRead for Tracked {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        self.get_mut().sock().poll_read(cx, buf)
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let read = this.sock().poll_read(cx, buf);
+        if let (Some(wire), Poll::Ready(Ok(()))) = (&this.wire, &read) {
+            wire.got(Layer::Socket, &buf.filled()[before..]);
+        }
+        read
     }
 }
 
@@ -714,15 +756,20 @@ impl AsyncWrite for Tracked {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.get_mut().sock().poll_write(cx, buf)
+        let (sock, writer, wire) = self.get_mut().parts();
+        writer.poll_write(wire, Layer::Socket, sock, cx, buf)
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().sock().poll_flush(cx)
+        let (mut sock, writer, _) = self.get_mut().parts();
+        ready!(writer.poll_out(sock.as_mut(), cx))?;
+        sock.poll_flush(cx)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().sock().poll_shutdown(cx)
+        let (mut sock, writer, _) = self.get_mut().parts();
+        ready!(writer.poll_out(sock.as_mut(), cx))?;
+        sock.poll_shutdown(cx)
     }
 }
 
@@ -929,7 +976,7 @@ impl Connector {
                 && let Some(maker) = &self.tls
                 && let Some(name) = &peer.name
             {
-                let Ok(connect) = maker.connect_for(name) else {
+                let Ok(connect) = maker.connect_for(name, None) else {
                     return false;
                 };
                 return token.cancel_query_raw(sock, connect).await.is_ok();
