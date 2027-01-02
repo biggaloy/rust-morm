@@ -804,7 +804,7 @@ async fn a_pool_closed_while_a_dropped_statement_is_closing_keeps_its_share_unti
     let stuck = pid(&old).await;
     // The cancel request ends the statement dropped here, and the server
     // process then can't end until this test lets it. A statement that only
-    // catches its cancels isn't enough: Postgres 15 and 16 interrupt twice
+    // catches its cancels isn't enough: Postgres 15 to 17 interrupt twice
     // for one request, and the second can come between two of its blocks.
     let sql = Exit::stopping_at(Gate::WAIT);
     let mut exit = None;
