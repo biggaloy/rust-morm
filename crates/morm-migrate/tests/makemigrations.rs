@@ -3392,6 +3392,65 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             DROP_C,
             Err("gives public.item.price"),
         ),
+        // where a `DO` block or a function the up calls turns them off itself,
+        // which only its body shows, and under a setting that stops them
+        // (S32-65);
+        (
+            "backfill-off-do",
+            "",
+            Some("PERFORM 1;"),
+            "-- morm:step tx\nDO $$ BEGIN ALTER TABLE item DISABLE TRIGGER USER; \
+             UPDATE item SET price = -5; ALTER TABLE item ENABLE TRIGGER USER; END $$; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err(
+                "gives public.item.price, as far as can be told where a DO block or a function \
+                 turns triggers off, which the constraint c",
+            ),
+        ),
+        (
+            "backfill-off-function",
+            "CREATE FUNCTION quiet() RETURNS void LANGUAGE plpgsql AS $$ BEGIN \
+             ALTER TABLE item DISABLE TRIGGER USER; UPDATE item SET price = -5; \
+             ALTER TABLE item ENABLE TRIGGER USER; END $$;",
+            None,
+            "-- morm:step tx\nSELECT quiet(); \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err("gives public.item.price, as far as"),
+        ),
+        (
+            "backfill-off-step",
+            "",
+            Some("PERFORM 1;"),
+            "-- morm:step no-tx\nALTER TABLE item DISABLE TRIGGER USER;\n\
+             -- morm:step tx\nUPDATE item SET price = -5; \
+             ALTER TABLE item ENABLE TRIGGER USER; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err("gives public.item.price, which"),
+        ),
+        (
+            "backfill-replica",
+            "",
+            None,
+            "-- morm:step tx\nALTER TABLE item DISABLE TRIGGER USER; \
+             ALTER TABLE item ENABLE TRIGGER USER; SET LOCAL session_replication_role = replica; \
+             UPDATE item SET price = -5; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err("gives public.item.price, which"),
+        ),
+        (
+            "backfill-replica-do",
+            "",
+            None,
+            "-- morm:step tx\nDO $$ BEGIN SET LOCAL session_replication_role = replica; \
+             UPDATE item SET price = -5; END $$; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
+            DROP_C,
+            Err("gives public.item.price, which"),
+        ),
         (
             "backfill-trigger",
             "",
@@ -4306,9 +4365,36 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             Goes(&[
                 "16 of the 16 rows made up for public.item left out of the proof, refused by an \
                  error in the trigger function f (ERROR: append only)",
-                "this migration fails, so look for them first",
-                "; none is left",
+                "that's every row the proof made up, so this migration most likely fails on any \
+                 database where public.item holds a row: change the trigger, or, if the migration \
+                 may do what it stops, turn it off for that statement (ALTER TABLE public.item \
+                 DISABLE TRIGGER g, then ENABLE it again); none is left",
             ]),
+        ),
+        // What the line says to do (S32-64).
+        (
+            "raises-in-up-off",
+            trigger("BEFORE UPDATE", refuse_all),
+            hand(
+                "ALTER TABLE public.item DISABLE TRIGGER g; UPDATE item SET name = name || '!'; \
+                 ALTER TABLE public.item ENABLE TRIGGER g;",
+                "",
+            ),
+            Goes(&[
+                "left out after the up, 16 of 16 when updated",
+                "refused 16 of 16 when updated",
+            ]),
+        ),
+        // A row the chain's own constraint refuses isn't counted with those
+        // its trigger did (S32-66).
+        (
+            "before-beside-a-check",
+            format!(
+                "ALTER TABLE item ADD CONSTRAINT old CHECK (price >= 0); {}",
+                trigger("BEFORE INSERT OR UPDATE", NO_PRICE)
+            ),
+            hand(COMMENT, UNCOMMENT),
+            Goes(AS_BEFORE),
         ),
         // S32-52: a new constraint on what the chain's trigger works out.
         (

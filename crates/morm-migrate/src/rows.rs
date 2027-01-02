@@ -275,8 +275,9 @@ impl Constraints {
 pub(crate) struct Triggers {
     /// What turns each off, with its table's owner, who may.
     off: Vec<(String, String)>,
-    /// Their functions' names, quoted where SQL needs it.
-    functions: BTreeSet<String>,
+    /// Their functions' names, quoted where SQL needs it, each with the
+    /// `ALTER TABLE` that turns its triggers off.
+    functions: BTreeMap<String, BTreeSet<String>>,
     /// Their names, by the table a write to which fires them: a
     /// partition's by the tables it's a partition of too.
     pub(crate) tables: BTreeMap<QualifiedName, BTreeSet<String>>,
@@ -300,10 +301,11 @@ impl Triggers {
                  AND d.objid = c.oid AND d.deptype = 'e')), \
                  each AS (SELECT t.tgrelid AS rel, 'TRIGGER ' AS what, t.tgname::text AS name, \
                  t.tgenabled AS state, pg_catalog.quote_ident(p.proname) AS fn, \
-                 p.prosrc LIKE '%current_setting%' AS reads \
+                 p.prosrc LIKE '%current_setting%' AS reads, t.tgparentid = 0 AS own \
                  FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid \
                  WHERE NOT t.tgisinternal \
-                 UNION ALL SELECT r.ev_class, 'RULE ', r.rulename::text, r.ev_enabled, NULL, false \
+                 UNION ALL SELECT r.ev_class, 'RULE ', r.rulename::text, r.ev_enabled, NULL, false, \
+                 true \
                  FROM pg_catalog.pg_rewrite r \
                  WHERE r.rulename <> '_RETURN') \
                  SELECT own.name, e.what, pg_catalog.quote_ident(e.name), own.owner, e.reads, \
@@ -313,7 +315,7 @@ impl Triggers {
                  pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid), \
                  ARRAY(SELECT c.relname::text FROM pg_catalog.pg_class c \
                  WHERE c.oid = own.oid OR c.oid IN (SELECT \
-                 pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid), e.fn \
+                 pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid), e.fn, e.own \
                  FROM each e JOIN own ON own.oid = e.rel WHERE e.state IN ('O', 'A') \
                  ORDER BY 1, 2, 3",
                 &[],
@@ -325,7 +327,13 @@ impl Triggers {
                 r.get(3),
                 format!("ALTER TABLE ONLY {table} DISABLE {what}{name}"),
             ));
-            out.functions.extend(r.get::<_, Option<String>>(7));
+            if let Some(f) = r.get::<_, Option<String>>(7) {
+                let all = out.functions.entry(f).or_default();
+                // A partition's copy goes off with its parent's.
+                if r.get(8) {
+                    all.insert(format!("ALTER TABLE {table} DISABLE TRIGGER {name}"));
+                }
+            }
             out.settings |= r.get::<_, bool>(4);
             let (schemas, names): (Vec<String>, Vec<String>) = (r.get(5), r.get(6));
             for (s, n) in schemas.into_iter().zip(names) {
@@ -364,7 +372,7 @@ impl Triggers {
     pub(crate) fn raised(&self, e: &DbError) -> Option<&str> {
         let at = e.where_()?;
         self.functions
-            .iter()
+            .keys()
             .filter_map(|f| {
                 let call = format!("{f}()");
                 let found = at.match_indices(&call).find(|(i, _)| {
@@ -594,6 +602,9 @@ pub(crate) struct MadeUp {
     last: BTreeSet<usize>,
     /// Each row a constraint the migration adds refuses, with what it is.
     refused: BTreeMap<usize, String>,
+    /// Of those, each that an error a trigger raises itself refuses, with
+    /// what turns the trigger off.
+    raised: BTreeMap<String, String>,
     /// Each table that gets no rows, with the columns its down can't give
     /// their values back.
     emptied: BTreeMap<QualifiedName, Vec<String>>,
@@ -701,13 +712,37 @@ impl MadeUp {
                 .unwrap_or_default();
             if !refused.is_empty() {
                 let whats: Vec<&str> = whats.into_iter().collect();
+                let raised: Vec<&str> = whats
+                    .iter()
+                    .filter_map(|w| self.raised.get(*w).map(String::as_str))
+                    .collect();
+                let then = if refused.len() == had && !raised.is_empty() {
+                    let off: BTreeSet<&str> = raised.iter().copied().collect();
+                    let off: Vec<&str> = off.into_iter().collect();
+                    format!(
+                        "that's every row the proof made up, so this migration most likely fails \
+                         on any database where {table} holds a row: change the trigger, or, if the \
+                         migration may do what it stops, turn it off for that statement ({}, then \
+                         ENABLE it again)",
+                        off.join("; ")
+                    )
+                } else {
+                    format!(
+                        "on a database where {table} holds such rows, this migration fails, so \
+                         look for them first"
+                    )
+                };
+                // Of a constraint's refusal, and not a trigger's alone.
+                let own = if raised.len() < whats.len() {
+                    self.own_statement()
+                } else {
+                    ""
+                };
                 out.push(format!(
                     "{} of the {had} rows made up for {table} left out of the proof, refused by \
-                     {}{made}: on a database where {table} holds such rows, this migration \
-                     fails, so look for them first{}{}",
+                     {}{made}: {then}{own}{}",
                     refused.len(),
                     whats.join(" and by "),
-                    self.own_statement(),
                     none_left(table, left)
                 ));
             }
@@ -798,6 +833,21 @@ pub(crate) struct Known {
     pub(crate) after: Guards,
     /// The schema before it.
     pub(crate) was: Schema,
+}
+
+impl Known {
+    /// What turns off the triggers that run the function `e` was raised in,
+    /// or `None` when it wasn't in one.
+    fn turns_off(&self, e: &DbError) -> Option<String> {
+        if refusal(e, &self.before.constraints, &self.after.constraints).is_some() {
+            return None;
+        }
+        let of = |t: &Triggers| {
+            let all = t.functions.get(t.raised(e)?)?;
+            Some(all.iter().cloned().collect::<Vec<_>>().join("; "))
+        };
+        of(&self.before.triggers).or_else(|| of(&self.after.triggers))
+    }
 }
 
 /// What a constraint's refusal of made-up rows comes to.
@@ -1071,6 +1121,10 @@ impl<'a> Ground<'a> {
                 rule.what
             ))));
         }
+        if let Some(off) = known.turns_off(e) {
+            let whats = found.iter().map(|(_, what)| what.clone());
+            made.raised.extend(whats.map(|w| (w, off.clone())));
+        }
         for (i, what) in found {
             made.last.remove(&i);
             made.refused.insert(i, what);
@@ -1082,8 +1136,10 @@ impl<'a> Ground<'a> {
     /// names them, when its first run fails on `rule` with the rows of
     /// `keep` in. It's run on a copy where a trigger on each table `rule`
     /// reads tells a write to those columns, in a sequence, which keeps it
-    /// when the up fails. A type change `USING` another value isn't a write
-    /// a trigger sees, so a hand-written one is read for.
+    /// when the up fails. Two writes it can't see are read for in a
+    /// hand-written up: a type change `USING` another value, and one where a
+    /// `DO` block or a function turns triggers off, which counts whatever it
+    /// writes (S32-65).
     async fn gives(
         &self,
         rows: &[Row],
@@ -1117,6 +1173,16 @@ impl<'a> Ground<'a> {
         let tried = async {
             let client = db.session().client();
             proof::insert(client, rows, |i| keep.contains(&i)).await;
+            let functions: Vec<(String, String)> = client
+                .query(
+                    "SELECT proname::text, prosrc FROM pg_catalog.pg_proc WHERE oid >= 16384",
+                    &[],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
+            let hidden = by_hand && crate::effect::turns_triggers_off_inside(&sql, &functions);
             let mut told = client.batch_execute(TOLD).await.is_ok();
             client.batch_execute("BEGIN").await?;
             for table in had.iter().map(|(t, _)| *t).collect::<BTreeSet<u32>>() {
@@ -1129,8 +1195,9 @@ impl<'a> Ground<'a> {
                     continue;
                 };
                 let on = format!(
-                    "CREATE TRIGGER \"~morm_told\" BEFORE INSERT OR UPDATE ON {} FOR EACH ROW \
-                     EXECUTE FUNCTION pg_temp.morm_told('{{{}}}')",
+                    "CREATE TRIGGER \"~morm_told\" BEFORE INSERT OR UPDATE ON {0} FOR EACH ROW \
+                     EXECUTE FUNCTION pg_temp.morm_told('{{{1}}}'); \
+                     ALTER TABLE {0} ENABLE ALWAYS TRIGGER \"~morm_told\"",
                     proof::qualified(name),
                     numbers.join(",")
                 );
@@ -1138,7 +1205,7 @@ impl<'a> Ground<'a> {
                 told = told && as_owner(client, owner, &on).await?.is_none();
             }
             client.batch_execute("COMMIT").await?;
-            let steps: Vec<ChainStep> = self.up.iter().map(kept_on).collect();
+            let steps: Vec<ChainStep> = self.up.iter().flat_map(kept_on).collect();
             let steps = if told { &steps[..] } else { self.up };
             let failed = Self::run(&mut db, steps).await?;
             if failed
@@ -1160,7 +1227,15 @@ impl<'a> Ground<'a> {
                 .columns
                 .iter()
                 .any(|((t, c), (n, _))| had.contains(&(*t, *n)) && retyped.contains(c));
-            Ok((wrote || retyped).then(|| named(&had)))
+            if wrote || retyped {
+                return Ok(Some(named(&had)));
+            }
+            Ok((hidden && !had.is_empty()).then(|| {
+                format!(
+                    "{}, as far as can be told where a DO block or a function turns triggers off",
+                    named(&had)
+                )
+            }))
         }
         .await;
         let dropped = db.drop().await;
@@ -1381,27 +1456,39 @@ const TOLD: &str = "CREATE EXTENSION IF NOT EXISTS plpgsql; \
      CREATE FUNCTION pg_temp.morm_tell() RETURNS void LANGUAGE plpgsql AS \
      $f$ DECLARE t pg_catalog.regclass; BEGIN \
      FOR t IN SELECT tgrelid FROM pg_catalog.pg_trigger \
-     WHERE tgname = '~morm_told' AND tgenabled = 'D' \
-     LOOP EXECUTE pg_catalog.format('ALTER TABLE %s ENABLE TRIGGER %I', t, '~morm_told'); \
+     WHERE tgname = '~morm_told' AND tgenabled <> 'A' \
+     LOOP EXECUTE pg_catalog.format('ALTER TABLE %s ENABLE ALWAYS TRIGGER %I', t, '~morm_told'); \
      END LOOP; END $f$";
 
-/// `step`, with [`TOLD`]'s trigger kept on past a statement that turns a
-/// table's triggers off.
-fn kept_on(step: &ChainStep) -> ChainStep {
+/// `step`, with [`TOLD`]'s trigger turned on again after each statement that
+/// names triggers, such as one that turns a table's off.
+fn kept_on(step: &ChainStep) -> Vec<ChainStep> {
+    const TELL: &str = "SELECT pg_temp.morm_tell()";
+    let names = |t: &Token| matches!(t, Token::Word(w) if w == "trigger");
     let tokens = crate::features::tokens_at(&step.sql);
-    let off = |t: &(usize, Token)| matches!(&t.1, Token::Word(w) if w == "disable");
-    if step.kind == StepKind::NoTx || !tokens.iter().any(off) {
-        return step.clone();
+    if !tokens.iter().any(|(_, t)| names(t)) {
+        return vec![step.clone()];
+    }
+    if step.kind == StepKind::NoTx {
+        return vec![step.clone(), ChainStep::new(step.kind, TELL)];
     }
     let mut sql = String::new();
-    let mut from = 0;
-    for (at, _) in tokens.iter().filter(|(_, t)| *t == Token::Semi) {
-        sql.push_str(&step.sql[from..*at]);
-        sql.push_str("; SELECT pg_temp.morm_tell()");
-        from = *at;
+    let (mut from, mut named) = (0, false);
+    for (at, t) in &tokens {
+        named |= names(t);
+        if *t == Token::Semi && std::mem::take(&mut named) {
+            sql.push_str(&step.sql[from..*at]);
+            sql.push_str("; ");
+            sql.push_str(TELL);
+            from = *at;
+        }
     }
     sql.push_str(&step.sql[from..]);
-    ChainStep::new(step.kind, sql)
+    if named {
+        sql.push_str("\n; ");
+        sql.push_str(TELL);
+    }
+    vec![ChainStep::new(step.kind, sql)]
 }
 
 /// Whether `sql` may start or end a transaction itself, or change how its

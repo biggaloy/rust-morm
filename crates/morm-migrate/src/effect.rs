@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use crate::error::Result;
-use crate::features::{Token, tokens_at};
+use crate::features::{Token, tokens, tokens_at};
 
 /// `CREATE`'s kinds that run nothing over a table's rows but what
 /// [`calls`] finds, and drop nothing.
@@ -240,6 +240,55 @@ pub fn losses(sql: &str, volatile: &BTreeSet<String>) -> Vec<String> {
         from = to + 1;
     }
     out
+}
+
+/// Whether a `DO` block or a function that `sql` makes or names turns
+/// triggers off in its own body, where no statement of `sql` shows it.
+/// `functions` are the name and body of each the database has.
+pub(crate) fn turns_triggers_off_inside(sql: &str, functions: &[(String, String)]) -> bool {
+    let off = |t: &[Token]| {
+        t.windows(2)
+            .any(|w| is(w.first(), "disable") && is(w.get(1), "trigger"))
+    };
+    let mut left: Vec<&(String, String)> = functions.iter().collect();
+    // Each body still to read, and whether it's `sql` itself.
+    let mut next = vec![(sql.to_owned(), true)];
+    while let Some((text, itself)) = next.pop() {
+        let t = tokens(&text);
+        if !itself && off(&t) {
+            return true;
+        }
+        next.extend(strings(&text).into_iter().map(|s| (s, false)));
+        left.retain(|(name, body)| {
+            let named = t
+                .iter()
+                .any(|x| matches!(x, Token::Word(n) | Token::Quoted(n) if *n == *name));
+            if named {
+                next.push((body.clone(), false));
+            }
+            !named
+        });
+    }
+    false
+}
+
+/// What each string of `sql`, dollar-quoted or not, holds.
+fn strings(sql: &str) -> Vec<String> {
+    let b = sql.as_bytes();
+    let text = tokens_at(sql)
+        .into_iter()
+        .filter(|(_, t)| *t == Token::Text);
+    text.filter_map(|(at, _)| {
+        if b[at] == b'$' {
+            let end = crate::default_text::dollar(b, at).ok()?;
+            let tag = sql[at + 1..].find('$')? + 2;
+            return sql.get(at + tag..end - tag).map(str::to_owned);
+        }
+        let open = at + sql[at..].find('\'')?;
+        let end = crate::default_text::string(b, open, open != at).ok()?;
+        Some(sql.get(open + 1..end - 1)?.replace("''", "'"))
+    })
+    .collect()
 }
 
 /// The columns whose type `sql` changes `USING` anything but a cast of the
@@ -546,6 +595,40 @@ mod tests {
         ] {
             let got: Vec<String> = retyped(sql).into_iter().collect();
             assert_eq!(got, want, "{sql}");
+        }
+    }
+
+    // S32-65: triggers turned off where only a body shows it, its strings'
+    // and a called function's among them, and not in a comment or a
+    // statement of its own.
+    // covers: R-0593
+    #[test]
+    fn triggers_turned_off_inside_a_body_are_told() {
+        let functions = [
+            ("quiet", "BEGIN ALTER TABLE t\n DISABLE  TRIGGER USER; END"),
+            ("Via", "BEGIN PERFORM quiet(); END"),
+            ("other", "BEGIN -- disable trigger\n NULL; END"),
+        ]
+        .map(|(n, b)| (n.to_owned(), b.to_owned()));
+        for (sql, want) in [
+            ("ALTER TABLE t DISABLE TRIGGER USER", false),
+            ("DO $$ BEGIN ALTER TABLE t DISABLE TRIGGER g; END $$", true),
+            (
+                "DO $a$ BEGIN EXECUTE 'ALTER TABLE t disable trigger ALL'; END $a$",
+                true,
+            ),
+            (
+                "DO 'BEGIN EXECUTE ''ALTER TABLE t DISABLE TRIGGER g''; END'",
+                true,
+            ),
+            ("DO $$ BEGIN /* DISABLE TRIGGER */ NULL; END $$", false),
+            ("SELECT 1; -- DO $$ DISABLE TRIGGER $$", false),
+            ("SELECT quiet()", true),
+            ("DO $$ BEGIN PERFORM \"Via\"(); END $$", true),
+            ("SELECT other()", false),
+            ("UPDATE t SET a = 'x'", false),
+        ] {
+            assert_eq!(turns_triggers_off_inside(sql, &functions), want, "{sql}");
         }
     }
 
