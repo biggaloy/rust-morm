@@ -82,7 +82,7 @@ time = { version = "0.3.55", default-features = false, features = ["std", "serde
 # is built with --cfg morm_mgr, as morm-admin builds morm-mgr, so an app's
 # build never compiles or links it. No dependencies of its own.
 [target.'cfg(morm_mgr)'.dependencies]
-inventory = { version = "0.3.25", default-features = false }
+inventory = { version = "0.3.29", default-features = false }
 
 [dev-dependencies]
 # #[tokio::test], and an in-memory server for a Db that runs nothing.
