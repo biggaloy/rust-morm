@@ -886,10 +886,10 @@ async fn a_checkout_waiting_for_an_old_process_takes_a_connection_that_comes_bac
     assert!(ages.len() >= 3 && ages[..3].is_sorted(), "{ages:?}");
 }
 
-// covers: R-0643, R-0650, R-1246
-#[tokio::test]
-async fn a_second_checkout_dropped_as_it_opens_gives_its_connection_to_the_waiting_call() {
-    let s = setup("second_checkout").await;
+/// A call checks out a second time while another waits for a place: dropped as
+/// its new connection opens, or with that one open.
+async fn second_checkout(name: &str, dropped: bool) {
+    let s = setup(name).await;
     let counter = s.client().await;
     let door = Door::new().await;
     s.file(&door.config(&s.config("max = 3\nwait_timeout = \"5m\"\n")));
@@ -935,9 +935,15 @@ async fn a_second_checkout_dropped_as_it_opens_gives_its_connection_to_the_waiti
     gate.close().await;
     let sql = format!("SELECT 1 FROM {}", Gate::WAIT);
     let mut later = Box::pin(session::rows(&db, &sql));
-    // Dropped then, the first call gives back the connection it held. A later
-    // call that asks at once doesn't get it ahead of the waiting one.
-    drop(again);
+    // Dropped then, or once it has the new one, the first call gives back the
+    // connection it held. A later call that asks at once doesn't get it ahead
+    // of the waiting one.
+    if dropped {
+        drop(again);
+    } else {
+        door.open();
+        wait::within("the second checkout", again).await.unwrap();
+    }
     tokio::select! {
         biased;
         r = &mut later => panic!("before the gate: {r:?}"),
@@ -948,6 +954,18 @@ async fn a_second_checkout_dropped_as_it_opens_gives_its_connection_to_the_waiti
     wait::within("the later call", later).await.unwrap();
     door.open();
     exit.let_go().await;
+}
+
+// covers: R-0643, R-0650, R-1246
+#[tokio::test]
+async fn a_second_checkout_dropped_as_it_opens_gives_its_connection_to_the_waiting_call() {
+    second_checkout("second_dropped", true).await;
+}
+
+// covers: R-0643, R-0650, R-1246
+#[tokio::test]
+async fn a_second_checkout_that_opens_another_gives_the_first_to_the_waiting_call() {
+    second_checkout("second_opened", false).await;
 }
 
 // covers: R-0650, R-0981, R-0652, T-0311
@@ -1254,4 +1272,278 @@ async fn dropping_the_pool_ends_a_holds_wait_for_an_old_process() {
     let r = wait::within("the hold's next use", next).await;
     assert!(matches!(r, Err(Error::PoolClosed)), "{r:?}");
     exit.let_go().await;
+}
+
+/// How a closed pool's connection was in use, with its exit held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Use {
+    Idle,
+    /// Its statement still runs as `db.close()` runs out its
+    /// `shutdown_timeout`.
+    Busy,
+    /// Its call was dropped, and its statement cancelled.
+    Cancelled,
+    /// The pool is dropped with it idle, and no `db.close()`.
+    Dropped,
+}
+
+/// Closes `db`, whose one connection is in use so, with its exit held. The
+/// process is still there, and `gate` shut: a busy one is at it still.
+async fn closed(s: &Scene, db: Db, used: Use, gate: &Gate) -> Exit {
+    gate.close().await;
+    let exit = match used {
+        Use::Idle => {
+            let exit = held(s, &db, 1).await.pop().unwrap();
+            wait::within("db.close()", db.close()).await;
+            exit
+        }
+        Use::Dropped => held(s, &db, 1).await.pop().unwrap(),
+        Use::Busy | Use::Cancelled => {
+            let sql = Exit::stopping_at(Gate::WAIT);
+            let mut call = Box::pin(session::rows(&db, &sql));
+            let exit = tokio::select! {
+                r = &mut call => panic!("{used:?}: before the gate: {r:?}"),
+                exit = in_use(s, gate) => exit,
+            };
+            if used == Use::Busy {
+                wait::within("db.close()", db.close()).await;
+                let r = wait::within("the busy call", call).await;
+                assert!(r.is_err(), "its connection closed at once");
+            } else {
+                drop(call);
+                wait::within("db.close()", db.close()).await;
+            }
+            exit
+        }
+    };
+    drop(db);
+    if used != Use::Busy {
+        exit.begun().await;
+    }
+    exit
+}
+
+const USES: [Use; 4] = [Use::Idle, Use::Busy, Use::Cancelled, Use::Dropped];
+
+// covers: R-0650, R-0701
+#[tokio::test]
+async fn a_closed_pool_keeps_its_share_until_every_process_has_ended() {
+    let s = setup("share_closed").await;
+    let counter = s.client().await;
+    let processes = processes(&counter, 4).await;
+    let gate = Gate::new(s.client().await);
+    for used in USES {
+        let old = s
+            .db(&format!(
+                "max = 4\nprocesses = {processes}\nwait_timeout = \"5m\"\n\
+                 shutdown_timeout = \"100ms\"\n"
+            ))
+            .await;
+        let exit = closed(&s, old, used, &gate).await;
+        let capture = Capture::start();
+        let mut again = Box::pin(Db::connect());
+        still_waits("the pool opened again", again.as_mut()).await;
+        if used == Use::Busy {
+            // Its statement ends, and its process is on its way out.
+            gate.open().await;
+            exit.begun().await;
+            still_waits("the pool opened again", again.as_mut()).await;
+        }
+        // Its first connection is open already.
+        assert_eq!(count(&s, &counter).await, 2, "{used:?}");
+        let (db, ()) = tokio::join!(wait::within("its start", again), exit.let_go());
+        assert_eq!(db.unwrap().__limits().1, 4, "{used:?}");
+        assert_eq!(capture.finish(), Vec::<String>::new(), "{used:?}");
+        wait::until("the pool closed", async || count(&s, &counter).await == 0).await;
+    }
+}
+
+// covers: R-0650, R-0701
+#[tokio::test]
+async fn a_closed_pool_keeps_its_share_for_wait_timeout_at_most() {
+    let s = setup("share_limit").await;
+    let processes = processes(&s.client().await, 4).await;
+    let gate = Gate::new(s.client().await);
+    let settings = |wait: &str| {
+        format!(
+            "max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n\
+             shutdown_timeout = \"100ms\"\n"
+        )
+    };
+    for used in USES {
+        let old = s.db(&settings("700ms")).await;
+        s.file(&s.config(&settings("5m")));
+        let exit = closed(&s, old, used, &gate).await;
+        // What's left over: the process is still there, its statement running
+        // or its exit slow, and isn't counted any more.
+        let db = wait::within("its start", Db::connect()).await.unwrap();
+        assert_eq!(db.__limits().1, 4, "{used:?}");
+        gate.open().await;
+        exit.begun().await;
+        // morm has let go of its socket too.
+        exit.let_go().await;
+    }
+}
+
+// covers: R-0650, R-0693
+#[tokio::test]
+async fn a_hold_that_outlives_its_pool_keeps_the_share_until_its_process_has_ended() {
+    let s = setup("share_hold").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings =
+        |wait: &str| format!("max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n");
+    let hold = async |db: &Db| {
+        let hold = db.hold().await.unwrap();
+        let sql = "SELECT pg_backend_pid(), hold_exit()";
+        let pid: i32 = session::rows(&hold, sql).await.unwrap()[0].get(0);
+        (hold, pid)
+    };
+    // However long the hold goes on.
+    let old = s.db(&settings("100ms")).await;
+    let (held, _) = hold(&old).await;
+    drop(old);
+    s.file(&s.config(&settings("5m")));
+    let mut again = Box::pin(Db::connect());
+    let r = tokio::time::timeout(Duration::from_millis(500), again.as_mut()).await;
+    assert!(r.is_err(), "the hold has its connection still");
+    session::rows(&held, "SELECT 1").await.unwrap();
+    drop(held);
+    let old = wait::within("its start", again).await.unwrap();
+    assert_eq!(old.__limits().1, 4);
+    // Then until its process has ended.
+    let (held, pid) = hold(&old).await;
+    let exit = Exit::held(s.client().await, pid).await;
+    drop(old);
+    drop(held);
+    exit.begun().await;
+    let mut again = Box::pin(Db::connect());
+    still_waits("the pool opened again", again.as_mut()).await;
+    let (db, ()) = tokio::join!(wait::within("its start", again), exit.let_go());
+    assert_eq!(db.unwrap().__limits().1, 4);
+}
+
+// covers: R-0650
+#[tokio::test]
+async fn pools_opened_again_at_once_each_get_their_part_of_the_budget() {
+    let s = setup("share_two").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings = format!("max = 2\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
+    let mut exits = Vec::new();
+    let (a, b) = (s.db(&settings).await, s.db(&settings).await);
+    for db in [a, b] {
+        exits.extend(held(&s, &db, 1).await);
+        db.close().await;
+    }
+    let capture = Capture::start();
+    let mut again = Box::pin(async { tokio::join!(Db::connect(), Db::connect()) });
+    still_waits("both pools", again.as_mut()).await;
+    // One share comes back: one of them has it, and the other still waits.
+    tokio::select! {
+        _ = &mut again => panic!("the other share isn't back"),
+        () = exits.remove(0).let_go() => {}
+    }
+    still_waits("the other pool", again.as_mut()).await;
+    let ((a, b), ()) = tokio::join!(wait::within("both", again), exits.remove(0).let_go());
+    assert_eq!((a.unwrap().__limits().1, b.unwrap().__limits().1), (2, 2));
+    assert_eq!(capture.finish(), Vec::<String>::new());
+}
+
+fn new_runtime() -> tokio::runtime::Runtime {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_all().build().unwrap()
+}
+
+// covers: R-0650, R-0701
+#[tokio::test]
+async fn a_closed_pool_leaves_no_task_behind_and_holds_up_no_runtime() {
+    let s = setup("share_runtime").await;
+    let processes = processes(&s.client().await, 4).await;
+    let gate = Gate::new(s.client().await);
+    let settings = |wait: &str| {
+        format!(
+            "max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n\
+             shutdown_timeout = \"100ms\"\n"
+        )
+    };
+    let gets_its_max = async |what: &str| {
+        s.file(&s.config(&settings("5m")));
+        let db = wait::within(what, Db::connect()).await.unwrap();
+        assert_eq!(db.__limits().1, 4, "{what}");
+    };
+    let table = "SELECT pg_backend_pid(), hold_exit()";
+    for used in USES {
+        for shut_down in [false, true] {
+            // The pool has a runtime of its own, which the clients that hold
+            // its process have no part in.
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let own = new_runtime();
+            let runtime = own.handle().clone();
+            let thread = std::thread::spawn(move || drop(own.block_on(stopped)));
+            s.file(&s.config(&settings(if shut_down { "5m" } else { "300ms" })));
+            let old = Arc::new(runtime.spawn(Db::connect()).await.unwrap().unwrap());
+            gate.close().await;
+            let mut busy = None;
+            let exit = if matches!(used, Use::Idle | Use::Dropped) {
+                let db = Arc::clone(&old);
+                let call = runtime.spawn(async move { session::rows(&*db, table).await });
+                let pid = call.await.unwrap().unwrap()[0].get(0);
+                Exit::held(s.client().await, pid).await
+            } else {
+                let db = Arc::clone(&old);
+                let sql = Exit::stopping_at(Gate::WAIT);
+                let call = runtime.spawn(async move { session::rows(&*db, &sql).await });
+                let exit = in_use(&s, &gate).await;
+                if used == Use::Cancelled {
+                    call.abort();
+                    assert!(call.await.unwrap_err().is_cancelled());
+                } else {
+                    busy = Some(call);
+                }
+                exit
+            };
+            if used != Use::Dropped {
+                let db = Arc::clone(&old);
+                let close = runtime.spawn(async move { db.close().await });
+                wait::within("db.close()", close).await.unwrap();
+            }
+            if let Some(call) = busy {
+                let r = wait::within("the busy call", call).await.unwrap();
+                assert!(r.is_err(), "its connection closed at once");
+            }
+            drop(Arc::into_inner(old).expect("no call has it"));
+            if shut_down {
+                // At once, and the share is back at once too.
+                drop(stop);
+                let down = tokio::task::spawn_blocking(move || thread.join());
+                let down = wait::within("the runtime's end", down).await;
+                down.unwrap().unwrap();
+                gets_its_max("a runtime shut down").await;
+            } else {
+                wait::until("no task left", async || {
+                    runtime.metrics().num_alive_tasks() == 0
+                })
+                .await;
+                gate.open().await;
+                exit.begun().await;
+                drop(stop);
+            }
+            gate.open().await;
+            exit.let_go().await;
+        }
+    }
+    // A runtime nobody runs any more keeps the connection open, but the share
+    // no longer than any other.
+    s.file(&s.config(&settings("300ms")));
+    let idle = tokio::task::spawn_blocking(move || {
+        let runtime = new_runtime();
+        runtime.block_on(async {
+            let old = Db::connect().await.unwrap();
+            session::rows(&old, "SELECT 1").await.unwrap();
+            old.close().await;
+        });
+        runtime
+    });
+    let runtime = idle.await.unwrap();
+    gets_its_max("a runtime not run").await;
+    runtime.shutdown_background();
 }
