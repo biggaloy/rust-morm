@@ -1060,16 +1060,17 @@ async fn a_copy_gets_one_answer_for_its_two_syncs() {
             proxy.port
         );
         let client = connect_to(&dsn).await;
+        // Held, so its close isn't among them.
+        let statement = client.prepare("COPY p36_raw FROM STDIN").await.unwrap();
         let copy = async {
-            let sink = client.copy_in("COPY p36_raw FROM STDIN").await.unwrap();
+            let sink = client.copy_in(&statement).await.unwrap();
             let mut sink = std::pin::pin!(sink);
             sink.send(bytes::Bytes::from_static(b"7\n")).await.unwrap();
             sink.finish().await.unwrap()
         };
         let ((rows, answers), sent, _) = proxy.messages(proxy.trips(copy)).await;
-        let syncs = sent.matches('S').count();
-        // The first of each is the prepare's.
-        assert_eq!((rows, syncs, answers), (1, 3, 2), "{}: {sent}", setup.which);
+        let found = (rows, sent.as_str(), answers);
+        assert_eq!(found, (1, "BESdcS", 1), "{}", setup.which);
         assert_eq!(count(&d, "p36_raw").await, 1);
     }
     simple_rows(&d, CLEAR).await;
