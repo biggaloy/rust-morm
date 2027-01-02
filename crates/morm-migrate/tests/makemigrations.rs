@@ -4455,6 +4455,22 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             ),
             Goes(&[]),
         ),
+        // And one that needs a third table's rows too.
+        (
+            "other-rows-read",
+            "CREATE TABLE warehouse (id bigint PRIMARY KEY);".to_owned(),
+            hand(
+                &format!(
+                    "CREATE TABLE a_seen (item bigint PRIMARY KEY); {}",
+                    trigger(
+                        "AFTER INSERT",
+                        &format!("{STRICT} INSERT INTO a_seen VALUES (NEW.id);")
+                    )
+                ),
+                &undo("DROP TABLE a_seen;"),
+            ),
+            Goes(&[]),
+        ),
         (
             "other-rows-update",
             String::new(),
