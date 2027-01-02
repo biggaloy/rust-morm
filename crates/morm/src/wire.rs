@@ -1061,12 +1061,16 @@ mod tests {
         tagged(b'B', &body)
     }
 
-    /// Writes `bytes` in pieces of `n`.
+    /// Writes `bytes` in pieces of `n`, none of them changed.
     fn send(w: &Wire, bytes: &[u8], n: usize) -> io::Result<()> {
         let mut rest = bytes;
         while !rest.is_empty() {
             // The whole rest is offered, as the driver does, and `n` taken.
-            assert_eq!(w.sending(Layer::Socket, rest)?, None);
+            let mut out = Vec::new();
+            if w.sending(Layer::Socket, rest, &mut out)? != Write::AsItIs {
+                assert_eq!(out, rest);
+                break;
+            }
             let (now, later) = rest.split_at(n.min(rest.len()));
             w.sent(Layer::Socket, now);
             rest = later;
@@ -1074,10 +1078,15 @@ mod tests {
         Ok(())
     }
 
-    fn receive(w: &Wire, bytes: &[u8], n: usize) {
+    /// Reads `bytes` in pieces of `n`: what the driver gets.
+    fn receive(w: &Wire, bytes: &[u8], n: usize) -> Vec<u8> {
+        let mut all = Vec::new();
         for piece in bytes.chunks(n) {
-            w.got(Layer::Socket, piece);
+            let mut out = Vec::new();
+            let instead = w.got(Layer::Socket, piece, &mut out);
+            all.extend(if instead { &out } else { piece });
         }
+        all
     }
 
     // covers: R-0716
@@ -1129,6 +1138,7 @@ mod tests {
             };
             let want = [statement("s2", "SELECT 2"), statement("s3", "SELECT $1")];
             assert_eq!(w.recorded(), want, "{n}");
+            assert!(!w.state().rewrites());
             send(&w, &tagged(b'P', b"s4\0SELECT 4\0\0\0"), n).unwrap();
             assert_eq!(w.recorded(), []);
         }
@@ -1284,10 +1294,378 @@ mod tests {
         // Whatever the socket carries now isn't a message.
         send(&w, &tagged(b'P', b"s1\0"), 4096).unwrap();
         w.sent(Layer::Tls, &start()[8..]);
-        w.sending(Layer::Tls, &run()).unwrap();
+        let out = &mut Vec::new();
+        w.sending(Layer::Tls, &run(), out).unwrap();
         w.sent(Layer::Tls, &run());
-        w.got(Layer::Tls, &description());
-        assert!(w.sending(Layer::Tls, &lookup_bind(16_412)).is_err());
+        w.got(Layer::Tls, &description(), out);
+        assert!(w.sending(Layer::Tls, &lookup_bind(16_412), out).is_err());
         assert_eq!(w.disarm().unwrap()[0].column, "tag");
+    }
+
+    /// The login, whose answer is the first `ReadyForQuery`.
+    fn login(w: &Wire) {
+        send(w, &start()[8..], 4096).unwrap();
+        receive(w, &tagged(b'Z', b"I"), 4096);
+    }
+
+    /// The driver's `query_typed` of `text`, with one value.
+    fn typed(text: &str, value: &[u8]) -> Vec<u8> {
+        let mut bind = b"\0\0\0\x01\0\x01\0\x01".to_vec();
+        bind.extend((value.len() as u32).to_be_bytes());
+        bind.extend(value);
+        bind.extend([0, 1, 0, 1]);
+        [
+            tagged(b'P', format!("\0{text}\0\0\x01\0\0\0\x19").as_bytes()),
+            tagged(b'B', &bind),
+            tagged(b'D', b"S\0"),
+            tagged(b'E', b"\0\0\0\0\0"),
+            tagged(b'S', b""),
+        ]
+        .concat()
+    }
+
+    /// What goes out for it as a run of the statement `name`.
+    fn of(name: &str, value: &[u8]) -> Vec<u8> {
+        let mut bind = format!("\0{name}\0\0\x01\0\x01\0\x01").into_bytes();
+        bind.extend((value.len() as u32).to_be_bytes());
+        bind.extend(value);
+        bind.extend([0, 1, 0, 1]);
+        [
+            tagged(b'B', &bind),
+            tagged(b'D', b"P\0"),
+            tagged(b'E', b"\0\0\0\0\0"),
+            tagged(b'S', b""),
+        ]
+        .concat()
+    }
+
+    fn rows(n: usize) -> Vec<u8> {
+        (0..n)
+            .flat_map(|i| tagged(b'D', &vec![b'D'; 11 * i]))
+            .collect()
+    }
+
+    fn done() -> Vec<u8> {
+        [tagged(b'C', b"SELECT 3\0"), tagged(b'Z', b"I")].concat()
+    }
+
+    /// Writes `bytes`: what goes out.
+    fn rewritten(w: &Wire, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let write = w.sending(Layer::Socket, bytes, &mut out).unwrap();
+        assert_ne!(write, Write::AsItIs);
+        out
+    }
+
+    // A cached run goes out as a run of its prepared statement that asks for
+    // its own columns, whatever is before and after it, and the name it's
+    // given is the one the driver gave the statement with its text.
+    // covers: R-1317, T-0353
+    #[tokio::test]
+    async fn a_cached_run_describes_its_own_result() {
+        let big = vec![b'v'; 40_000];
+        for n in [1, 2, 3, 7, 4096, usize::MAX] {
+            let w = Wire::default();
+            let mut writer = Writer::default();
+            let mut to = Slow {
+                got: Vec::new(),
+                n,
+                full: false,
+            };
+            let prepare = |name: &str, text: &str| {
+                [
+                    tagged(b'P', format!("{name}\0{text}\0\0\0").as_bytes()),
+                    tagged(b'D', format!("S{name}\0").as_bytes()),
+                    tagged(b'S', b""),
+                ]
+                .concat()
+            };
+            let close = tagged(b'C', b"Ss1\0");
+            write(&w, &mut writer, &mut to, &start()[8..])
+                .await
+                .unwrap();
+            let (first, second) = (w.naming("SELECT 1"), w.naming("SELECT 1"));
+            let sent = [
+                prepare("s7", "SELECT t.typname"),
+                prepare("s8", "SELECT 1"),
+                prepare("s9", "SELECT 1"),
+            ]
+            .concat();
+            write(&w, &mut writer, &mut to, &sent).await.unwrap();
+            assert!(to.got.ends_with(&sent));
+            assert_eq!(w.named(second).as_deref(), Some("s9"));
+            let name = w.named(first).unwrap();
+            assert_eq!(&*name, "s8");
+            assert!(w.named(first).is_none() && !w.state().rewrites());
+
+            to.got.clear();
+            w.follow(Some(name));
+            w.follow(Some("s9".into()));
+            let all = [
+                close.clone(),
+                tagged(b'S', b""),
+                typed("", &big),
+                typed("", b"x"),
+                typed("", b"y"),
+            ]
+            .concat();
+            write(&w, &mut writer, &mut to, &all).await.unwrap();
+            let want = [
+                close,
+                tagged(b'S', b""),
+                of("s8", &big),
+                of("s9", b"x"),
+                typed("", b"y"),
+            ]
+            .concat();
+            assert!(to.got == want, "{n}");
+            assert!(writer.out.capacity() <= SMALL);
+
+            // What the driver doesn't send today is never sent as a run of
+            // a statement.
+            for odd in [tagged(b'B', b"\0s1\0\0\0\0\0\0\0"), tagged(b'D', b"P\0")] {
+                let w = Wire::default();
+                login(&w);
+                w.follow(Some("s8".into()));
+                let sent = [typed("", b"")[..13].to_vec(), odd].concat();
+                assert!(w.sending(Layer::Socket, &sent, &mut Vec::new()).is_err());
+            }
+        }
+    }
+
+    // However the server's bytes are cut: a result of types the connection
+    // has met reaches the driver as it is, and one of another is kept, with
+    // the driver told it has no columns, until it's the answer of a run that
+    // isn't sent.
+    // covers: R-1317, T-0353
+    #[test]
+    fn a_result_of_a_type_never_met_is_kept_until_its_looked_up() {
+        // Another statement's close is answered before it.
+        let before = [tagged(b'3', b""), tagged(b'Z', b"I")].concat();
+        let notice = tagged(b'N', b"SNOTICE\0\0");
+        let answer = |n| {
+            [
+                tagged(b'2', b""),
+                description(),
+                rows(n),
+                notice.clone(),
+                done(),
+            ]
+            .concat()
+        };
+        let close = [tagged(b'C', b"Ss1\0"), tagged(b'S', b"")].concat();
+        for n in (1..140).chain([4096]) {
+            for statement in [Some("s8"), None] {
+                let w = Wire::default();
+                login(&w);
+                let text = if statement.is_some() { "" } else { "SELECT 1" };
+                let start = |w: &Wire| {
+                    let id = w.follow(statement.map(Arc::from));
+                    let out = rewritten(w, &[close.clone(), typed(text, b"x")].concat());
+                    let run = statement.map_or_else(|| typed(text, b"x"), |s| of(s, b"x"));
+                    assert_eq!(out, [close.clone(), run].concat());
+                    id
+                };
+                let id = start(&w);
+                let got = receive(&w, &[before.clone(), answer(3)].concat(), n);
+                let want = [
+                    before.clone(),
+                    tagged(b'2', b""),
+                    NO_DATA.to_vec(),
+                    notice.clone(),
+                    done(),
+                ]
+                .concat();
+                assert_eq!(got, want, "{n}");
+                let kept = w.finish(id).unwrap();
+                assert!(!kept.over);
+                assert_eq!(kept.types, [16_412]);
+                // Two more statements are closed: the first's answer comes
+                // before the kept one's, and the second's after it.
+                w.replay(kept);
+                let sent = [close.clone(), typed("", b"x"), close.clone()].concat();
+                assert_eq!(
+                    rewritten(&w, &sent),
+                    [close.clone(), close.clone()].concat()
+                );
+                assert!(w.answer(Layer::Socket).is_none());
+                let got = receive(&w, &[before.clone(), before.clone()].concat(), n);
+                let replayed = [BOUND.to_vec(), description(), rows(3), done()].concat();
+                let want = [before.clone(), replayed, before.clone()].concat();
+                assert_eq!(got, want, "{n}");
+
+                // With nothing due before it, the answer waits for no byte.
+                let id = start(&w);
+                receive(&w, &[before.clone(), answer(1)].concat(), n);
+                w.replay(w.finish(id).unwrap());
+                assert!(rewritten(&w, &typed("", b"x")).is_empty());
+                let want = [BOUND.to_vec(), description(), rows(1), done()].concat();
+                assert_eq!(w.answer(Layer::Socket), Some(want));
+                assert!(w.state().runs.is_empty());
+
+                // Once it has been looked up, nothing is kept.
+                w.state().met.push(16_412);
+                let id = start(&w);
+                let all = [before.clone(), answer(3)].concat();
+                assert_eq!(receive(&w, &all, n), all, "{n}");
+                assert!(w.finish(id).is_none() && w.state().held.is_empty());
+            }
+        }
+    }
+
+    // covers: R-1317, T-0353
+    #[test]
+    fn a_kept_result_that_fails_or_is_too_big_keeps_no_rows() {
+        for n in [1, 7, 4096, usize::MAX] {
+            let w = Wire::default();
+            login(&w);
+            let id = w.follow(Some("s8".into()));
+            rewritten(&w, &typed("", b"x"));
+            let failed = [tagged(b'E', b"SERROR\0\0"), tagged(b'Z', b"I")].concat();
+            let all = [tagged(b'2', b""), description(), rows(3), failed.clone()].concat();
+            let want = [tagged(b'2', b""), NO_DATA.to_vec(), failed].concat();
+            assert_eq!(receive(&w, &all, n), want);
+            assert!(w.state().runs.is_empty());
+            assert!(w.finish(id).is_none());
+        }
+        // Just under the limit, and just over it.
+        let fixed = BOUND.len() + description().len() + 5 + done().len();
+        for (row, over) in [(KEPT_MAX - fixed, false), (KEPT_MAX - fixed + 1, true)] {
+            let w = Wire::default();
+            login(&w);
+            let id = w.follow(Some("s8".into()));
+            rewritten(&w, &typed("", b"x"));
+            let all = [description(), tagged(b'D', &vec![0; row]), done()].concat();
+            let want = [NO_DATA.to_vec(), done()].concat();
+            assert_eq!(receive(&w, &all, 65_536), want);
+            let kept = w.finish(id).unwrap();
+            assert_eq!(kept.over, over);
+            assert_eq!(kept.raw.len(), if over { 0 } else { KEPT_MAX });
+        }
+    }
+
+    // Runs sent one after the other before either answer comes, as queries
+    // joined in a transaction are: each is matched with its own.
+    // covers: R-1317, T-0353
+    #[test]
+    fn runs_that_overlap_are_told_apart() {
+        for n in [1, 7, 4096] {
+            let w = Wire::default();
+            login(&w);
+            let ids = ["s1", "s2", "s3"].map(|s| w.follow(Some(s.into())));
+            let all = [typed("", b"1"), typed("", b"2"), typed("", b"3")].concat();
+            let want = [of("s1", b"1"), of("s2", b"2"), of("s3", b"3")].concat();
+            assert_eq!(rewritten(&w, &all), want);
+            let plain = tagged(b'T', b"\0\0");
+            let answer = |t: &[u8], n| [tagged(b'2', b""), t.to_vec(), rows(n), done()].concat();
+            let all = [
+                answer(&description(), 2),
+                answer(&plain, 2),
+                answer(&description(), 1),
+            ]
+            .concat();
+            let none = [tagged(b'2', b""), NO_DATA.to_vec(), done()].concat();
+            let want = [none.clone(), answer(&plain, 2), none].concat();
+            assert_eq!(receive(&w, &all, n), want);
+            let kept = ids.map(|id| w.finish(id).map(|k| k.raw));
+            let whole = |n| [BOUND.to_vec(), description(), rows(n), done()].concat();
+            assert_eq!(kept, [Some(whole(2)), None, Some(whole(1))]);
+        }
+    }
+
+    // Postgres ignores the `Sync` the driver sends with a `COPY FROM STDIN`,
+    // so the runs after it are still matched with their own answers.
+    // covers: R-1317, T-0353
+    #[test]
+    fn a_copy_leaves_the_count_right() {
+        let w = Wire::default();
+        login(&w);
+        let copy = [
+            tagged(b'B', b"\0s1\0\0\0\0\0\0\0"),
+            tagged(b'E', b"\0\0\0\0\0"),
+            tagged(b'S', b""),
+        ]
+        .concat();
+        send(&w, &copy, 4096).unwrap();
+        receive(
+            &w,
+            &[tagged(b'2', b""), tagged(b'G', b"\0\0\0")].concat(),
+            3,
+        );
+        let data = [tagged(b'd', b"1\n"), tagged(b'c', b""), tagged(b'S', b"")].concat();
+        send(&w, &data, 4096).unwrap();
+        receive(&w, &done(), 4096);
+        let id = w.follow(Some("s8".into()));
+        rewritten(&w, &typed("", b"x"));
+        receive(&w, &[description(), done()].concat(), 4096);
+        assert!(w.finish(id).is_some());
+    }
+
+    /// A stream that gives what's left of its bytes `n` at a time, none
+    /// every other time, and then ends.
+    struct Trickle {
+        left: Vec<u8>,
+        n: usize,
+        empty: bool,
+    }
+
+    impl AsyncRead for Trickle {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            self.empty = !self.empty;
+            if self.empty {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            let n = self.n.min(buf.remaining()).min(self.left.len());
+            buf.put_slice(&self.left.drain(..n).collect::<Vec<_>>());
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    // While a result is kept the driver is given nothing, which isn't taken
+    // for the stream's end, and then the answer, however few bytes it takes.
+    // covers: R-1317, T-0353
+    #[tokio::test]
+    async fn a_reader_gives_the_answer_and_never_an_early_end() {
+        async fn read(r: &mut Reader, w: &Wire, from: &mut Trickle, room: usize) -> Vec<u8> {
+            let mut all = Vec::new();
+            loop {
+                let mut space = vec![0; room];
+                let mut buf = ReadBuf::new(&mut space);
+                std::future::poll_fn(|cx| {
+                    r.poll_read(Some(w), Layer::Socket, Pin::new(&mut *from), cx, &mut buf)
+                })
+                .await
+                .unwrap();
+                if buf.filled().is_empty() {
+                    return all;
+                }
+                all.extend(buf.filled());
+            }
+        }
+        for n in [1, 5, 64, 4096] {
+            for room in [1, 13, 8192] {
+                let w = Wire::default();
+                let mut reader = Reader::default();
+                login(&w);
+                let id = w.follow(Some("s8".into()));
+                rewritten(&w, &typed("", b"x"));
+                let mut from = Trickle {
+                    left: [tagged(b'2', b""), description(), rows(9), done()].concat(),
+                    n,
+                    empty: false,
+                };
+                let want = [tagged(b'2', b""), NO_DATA.to_vec(), done()].concat();
+                assert_eq!(read(&mut reader, &w, &mut from, room).await, want);
+                w.replay(w.finish(id).unwrap());
+                rewritten(&w, &typed("", b"x"));
+                let want = [BOUND.to_vec(), description(), rows(9), done()].concat();
+                assert_eq!(read(&mut reader, &w, &mut from, room).await, want);
+            }
+        }
     }
 }
