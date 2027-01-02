@@ -1608,30 +1608,24 @@ async fn a_pool_is_sized_beside_one_still_in_its_first_login() {
     let processes = processes(&s.client().await, 4).await;
     let settings =
         |wait: &str| format!("max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n");
-    // The first's login ends, or outlasts the second's wait, or is dropped
-    // and its process outlasts that wait.
-    for (wait, dropped) in [("5m", false), ("5s", false), ("5s", true)] {
+    for dropped in [false, true] {
         let door = Door::new().await;
-        let mut first = in_login(&s, &door, &settings("5m")).await;
+        let first = in_login(&s, &door, &settings("5m")).await;
         // One of the four may be the login's, which may be on another server.
-        s.file(&s.config(&settings(wait)));
-        let mut second = Box::pin(Db::connect());
-        still_waits("the second", second.as_mut()).await;
-        if wait == "5m" {
+        s.file(&s.config(&settings("5m")));
+        let second = wait::within("its start", Db::connect()).await.unwrap();
+        assert_eq!(second.__limits(), (1, 3), "{dropped}");
+        if dropped {
+            // It gets that one too once the login's process has ended.
+            drop(first);
             door.open();
-            let both = wait::within("their starts", async { tokio::join!(first, second) }).await;
-            let (first, second) = (both.0.unwrap(), both.1.unwrap());
-            assert_eq!(first.__limits().1 + second.__limits().1, 4);
+            wait::until("its whole max", async || second.__limits().1 == 4).await;
             continue;
         }
-        if dropped {
-            first = Box::pin(Db::connect());
-        }
-        let second = wait::within("its limit", second).await.unwrap();
-        assert_eq!(second.__limits().1, 3, "the login still counts: {dropped}");
+        // The login is on the same server, and keeps it.
         door.open();
         let first = wait::within("its login", first).await.unwrap();
-        assert_eq!(first.__limits().1, 1);
+        assert_eq!((first.__limits().1, second.__limits().1), (1, 3));
     }
     // With nothing left whatever that login reaches, no pool waits for it.
     let _live = s.db(&settings("5m")).await;
@@ -1667,23 +1661,97 @@ async fn a_start_dropped_in_its_login_counts_until_its_process_has_ended() {
     let s = setup("starting_dropped").await;
     let counter = s.client().await;
     let processes = processes(&counter, 4).await;
+    let settings =
+        |max: u32| format!("max = {max}\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
+    let _live = s.db(&settings(3)).await;
+    let before = count(&s, &counter).await;
     let door = Door::new().await;
-    let settings = format!("max = 4\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
-    s.file(&door.config(&config(&s, "5m", &settings)));
-    door.shut();
-    let mut start = Box::pin(Db::connect());
-    tokio::select! {
-        r = &mut start => panic!("before its login was held up: {r:?}"),
-        () = door.holds_one() => {}
-    }
-    drop(start);
-    s.file(&s.config(&settings));
+    drop(in_login(&s, &door, &settings(4)).await);
+    // The login may be on the live pool's server, which it then fills.
+    s.file(&s.config(&settings(4)));
     let mut next = Box::pin(Db::connect());
     still_waits("the next pool", next.as_mut()).await;
-    assert_eq!(count(&s, &counter).await, 1, "the login cut off");
+    assert_eq!(count(&s, &counter).await, before + 1, "the login cut off");
     door.open();
     let db = wait::within("its start", next).await.unwrap();
+    assert_eq!(db.__limits().1, 1);
+}
+
+// covers: R-0650, R-0634
+#[tokio::test]
+async fn a_server_that_never_answers_holds_up_no_other_pools_start() {
+    let s = setup("starting_hung").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings = format!("max = 4\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
+    let mut doors = Vec::new();
+    let mut hung = None;
+    // One login hangs, then another is dropped, then one fails. Each counts.
+    for (login, max) in [("hangs", 3), ("dropped", 2), ("failed", 1)] {
+        let door = Door::new().await;
+        if login == "failed" {
+            s.file(&door.config(&config(&s, "300ms", &settings)));
+            door.shut();
+            let failed = wait::within("its connect_timeout", Db::connect()).await;
+            failed.expect_err("no answer");
+        } else {
+            let start = in_login(&s, &door, &settings).await;
+            hung = hung.or((login == "hangs").then_some(start));
+        }
+        doors.push(door);
+        s.file(&s.config(&settings));
+        let db = wait::within(login, Db::connect()).await.unwrap();
+        assert_eq!(db.__limits().1, max, "{login}");
+        db.close().await;
+    }
+}
+
+// covers: R-0650
+#[tokio::test]
+async fn a_start_waits_no_longer_than_a_closed_pools_part_of_the_budget_counts() {
+    let s = setup("share_part_limit").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings = |max: u32, wait: &str| {
+        format!("max = {max}\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n")
+    };
+    let old = s.db(&settings(2, "700ms")).await;
+    let exit = held(&s, &old, 1).await.pop().unwrap();
+    drop(old);
+    // There is room to connect, and for a `max` of 2.
+    s.file(&s.config(&settings(4, "5m")));
+    let db = wait::within("its start", Db::connect()).await.unwrap();
     assert_eq!(db.__limits().1, 4);
+    exit.let_go().await;
+}
+
+// covers: R-1304, R-0981
+#[tokio::test]
+async fn a_replacement_still_in_its_login_as_the_pool_closes_runs_no_statement() {
+    let s = setup("close_replacement").await;
+    let counter = s.client().await;
+    morm_tests::simple_rows(&counter, "CREATE SEQUENCE ran").await;
+    let ran = async || {
+        let rows = morm_tests::simple_rows(&counter, "SELECT last_value FROM ran").await;
+        rows[0].get(0).unwrap().to_owned()
+    };
+    let door = Door::new().await;
+    let settings = "max = 2\nwait_timeout = \"5m\"\nshutdown_timeout = \"100ms\"\n";
+    s.file(&door.config(&config(&s, "5m", settings)));
+    let db = Db::connect().await.unwrap();
+    warm(&s, &db, 1).await;
+    door.shut();
+    let sql = "SELECT nextval('ran'), f_bad()";
+    let mut call = Box::pin(session::query(&db, sql, &(), Cache::Statement));
+    tokio::select! {
+        r = &mut call => panic!("before its login was held up: {r:?}"),
+        () = door.holds_one() => {}
+    }
+    // It ran once, on the connection being replaced.
+    let once = ran().await;
+    wait::within("db.close()", db.close()).await;
+    door.open();
+    let r = wait::within("the call", call).await;
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(ran().await, once, "after db.close()");
 }
 
 // covers: R-0650

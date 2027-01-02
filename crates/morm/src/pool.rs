@@ -2345,6 +2345,55 @@ mod tests {
     }
 
     // covers: R-0650
+    #[test]
+    fn a_pool_gets_back_the_places_of_logins_that_were_elsewhere_and_no_more() {
+        let id = |system_identifier| {
+            Some(ServerId {
+                system_identifier,
+                in_recovery: false,
+            })
+        };
+        let entry = |id, server, max| Entry {
+            server,
+            id,
+            max,
+            starting: server.is_none(),
+            budget: 6,
+            extras: 0,
+            over: None,
+            closing: None,
+        };
+        // Sized to 3 of 6, beside three logins.
+        let mut shares = vec![
+            entry(0, id(1), 3),
+            entry(1, None, 1),
+            entry(2, None, 1),
+            entry(3, None, 1),
+        ];
+        let mut more = 3;
+        assert_eq!(grow(&mut shares, 0, &mut more), (None, false));
+        // One is elsewhere, and one on the same server.
+        shares[1].server = id(2);
+        assert_eq!(grow(&mut shares, 0, &mut more), (Some(4), false));
+        shares[2].server = id(1);
+        assert_eq!(grow(&mut shares, 0, &mut more), (None, false));
+        // The last one is elsewhere, but an extra has its place for now.
+        shares[3].server = id(2);
+        shares[2].extras = 1;
+        assert_eq!(grow(&mut shares, 0, &mut more), (None, false));
+        shares[2].extras = 0;
+        assert_eq!(grow(&mut shares, 0, &mut more), (Some(5), true));
+        assert_eq!((more, used_on(&shares, id(1).unwrap())), (1, 6));
+        // No more than it asked for, and nothing once it has closed.
+        shares.truncate(1);
+        assert_eq!(grow(&mut shares, 0, &mut more), (Some(6), true));
+        shares[0].max = 3;
+        assert_eq!(grow(&mut shares, 0, &mut more), (None, true));
+        shares.clear();
+        assert_eq!(grow(&mut shares, 0, &mut 3), (None, true));
+    }
+
+    // covers: R-0650
     #[tokio::test]
     async fn a_start_that_learns_its_server_wakes_the_pools_waiting_for_room() {
         let mut entry = Entry {
