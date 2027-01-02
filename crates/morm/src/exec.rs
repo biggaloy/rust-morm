@@ -957,33 +957,39 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     hash: u64,
     epoch: u64,
 ) -> Option<std::result::Result<u64, Fail>> {
+    use crate::places::SlotPlace;
+    use crate::pool::Retry;
     // The pool's extra bit, then the process's budget, in the machine's
-    // step; both are given back together after the open, in the step that
-    // follows, or by the guard when the call is dropped during the open
-    // (review 2's S14-16).
+    // step; both are given back together once the server process beside the
+    // pool's `max` has ended: the old connection's, or the new one's when
+    // its open fails or the call is dropped during it (review 2's S14-16).
     let mut budget = None;
     let how = machine.replacement(epoch, || {
         budget = h.take_extra();
         budget.is_some()
     });
     let core = h.core().clone();
-    let manager_open = |retry: bool| core.manager().open_slot(retry);
+    let manager = core.manager();
     let fresh = match how {
         Replacement::Extra => {
             let extra = ExtraHeld {
-                machine,
-                budget: Some(budget.take().expect("taken with the bit")),
+                machine: Arc::clone(&manager.machine),
+                budget,
             };
-            if let Some(pause) = core.manager().extra_pause.get() {
+            if let Some(pause) = manager.extra_pause.get() {
                 pause.wait().await;
             }
-            let opened = manager_open(false).await;
+            // Kept past the step below, so the extra goes back only after it.
+            let place = manager.places.beside(extra);
+            let opened = manager
+                .open_slot(Retry::No, SlotPlace::new(Arc::clone(&place)))
+                .await;
             let (result, slot) = match opened {
                 Ok(slot) => (Opened::Ok, Some(slot)),
                 Err(e) if crate::pool::too_many_clients(&e) => (Opened::TooMany, None),
                 Err(_) => (Opened::Failed, None),
             };
-            extra.replaced(epoch, result);
+            machine.replaced(epoch, how, result);
             if result == Opened::Failed {
                 return None;
             }
@@ -992,7 +998,13 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
         Replacement::InSlot => None,
     };
     let fresh = match fresh {
-        Some(slot) => slot,
+        Some(slot) => {
+            // The old connection, now the one beside the pool's `max`, keeps
+            // the extra until its server process has ended, at most
+            // `wait_timeout`, waited for by its socket task, not by the call.
+            slot.place.replace(&h.slot().place);
+            slot
+        }
         None => {
             // Close the old connection first, wait for the server to end
             // it, at most `wait_timeout`, then open in its slot: so the
@@ -1001,9 +1013,12 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
             // (review 3's S14-22).
             let slot = h.slot();
             slot.discard = true;
-            drop(slot.client.take());
-            core.manager().closed(&mut slot.task).await;
-            match manager_open(true).await {
+            slot.close();
+            let place = slot.place.take();
+            manager.closed(&mut slot.task).await;
+            place.reopen();
+            let retry = Retry::Until(crate::places::after(manager.wait_timeout));
+            match manager.open_slot(retry, place).await {
                 Ok(slot) => {
                     machine.replaced(epoch, Replacement::InSlot, Opened::Ok);
                     slot
@@ -1020,28 +1035,30 @@ async fn replace<H: Hand, P: Params + ?Sized, S: RowSink>(
     Some(exec(h, machine, q, sink, Mode::Cached, hash).await)
 }
 
-/// A replacement's momentary extra while it opens: the pool's bit and the
-/// process's budget. [`replaced`](Self::replaced) gives both back in the
-/// step after the open; dropped first, with its call (a timeout, a cancel or
-/// a panic), it gives both back in a step of its own (review 2's S14-16).
-struct ExtraHeld<'m> {
-    machine: &'m Machine,
+/// The pool's momentary extra: its bit and the process's budget, given back
+/// in one step when this drops, with the [`Place`](crate::places::Place)
+/// that keeps it, or with its call when that's dropped before the open
+/// (review 2's S14-16).
+pub(crate) struct ExtraHeld {
+    machine: Arc<Machine>,
     budget: Option<crate::pool::ExtraBudget>,
 }
 
-impl ExtraHeld<'_> {
-    fn replaced(mut self, epoch: u64, opened: Opened) {
-        let budget = self.budget.take();
-        self.machine
-            .replaced_giving(epoch, Replacement::Extra, opened, || drop(budget));
+#[cfg(test)]
+impl ExtraHeld {
+    /// The extra `machine` just gave a replacement, with no budget.
+    pub(crate) fn unbudgeted(machine: &Arc<Machine>) -> ExtraHeld {
+        ExtraHeld {
+            machine: Arc::clone(machine),
+            budget: None,
+        }
     }
 }
 
-impl Drop for ExtraHeld<'_> {
+impl Drop for ExtraHeld {
     fn drop(&mut self) {
-        if let Some(budget) = self.budget.take() {
-            self.machine.extra_dropped(|| drop(budget));
-        }
+        let budget = self.budget.take();
+        self.machine.extra_ended(|| drop(budget));
     }
 }
 

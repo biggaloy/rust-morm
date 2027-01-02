@@ -600,8 +600,9 @@ impl Db {
     /// Pools open in one process share the server's connection budget, so
     /// `db.pool("jobs")` beside the default pool can't double it: a pool
     /// whose `min` or `max` exceeds what's left is lowered, with a warning
-    /// (R-0650). `MORM_POOL_*` don't apply to it; they set the pool the
-    /// process opens.
+    /// (R-0650). If a closed pool's server processes still use what it needs,
+    /// it waits for them first, within its `wait_timeout`. `MORM_POOL_*`
+    /// don't apply to it; they set the pool the process opens.
     pub async fn pool(&self, name: &str) -> Result<Db> {
         let config = self.pool.config();
         let opened = config.profile(name)?;
@@ -640,6 +641,12 @@ impl Db {
     /// `PoolClosed`, for good (R-1304), and a held connection still open when
     /// the wait ends is closed: its next use returns `ConnectionLost`, and
     /// the one after `PoolClosed`. Calling it again does nothing more.
+    ///
+    /// It doesn't wait for the server processes to end: until they have, at
+    /// most `wait_timeout`, they keep the pool's share of the connection
+    /// budget, and a pool opened meanwhile may wait for it (R-0650). It
+    /// doesn't cancel a statement still running after `shutdown_timeout`
+    /// either, so Postgres runs that to its end.
     pub async fn close(&self) {
         self.pool.close().await;
     }

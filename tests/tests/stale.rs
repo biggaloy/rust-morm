@@ -896,10 +896,9 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
         .collect();
     // The one that gets the momentary extra stops before it opens it, until
     // the other three are replaced. They open in their slots, each once its
-    // old connection's server process has ended, so no process that is only
-    // on its way out is ever counted. So this order doesn't cover R-0981's
-    // open question: server processes past max + 1 when the extra's old
-    // connection exits slowly and the next replacement takes the extra.
+    // old connection's server process has ended. The other order, the next
+    // replacement deciding while the extra's old connection is slow to exit,
+    // is in slow_exits.rs.
     let pause = morm::__private::pause_extra_open(&db);
     let peak = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
     let watch = {
@@ -2056,8 +2055,12 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     let stats = a.pool_stats();
     assert_eq!(stats.stale_replacements, 1, "{stats:?}");
     assert_eq!(stats.stale_epochs, 1, "the same epoch: {stats:?}");
-    // Given back after that open too.
-    assert!(morm::__private::take_extra(&b));
+    // Given back after that open too, once the old connection's server
+    // process has ended.
+    wait::until("the extra given back", async || {
+        morm::__private::take_extra(&b)
+    })
+    .await;
     morm::__private::give_extra(&b);
     assert!(morm::__private::take_extra(&a));
     morm::__private::give_extra(&a);

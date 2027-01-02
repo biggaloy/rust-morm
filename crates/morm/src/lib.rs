@@ -27,6 +27,7 @@ mod model_support;
 mod numeric;
 mod param;
 mod pg_types;
+mod places;
 mod pool;
 pub mod query;
 mod reads;
@@ -154,6 +155,13 @@ pub mod __private {
     /// second checkout until the test releases it (T-0306, review 1's S14-9).
     pub fn pause_second_checkout(db: &crate::Db) -> std::sync::Arc<C2Pause> {
         db.pool.c2_pause()
+    }
+
+    /// Takes a connection of `db`'s pool and checks out again as row C2
+    /// does, for morm's tests: a test can drop it while that opens another
+    /// (R-1246).
+    pub async fn checkout_again(db: &crate::Db) -> crate::Result<()> {
+        crate::exec::Hand::checkout_again(&mut db.pool.checkout().await?).await
     }
 
     /// Sets a pause on `db`'s pool before each replacement opens the

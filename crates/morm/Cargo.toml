@@ -86,7 +86,8 @@ inventory = { version = "0.3.25", default-features = false }
 
 [dev-dependencies]
 # #[tokio::test], and an in-memory server for a Db that runs nothing.
-tokio = { version = "1.54.1", features = ["io-util", "macros", "rt"] }
+# test-util: a test stops tokio's clock, so a wait ends when the test says.
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "test-util"] }
 
 # The stale-session machine's loom test (T-0318): checks every interleaving
 # of its lock-free words under the weaker orderings Rust's memory model

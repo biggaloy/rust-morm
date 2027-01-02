@@ -193,3 +193,56 @@ async fn through_pgbouncer_max_must_be_set_and_isnt_lowered_to_max_connections()
     let db = Db::connect().await.unwrap();
     assert_eq!(db.__limits().1, 5000);
 }
+
+// covers: R-0981, R-0650, R-0675
+#[tokio::test]
+async fn behind_pgbouncer_max_bounds_the_client_connections_not_the_server_processes() {
+    let _serial = SERIAL.lock().await;
+    // Every connection is retired after its one query, so each query opens
+    // one: PgBouncer never has more than max of them, and once it has closed
+    // a client's connection it keeps the server process for the next.
+    let app = "morm_pooler_bound";
+    // 1.20.1 keeps no prepared statements, so the caches are off there.
+    let caches = match std::env::var("MORM_TEST_PGBOUNCER_CACHES").as_deref() {
+        Ok("off") => "statement_cache = 0\nshape_cache = 0\n",
+        _ => "",
+    };
+    let pool = format!("min = 1\nmax = 2\nmax_queries = 1\n{caches}");
+    write_config(&config("postgres", &pool).replace(
+        "pooler = \"transaction\"\n",
+        &format!("pooler = \"transaction\"\napplication_name = \"{app}\"\n"),
+    ));
+    let db = Db::connect().await.unwrap();
+    let admin = connect_to(&admin_dsn()).await;
+    let mut peak = 0;
+    {
+        let calls = futures_util::future::join_all((0..4).map(|_| async {
+            for _ in 0..25 {
+                morm_tests::session::pid(&db).await;
+            }
+        }));
+        let mut calls = std::pin::pin!(calls);
+        loop {
+            tokio::select! {
+                biased;
+                clients = simple_rows(&admin, "SHOW CLIENTS") => {
+                    let ours = clients
+                        .iter()
+                        .filter(|c| c.get("application_name") == Some(app))
+                        .count();
+                    peak = peak.max(ours);
+                }
+                _ = &mut calls => break,
+            }
+        }
+    }
+    assert!((1..=2).contains(&peak), "{peak} client connections at once");
+    drop(db);
+    let servers = simple_rows(&admin, "SHOW SERVERS").await;
+    assert!(
+        servers
+            .iter()
+            .any(|s| s.get("database") == Some("postgres")),
+        "its server processes outlive morm's connections"
+    );
+}

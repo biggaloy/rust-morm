@@ -48,7 +48,7 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 serde = "1"
 serde_json = "1.0.157"
 # test-util: a test stops tokio's clock and moves it, so a wait ends when the
-# test says, however slow the machine.
+# test says, however slow the machine. io-util, net: a proxy that holds logins.
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "test-util", "time"] }
 tokio-postgres = "0.7"
 trybuild = { version = "1", optional = true }
