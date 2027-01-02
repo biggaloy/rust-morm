@@ -1425,6 +1425,70 @@ async fn a_hold_that_outlives_its_pool_keeps_the_share_until_its_process_has_end
     assert_eq!(db.unwrap().__limits().1, 4);
 }
 
+// covers: R-0650, R-0701, R-1304
+#[tokio::test]
+async fn a_connection_opening_as_its_pool_closes_counts_too_and_is_closed() {
+    let s = setup("share_opening").await;
+    let counter = s.client().await;
+    let processes = processes(&counter, 4).await;
+    let door = Door::new().await;
+    let settings = format!(
+        "max = 4\nprocesses = {processes}\nwait_timeout = \"5m\"\n\
+         shutdown_timeout = \"100ms\"\n"
+    );
+    for hold in [false, true] {
+        s.file(&door.config(&config(&s, "5m", &settings)));
+        let old = Db::connect().await.unwrap();
+        wait::end_backend(&counter, pid(&old).await.unwrap()).await;
+        door.shut();
+        let mut call = Box::pin(async {
+            if hold {
+                old.hold().await.map(drop)
+            } else {
+                pid(&old).await.map(drop)
+            }
+        });
+        tokio::select! {
+            r = &mut call => panic!("before its login was held up: {r:?}"),
+            () = door.holds_one() => {}
+        }
+        wait::within("db.close()", old.close()).await;
+        s.file(&s.config(&settings));
+        let mut again = Box::pin(Db::connect());
+        still_waits("the pool opened again", again.as_mut()).await;
+        door.open();
+        let r = wait::within("the call", call).await;
+        assert!(matches!(r, Err(Error::PoolClosed)), "{r:?}");
+        let db = wait::within("its start", again).await.unwrap();
+        assert_eq!(db.__limits().1, 4);
+        assert_eq!(count(&s, &counter).await, 1, "the new pool's");
+    }
+}
+
+// covers: R-0981, R-0701
+#[tokio::test]
+async fn closing_the_pool_ends_a_replacements_wait_in_its_slot() {
+    let s = setup("close_in_slot").await;
+    // A budget of 1 has no room for the extra.
+    let processes = processes(&s.client().await, 1).await;
+    let db = s
+        .db(&format!(
+            "max = 1\nprocesses = {processes}\nwait_timeout = \"5m\"\n\
+             shutdown_timeout = \"100ms\"\n"
+        ))
+        .await;
+    let exit = held(&s, &db, 1).await.pop().unwrap();
+    let mut call = Box::pin(session::query(&db, "SELECT f_bad()", &(), Cache::Statement));
+    tokio::select! {
+        r = &mut call => panic!("the old process hasn't ended: {r:?}"),
+        () = exit.begun() => {}
+    }
+    wait::within("db.close()", db.close()).await;
+    let r = wait::within("the call", call).await;
+    assert!(matches!(r, Err(Error::Postgres(_))), "its own error: {r:?}");
+    exit.let_go().await;
+}
+
 // covers: R-0650
 #[tokio::test]
 async fn pools_opened_again_at_once_each_get_their_part_of_the_budget() {

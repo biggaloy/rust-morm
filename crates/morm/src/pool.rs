@@ -989,7 +989,8 @@ const AT_ONCE: managed::Timeouts = managed::Timeouts {
 
 /// Takes one connection out of the pool, waiting up to `wait_timeout` for
 /// it, then `PoolBusy` (R-0629, R-0643, R-0627), and counts the wait. After
-/// `db.close()` has started, nothing is taken: `PoolClosed` (R-1304).
+/// `db.close()` has started, nothing is taken, nor is one that was still
+/// opening when it ran out its `shutdown_timeout`: `PoolClosed` (R-1304).
 pub(crate) async fn take(
     deadpool: &managed::Pool<Manager>,
     shared: &Shared,
@@ -1010,7 +1011,11 @@ pub(crate) async fn take(
         .manager()
         .wait_nanos
         .fetch_add(waited, Ordering::Relaxed);
-    got.map_err(pool_error)
+    let got = got.map_err(pool_error)?;
+    if deadpool.is_closed() {
+        return Err(Error::PoolClosed);
+    }
+    Ok(got)
 }
 
 /// Returns a connection to the pool: to the first call waiting for a server
