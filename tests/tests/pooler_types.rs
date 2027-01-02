@@ -1445,3 +1445,87 @@ async fn a_composite_read_by_hand_can_tell_that_an_attribute_changed() {
     }
     simple_rows(&d, "DROP TYPE p36_hand").await;
 }
+
+// A cached run behind a pooler goes through the driver's other call, so
+// statements of every kind, empty, failing at each stage, with no result or
+// with one that isn't rows, give what they do straight to Postgres, run
+// twice, and so does the call after them.
+// covers: R-1317, T-0353
+#[tokio::test]
+async fn a_cached_statement_of_any_kind_gives_what_it_does_alone() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    let cases = [
+        ("", ""),
+        ("-- nothing", ""),
+        ("SELECT", ""),
+        ("SELECT 1 AS v WHERE false", ""),
+        ("SELECT 1 AS v, 2 AS v", ""),
+        ("SELECT 10 / (3 - i) AS v FROM generate_series(1, 3) i", ""),
+        ("SELECT 1 / 0 AS v", ""),
+        ("SELECT nosuch", ""),
+        ("SELECT 1; SELECT 2", ""),
+        ("UPDATE p36_raw SET v = v", ""),
+        ("UPDATE p36_raw SET v = v RETURNING v", ""),
+        ("INSERT INTO p36_raw VALUES (1, 7)", ""),
+        ("INSERT INTO p36_raw(nosuch) VALUES (1)", ""),
+        ("DELETE FROM p36_raw WHERE id = 99", ""),
+        (
+            "WITH a AS (DELETE FROM p36_raw RETURNING v) SELECT count(*) AS n FROM a",
+            "",
+        ),
+        ("CREATE TABLE p36_kept (a int)", "DROP TABLE p36_kept"),
+        ("SHOW server_encoding", ""),
+        ("EXPLAIN (COSTS off) SELECT 1", ""),
+        ("SET LOCAL work_mem = '1MB'", ""),
+        ("VALUES (1), (2)", ""),
+        ("TABLE p36_raw", ""),
+        ("VACUUM p36_raw", ""),
+        ("DO $$ BEGIN RAISE 'no' USING ERRCODE = '23514'; END $$", ""),
+        ("COPY p36_raw TO STDOUT", ""),
+        ("COPY p36_raw FROM STDIN", ""),
+    ];
+    let mut all = Vec::new();
+    for setup in setups().into_iter().filter(|s| s.caches) {
+        let mut lines = Vec::new();
+        for (sql, undo) in cases {
+            simple_rows(&d, CLEAR).await;
+            simple_rows(&d, TABLE).await;
+            Held::renew(&setup.host, &setup.port).await;
+            let db = setup.pool().await;
+            for run in 0..3 {
+                let counted = || {
+                    let q = morm::Query {
+                        text: sql,
+                        params: &(),
+                        cache: Cache::Statement,
+                        uncounted: false,
+                    };
+                    db.run(q, session::Count)
+                };
+                let rows = tokio::time::timeout(BOUND, raw(&db, sql, Cache::Statement)).await;
+                let rows = rows.unwrap().unwrap_or_else(|e| whole(&e));
+                if run < 2 && !undo.is_empty() {
+                    simple_rows(&d, undo).await;
+                }
+                let count = tokio::time::timeout(BOUND, counted()).await.unwrap();
+                let count = count.map_or_else(|e| whole(&e), |n| n.to_string());
+                if run < 2 && !undo.is_empty() {
+                    simple_rows(&d, undo).await;
+                }
+                let next = raw(&db, "SELECT 1 AS next", Cache::Statement).await;
+                let next = next.unwrap_or_else(|e| whole(&e));
+                lines.push(format!("{sql}: {rows} | {count} | {next}"));
+            }
+            db.close().await;
+        }
+        all.push((setup.which, lines));
+    }
+    simple_rows(&d, CLEAR).await;
+    let (_, alone) = all.pop().unwrap();
+    for (which, lines) in all {
+        for (seen, alone) in lines.iter().zip(&alone) {
+            assert_eq!(seen, alone, "{which}");
+        }
+    }
+}

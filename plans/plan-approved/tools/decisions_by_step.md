@@ -650,8 +650,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's focused check 6 (2027-01-02) (names the step)
-- in text: The cached types fix built (2027-01-02) (IDs here: R-1309, T-0350)
-- in text: PR #50's review 1 (2027-01-02) (IDs here: R-1309)
+- in text: The cached types fix built (2027-01-02) (IDs here: R-1309, R-1317, T-0350, T-0353)
+- in text: PR #50's review 1 (2027-01-02) (IDs here: R-1309, R-1317)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
