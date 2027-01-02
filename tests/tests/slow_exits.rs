@@ -1491,6 +1491,25 @@ async fn closing_the_pool_ends_a_replacements_wait_in_its_slot() {
     exit.let_go().await;
 }
 
+// covers: R-0701, R-1303
+#[tokio::test]
+async fn a_hold_learns_at_once_that_the_pool_closed_its_connection() {
+    let s = setup("close_listener").await;
+    let db = s
+        .db("max = 4\nwait_timeout = \"5m\"\nshutdown_timeout = \"100ms\"\n")
+        .await;
+    let hold = db.hold().await.unwrap();
+    hold.listen("news").await.unwrap();
+    let sql = "SELECT pg_backend_pid(), hold_exit()";
+    let pid: i32 = session::rows(&hold, sql).await.unwrap()[0].get(0);
+    let exit = Exit::held(s.client().await, pid).await;
+    let listens = hold.notification();
+    let (r, ()) = tokio::join!(wait::within("the listener", listens), db.close());
+    assert!(matches!(r, Err(Error::ConnectionLost { .. })), "{r:?}");
+    exit.begun().await;
+    exit.let_go().await;
+}
+
 // covers: R-0650
 #[tokio::test]
 async fn pools_opened_again_at_once_each_get_their_part_of_the_budget() {
