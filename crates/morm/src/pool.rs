@@ -1499,9 +1499,9 @@ impl Entry {
 /// A closed pool that never logged in may be on one whose budget isn't known,
 /// so its process is waited for whatever the room.
 ///
-/// A pool that waits here has nothing open and nothing counted, and no pool
-/// waits for one that starts: so two can't wait for each other, however small
-/// the budget.
+/// A pool that waits here has nothing open and nothing counted, so no pool
+/// waits for it, and it waits for no pool that starts: two can't wait for each
+/// other, however small the budget.
 fn start_waits(shares: &[Entry]) -> bool {
     shares.iter().any(|full| match full.server {
         None => full.closing.is_some(),
@@ -1661,7 +1661,10 @@ impl Drop for Share {
 /// warning that says so; at most one pool per server may, and a further one
 /// is refused with `Error::Config` (owner decision, step 11's question 1).
 /// Of pools that start at once, each leaves the others the 1 connection they
-/// have open, and the last ones sized may find nothing left.
+/// have open, and the last ones sized may find nothing left. One still in its
+/// login may be on another server, so when its 1 would lower this pool's
+/// `max`, this pool waits for that login. The login waits for no pool, so two
+/// can't wait for each other.
 ///
 /// A pool that would find nothing left only because of momentary extras
 /// open now waits for them to be given back, each once the connection it
@@ -1671,7 +1674,8 @@ impl Drop for Share {
 /// same for the share of a pool that has closed, which comes back once its
 /// server processes have ended, when that share would lower its `max`: a
 /// pool closed and opened again isn't left small for good by one slow exit
-/// (P49-4). Past `deadline` it's sized with what is still taken counted.
+/// (P49-4). Past `deadline` it's sized with what is still taken counted, a
+/// login that isn't done too.
 async fn fit_waiting(
     id: u64,
     server: &Server,
@@ -1698,7 +1702,7 @@ async fn fit_waiting(
 /// One look at the budget table: the pool's `min` and `max`, or, with
 /// `may_wait`, `None` when it would find nothing left only because of
 /// momentary extras open now, or less than its `max` while a closed pool's
-/// share is still to come back.
+/// share is still to come back or another pool is in its first login.
 fn fit_or_wait(
     id: u64,
     server: &Server,
@@ -1716,11 +1720,8 @@ fn fit_or_wait(
     let mut shares = shares();
     let me = shares.iter_mut().find(|e| e.id == id).expect("starting");
     me.learned(server.id, budget.per_process);
-    // The others there. One that hasn't logged in yet may be elsewhere, and is
-    // sized after this one if not; a closed one that never did goes soon.
-    let others = |e: &&Entry| {
-        e.id != id && (e.server == Some(server.id) || e.server.is_none() && e.closing.is_some())
-    };
+    // The others there, one that hasn't logged in yet among them.
+    let others = |e: &&Entry| e.id != id && e.on(server.id);
     let taken = |which: &dyn Fn(&Entry) -> bool| {
         let which = shares.iter().filter(others).filter(|e| which(e));
         which.fold(0_u32, |sum, e| {
@@ -1731,6 +1732,7 @@ fn fit_or_wait(
     // replacement can't bring the process past its budget (review 2's
     // S14-17, the owner's choice (a)).
     let starting = taken(&|e| e.starting && e.closing.is_none());
+    let learning = taken(&|e| e.server.is_none() && e.closing.is_none());
     let used = taken(&|_| true).saturating_sub(starting);
     let extras = shares
         .iter()
@@ -1752,7 +1754,9 @@ fn fit_or_wait(
             .any(|e| e.closing.is_some() && e.over.is_some());
     // What the others that start leave it, beside the connection it has.
     let room = left.saturating_sub(starting);
-    if may_wait && room < max && (left_then > left || over_closing) {
+    // One that may turn out to be elsewhere would lower `max` for nothing.
+    let learns = left.saturating_sub(starting - learning) > room;
+    if may_wait && room < max && (left_then > left || over_closing || learns) {
         return Ok(None);
     }
     // Every pool needs a connection, so one with nothing left keeps 1.

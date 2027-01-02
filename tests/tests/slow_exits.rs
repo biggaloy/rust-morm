@@ -1595,6 +1595,41 @@ async fn a_starting_pools_waits_are_one_wait_timeout_together() {
 
 // covers: R-0650
 #[tokio::test]
+async fn a_pool_is_sized_beside_one_still_in_its_first_login() {
+    let s = setup("starting_login").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings =
+        |wait: &str| format!("max = 4\nprocesses = {processes}\nwait_timeout = \"{wait}\"\n");
+    for wait in ["5m", "2s"] {
+        let door = Door::new().await;
+        s.file(&door.config(&config(&s, "5m", &settings("5m"))));
+        door.shut();
+        let mut first = Box::pin(Db::connect());
+        tokio::select! {
+            r = &mut first => panic!("before its login was held up: {r:?}"),
+            () = door.holds_one() => {}
+        }
+        // One of the four may be the login's, which may be on another server.
+        s.file(&s.config(&settings(wait)));
+        let mut second = Box::pin(Db::connect());
+        still_waits("the second", second.as_mut()).await;
+        if wait == "5m" {
+            door.open();
+            let both = wait::within("their starts", async { tokio::join!(first, second) }).await;
+            let (first, second) = (both.0.unwrap(), both.1.unwrap());
+            assert_eq!(first.__limits().1 + second.__limits().1, 4);
+        } else {
+            let second = wait::within("its limit", second).await.unwrap();
+            assert_eq!(second.__limits().1, 3, "the login still counts");
+            door.open();
+            let first = wait::within("its login", first).await.unwrap();
+            assert_eq!(first.__limits().1, 1);
+        }
+    }
+}
+
+// covers: R-0650
+#[tokio::test]
 async fn a_start_dropped_in_its_login_counts_until_its_process_has_ended() {
     let s = setup("starting_dropped").await;
     let counter = s.client().await;
