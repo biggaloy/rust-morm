@@ -3874,6 +3874,19 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                     CREATE CONSTRAINT TRIGGER g AFTER INSERT ON item DEFERRABLE INITIALLY DEFERRED \
                     FOR EACH ROW EXECUTE FUNCTION f();";
     let refuse_all = "RAISE EXCEPTION 'append only';";
+    // One function guards `item` against one event and `line` against
+    // another, and `line` follows `item`'s key.
+    let guarded = |item: &str, line: &str, more: &str| {
+        format!(
+            "CREATE TABLE line (id bigint PRIMARY KEY, item bigint NOT NULL REFERENCES item \
+             ON UPDATE CASCADE ON DELETE CASCADE) {more}; \
+             CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN {refuse_all} END $$; \
+             CREATE TRIGGER r BEFORE {item} ON item FOR EACH ROW EXECUTE FUNCTION f(); \
+             CREATE TRIGGER r BEFORE {line} ON line FOR EACH ROW EXECUTE FUNCTION f();"
+        )
+    };
+    const PARTED: &str = "PARTITION BY RANGE (id); CREATE TABLE line_all PARTITION OF line DEFAULT";
     let typo = "NEW.updatd_at := now();";
     let cases: Vec<(&str, String, By, Want)> = vec![
         // Check 4's faults, that stop every write to `item`.
@@ -4422,6 +4435,64 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                  public.item holds a row: change the trigger, which isn't on public.item itself, \
                  or, if the migration may do what it stops, turn it off for that statement, in the \
                  same `tx` step; none is left",
+            ]),
+        ),
+        // A write to another table fired it: a key's `CASCADE`, or a
+        // trigger's own statement, though `item` has one on the same
+        // function (S32-72).
+        (
+            "raises-in-up-cascade",
+            guarded("DELETE", "UPDATE", ""),
+            hand("UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-delete",
+            guarded("UPDATE", "DELETE", ""),
+            hand("DELETE FROM item;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-partition",
+            guarded("DELETE", "UPDATE", PARTED),
+            hand("UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-cascade-part",
+            guarded("DELETE", "UPDATE", PARTED).replace("UPDATE ON line", "UPDATE ON line_all"),
+            hand("UPDATE item SET id = CASE WHEN id > 0 THEN id - 100000 ELSE id + 100000 END;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line_all DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line_all ENABLE TRIGGER r after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-inner",
+            format!(
+                "{} CREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN UPDATE line SET id = id; RETURN NEW; END $$; \
+                 CREATE TRIGGER h BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION h();",
+                guarded("DELETE", "UPDATE", "")
+            ),
+            hand("UPDATE item SET name = name;", ""),
+            Goes(&[
+                "rows made up for public.item left out",
+                "`tx` step (ALTER TABLE public.line DISABLE TRIGGER r before it, ALTER TABLE \
+                 public.line ENABLE TRIGGER r after); none is left",
             ]),
         ),
         // A partition's copy goes off with its parent's (S32-71).
