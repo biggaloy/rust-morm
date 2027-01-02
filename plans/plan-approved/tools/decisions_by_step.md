@@ -325,7 +325,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-36 Decisions; 0 read, 36 in text.
+39 Decisions; 0 read, 39 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -352,6 +352,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: PR #49's second fixes (2027-01-02) (IDs here: R-0650)
 - in text: PR #49's last check (2027-01-02) (IDs here: R-0650)
 - in text: Owner answers (2027-01-02) (IDs here: R-0650)
+- in text: PR #49's question 11 built (2027-01-02) (IDs here: R-0629, R-0650)
+- in text: Owner answers (2027-01-02, evening) (IDs here: R-0650)
+- in text: PR #49's check 3 (2027-01-02) (IDs here: R-0650)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 1 choices (2026-12-17) (names the step)
@@ -475,7 +478,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-132 Decisions; 0 read, 132 in text.
+134 Decisions; 0 read, 134 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -604,6 +607,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: R-0716, R-0718, R-0982, R-0983, R-1245, R-1246, R-1262, R-1289)
 - in text: PR #49's second fixes (2027-01-02) (IDs here: R-0981)
 - in text: The cached types fix built (2027-01-02) (IDs here: R-0716)
+- in text: PR #50's fixes (2027-01-02) (names the step)
+- in text: PR #49's question 11 built (2027-01-02) (IDs here: R-0981, R-1270, T-0311, T-0318)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -612,7 +617,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-39 Decisions; 0 read, 39 in text.
+40 Decisions; 0 read, 40 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -652,6 +657,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 6 (2027-01-02) (names the step)
 - in text: The cached types fix built (2027-01-02) (IDs here: R-1309, T-0350)
 - in text: PR #50's review 1 (2027-01-02) (IDs here: R-1309)
+- in text: PR #50's fixes (2027-01-02) (names the step)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
@@ -1068,7 +1074,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 33: Migration execution and recovery
 
-29 Decisions; 0 read, 29 in text.
+31 Decisions; 0 read, 31 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1097,6 +1103,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0600)
 - in text: Step 32's fix 4 (2027-01-02) (IDs here: R-0600)
 - in text: Step 32's fix 6 (2027-01-02) (IDs here: R-0600)
+- in text: PR #50's focused check (2027-01-02) (IDs here: R-1248)
+- in text: Owner answers (2027-01-02, evening) (IDs here: R-1248)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's review 1 choices (2026-12-27) (names the step)
 
