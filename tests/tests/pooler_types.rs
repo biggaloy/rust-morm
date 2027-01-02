@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 
 use futures_util::SinkExt as _;
 use morm::convert::Free;
-use morm::{Cache, Conn, Db, Error, PgEnum, model};
+use morm::{Cache, Conn, Db, Error, Param, PgComposite, PgDomain, PgEnum, RowSink, model};
 use morm_tests::binary::BOUND;
 use morm_tests::bouncer::{Held, Setup, direct, no_prepared};
 use morm_tests::proxy::Proxy;
 use morm_tests::session::{self, query};
 use morm_tests::{connect_to, simple_rows};
 use tokio::sync::Mutex;
-use tokio_postgres::types::{FromSql, Type};
+use tokio_postgres::types::{FromSql, Kind, Type};
 use tokio_postgres::{Client, Row};
 
 static SERIAL: Mutex<()> = Mutex::const_new(());
@@ -46,6 +46,7 @@ impl<'a> FromSql<'a> for Any {
             Type::INT4 => i32::from_sql(ty, raw)?.to_string(),
             Type::INT8 => i64::from_sql(ty, raw)?.to_string(),
             Type::FLOAT8 => format!("{:?}", f64::from_sql(ty, raw)?),
+            Type::INT8_ARRAY => format!("{:?}", Vec::<Option<i64>>::from_sql(ty, raw)?),
             Type::TIMESTAMPTZ => std::time::SystemTime::from_sql(ty, raw)?
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs()
@@ -53,6 +54,10 @@ impl<'a> FromSql<'a> for Any {
             _ => String::from_utf8(raw.to_vec())?,
         };
         Ok(Any(format!("{} {value}", ty.name())))
+    }
+
+    fn from_sql_null(ty: &Type) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(Any(format!("{} null", ty.name())))
     }
 
     fn accepts(_: &Type) -> bool {
@@ -1075,4 +1080,368 @@ async fn a_copy_gets_one_answer_for_its_two_syncs() {
         assert_eq!(count(&d, "p36_raw").await, 1);
     }
     simple_rows(&d, CLEAR).await;
+}
+
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[pg_type(name = "p36_dom")]
+pub struct P36Dom(pub i64);
+
+/// The same domain, declared wrongly.
+#[derive(PgDomain, Clone, Copy, Debug, Default, PartialEq)]
+#[pg_type(name = "p36_dom")]
+pub struct P36DomFloat(pub f64);
+
+#[derive(PgComposite, Clone, Debug, Default, PartialEq)]
+#[pg_type(name = "p36_pair")]
+pub struct P36Pair {
+    pub a: i64,
+    pub b: Option<String>,
+}
+
+#[model(table = "p36_arg")]
+pub struct P36Arg {
+    #[col(pk)]
+    pub id: i64,
+    pub v: P36Dom,
+}
+
+#[model(table = "p36_arg")]
+pub struct P36ArgFloat {
+    #[col(pk)]
+    pub id: i64,
+    pub v: P36DomFloat,
+}
+
+#[model(table = "p36_arg")]
+pub struct P36ArgText {
+    #[col(pk)]
+    pub id: i64,
+    #[col(sql = "\"p36_dom\"")]
+    pub v: String,
+}
+
+/// An error with what caused it.
+fn whole(e: &Error) -> String {
+    let mut text = e.to_string();
+    let mut source = std::error::Error::source(e);
+    while let Some(e) = source {
+        if !text.ends_with(&e.to_string()) {
+            text = format!("{text}: {e}");
+        }
+        source = e.source();
+    }
+    text
+}
+
+/// A text, and the values it's run with in turn through one cache: what each
+/// gives, or its error.
+type Args<'a> = (&'a str, Vec<(Vec<&'a (dyn Param + 'a)>, &'a str)>);
+
+// One SQL text run with values of other Rust types than it was prepared
+// with. The server reads a value by the statement's type, so each is written
+// by that one, a narrower integer widened, or refused before anything is
+// sent, as straight to Postgres: never another number matched or stored.
+// Before the fix a cached run behind a pooler wrote it by its own type, and
+// 7.0 was stored as 4619567317775286272 (P50-1).
+// covers: R-1317, T-0353
+#[tokio::test]
+async fn a_value_of_another_type_is_written_by_the_statements_or_refused() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    let (none8, nonef): (Option<i64>, Option<f64>) = (None, None);
+    let (longs, ints) = (vec![1_i64, 2], vec![3_i32, 4]);
+    let (floats, gaps) = (vec![7.0_f64], vec![Some(5_i64), None]);
+    let (dom, domf) = (P36Dom(7), P36DomFloat(7.0));
+    let pair = P36Pair {
+        a: 7,
+        b: Some("x".to_owned()),
+    };
+    let insert = "INSERT INTO p36_raw(v) VALUES ($1) RETURNING v";
+    let cases: Vec<Args<'_>> = vec![
+        (
+            "SELECT $1 AS v",
+            vec![
+                (vec![&5_i64], "v: int8 5"),
+                (
+                    vec![&5.0_f64],
+                    "error serializing parameter 0: a f64 can't be sent as int8",
+                ),
+                (vec![&6_i32], "v: int8 6"),
+                (vec![&-7_i16], "v: int8 -7"),
+                (
+                    vec![&"5"],
+                    "error serializing parameter 0: a text can't be sent as int8",
+                ),
+                (
+                    vec![&true],
+                    "error serializing parameter 0: a bool can't be sent as int8",
+                ),
+                (vec![&none8], "v: int8 null"),
+                (vec![&nonef], "v: int8 null"),
+                (vec![&dom], "v: int8 7"),
+                (
+                    vec![&domf],
+                    "error serializing parameter 0: a f64 can't be sent as int8",
+                ),
+                (vec![], "expected 1 parameters but got 0"),
+                (vec![&5_i64, &6_i64], "expected 1 parameters but got 2"),
+                (vec![&8_i64], "v: int8 8"),
+            ],
+        ),
+        (
+            "SELECT $1 AS w",
+            vec![
+                (vec![&5.0_f64], "w: float8 5.0"),
+                (
+                    vec![&5_i64],
+                    "error serializing parameter 0: a number can't be sent as float8",
+                ),
+                (
+                    vec![&5_i32],
+                    "error serializing parameter 0: a number can't be sent as float8",
+                ),
+            ],
+        ),
+        (
+            "SELECT $1 AS x",
+            vec![
+                (vec![&6_i32], "x: int4 6"),
+                (vec![&5_i64], "x: int4 5"),
+                (
+                    vec![&5_000_000_000_i64],
+                    "error serializing parameter 0: a number can't be sent as int4",
+                ),
+                (vec![&7_i16], "x: int4 7"),
+            ],
+        ),
+        (
+            "SELECT $1 AS a, $2 AS b",
+            vec![
+                (vec![&5_i64, &6_i64], "a: int8 5, b: int8 6"),
+                (vec![&5_i64], "expected 2 parameters but got 1"),
+                (
+                    vec![&5_i64, &6.0_f64],
+                    "error serializing parameter 1: a f64 can't be sent as int8",
+                ),
+            ],
+        ),
+        (
+            "SELECT $1 AS l",
+            vec![
+                (vec![&longs], "l: _int8 [Some(1), Some(2)]"),
+                (
+                    vec![&floats],
+                    "error serializing parameter 0: a f64 can't be sent as int8",
+                ),
+                (vec![&ints], "l: _int8 [Some(3), Some(4)]"),
+                (vec![&gaps], "l: _int8 [Some(5), None]"),
+                (
+                    vec![&5_i64],
+                    "error serializing parameter 0: a number can't be sent as _int8",
+                ),
+            ],
+        ),
+        (
+            "SELECT ($1::text)::p36_swapped::text AS e, $2::p36_pair::text AS p",
+            vec![
+                (vec![&"a", &pair], "e: text a, p: text (7,x)"),
+                (
+                    vec![&7_i64, &pair],
+                    "error serializing parameter 0: a number can't be sent as text",
+                ),
+                (
+                    vec![&"a", &7_i64],
+                    "error serializing parameter 1: a number can't be sent as text",
+                ),
+            ],
+        ),
+        (
+            insert,
+            vec![
+                (vec![&7_i64], "v: int8 7"),
+                (
+                    vec![&7.0_f64],
+                    "error serializing parameter 0: a f64 can't be sent as int8",
+                ),
+                (vec![&7_i32], "v: int8 7"),
+                (vec![&nonef], "v: int8 null"),
+                (vec![], "expected 1 parameters but got 0"),
+                (vec![&7_i64], "v: int8 7"),
+            ],
+        ),
+    ];
+    for setup in setups().into_iter().filter(|s| s.caches) {
+        let which = setup.which;
+        simple_rows(&d, CLEAR).await;
+        simple_rows(
+            &d,
+            "DROP TABLE IF EXISTS p36_arg; DROP TYPE IF EXISTS p36_pair;
+             DROP DOMAIN IF EXISTS p36_dom;
+             CREATE TYPE p36_swapped AS ENUM ('a'); CREATE DOMAIN p36_dom AS int8;
+             CREATE TYPE p36_pair AS (a int8, b text);
+             CREATE TABLE p36_raw (v int8);
+             CREATE TABLE p36_arg (id int8 PRIMARY KEY, v p36_dom NOT NULL);
+             INSERT INTO p36_arg VALUES (1, 7), (2, 3472328296227680311)",
+        )
+        .await;
+        Held::renew(&setup.host, &setup.port).await;
+        let db = setup.pool().await;
+        for (sql, runs) in &cases {
+            for (values, want) in runs {
+                let seen = query(&db, sql, &values[..], Cache::Statement).await;
+                let seen = seen.map_or_else(|e| whole(&e), |rows| show(&rows));
+                assert_eq!(seen, *want, "{which}: {sql}");
+            }
+        }
+        assert_eq!(count(&d, "p36_raw").await, 4, "{which}");
+
+        // Three models of one column, two of them declaring it wrongly.
+        let counted = |r: morm::Result<u64>| r.map_or_else(|e| whole(&e), |n| n.to_string());
+        let right = async || {
+            let q = db.select::<P36Arg>().filter().by(P36Arg::F.v, &P36Dom(7));
+            counted(q.count().await)
+        };
+        for _ in 0..3 {
+            assert_eq!(right().await, "1", "{which}");
+        }
+        for _ in 0..3 {
+            let q = db.select::<P36ArgFloat>().filter();
+            let q = q.by(P36ArgFloat::F.v, &P36DomFloat(7.0));
+            let refused = "error serializing parameter 0: a f64 can't be sent as int8";
+            assert_eq!(counted(q.count().await), refused, "{which}");
+            // The integer with these eight bytes is in the table.
+            let q = db.select::<P36ArgText>().filter();
+            let q = q.by(P36ArgText::F.v, "00000007");
+            let refused = "error serializing parameter 0: a text can't be sent as int8";
+            assert_eq!(counted(q.count().await), refused, "{which}");
+            assert_eq!(right().await, "1", "{which}");
+        }
+        db.close().await;
+    }
+}
+
+/// What a sink's choice was made from, each time it was.
+struct Named<'a>(&'a StdMutex<Vec<String>>);
+
+impl RowSink for Named<'_> {
+    type Output = u64;
+    fn row(&mut self, _: Row) -> morm::Result<()> {
+        Ok(())
+    }
+    fn finish(self, rows: u64) -> morm::Result<u64> {
+        Ok(rows)
+    }
+    fn choose(&self, columns: &[tokio_postgres::Column]) -> morm::__private::Choice {
+        let names: Vec<&str> = columns.iter().map(tokio_postgres::Column::name).collect();
+        self.0.lock().unwrap().push(names.join(" "));
+        morm::__private::Choice::default()
+    }
+}
+
+// Two columns of one type that change places: the types are the same, the
+// names aren't, and a choice of decoders may go by name, so it's made again
+// from the run's own columns, and not once more after that.
+// covers: R-1317, R-1309, T-0353
+#[tokio::test]
+async fn a_choice_is_made_again_when_only_the_names_change() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    for setup in setups().into_iter().filter(|s| s.caches) {
+        let which = setup.which;
+        simple_rows(&d, CLEAR).await;
+        simple_rows(&d, PAIR).await;
+        Held::renew(&setup.host, &setup.port).await;
+        let db = setup.pool().await;
+        let mut held = Held::all(&setup.host, &setup.port).await;
+        let chosen = StdMutex::new(Vec::new());
+        let run = || {
+            let q = morm::Query {
+                text: "SELECT * FROM p36_raw",
+                params: &(),
+                cache: Cache::Statement,
+                uncounted: false,
+            };
+            db.run(q, Named(&chosen))
+        };
+        for _ in 0..2 {
+            assert_eq!(held.only(0, run()).await.0.unwrap(), 1, "{which}");
+        }
+        assert_eq!(*chosen.lock().unwrap(), ["id v w"], "{which}");
+        let swap = "ALTER TABLE p36_raw RENAME v TO x; ALTER TABLE p36_raw RENAME w TO v;
+                    ALTER TABLE p36_raw RENAME x TO w";
+        simple_rows(&d, swap).await;
+        for _ in 0..4 {
+            assert_eq!(held.only(1, run()).await.0.unwrap(), 1, "{which}");
+        }
+        let all = chosen.lock().unwrap().clone();
+        assert!(all.len() > 1, "{which}: {all:?}");
+        assert!(all[1..].iter().all(|c| c == "id w v"), "{which}: {all:?}");
+        // The run that met it, and the statement's next prepare.
+        assert!(all.len() <= 3, "{which}: {all:?}");
+        held.let_go().await;
+        db.close().await;
+    }
+    simple_rows(&d, CLEAR).await;
+}
+
+/// A composite's one attribute, read by hand: by the type the value itself
+/// says it has, or refused.
+#[derive(Debug, PartialEq)]
+struct ByHand(f64);
+
+impl<'a> FromSql<'a> for ByHand {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        // How many attributes, then each one's type number, length and bytes.
+        let ty = u32::from_be_bytes(raw[4..8].try_into()?);
+        if ty != Type::FLOAT8.oid() {
+            return Err(format!("its attribute is of type {ty} now").into());
+        }
+        f64::from_sql(&Type::FLOAT8, &raw[12..]).map(ByHand)
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+}
+
+// What the README tells who writes `FromSql` by hand for a composite: its
+// type number stays when an attribute changes type, and the driver goes on
+// listing the old attributes, in every mode, so only the type number in the
+// value tells. Reading by it is an error, never another number.
+// covers: R-1317, T-0353
+#[tokio::test]
+async fn a_composite_read_by_hand_can_tell_that_an_attribute_changed() {
+    let _serial = SERIAL.lock().await;
+    let d = direct().await;
+    for setup in setups() {
+        for cache in [Cache::Statement, Cache::None] {
+            let which = format!("{}, {cache:?}", setup.which);
+            simple_rows(
+                &d,
+                "DROP TYPE IF EXISTS p36_hand; CREATE TYPE p36_hand AS (v float8)",
+            )
+            .await;
+            let db = setup.pool().await;
+            let run = async || {
+                let rows = query(&db, "SELECT ROW(7)::p36_hand AS v", &(), cache).await;
+                let rows = rows.unwrap_or_else(|e| panic!("{which}: {e:?}"));
+                let Kind::Composite(fields) = rows[0].columns()[0].type_().kind() else {
+                    panic!("{which}");
+                };
+                let listed = fields[0].type_().clone();
+                (listed, rows[0].try_get::<_, ByHand>(0))
+            };
+            for _ in 0..2 {
+                assert_eq!(run().await.1.unwrap(), ByHand(7.0), "{which}");
+            }
+            simple_rows(&d, "ALTER TYPE p36_hand ALTER ATTRIBUTE v TYPE int8").await;
+            for _ in 0..3 {
+                let (listed, read) = run().await;
+                assert_eq!(listed, Type::FLOAT8, "{which}: the driver's old list");
+                read.unwrap_err();
+            }
+            db.close().await;
+        }
+    }
+    simple_rows(&d, "DROP TYPE p36_hand").await;
 }

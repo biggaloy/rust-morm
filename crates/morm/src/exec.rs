@@ -722,9 +722,31 @@ async fn described_run<P: Params + ?Sized, S: RowSink>(
 ) -> std::result::Result<u64, Fail> {
     let wire = slot.wire.clone().expect("behind a pooler");
     let (name, prepared) = cached.unzip();
-    let text = if name.is_some() { "" } else { q.text };
+    let (client, params) = (slot.client(), q.params.bind());
+    if let Some(s) = prepared
+        && s.params().len() != params.len()
+    {
+        // Refused by the driver, in its own words, before anything is sent.
+        let refused = client.query_raw(s, params.map(|(v, _)| v)).await;
+        let error = refused.err().expect("the driver counts the values");
+        return Err(Fail::Pg {
+            error,
+            cached: true,
+            delivered: 0,
+        });
+    }
     let run = wire.follow(name);
-    let rows = match slot.client().query_typed_raw(text, q.params.bind()).await {
+    let started = match prepared {
+        // The server reads each value by the type the statement was prepared
+        // with, whatever this call's Rust types are, so it's written by that
+        // one, or refused (P50-1).
+        Some(s) => {
+            let params = params.zip(s.params()).map(|((v, _), ty)| (v, ty.clone()));
+            client.query_typed_raw("", params).await
+        }
+        None => client.query_typed_raw(q.text, params).await,
+    };
+    let rows = match started {
         Ok(stream) => drain(stream, sink, prepared.is_some(), prepared).await,
         Err(error) => Err(Fail::Pg {
             error,
@@ -765,8 +787,10 @@ async fn described_run<P: Params + ?Sized, S: RowSink>(
     drain(stream, sink, false, None).await
 }
 
-/// Whether a run's columns are the ones its statement was prepared with. The
-/// names count: in a `SELECT *`, one column can have taken another's place.
+/// Whether a run's columns are the ones its statement was prepared with, so
+/// its choice of decoders holds. The names count: in a `SELECT *` a column
+/// can have taken another's place, and a choice may go by name, as
+/// `#[derive(Row)]`'s does.
 fn same(now: &[Column], then: &[Column]) -> bool {
     now.len() == then.len()
         && now
