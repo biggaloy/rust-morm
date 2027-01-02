@@ -2,8 +2,8 @@
 //! passes: it counts the round trips a call takes, and can stop a statement
 //! between its prepare and its run.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -23,6 +23,27 @@ struct Seen {
     stall: AtomicBool,
     held: Notify,
     go: Notify,
+    /// Each message goes on in pieces of this many bytes, when it isn't 0.
+    cut: AtomicUsize,
+    /// The tag of each message sent to the server, and the bytes each way.
+    sent: Mutex<Vec<u8>>,
+    bytes: [AtomicUsize; 2],
+}
+
+impl Seen {
+    async fn pass(&self, to: &mut (impl AsyncWrite + Unpin), m: &[u8]) -> bool {
+        let cut = self.cut.load(Ordering::SeqCst);
+        if cut == 0 {
+            return to.write_all(m).await.is_ok();
+        }
+        for piece in m.chunks(cut) {
+            if to.write_all(piece).await.is_err() {
+                return false;
+            }
+            tokio::task::yield_now().await;
+        }
+        true
+    }
 }
 
 /// A proxy to a server, over TCP with no TLS, until it drops.
@@ -53,6 +74,10 @@ async fn to_server(
     let mut tagged = false;
     let mut prepared = false;
     while let Some(m) = message(&mut from, tagged).await {
+        if tagged {
+            seen.sent.lock().unwrap().push(m[0]);
+        }
+        seen.bytes[0].fetch_add(m.len(), Ordering::SeqCst);
         tagged = true;
         // Its prepare is one `Parse` with nothing bound; its run is the next
         // `Bind`, or the next `Parse` when the run parses the text again.
@@ -66,7 +91,7 @@ async fn to_server(
                 prepared = true;
             }
         }
-        if to.write_all(&m).await.is_err() {
+        if !seen.pass(&mut to, &m).await {
             break;
         }
     }
@@ -89,7 +114,8 @@ async fn to_client(
             seen.go.notified().await;
         }
         before = m[0];
-        if to.write_all(&m).await.is_err() {
+        seen.bytes[1].fetch_add(m.len(), Ordering::SeqCst);
+        if !seen.pass(&mut to, &m).await {
             break;
         }
     }
@@ -127,6 +153,24 @@ impl Proxy {
             seen,
             task,
         }
+    }
+
+    /// Hands each message on in pieces of `bytes` from now on, both ways, or
+    /// whole with 0.
+    pub fn cut(&self, bytes: usize) {
+        self.seen.cut.store(bytes, Ordering::SeqCst);
+    }
+
+    /// The tags of the messages `call` has morm send, and the bytes sent and
+    /// received, with its result.
+    pub async fn messages<T>(&self, call: impl Future<Output = T>) -> (T, String, [usize; 2]) {
+        let bytes = || [0, 1].map(|i| self.seen.bytes[i].load(Ordering::SeqCst));
+        let before = bytes();
+        self.seen.sent.lock().unwrap().clear();
+        let out = call.await;
+        let tags = String::from_utf8(self.seen.sent.lock().unwrap().clone()).unwrap();
+        let now = bytes();
+        (out, tags, [now[0] - before[0], now[1] - before[1]])
     }
 
     /// The round trips `call` takes, with its result.

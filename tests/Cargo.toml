@@ -86,6 +86,11 @@ required-features = ["pooler"]
 name = "pooler_reads"
 required-features = ["pooler"]
 
+# Step 15: no result is read by an old type, behind PgBouncer (T-0353).
+[[test]]
+name = "pooler_types"
+required-features = ["pooler"]
+
 [[test]]
 name = "standby"
 required-features = ["standby"]

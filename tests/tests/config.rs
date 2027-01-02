@@ -1356,6 +1356,71 @@ async fn with_tls_and_the_caches_off_a_changed_column_is_an_error() {
     server_ssl(false).await;
 }
 
+// Behind a pooler with the caches on, a cached statement the server session
+// has prepared again since a column changed, as PgBouncer does on another
+// session, is read by its own columns over TLS too: a number widened, and an
+// enum the connection has never met, whose rows are kept aside and given to
+// the driver inside the encrypted stream.
+// covers: R-1317, T-0353
+#[cfg(feature = "tls")]
+#[tokio::test]
+async fn with_tls_a_cached_run_is_read_by_its_own_columns() {
+    use morm::Cache;
+    use morm_tests::session::{one, query};
+    let mut s = scene().await;
+    let e = endpoints();
+    server_ssl(true).await;
+    let admin = connect().await;
+    simple_rows(
+        &admin,
+        "DROP TABLE IF EXISTS morm_tls_kept; DROP TYPE IF EXISTS morm_tls_enum;
+         CREATE TABLE morm_tls_kept (v float8 NOT NULL, tag text NOT NULL);
+         INSERT INTO morm_tls_kept SELECT 7, 'a' FROM generate_series(1, 20000) i",
+    )
+    .await;
+    s.file(&format!(
+        "{}pooler = \"transaction\"\n\n[pool]\nmin = 1\nmax = 1\n",
+        tcp(e, "")
+    ));
+    let db = Db::connect().await.unwrap();
+    assert!(ssl(&db).await);
+    let sql = "SELECT v, tag FROM morm_tls_kept";
+    let read = async || {
+        let rows = query(&db, sql, &(), Cache::Statement);
+        let rows = tokio::time::timeout(morm_tests::binary::BOUND, rows).await;
+        rows.expect("the read hung").unwrap()
+    };
+    for _ in 0..2 {
+        assert_eq!(read().await[0].get::<_, f64>(0), 7.0);
+    }
+    let changes = [
+        "ALTER TABLE morm_tls_kept ALTER v TYPE int8",
+        "CREATE TYPE morm_tls_enum AS ENUM ('a');
+         ALTER TABLE morm_tls_kept ALTER tag TYPE morm_tls_enum USING tag::morm_tls_enum",
+    ];
+    for (change, tag) in changes.into_iter().zip(["text", "morm_tls_enum"]) {
+        let kept = format!("FROM pg_prepared_statements WHERE statement LIKE '%*/ {sql}'");
+        let name = one(&db, &format!("SELECT name {kept}")).await;
+        let text = one(&db, &format!("SELECT statement {kept}")).await;
+        simple_rows(&admin, change).await;
+        for again in [
+            format!("DEALLOCATE \"{name}\""),
+            format!("PREPARE \"{name}\" AS {text}"),
+        ] {
+            query(&db, &again, &(), Cache::None).await.unwrap();
+        }
+        for _ in 0..3 {
+            let rows = read().await;
+            assert_eq!(rows.len(), 20_000);
+            assert_eq!(rows[19_999].get::<_, i64>(0), 7);
+            assert_eq!(rows[0].columns()[1].type_().name(), tag);
+        }
+    }
+    db.close().await;
+    simple_rows(&admin, "DROP TABLE morm_tls_kept; DROP TYPE morm_tls_enum").await;
+    server_ssl(false).await;
+}
+
 // covers: T-0323, R-1277, R-0048, R-0072
 #[cfg(feature = "tls")]
 #[tokio::test]

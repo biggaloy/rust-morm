@@ -208,9 +208,39 @@ What a statement costs on an open connection, in round trips:
 | A list's first two uses on a connection, the first use of a fixed read such as `get`, and every `.custom_plan()` | 2 | 1 |
 | Raw SQL that isn't cached | 2 | 4 |
 | `CALL` | 2 | 4 |
+| `FETCH` and SQL `EXECUTE`, which are never cached | 2 | 4 |
 | The first time a connection meets a type that isn't built in | a few more | a few more, raw SQL only |
 
-The extra round trip of an uncached run describes it: the driver learns every result type from it before any row arrives. Behind a pooler it leaves nothing there, so raw SQL, however many different texts you send, takes none of PgBouncer's `max_prepared_statements` from your cached reads. If a column's type changes between the two, morm does both once more straight to Postgres. Behind a pooler it reads the rows by their new type, or, when that type isn't built in and the connection has never met it, returns `Error::SchemaMismatch`, which says that a write may have taken effect: run a read again, and check a write first.
+The extra round trip of an uncached run describes it: the driver learns every result type from it before any row arrives. Behind a pooler it leaves nothing there, so raw SQL, however many different texts you send, takes none of PgBouncer's `max_prepared_statements` from your cached reads. If a column's type changes between the two, morm does both once more straight to Postgres. Behind a pooler it reads the rows by their new type.
+
+> **After a column's type changes, raw SQL returns the new type at once.** morm reads every result by the columns that run really returned, cached or not, so you never get a value read by an old type, with one exception, below, for a composite you decode by hand. (Postgres itself can also build a composite wrongly after a change made by hand: see the next notice.) If your code asks for the old Rust type, as with `row.get::<_, f64>` on a column that is now `bigint`, you get an error, not a number. The same goes for a model's `f64` field: every read is an error until a build with the new type runs.
+>
+> - **What to do:** deploy the build that reads the new type together with the migration, or cast in the SQL (`v::float8`) so the result's type doesn't move.
+> - **Very large results:** behind a pooler, if a column changes to a type a connection has never seen, such as a new enum, and the result is over 16 MB, the call returns `Error::SchemaChanged`, **once on each connection, not once**: with a pool of 8, up to 8 calls can fail before all work. It also does when the new type is dropped again in that moment.
+> - **A write may already have taken effect each time, so check before you repeat it, every time.** Retrying such a write until it works can make it once per connection: an `INSERT .. RETURNING` retried blindly in that pool could insert its rows up to 9 times. Look for the rows first, run it in a transaction, or give it a key that makes a second one fail.
+> - **Memory:** a result of up to 16 MB with such a type is held in memory while the type is looked up, and takes up to about twice its size for that moment, 32 MB. Each connection can do so at once, right after a migration: 12 reading such a result together took 217 MB. Read less at a time, or keep the pool small, where that's too much.
+> - **The exception, a composite you decode by hand:** when one attribute of a composite type changes, as with `ALTER TYPE .. ALTER ATTRIBUTE`, the composite's own type number stays the same, and the driver goes on listing the old attributes until the connection closes, with or without a pooler. A `FromSql` you wrote for it that trusts that list, or your own idea of the attributes, reads the new bytes as the old type: 7 as 3.5e-323. Check, for each attribute, the type number Postgres sends in the value itself, in the 4 bytes before its length, and return an error when it isn't the one you decode. `#[derive(PgComposite)]` is read as text, so it isn't affected.
+
+> **After a composite type, or a table used as one, is changed by hand, cached statements can return wrong values with no error.** Postgres doesn't plan again the statements that build such a value, as `ROW(7)::pair` or `'(7)'::pair` does. So after an `ALTER TYPE pair`, or an `ALTER TABLE pair` when `pair` is a table, every run of one that was cached can go wrong, and a write stores what it gets:
+>
+> - **An attribute's type changed:** before Postgres 15.20, 16.16, 17.12 and 18.7 you can get a wrong value with no error, `(4619567317775286272)` for 7. From those releases on, that's refused with `22P07`. On any release it can also fail with `42804`.
+> - **One attribute dropped and another added:** you can get a null with no error, on any release.
+>
+> This lasts until the connection closes, or behind a pooler until the server session does, and morm doesn't run the statement again. **A plpgsql function with such an expression does the same even with morm's caches off.**
+>
+> - **What to do:** end every such change with these two statements, `CREATE OPERATOR` and `DROP OPERATOR`, **in the same transaction**. They leave nothing behind, and make every session in the database, other applications' included, plan its cached statements and functions once more. Upgrade to one of those releases too, but not instead: it doesn't stop the nulls.
+>
+> ```sql
+> BEGIN;
+> ALTER TYPE pair ALTER ATTRIBUTE v TYPE int8; -- your change
+> CREATE OPERATOR public.### (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq);
+> DROP OPERATOR public.### (int4, int4);
+> COMMIT;
+> ```
+>
+> - **What it needs:** `CREATE` on the schema the operator is named in. `public` allows that only to the database's owner by default, so name any schema where your role has it.
+> - **In a morm migration:** a `tx` step already ends this way, so add nothing. **A `no-tx` or `batch` step doesn't, and neither does a data hook**, so make such a change in a `tx` step.
+> - **Already changed it without them?** Run the same transaction now without your change. Statements are right from then on, but check what was written in between.
 
 > **`CALL`, `DO` and utility statements are never run again after an error.** When a schema change makes a statement fail, morm runs it once more where it can, because Postgres undid the failed one. A procedure or a `DO` block can `COMMIT` and then fail, and so can a utility such as `VACUUM` or `CREATE INDEX CONCURRENTLY`, so morm returns their error as it is. Straight to Postgres it first closes a connection whose session was stale, so the next call gets a new one.
 >

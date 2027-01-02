@@ -478,7 +478,8 @@ fn errors_match_with_a_wildcard_and_the_small_types_hold() {
     assert_eq!(describe(&Error::NotFound), "other");
     assert_eq!(
         Error::SchemaChanged.to_string(),
-        "the schema changed under a cached statement or session; try again"
+        "the schema changed under a statement or session: try again, but outside a \
+         transaction check a write first, which may have taken effect"
     );
     assert!(
         size_of::<Error>() <= 48,
