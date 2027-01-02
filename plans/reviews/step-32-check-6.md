@@ -28,7 +28,7 @@
 | the same, and a trigger that raises for one row on each | 15.6 s | stopped after 4 minutes |
 | 100 tables, an audit trigger on each, a comment | 3.3 s | 10.1 s |
 
-The two `e2c60c72` runs with an audit trigger on each table had other runs beside them, so those two are upper bounds.
+The two `e2c60c72` runs with an audit trigger on each table had other runs beside them, which slows them.
 
 Probes: 90 cases in throwaway tests, never committed, 41 of them new shapes; on 18.6 most ran on `e2c60c72` too, and some on `5c199f64`.
 
