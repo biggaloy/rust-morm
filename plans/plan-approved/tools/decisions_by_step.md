@@ -325,7 +325,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 11: `morm::Pool`
 
-32 Decisions; 0 read, 32 in text.
+36 Decisions; 0 read, 36 in text.
 
 - in text: Stale-statement design, SA to SH (IDs here: R-0975; spans: 16 here; `Error::SchemaMismatch` in 14, 20, 41, 44, 50, 52, 56; `READ COMMITTED` in 12, 14, 20, 50, 52, 59; `RECONNECT` in 12, 14, 20, 22, 38, 41, 50, 59; `_morm_retired_<label>` in 14, 20, 52, 59; `disable:check` in 14, 20, 59; `import` in 14, 20, 37, 38, 41, 44, 50, 52, 58, 59; `ltree` in 14, 56; `performance_warnings` in 14, 20, 41, 50, 59; 2 explained below)
 - in text: Stale-session state machine, MA to ME, and a commented settings template (IDs here: R-0975; spans: 8 here; `max_prepared_statements = 200` in 12, 14, 20, 59; `proptest` in 14, 20; `stale_first_failure_max` in 10, 14, 20, 50, 59; `stale_pending_expiry = 0` in 10, 14, 20, 50; `tx.set_local` in 10, 14, 20, 50, 59; 1 explained below)
@@ -348,6 +348,10 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: The connection bound fixed (2027-01-01) (IDs here: R-0643, R-0650, R-0975)
 - in text: PR #49's review (2027-01-01) (IDs here: R-0650)
 - in text: PR #49's fixes (2027-01-02) (IDs here: R-0643, R-0650)
+- in text: PR #49's focused check (2027-01-02) (IDs here: R-0650)
+- in text: PR #49's second fixes (2027-01-02) (IDs here: R-0650)
+- in text: PR #49's last check (2027-01-02) (IDs here: R-0650)
+- in text: Owner answers (2027-01-02) (IDs here: R-0650)
 - in text: Step 11 built (2026-12-17) (names the step; spans: 2 here)
 - in text: Step 11's review 1 (2026-12-17) (names the step; spans: 0 here; 1 explained below)
 - in text: Step 11's review 1 choices (2026-12-17) (names the step)
@@ -471,7 +475,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-129 Decisions; 0 read, 129 in text.
+131 Decisions; 0 read, 131 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -597,6 +601,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: PR #49's fixes (2027-01-02) (IDs here: R-0981, T-0311)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (names the step)
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: R-0716)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: R-0716, R-0718, R-0982, R-0983, R-1245, R-1246, R-1262, R-1289)
+- in text: PR #49's second fixes (2027-01-02) (IDs here: R-0981)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -605,7 +611,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-35 Decisions; 0 read, 35 in text.
+37 Decisions; 0 read, 37 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -641,11 +647,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314, T-0350, T-0352)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (IDs here: R-1309)
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: T-0350)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: T-0350)
+- in text: Step 15's focused check 6 (2027-01-02) (names the step)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
-12 Decisions; 0 read, 12 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
@@ -659,6 +667,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix round 1 (2026-12-27) (names the step)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1242)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (names the step)
+- in text: Owner answers (2027-01-02) (names the step)
 
 ## Step 17: Inserts
 
@@ -717,7 +726,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-69 Decisions; 0 read, 69 in text.
+71 Decisions; 0 read, 71 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -787,6 +796,8 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 4 (2027-01-02) (IDs here: R-1316)
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0630, R-1316, T-0351)
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: R-1316)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: R-1316, T-0351)
+- in text: Owner answers (2027-01-02) (IDs here: R-1316)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks
@@ -991,7 +1002,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-51 Decisions; 0 read, 51 in text.
+54 Decisions; 0 read, 54 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -1034,6 +1045,9 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's focused check 4 (2027-01-01) (names the step)
 - in text: Step 32's fix 4 (2027-01-02) (IDs here: R-0593, R-0595, R-0949)
 - in text: Step 32's focused check 5 (2027-01-02) (names the step)
+- in text: Step 32's fix 5 (2027-01-02) (IDs here: R-0593)
+- in text: Step 32's focused check 6 (2027-01-02) (names the step)
+- in text: Owner answers (2027-01-02) (names the step)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
@@ -1298,7 +1312,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 45: `sql!`, `check-sql`, test support and the loop detector
 
-12 Decisions; 0 read, 12 in text.
+13 Decisions; 0 read, 13 in text.
 
 - in text: Step 02's proofs, DA to DE (names the step; spans: 12 here; `db.transaction(f).retry(n)` in 02; `spikes/` in 02)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0431, T-0296; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
@@ -1310,6 +1324,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix round 1 (2026-12-27) (IDs here: R-1232)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1243)
 - in text: Step 15's fix 4 (2027-01-02) (names the step)
+- in text: Owner answers (2027-01-02) (names the step)
 - in text: Step 28's fix 1 questions (2026-12-24) (names the step)
 - in text: Step 28's focused fix 2 (2026-12-24) (IDs here: R-0431)
 
@@ -1345,7 +1360,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 50: README and 0.1.0
 
-107 Decisions; 3 read, 104 in text.
+108 Decisions; 3 read, 105 in text.
 
 - read: Repo settings (names no step; read by step 50 (publishing runs under the `crates-io` environment); step 01 is done)
 - read: `github-release` stays (names the step)
@@ -1453,6 +1468,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 13's focused check 5 (2026-12-23) (IDs here: R-1306)
 - in text: Step 13's focused fix 5 (2026-12-23) (IDs here: R-1306)
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-1253)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: R-1253)
 - in text: Cutover defaults and pushing through (IDs here: R-1075; spans: 4 here; `migrate --resume` in 39, 52)
 
 ## Step 51: Managed enums: add and reorder
