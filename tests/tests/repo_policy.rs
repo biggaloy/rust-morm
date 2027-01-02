@@ -422,6 +422,8 @@ fn ci_runs_every_check_the_plan_names() {
                 // Its check 4's.
                 "grep -q \"test a_database_whose_own_objects_an_administrator_changed_matches_too ... ok\" \
                  migrate.out",
+                "grep -q \"test a_new_objects_default_grants_are_managed_only_once_the_chain_sets_them ... ok\" \
+                 migrate.out",
                 "grep -q \"test every_trigger_case_is_refused_or_written_by_one_rule ... ok\" \
                  migrate.out",
                 "grep -q \"test what_a_trigger_refusal_says_to_do_works ... ok\" \

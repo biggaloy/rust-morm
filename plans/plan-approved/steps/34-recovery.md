@@ -61,7 +61,7 @@ Copied word for word from the approved plan. Every ID must end with a test tagge
 
 ### Migrations / Runtime guarantees
 
-- **R-0601** **Fingerprint gate:** rollback checks the fingerprints in reverse: the read before the down, restricted to the migration's `objects` and its parent's, must match `schema_after`, and the one after it, restricted to the parent's, `schema_before`.
+- **R-0601** **Fingerprint gate:** rollback checks the fingerprints in reverse: the read before the down, restricted as the read after the up is, to the migration's `objects` and its parent's, must match `schema_after`, and the one after it, restricted to the parent's, `schema_before`.
 - **R-0605** **Postgres versions.** Catalog text can differ between majors, so `pg_major` is recorded. On a mismatch, the expected state is rebuilt by replaying the chain on the target's version in a temporary database. Without `CREATEDB` it refuses unless `--skip-fingerprint` is given. `refingerprint` handles upgrades.
 - **R-0609** **Crash recovery:** preconditions make steps safe to re-run. `status` reports the exact step, `migrate --resume` continues, `rollback` undoes only completed steps, failed concurrent indexes are rebuilt, and batches resume from their cursor.
 - **R-0610** **Tamper refusal:** edited or missing applied migrations are refused. `repair --reason "..."` re-signs and logs it.

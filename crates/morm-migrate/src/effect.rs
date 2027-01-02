@@ -524,6 +524,31 @@ fn alter_table(t: &[Token], volatile: &BTreeSet<String>) -> bool {
 mod tests {
     use super::*;
 
+    // S32-42: a type change `USING` more than a cast gives the column values
+    // of its own.
+    // covers: R-0593
+    #[test]
+    fn a_type_change_using_more_than_a_cast_is_told() {
+        for (sql, want) in [
+            ("ALTER TABLE t ALTER a TYPE int USING -1", &["a"][..]),
+            (
+                "ALTER TABLE t ALTER COLUMN \"A b\" SET DATA TYPE int USING 1, ALTER c TYPE int \
+                 USING c::int",
+                &["A b"],
+            ),
+            ("ALTER TABLE t ALTER a TYPE int USING a::int", &[]),
+            (
+                "ALTER TABLE t ALTER a TYPE int; CREATE INDEX i ON t USING btree (a)",
+                &[],
+            ),
+            ("ALTER TABLE t ALTER a TYPE int USING a * 0", &["a"]),
+            ("ALTER TABLE t ADD type int; DELETE FROM t USING u", &[]),
+        ] {
+            let got: Vec<String> = retyped(sql).into_iter().collect();
+            assert_eq!(got, want, "{sql}");
+        }
+    }
+
     // S32-22: only what's known to keep every row and value is safe.
     // covers: R-0949
     #[test]

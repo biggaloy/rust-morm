@@ -4,8 +4,9 @@
 //! and not in production.
 //!
 //! The rule is `rows`': a row that can't be written is left out and named,
-//! and the proof fails only when what a trigger does leaves a table no row
-//! to write, and not an error it raises itself (S32-57), or when something no new constraint and no trigger explains stops a write
+//! and the proof fails only when what a trigger does, and not an error it
+//! raises itself (S32-57), leaves a table no row to write, or when something
+//! no new constraint and no trigger explains stops a write
 //! that worked before the up. What's tried, and no more:
 //!
 //! - a [`Rules::round`]: the rows of every table are put in together, and
