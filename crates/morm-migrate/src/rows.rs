@@ -716,7 +716,7 @@ impl MadeUp {
                     .iter()
                     .filter_map(|w| self.raised.get(*w).map(String::as_str))
                     .collect();
-                let then = if refused.len() == had && !raised.is_empty() {
+                let then = if refused.len() == had && raised.len() == whats.len() {
                     let off: BTreeSet<&str> = raised.iter().copied().collect();
                     let off: Vec<&str> = off.into_iter().collect();
                     format!(

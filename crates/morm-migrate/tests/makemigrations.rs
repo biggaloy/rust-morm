@@ -4371,6 +4371,21 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                  DISABLE TRIGGER g, then ENABLE it again); none is left",
             ]),
         ),
+        // The trigger off wouldn't be enough here.
+        (
+            "raises-in-up-and-a-check",
+            trigger("BEFORE UPDATE", NO_PRICE),
+            hand(
+                "UPDATE item SET name = name; \
+                 ALTER TABLE item ADD CONSTRAINT c CHECK (price IS NULL);",
+                "ALTER TABLE item DROP CONSTRAINT c;",
+            ),
+            Goes(&[
+                "16 of the 16 rows made up for public.item left out of the proof, refused by an \
+                 error in the trigger function f (ERROR: a price is needed) and by the constraint c",
+                "this migration fails, so look for them first; where up.sql itself writes",
+            ]),
+        ),
         // What the line says to do (S32-64).
         (
             "raises-in-up-off",
