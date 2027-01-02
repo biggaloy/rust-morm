@@ -8,11 +8,14 @@
 
 use std::time::Duration;
 
+use futures_util::StreamExt;
+
 use morm::__private::StaleClock;
 use morm::convert::Free;
 use morm::{Cache, Conn, Db, Error, Params};
-use morm_tests::scene::{Scene, scene};
+use morm_tests::scene::{PLAIN, Scene, scene};
 use morm_tests::session::{self, last_ms, stop_clock, text, window_ends};
+use morm_tests::wait::{self, Gate};
 use tokio_postgres::Client;
 
 /// The languages each case runs in: the server's default, and German.
@@ -490,11 +493,20 @@ async fn no_false_recovery() {
 // ---------------------------------------------------------------------------
 // T-0152, T-0311, T-0314: stale sessions straight to Postgres.
 
-/// `n` connections, each of which runs `sql` once, so each has compiled
-/// what it calls; their backend pids.
-async fn warm(db: &Db, n: usize, sql: &str) -> Vec<i32> {
-    let wrapped = format!("SELECT pg_backend_pid(), ({sql}) IS NULL FROM pg_sleep(0.2)");
-    let rows = futures_util::future::join_all((0..n).map(|_| session::rows(db, &wrapped))).await;
+/// A gate on `s`'s database.
+async fn gate(s: &Scene) -> Gate {
+    Gate::new(s.client().await)
+}
+
+/// `n` connections of a pool on `s`'s database, each of which runs `sql`
+/// once, so each has compiled what it calls; their backend pids.
+async fn warm(s: &Scene, db: &Db, n: usize, sql: &str) -> Vec<i32> {
+    let wrapped = format!(
+        "SELECT pg_backend_pid(), ({sql}) IS NULL FROM {}",
+        Gate::WAIT
+    );
+    let calls = futures_util::future::join_all((0..n).map(|_| session::rows(db, &wrapped)));
+    let rows = gate(s).await.together(n, calls).await;
     let mut pids: Vec<i32> = rows.into_iter().map(|r| r.unwrap()[0].get(0)).collect();
     pids.sort_unstable();
     pids.dedup();
@@ -541,7 +553,7 @@ async fn a_stale_session_is_replaced_once_and_the_replace_action_reaches_the_res
         )
         .await;
         let f = "SELECT f_declare('a')";
-        let old = warm(&db, 4, f).await;
+        let old = warm(&s, &db, 4, f).await;
         swap(&s.client().await, true, true, false).await;
         // The first call after it is retried on a newly opened connection
         // and succeeds; the replace action its run asks for replaces every
@@ -550,7 +562,7 @@ async fn a_stale_session_is_replaced_once_and_the_replace_action_reaches_the_res
         let stats = db.pool_stats();
         assert_eq!(stats.stale_replacements, 1, "{stats:?}");
         assert_eq!(stats.pool_actions_taken, 1, "{stats:?}");
-        let now = warm(&db, 4, f).await;
+        let now = warm(&s, &db, 4, f).await;
         assert!(now.iter().all(|p| !old.contains(p)), "{old:?} {now:?}");
         assert!(db.pool_stats().replaced_stale_generation >= 3);
         // No error on any later call; at most one action per stale_cooldown.
@@ -592,15 +604,14 @@ async fn a_trigger_and_a_rowtype_function_compiled_before_a_change_are_answered_
         .await;
         let write = "UPDATE t SET s = 'b' WHERE id = 3";
         let rowtype = "SELECT rowtype(1)";
-        warm(&db, 3, &format!("SELECT (SELECT 1 FROM (SELECT rowtype(1)) x) + 0 FROM (SELECT 1) y WHERE ({rowtype}) IS NOT NULL")).await;
+        warm(&s, &db, 3, &format!("SELECT (SELECT 1 FROM (SELECT rowtype(1)) x) + 0 FROM (SELECT 1) y WHERE ({rowtype}) IS NOT NULL")).await;
         // Each connection fires the trigger once, too.
-        let rows = futures_util::future::join_all((0..3).map(|_| {
-            session::rows(
-                &db,
-                "WITH u AS (UPDATE t SET s = 'c' WHERE id = 3 RETURNING 1) SELECT pg_sleep(0.2)",
-            )
-        }))
-        .await;
+        let fire = format!(
+            "WITH u AS (UPDATE t SET s = 'c' WHERE id = 3 RETURNING 1) SELECT {}",
+            Gate::WAIT
+        );
+        let calls = futures_util::future::join_all((0..3).map(|_| session::rows(&db, &fire)));
+        let rows = gate(&s).await.together(3, calls).await;
         rows.into_iter().for_each(|r| drop(r.unwrap()));
         call(&db, write).await.unwrap();
         call(&db, rowtype).await.unwrap();
@@ -688,11 +699,13 @@ async fn an_epoch_replaces_each_old_connection_once_and_then_returns_the_error_u
          $$ DECLARE v st; BEGIN SELECT b.v INTO v FROM bad b; RETURN v::text; END $$",
     )
     .await;
-    let f = "SELECT f_bad() FROM pg_sleep(0.2)";
-    warm(&db, 4, "SELECT 1").await;
+    let f = &format!("SELECT f_bad() FROM {}", Gate::WAIT);
+    let gate = gate(&s).await;
+    warm(&s, &db, 4, "SELECT 1").await;
     // Four calls at once, one on each connection: every one fails.
     let round = || async {
-        let r = futures_util::future::join_all((0..4).map(|_| call(&db, f))).await;
+        let calls = futures_util::future::join_all((0..4).map(|_| call(&db, f)));
+        let r = gate.together(4, calls).await;
         assert!(r.iter().all(Result::is_err), "{r:?}");
     };
     // Stored text holding _morm_retired_x: each connection open at the
@@ -743,7 +756,7 @@ async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_
     .await;
     let user = morm_tests::endpoints().user.clone();
     let f = "SELECT f_declare('a')";
-    warm(&db, 2, f).await;
+    warm(&s, &db, 2, f).await;
     let admin = morm_tests::connect().await;
     let changer = s.client().await;
     // Refuse every new connection: the call gets its 22P02, the epoch is
@@ -778,23 +791,32 @@ async fn a_replacement_opens_in_the_slot_under_a_connection_limit_and_a_refused_
     assert_eq!(call(&db, f).await.unwrap(), "a");
 }
 
-/// The backends on a database, by `pg_stat_activity`, morm's and the
-/// test's own.
+/// The backends morm has on `s`'s database, by `pg_stat_activity`, without
+/// the test's own clients, whose server processes end a moment after them.
 async fn backends(s: &Scene) -> i64 {
     morm_tests::simple_rows(
         &s.client().await,
         &format!(
             "SELECT count(*) FROM pg_stat_activity WHERE datname = '{}' \
-             AND backend_type = 'client backend'",
+             AND backend_type = 'client backend' AND application_name <> '{PLAIN}'",
             s.name
         ),
     )
     .await[0]
         .get(0)
         .unwrap()
-        .parse::<i64>()
+        .parse()
         .unwrap()
-        - 1
+}
+
+/// Waits until morm has at most `n` backends on `s`'s database: a closed
+/// connection's server process takes a moment to end, and a connection kept
+/// past its replacement never does.
+async fn at_most_backends(s: &Scene, n: i64) {
+    wait::until(&format!("at most {n} backends"), async || {
+        backends(s).await <= n
+    })
+    .await;
 }
 
 // covers: R-0981, R-1262, T-0314
@@ -817,26 +839,20 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
              $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
         )
         .await;
-        warm(&db, 4, "SELECT 1").await;
+        warm(&s, &db, 4, "SELECT 1").await;
+        let gate = gate(&s).await;
+        let lower = &format!("SELECT f_conv(lower(($1::text))) FROM {}", Gate::WAIT);
+        let jsonb = &format!("SELECT f_conv((($1::jsonb)->>'s')) FROM {}", Gate::WAIT);
         let run = || async {
             if case == "lower" {
-                q(
-                    &db,
-                    "SELECT f_conv(lower(($1::text))) FROM pg_sleep(0.2)",
-                    &(Free("_MORM_RETIRED_X"),),
-                )
-                .await
+                q(&db, lower, &(Free("_MORM_RETIRED_X"),)).await
             } else {
-                q(
-                    &db,
-                    "SELECT f_conv((($1::jsonb)->>'s')) FROM pg_sleep(0.2)",
-                    &(Free(&json),),
-                )
-                .await
+                q(&db, jsonb, &(Free(&json),)).await
             }
         };
         let round = || async {
-            let r = futures_util::future::join_all((0..4).map(|_| run())).await;
+            let calls = futures_util::future::join_all((0..4).map(|_| run()));
+            let r = gate.together(4, calls).await;
             for e in r {
                 assert_eq!(code(&e.unwrap_err()).as_deref(), Some("22P02"), "{case}");
             }
@@ -844,7 +860,7 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
         let clock = stop_clock(&db);
         round().await;
         assert_eq!(db.pool_stats().stale_replacements, 4, "{case}");
-        assert!(backends(&s).await <= 4, "{case}");
+        at_most_backends(&s, 4).await;
         round().await;
         last_ms(&clock, Duration::from_secs(1));
         round().await;
@@ -853,7 +869,7 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
             4,
             "{case}: the next calls in that epoch return it at once"
         );
-        assert!(backends(&s).await <= 4, "{case}");
+        at_most_backends(&s, 4).await;
         window_ends(&clock);
         round().await;
         assert_eq!(
@@ -874,29 +890,34 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
          $$ DECLARE v st; BEGIN v := p; RETURN v::text; END $$",
     )
     .await;
-    warm(&db, 4, "SELECT 1").await;
+    warm(&s, &db, 4, "SELECT 1").await;
     let texts: Vec<String> = (0..40)
         .map(|i| format!("SELECT f_conv(lower(($1::text))) AS c{i}"))
         .collect();
+    // The one that gets the momentary extra stops before it opens it, until
+    // the other three are replaced. They open in their slots, each once its
+    // old connection's server process has ended, so no process that is only
+    // on its way out is ever counted. So this order doesn't cover R-0981's
+    // open question: server processes past max + 1 when the extra's old
+    // connection exits slowly and the next replacement takes the extra.
+    let pause = morm::__private::pause_extra_open(&db);
     let peak = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
     let watch = {
-        let (peak, name) = (std::sync::Arc::clone(&peak), s.name.clone());
+        let peak = std::sync::Arc::clone(&peak);
         let client = s.client().await;
+        let count = format!(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = '{}' \
+             AND backend_type = 'client backend' AND application_name <> '{PLAIN}'",
+            s.name
+        );
         tokio::spawn(async move {
             loop {
-                let n: i64 = morm_tests::simple_rows(
-                    &client,
-                    &format!(
-                        "SELECT count(*) FROM pg_stat_activity WHERE datname = '{name}' \
-                         AND backend_type = 'client backend'"
-                    ),
-                )
-                .await[0]
+                let n: i64 = morm_tests::simple_rows(&client, &count).await[0]
                     .get(0)
                     .unwrap()
                     .parse()
                     .unwrap();
-                peak.fetch_max(n - 1, std::sync::atomic::Ordering::SeqCst);
+                peak.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
@@ -907,10 +928,19 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
         if in_last_ms {
             last_ms(&clock, Duration::from_secs(60));
         }
-        let r = futures_util::future::join_all(
+        let calls = futures_util::future::join_all(
             texts.iter().map(|t| q(&db, t, &(Free("_MORM_RETIRED_X"),))),
-        )
-        .await;
+        );
+        let (r, ()) = tokio::join!(calls, async {
+            if !in_last_ms {
+                wait::within("the extra about to open", pause.reached()).await;
+                wait::until("the other three replaced", async || {
+                    db.pool_stats().stale_replacements == 3
+                })
+                .await;
+                pause.release();
+            }
+        });
         assert!(r.iter().all(Result::is_err));
         assert_eq!(
             db.pool_stats().stale_replacements,
@@ -920,6 +950,10 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
     }
     watch.abort();
     assert!(
+        futures_util::FutureExt::now_or_never(pause.reached()).is_none(),
+        "one extra, and never a second"
+    );
+    assert!(
         peak.load(std::sync::atomic::Ordering::SeqCst) <= 5,
         "never past max + 1"
     );
@@ -928,9 +962,12 @@ async fn text_turned_into_a_retired_label_costs_what_stored_text_does_and_forty_
 // ---------------------------------------------------------------------------
 // T-0311's remaining cases straight to Postgres.
 
-/// How often `pattern` is in the server's log.
-fn logged(pattern: &str) -> usize {
-    morm_tests::server_log().matches(pattern).count()
+/// How often `pattern` is in the server's log up to now.
+async fn logged(pattern: &str) -> usize {
+    wait::log_so_far(&morm_tests::connect().await)
+        .await
+        .matches(pattern)
+        .count()
 }
 
 /// The role the connection-limit cases log in as, with `CONNECTION LIMIT`
@@ -975,7 +1012,9 @@ const F_SLOW_EXIT: &str = "CREATE FUNCTION slow_exit(n int) RETURNS int LANGUAGE
 // covers: R-0981, T-0311
 #[tokio::test]
 async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_opens_in_the_slot() {
+    let _disconnections = DISCONNECTIONS.lock().await;
     morm_tests::log_connections().await;
+    wait::set_on_server("log_disconnections", "on").await;
     let role = limited_role(4).await;
     // A replacement whose open beside its old connection gets 53300: the old
     // connection is closed, the new one opens in its slot, the call succeeds
@@ -988,12 +1027,26 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     .await;
     let db = db_as(&s, role, "max = 4\nmin = 4\n").await;
     let f = "SELECT f_declare('a')";
-    warm(&db, 4, f).await;
+    let old = warm(&s, &db, 4, f).await;
+    // The open beside the old connection is refused, once, before that old
+    // connection's end is logged. The server refuses an open only once its
+    // process is counted against the limit, and that process is counted until
+    // it has ended, so the open in the slot that follows may be refused too,
+    // and is tried again. So what's counted is the refusals before the old
+    // connection's end, exactly one, and the opens that succeeded.
     let refused = format!("too many connections for role \"{role}\"");
-    let before = logged(&refused);
+    let authorized = format!("connection authorized: user={role} database=");
+    let attempts = async || (logged(&refused).await, logged(&authorized).await);
+    let (r0, a0) = attempts().await;
     swap(&s.client().await, true, true, false).await;
     assert_eq!(call(&db, f).await.unwrap(), "a");
-    assert_eq!(logged(&refused), before + 1, "the extra was refused");
+    assert_eq!(
+        before_end(&old, &refused).await,
+        r0 + 1,
+        "the extra, tried once beside its old connection and refused"
+    );
+    let (r1, a1) = attempts().await;
+    assert_eq!((a1 - a0) - (r1 - r0), 1, "one open succeeded");
     assert_eq!(db.pool_stats().stale_replacements, 1);
     assert_eq!(db.pool_stats().size, 4);
     assert_eq!(
@@ -1008,52 +1061,97 @@ async fn under_a_role_connection_limit_each_epoch_tries_the_extra_once_then_open
     );
     drop((db, s));
     // Stored text holding _morm_retired_x on each of the four connections
-    // open at the epoch's start, one after another: five connection
-    // attempts for four replacements, the first beside its old connection
-    // refused with 53300, the other three in their slots.
+    // open at the epoch's start, one after another: four replacements, the
+    // first tried once beside its old connection and refused with 53300,
+    // then in its slot, the other three in their slots, with no attempt
+    // beside the old one.
     // Each of the four makes 400 temporary tables first, so its server
     // process exits slowly once closed: an open in its slot waits for that
     // exit, and the role limit never refuses it (review 3's S14-22).
+    // `wait_timeout` bounds that wait, and a slow machine takes seconds to
+    // drop the tables, so it's long here.
     let (s, first) = setup("limit_five", None, "max = 1\n").await;
     drop(first);
     s.sql(&format!(
         "{F_BAD}; {F_SLOW_EXIT}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {role}"
     ))
     .await;
-    let db = db_as(&s, role, "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n").await;
-    warm(&db, 4, "SELECT slow_exit(400)").await;
-    let authorized = format!("connection authorized: user={role} database={}", s.name);
-    let (r0, a0) = (logged(&refused), logged(&authorized));
-    // Four calls on four connections, failing 0.4 s apart, all inside the
-    // epoch the first starts, on the stopped clock, which moves to that
-    // epoch's last millisecond once it has started.
+    let db = db_as(
+        &s,
+        role,
+        "max = 4\nmin = 4\nstale_cooldown = \"1s\"\nwait_timeout = \"60s\"\n",
+    )
+    .await;
+    let old = warm(&s, &db, 4, "SELECT slow_exit(400)").await;
+    // Four calls on those four connections at once, each stopped at a gate
+    // of its own and let through once the one before has its answer, all
+    // inside the epoch the first starts, on the stopped clock, which moves
+    // to that epoch's last millisecond once it has started.
     let clock = stop_clock(&db);
+    let mut gates = Vec::new();
+    for k in 0..4 {
+        let gate = Gate::numbered(s.client().await, k);
+        gate.close().await;
+        gates.push(gate);
+    }
     let texts: Vec<String> = (0..4)
-        .map(|k| format!("SELECT f_bad() FROM pg_sleep({})", 0.4 * f64::from(k)))
+        .map(|k| format!("SELECT f_bad() FROM {}", Gate::wait_at(k)))
         .collect();
     let epochs = db.pool_stats().stale_epochs;
-    let calls = futures_util::future::join_all(texts.iter().map(|t| call(&db, t)));
-    let (r, ()) = tokio::join!(calls, async {
-        while db.pool_stats().stale_epochs == epochs {
-            tokio::time::sleep(Duration::from_millis(1)).await;
+    let mut calls: futures_util::stream::FuturesUnordered<_> =
+        texts.iter().map(|t| call(&db, t)).collect();
+    tokio::select! {
+        r = calls.next() => panic!("a call ended before its gate opened: {r:?}"),
+        () = async {
+            for gate in &gates {
+                gate.reached(1).await;
+            }
+        } => {}
+    }
+    let mut before = attempts().await;
+    for (k, gate) in gates.iter().enumerate() {
+        gate.open().await;
+        let r = calls.next().await.unwrap();
+        assert!(r.is_err(), "{k}: {r:?}");
+        let after = attempts().await;
+        let (r, a) = (after.0 - before.0, after.1 - before.1);
+        let refused_before = before.0;
+        before = after;
+        if k == 0 {
+            assert_eq!(
+                before_end(&old, &refused).await,
+                refused_before + 1,
+                "the first, tried once beside its old connection and refused"
+            );
+            last_ms(&clock, Duration::from_secs(1));
+        } else {
+            // The first's open succeeded, so no refused process was still
+            // counted after it, and nothing else could refuse these.
+            assert_eq!(r, 0, "{k}: in its slot, after its old one's slow exit");
         }
-        last_ms(&clock, Duration::from_secs(1));
-    });
-    assert!(r.iter().all(Result::is_err), "{r:?}");
+        assert_eq!(a - r, 1, "{k}: one open succeeded");
+    }
+    drop(calls);
     assert_eq!(db.pool_stats().stale_replacements, 4);
-    assert_eq!(
-        (logged(&refused) - r0, logged(&authorized) - a0),
-        (1, 5),
-        "five attempts, each logged as authorized before the role limit is checked: the first beside its old connection refused, the other four in slots, each after its old connection's slow exit"
-    );
+    assert_eq!(db.pool_stats().stale_epochs, epochs + 1, "one epoch");
     // Once the epoch has ended, the next replacement tries beside its old
-    // connection first again.
+    // connection first again, once.
+    let old = warm(&s, &db, 4, "SELECT 1").await;
     window_ends(&clock);
-    let (r1, a1) = (logged(&refused), logged(&authorized));
     call(&db, "SELECT f_bad()").await.unwrap_err();
     assert_eq!(db.pool_stats().stale_replacements, 5);
-    assert_eq!((logged(&refused) - r1, logged(&authorized) - a1), (1, 2));
+    assert_eq!(
+        before_end(&old, &refused).await,
+        before.0 + 1,
+        "tried once beside its old connection again and refused"
+    );
+    let after = attempts().await;
+    let (r, a) = (after.0 - before.0, after.1 - before.1);
+    assert_eq!(a - r, 1, "one open succeeded");
     assert_eq!(db.pool_stats().size, 4);
+    let admin = morm_tests::connect().await;
+    morm_tests::simple_rows(&admin, "ALTER SYSTEM RESET log_disconnections").await;
+    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
 }
 
 // covers: R-0981, R-0982, T-0311
@@ -1062,24 +1160,31 @@ async fn the_new_connections_run_decides_what_a_replacement_requests() {
     // Cancelled by statement_timeout before the conversion: 57014, nothing
     // requested, the slot kept.
     let (s, db) = setup("run_timeout", None, "max = 3\nmin = 3\n").await;
-    let pids = warm(&db, 3, "SELECT 1").await;
+    let pids = warm(&s, &db, 3, "SELECT 1").await;
     s.sql(&format!(
         "CREATE TABLE oldpids (pid int); INSERT INTO oldpids VALUES ({}); \
          CREATE FUNCTION f_slow(p text) RETURNS text LANGUAGE plpgsql AS \
          $$ DECLARE v st; BEGIN \
            IF NOT EXISTS (SELECT 1 FROM oldpids WHERE pid = pg_backend_pid()) THEN \
-             PERFORM pg_sleep(3); END IF; \
-           v := p; RETURN v::text; END $$; \
-         ALTER DATABASE {} SET statement_timeout = '300ms'",
+             PERFORM pg_sleep(600); END IF; \
+           v := p; RETURN v::text; END $$",
         pids.iter()
             .map(i32::to_string)
             .collect::<Vec<_>>()
-            .join("), ("),
+            .join("), (")
+    ))
+    .await;
+    assert_eq!(warm(&s, &db, 3, "SELECT f_slow('a')").await, pids);
+    swap(&s.client().await, true, true, false).await;
+    // For the connections opened from now on. It's an upper limit on what
+    // morm itself runs on a new one too, each a read of a few catalog rows:
+    // 2 s is far more than one takes, and the call sleeps that long here on
+    // every run, so it isn't made longer.
+    s.sql(&format!(
+        "ALTER DATABASE {} SET statement_timeout = '2s'",
         s.name
     ))
     .await;
-    assert_eq!(warm(&db, 3, "SELECT f_slow('a')").await, pids);
-    swap(&s.client().await, true, true, false).await;
     let e = call(&db, "SELECT f_slow('a')").await.unwrap_err();
     assert_eq!(code(&e).as_deref(), Some("57014"), "{e:?}");
     let stats = db.pool_stats();
@@ -1099,7 +1204,7 @@ async fn the_new_connections_run_decides_what_a_replacement_requests() {
          $$ DECLARE v st; BEGIN v := p; INSERT INTO u SELECT 1 FROM flag; RETURN v::text; END $$",
     )
     .await;
-    warm(&db, 3, "SELECT f_uniq('a')").await;
+    warm(&s, &db, 3, "SELECT f_uniq('a')").await;
     s.sql("INSERT INTO flag VALUES (1)").await;
     swap(&s.client().await, true, true, false).await;
     let e = call(&db, "SELECT f_uniq('a')").await.unwrap_err();
@@ -1114,7 +1219,7 @@ async fn the_new_connections_run_decides_what_a_replacement_requests() {
     // An UPDATE matching one row, whose run returns only its tag: replace.
     let (s, db) = setup("run_update", None, "max = 3\nmin = 3\n").await;
     s.sql(F_DECLARE).await;
-    warm(&db, 3, "SELECT f_declare('a')").await;
+    warm(&s, &db, 3, "SELECT f_declare('a')").await;
     swap(&s.client().await, true, true, false).await;
     let n = db
         .run(
@@ -1202,7 +1307,7 @@ fn most_in(samples: &[(Duration, u64)], span: Duration) -> u64 {
 async fn eight_clients_over_ten_windows_replace_at_most_max_per_epoch() {
     let (s, db) = setup("eight", None, "max = 4\nmin = 4\nstale_cooldown = \"1s\"\n").await;
     s.sql(F_BAD).await;
-    warm(&db, 4, "SELECT 1").await;
+    warm(&s, &db, 4, "SELECT 1").await;
     let clock = stop_clock(&db);
     let samples = churn(&db, &clock, Duration::from_millis(10_500), |_| async {
         let e = call(&db, "SELECT f_bad()").await.unwrap_err();
@@ -1238,7 +1343,7 @@ async fn a_record_shape_function_fed_two_shapes_in_turn_costs_at_most_max_per_ep
             RETURN (r.n + 0)::text; END $$",
     )
     .await;
-    warm(&db, 4, "SELECT 1").await;
+    warm(&s, &db, 4, "SELECT 1").await;
     let failed = std::sync::atomic::AtomicU64::new(0);
     let clock = stop_clock(&db);
     let samples = churn(&db, &clock, Duration::from_millis(10_500), |i| {
@@ -1293,19 +1398,22 @@ async fn a_kept_types_stale_function_returns_its_error_until_the_rename_and_rese
     session::query(&held, "SELECT f_declare('a')", &(), Cache::Statement)
         .await
         .unwrap();
-    let old = warm(&db, 4, "SELECT f_declare('a') || f_const()").await;
+    let old = warm(&s, &db, 4, "SELECT f_declare('a') || f_const()").await;
     let own = s.client().await;
     morm_tests::simple_rows(&own, "SELECT f_const()").await;
     // Kept under another name, its labels not renamed, no reset.
     swap(&s.client().await, true, false, false).await;
-    let reads = || logged("pg_description");
-    let read0 = reads();
+    let reads = async || logged("pg_description").await;
+    let read0 = reads().await;
     // A label only the new type has: the 22P02 naming the kept type, as it
     // is, at every call, on each old connection and the held one, with no
     // connection opened, no read of the _morm comment and nothing requested.
-    let label = "SELECT f_declare(($1::text)) FROM pg_sleep(0.2)";
+    let label = &format!("SELECT f_declare(($1::text)) FROM {}", Gate::WAIT);
+    let gate = gate(&s).await;
     for _ in 0..3 {
-        let r = futures_util::future::join_all((0..4).map(|_| q(&db, label, &(Free("d"),)))).await;
+        let arg = (Free("d"),);
+        let calls = futures_util::future::join_all((0..4).map(|_| q(&db, label, &arg)));
+        let r = gate.together(4, calls).await;
         for e in r {
             let e = e.unwrap_err();
             let Error::Postgres(pg) = &e else {
@@ -1325,7 +1433,7 @@ async fn a_kept_types_stale_function_returns_its_error_until_the_rename_and_rese
         .unwrap_err();
         assert_eq!(code(&e).as_deref(), Some("22P02"), "{e:?}");
     }
-    assert_eq!(warm(&db, 4, "SELECT 1").await, old, "the same backends");
+    assert_eq!(warm(&s, &db, 4, "SELECT 1").await, old, "the same backends");
     let st = db.pool_stats();
     assert_eq!(st.stale_replacements, 0, "{st:?}");
     assert_eq!(
@@ -1333,7 +1441,7 @@ async fn a_kept_types_stale_function_returns_its_error_until_the_rename_and_rese
         (0, 0),
         "{st:?}"
     );
-    assert_eq!(reads(), read0, "no read of the _morm comment");
+    assert_eq!(reads().await, read0, "no read of the _morm comment");
     // On a connection opened after the swap, the same call answers.
     held.release().await;
     let fresh = s.db("max = 1\n").await;
@@ -1364,10 +1472,10 @@ async fn a_kept_types_stale_function_returns_its_error_until_the_rename_and_rese
     // the constant-label function compiled before the swap, each on an old
     // connection of its own at once.
     s.sql(RESET).await;
-    let (declared, constant) = tokio::join!(
-        q(&db, label, &(Free("d"),)),
-        call(&db, "SELECT f_const() FROM pg_sleep(0.2)")
-    );
+    let constant = format!("SELECT f_const() FROM {}", Gate::WAIT);
+    let arg = (Free("d"),);
+    let both = futures_util::future::join(q(&db, label, &arg), call(&db, &constant));
+    let (declared, constant) = gate.together(2, both).await;
     assert_eq!(declared.unwrap(), "d");
     assert_eq!(constant.unwrap(), "a");
     assert_eq!(db.pool_stats().stale_replacements, 2, "both were old");
@@ -1424,7 +1532,7 @@ async fn a_record_variable_after_its_composite_is_made_again_is_answered_on_a_ne
         let (s, db) = setup("record", lang, "max = 3\nmin = 3\n").await;
         s.sql(RECORD_FN).await;
         let f = "SELECT recg()";
-        let old = warm(&db, 3, f).await;
+        let old = warm(&s, &db, 3, f).await;
         // On a plain client, the signal and its routine, untranslated.
         let plain = s.client().await;
         let stmt = plain.prepare(f).await.unwrap();
@@ -1445,7 +1553,7 @@ async fn a_record_variable_after_its_composite_is_made_again_is_answered_on_a_ne
         let stats = db.pool_stats();
         assert_eq!(stats.stale_replacements, 1, "{stats:?}");
         assert_eq!(stats.pool_actions_taken, 1, "{stats:?}");
-        let now = warm(&db, 3, f).await;
+        let now = warm(&s, &db, 3, f).await;
         assert!(now.iter().all(|p| !old.contains(p)), "{old:?} {now:?}");
         for _ in 0..10 {
             assert_eq!(call(&db, f).await.unwrap(), "(1,x)");
@@ -1469,8 +1577,11 @@ const ATOMIC_SWAP: &str = "BEGIN; DROP FUNCTION fa(); DROP VIEW v; \
 async fn during_atomic_swap<F: std::future::Future>(s: &Scene, call: F) -> F::Output {
     let swapper = s.client().await;
     morm_tests::simple_rows(&swapper, ATOMIC_SWAP).await;
+    // Not the swapper itself: inside its transaction, pg_stat_activity is
+    // read once.
+    let watcher = s.client().await;
     let (out, ()) = tokio::join!(call, async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        wait::blocked(&watcher).await;
         morm_tests::simple_rows(&swapper, "COMMIT").await;
     });
     out
@@ -1498,12 +1609,8 @@ async fn a_begin_atomic_functions_transient_xx000_is_retried_once_on_the_same_co
         );
         let held = db.hold().await.unwrap();
         // Each call below meets the XX000 once, by the server's log.
-        let transients = || {
-            morm_tests::server_log()
-                .matches("could not open relation with OID")
-                .count()
-        };
-        let before = transients();
+        let transients = async || logged("could not open relation with OID").await;
+        let before = transients().await;
         for round in 0..5 {
             // On the pool: one more run on the same connection answers.
             let r = during_atomic_swap(&s, call(&db, f)).await;
@@ -1516,7 +1623,11 @@ async fn a_begin_atomic_functions_transient_xx000_is_retried_once_on_the_same_co
             assert_eq!(text(&r[0], 0), "2", "{lang:?} round {round}");
             assert_eq!(session::pid(&held).await, hpid, "the same connection");
         }
-        assert_eq!(transients() - before, 10, "{lang:?}: each call met it once");
+        assert_eq!(
+            transients().await - before,
+            10,
+            "{lang:?}: each call met it once"
+        );
         // Nothing replaced and no generation raised.
         let stats = db.pool_stats();
         assert_eq!(stats.stale_replacements, 0, "{stats:?}");
@@ -1565,7 +1676,7 @@ async fn on_a_held_connection_each_stale_session_returns_schema_changed_in_each_
             session::query(&held, sql, &(), Cache::Statement)
                 .await
                 .unwrap();
-            let rest = warm(&db, 2, "SELECT 1").await;
+            let rest = warm(&s, &db, 2, "SELECT 1").await;
             match case {
                 "declare" => swap(&s.client().await, true, true, false).await,
                 "trigger" => swap(&s.client().await, false, false, false).await,
@@ -1594,7 +1705,7 @@ async fn on_a_held_connection_each_stale_session_returns_schema_changed_in_each_
                 "{lang:?} {case}: {stats:?}"
             );
             if sure {
-                let now = warm(&db, 2, "SELECT 1").await;
+                let now = warm(&s, &db, 2, "SELECT 1").await;
                 assert!(now.iter().all(|p| !rest.contains(p)), "{lang:?} {case}");
             }
             // The next use answers on a new session.
@@ -1705,6 +1816,44 @@ fn log_at(log: &str, pid: i32, what: &str) -> Option<usize> {
         .position(|l| l.contains(&tag) && l.contains(what))
 }
 
+/// The lines on which `new`'s start and `old`'s end are in the server's log,
+/// once both are there: the old server process writes its own as it ends, a
+/// moment after the client closed the connection.
+async fn start_and_end(new: i32, old: i32) -> (usize, usize) {
+    let mut lines = None;
+    wait::until(
+        &format!("the log of {new}'s start and {old}'s end"),
+        async || {
+            let log = morm_tests::server_log();
+            lines =
+                log_at(&log, new, "connection authorized").zip(log_at(&log, old, "disconnection"));
+            lines.is_some()
+        },
+    )
+    .await;
+    lines.unwrap()
+}
+
+/// The lines with `what` in the server's log before the first of `pids` to
+/// disconnect did, once one of them has.
+async fn before_end(pids: &[i32], what: &str) -> usize {
+    let mut lines = None;
+    wait::until(
+        &format!("the log of the end of one of {pids:?}"),
+        async || {
+            let log = morm_tests::server_log();
+            let end = pids
+                .iter()
+                .filter_map(|pid| log_at(&log, *pid, "disconnection"))
+                .min();
+            lines = end.map(|end| log.lines().take(end).filter(|l| l.contains(what)).count());
+            lines.is_some()
+        },
+    )
+    .await;
+    lines.unwrap()
+}
+
 /// Held by each test that turns `log_disconnections` on and resets it, so
 /// one's reset never lands inside another's wait for its log lines.
 static DISCONNECTIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1730,9 +1879,7 @@ async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_a
     let _disconnections = DISCONNECTIONS.lock().await;
     morm_tests::log_connections().await;
     let admin = morm_tests::connect().await;
-    morm_tests::simple_rows(&admin, "ALTER SYSTEM SET log_disconnections = on").await;
-    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait::set_on_server("log_disconnections", "on").await;
     let f = "SELECT f_declare('a') || ':' || pg_backend_pid()";
     // The pool at its max of one; then the budget at one too, by `processes`
     // set to the budget's numerator, so no extra fits beside it.
@@ -1750,7 +1897,8 @@ async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_a
         ),
         (
             "slot_full_slow",
-            format!("max = 1\nmin = 1\nprocesses = {whole}\n"),
+            // The wait for that exit is bounded by `wait_timeout`.
+            format!("max = 1\nmin = 1\nprocesses = {whole}\nwait_timeout = \"60s\"\n"),
             false,
             true,
         ),
@@ -1778,21 +1926,7 @@ async fn at_max_a_replacement_is_the_momentary_extra_while_the_budget_has_room_a
         assert_eq!(stats.size, 1, "{name}: the slots stay at max");
         // The order in the log: beside the old connection, the new one is
         // authorized before the old one disconnects; in its slot, after.
-        let start = std::time::Instant::now();
-        let (opened, closed) = loop {
-            let log = morm_tests::server_log();
-            if let (Some(o), Some(c)) = (
-                log_at(&log, new, "connection authorized"),
-                log_at(&log, old, "disconnection"),
-            ) {
-                break (o, c);
-            }
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "{name}: no log of {old}'s end or {new}'s start"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
+        let (opened, closed) = start_and_end(new, old).await;
         assert_eq!(
             opened < closed,
             room,
@@ -1815,9 +1949,7 @@ async fn two_pools_on_one_server_share_the_budgets_room_for_a_momentary_extra() 
     let _disconnections = DISCONNECTIONS.lock().await;
     morm_tests::log_connections().await;
     let admin = morm_tests::connect().await;
-    morm_tests::simple_rows(&admin, "ALTER SYSTEM SET log_disconnections = on").await;
-    morm_tests::simple_rows(&admin, "SELECT pg_reload_conf()").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait::set_on_server("log_disconnections", "on").await;
     // A budget of 3 for this process: the numerator over its third.
     let whole = budget_numerator().await;
     let processes = whole / 3;
@@ -1852,21 +1984,7 @@ async fn two_pools_on_one_server_share_the_budgets_room_for_a_momentary_extra() 
     assert_eq!(label, "a");
     assert_ne!(new, old, "answered on a new connection");
     assert_eq!(b.pool_stats().stale_replacements, 1);
-    let start = std::time::Instant::now();
-    let (opened, closed) = loop {
-        let log = morm_tests::server_log();
-        if let (Some(o), Some(c)) = (
-            log_at(&log, new, "connection authorized"),
-            log_at(&log, old, "disconnection"),
-        ) {
-            break (o, c);
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "no log of {old}'s end or {new}'s start"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    };
+    let (opened, closed) = start_and_end(new, old).await;
     assert!(
         closed < opened,
         "in its slot: closed at line {closed}, opened at line {opened}"
@@ -1885,7 +2003,7 @@ async fn two_pools_on_one_server_share_the_budgets_room_for_a_momentary_extra() 
 // covers: R-0981, R-0650, T-0311
 #[tokio::test]
 async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_back() {
-    // Review 2's S14-16: a call dropped (here by a timeout) while its
+    // Review 2's S14-16: a call dropped, as by a timeout, while its
     // replacement opens the momentary extra gives back the pool's bit and
     // the budget's count every pool on the server shares. Then the pool
     // opens an extra again, and every pool on the server has its full room.
@@ -1915,9 +2033,7 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     swap(&s.client().await, true, true, false).await;
     // The stale call's replacement stops before its open of the extra, and
     // the call is dropped there.
-    let dropped = tokio::time::timeout(Duration::from_secs(2), call(&a, f)).await;
-    assert!(dropped.is_err(), "dropped during the extra's open");
-    pause.reached().await;
+    wait::dropped_once(call(&a, f), pause.reached()).await;
     let stats = a.pool_stats();
     assert_eq!(stats.stale_replacements, 0, "{stats:?}");
     // Both given back: the other pool has its full room ...
@@ -1932,7 +2048,7 @@ async fn a_call_dropped_while_its_replacement_opens_the_extra_gives_the_extra_ba
     pause.release();
     last_ms(&clock, Duration::from_secs(60));
     let answer = call(&a, f).await.unwrap();
-    pause.reached().await;
+    wait::within("the extra opened again", pause.reached()).await;
     let (label, new) = answer.split_once(':').unwrap();
     let new: i32 = new.parse().unwrap();
     assert_eq!(label, "a");
@@ -1983,9 +2099,8 @@ async fn a_pool_started_while_an_extra_fills_the_budget_waits_for_it_then_opens_
             "c waits while a's extra fills the budget"
         );
         morm::__private::give_extra(&a);
-        tokio::time::timeout(Duration::from_secs(10), c)
+        wait::within("c starting once the extra is given back", c)
             .await
-            .expect("c starts once the extra is given back")
             .unwrap()
     };
     assert_eq!(c.__limits().1, 1);

@@ -25,6 +25,13 @@ impl Clock for TestClock {
 
 const W: Duration = Duration::from_secs(60);
 
+/// What another thread sends once it gets where this one waits for it. When
+/// a fault keeps it from getting there, the test fails instead of hanging.
+fn got<T>(rx: &std::sync::mpsc::Receiver<T>) -> T {
+    rx.recv_timeout(Duration::from_secs(30))
+        .expect("the other thread never got there")
+}
+
 fn cfg(pooled: bool, several: bool) -> Cfg {
     Cfg {
         pooled,
@@ -445,7 +452,7 @@ fn session_decisions_on_old_new_and_held_connections() {
 
 // ---- The gate (R-0982) ------------------------------------------------------
 
-// covers: R-0982, R-0981, R-1246, T-0306, T-0311
+// covers: R-0982, R-0981, R-1246, T-0318
 #[test]
 fn a_window_an_epoch_and_a_cool_down_end_in_real_time_on_a_pools_own_clock() {
     // The integration tests move a stopped clock instead, so this one runs a
@@ -1149,10 +1156,10 @@ fn a_read_held_before_its_step_while_a_newer_read_starts_an_epoch_gives_one_epoc
             let held = s.spawn(move || {
                 let t = mr.ticket();
                 sent_tx.send(()).unwrap();
-                go_rx.recv().unwrap();
+                got(&go_rx);
                 mr.old(cr, Some(t), Some(&read(1)))
             });
-            sent_rx.recv().unwrap();
+            got(&sent_rx);
             // Another call's read, sent after it, arrives with a new <n> and
             // starts an epoch under it.
             let newer = s
@@ -1193,7 +1200,7 @@ fn a_step_paused_holding_the_stale_lock_never_makes_a_reads_io_wait() {
                     if p == Point::Step && std::thread::current().name() == Some("paused") {
                         let tx: Sender<()> = hook_state.0.lock().unwrap().clone();
                         tx.send(()).unwrap();
-                        hook_state.1.lock().unwrap().recv().unwrap();
+                        got(&hook_state.1.lock().unwrap());
                         hook_state.2.store(true, Ordering::SeqCst);
                     }
                 }))
@@ -1205,7 +1212,7 @@ fn a_step_paused_holding_the_stale_lock_never_makes_a_reads_io_wait() {
                 .name("paused".into())
                 .spawn_scoped(s, || m.request(Action::Clear, false))
                 .unwrap();
-            in_step_rx.recv().unwrap();
+            got(&in_step_rx);
             // Another call's read is sent and arrives while the step holds
             // the lock: its ticket and its I/O need no lock.
             let reader = s.spawn(|| {
@@ -1216,7 +1223,7 @@ fn a_step_paused_holding_the_stale_lock_never_makes_a_reads_io_wait() {
                 assert!(ending.load(Ordering::SeqCst), "after the paused step");
                 moved
             });
-            let t = sent_rx.recv().unwrap();
+            let t = got(&sent_rx);
             assert_eq!(t, 1, "sent while the other step holds the lock");
             assert!(m.inner.try_lock().is_err(), "still held");
             go_tx.send(()).unwrap();
@@ -1247,7 +1254,7 @@ fn landing_hook_at(m: &Machine, at: Point, go: std::sync::mpsc::Sender<()>) {
             .set(Box::new(move |p| match p {
                 p if p == at && !once.swap(true, Ordering::SeqCst) => {
                     state.0.lock().unwrap().send(()).unwrap();
-                    state.1.lock().unwrap().recv().unwrap();
+                    got(&state.1.lock().unwrap());
                 }
                 Point::CheckoutWon => {
                     let _ = state.2.lock().unwrap().send(());
@@ -1277,7 +1284,7 @@ fn a_checkouts_swap_landing_between_a_steps_gate_and_its_swap_leaves_one_action(
                 .name("step".into())
                 .spawn_scoped(s, || m.request(Action::Clear, false))
                 .unwrap();
-            go_rx.recv().unwrap();
+            got(&go_rx);
             let checkout = s.spawn(|| m.checkout(&mut conn));
             let req = step.join().unwrap();
             assert_eq!(checkout.join().unwrap(), Checkout::Replace);
@@ -1320,7 +1327,7 @@ fn a_checkouts_take_begun_inside_a_step_that_moves_n_is_finished_under_the_n_it_
             let t = m.ticket();
             let (moved, req) = std::thread::scope(|s| {
                 let step = s.spawn(|| m.request_read(Action::Replace, t, Some(&read(2))));
-                go_rx.recv().unwrap();
+                got(&go_rx);
                 let checkout = s.spawn(|| m.checkout(&mut conn));
                 let out = step.join().unwrap();
                 assert_eq!(checkout.join().unwrap(), Checkout::Replace, "{at:?}");
@@ -1372,7 +1379,7 @@ fn behind_pgbouncer_a_held_finish_take_lets_no_run_clear_or_prepare_under_the_ne
                 .set(Box::new(move |p| {
                     if p == Point::CheckoutWon && std::thread::current().name() == Some("taker") {
                         state.0.lock().unwrap().send(()).unwrap();
-                        state.1.lock().unwrap().recv().unwrap();
+                        got(&state.1.lock().unwrap());
                     }
                 }))
                 .is_ok()
@@ -1383,7 +1390,7 @@ fn behind_pgbouncer_a_held_finish_take_lets_no_run_clear_or_prepare_under_the_ne
                 .name("taker".into())
                 .spawn_scoped(s, || m.checkout(&mut taker_conn))
                 .unwrap();
-            won_rx.recv().unwrap();
+            got(&won_rx);
             // While finish_take is held: other threads check out and run a
             // cached statement on every connection.
             let during: Vec<_> = conns
@@ -1475,12 +1482,12 @@ fn a_replacement_failing_after_a_newer_epoch_started_leaves_it_unsuspended() {
             s.spawn(move || {
                 let how = mr.replacement(first, || true);
                 decided_tx.send(()).unwrap();
-                let newer = newer_rx.recv().unwrap();
+                let newer = got(&newer_rx);
                 assert_ne!(newer, first);
                 mr.replaced(first, how, Opened::Failed);
             });
             s.spawn(move || {
-                decided_rx.recv().unwrap();
+                got(&decided_rx);
                 clk.advance(W);
                 let (_, newer) = mr.old(cr, None, None);
                 newer_tx.send(newer).unwrap();
