@@ -3412,12 +3412,29 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
             "backfill-off-function",
             "CREATE FUNCTION quiet() RETURNS void LANGUAGE plpgsql AS $$ BEGIN \
              ALTER TABLE item DISABLE TRIGGER USER; UPDATE item SET price = -5; \
-             ALTER TABLE item ENABLE TRIGGER USER; END $$;",
+             ALTER TABLE item ENABLE TRIGGER USER; END $$; \
+             CREATE FUNCTION via() RETURNS void BEGIN ATOMIC SELECT quiet(); END;",
             None,
-            "-- morm:step tx\nSELECT quiet(); \
+            "-- morm:step tx\nSELECT via(); \
              ALTER TABLE item ADD CONSTRAINT c CHECK (price >= 0);",
             DROP_C,
             Err("gives public.item.price, as far as"),
+        ),
+        // and not where nothing runs what turns them off (S32-69);
+        (
+            "backfill-off-uncalled",
+            "",
+            None,
+            "-- morm:step tx\nCOMMENT ON TABLE item IS 'disable trigger audit first'; \
+             CREATE FUNCTION price() RETURNS void LANGUAGE plpgsql AS \
+             $$ BEGIN ALTER TABLE item DISABLE TRIGGER USER; END $$; \
+             ALTER TABLE item ADD CONSTRAINT c CHECK (price IS NOT NULL AND price = 12345);",
+            "-- morm:step tx\nALTER TABLE item DROP CONSTRAINT c; DROP FUNCTION price(); \
+             COMMENT ON TABLE item IS NULL;",
+            Ok(
+                "16 of the 16 rows made up for public.item left out of the proof, refused by the \
+                constraint c",
+            ),
         ),
         (
             "backfill-off-step",
@@ -3671,6 +3688,7 @@ async fn a_hand_written_constraints_rows_are_left_out_too() {
                          proven"
                     )),
                     [
+                        "backfill-off-uncalled",
                         "domain-check",
                         "default-then",
                         "no-row-fits",
@@ -4355,7 +4373,8 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
             hand("UPDATE item SET name = name;", ""),
             Goes(&[
                 "1 of the 16 rows made up for public.item left out of the proof, refused by an \
-                 error in the trigger function f (ERROR: a price is needed)",
+                 error in the trigger function f (ERROR: a price is needed): on a database where \
+                 public.item holds such rows, this migration fails, so look for them first",
             ]),
         ),
         (
@@ -4367,9 +4386,80 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
                  error in the trigger function f (ERROR: append only)",
                 "that's every row the proof made up, so this migration most likely fails on any \
                  database where public.item holds a row: change the trigger, or, if the migration \
-                 may do what it stops, turn it off for that statement (ALTER TABLE public.item \
-                 DISABLE TRIGGER g, then ENABLE it again); none is left",
+                 may do what it stops, turn it off for that statement, in the same `tx` step \
+                 (ALTER TABLE public.item DISABLE TRIGGER g before it, ALTER TABLE public.item \
+                 ENABLE TRIGGER g after); none is left",
             ]),
+        ),
+        // Another table's trigger that runs the same function isn't named
+        // (S32-67), nor is one on no table the line is about.
+        (
+            "raises-in-up-shared",
+            format!(
+                "CREATE TABLE audit (id bigint PRIMARY KEY); {} CREATE TRIGGER g BEFORE UPDATE \
+                 ON audit FOR EACH ROW EXECUTE FUNCTION f();",
+                trigger("BEFORE UPDATE", refuse_all)
+            ),
+            hand("UPDATE item SET name = name;", ""),
+            Goes(&[
+                "`tx` step (ALTER TABLE public.item DISABLE TRIGGER g before it, ALTER TABLE \
+                 public.item ENABLE TRIGGER g after); none is left",
+            ]),
+        ),
+        (
+            "raises-in-up-elsewhere",
+            format!(
+                "CREATE TABLE pay (id bigint PRIMARY KEY); {} \
+                 CREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN INSERT INTO pay VALUES (1000); RETURN NEW; END $$; \
+                 CREATE TRIGGER h BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION h();",
+                trigger("BEFORE INSERT", refuse_all).replace("ON item", "ON pay")
+            ),
+            hand("UPDATE item SET name = name;", ""),
+            Goes(&[
+                "refused by an error in the trigger function f (ERROR: append only): that's every \
+                 row the proof made up, so this migration most likely fails on any database where \
+                 public.item holds a row: change the trigger, which isn't on public.item itself, \
+                 or, if the migration may do what it stops, turn it off for that statement, in the \
+                 same `tx` step; none is left",
+            ]),
+        ),
+        // A partition's copy goes off with its parent's (S32-71).
+        (
+            "raises-in-up-partition",
+            format!(
+                "{PARTS} {}",
+                trigger("BEFORE UPDATE", refuse_all).replace("ON item", "ON parts")
+            ),
+            hand("UPDATE parts SET price = price;", ""),
+            Goes(&[
+                "16 of the 16 rows made up for public.parts_all left out",
+                "`tx` step (ALTER TABLE public.parts DISABLE TRIGGER g before it, ALTER TABLE \
+                 public.parts ENABLE TRIGGER g after); none is left",
+            ]),
+        ),
+        // One that's always on is turned on again as it was (S32-68).
+        (
+            "raises-in-up-always",
+            format!(
+                "{} ALTER TABLE item ENABLE ALWAYS TRIGGER g;",
+                trigger("BEFORE UPDATE", refuse_all)
+            ),
+            hand("UPDATE item SET name = name;", ""),
+            Goes(&["ALTER TABLE public.item ENABLE ALWAYS TRIGGER g after); none is left"]),
+        ),
+        (
+            "raises-in-up-always-off",
+            format!(
+                "{} ALTER TABLE item ENABLE ALWAYS TRIGGER g;",
+                trigger("BEFORE UPDATE", refuse_all)
+            ),
+            hand(
+                "ALTER TABLE public.item DISABLE TRIGGER g; UPDATE item SET name = name || '!'; \
+                 ALTER TABLE public.item ENABLE ALWAYS TRIGGER g;",
+                "",
+            ),
+            Goes(&["left out after the up, 16 of 16 when updated"]),
         ),
         // The trigger off wouldn't be enough here.
         (

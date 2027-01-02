@@ -242,53 +242,88 @@ pub fn losses(sql: &str, volatile: &BTreeSet<String>) -> Vec<String> {
     out
 }
 
-/// Whether a `DO` block or a function that `sql` makes or names turns
+/// Whether a `DO` block of `sql`, or a function or procedure it calls, turns
 /// triggers off in its own body, where no statement of `sql` shows it.
 /// `functions` are the name and body of each the database has.
 pub(crate) fn turns_triggers_off_inside(sql: &str, functions: &[(String, String)]) -> bool {
-    let off = |t: &[Token]| {
-        t.windows(2)
+    let mut left = functions.to_vec();
+    // Each body that runs and is still to read.
+    let mut next = Vec::new();
+    let all = tokens_at(sql);
+    for statement in all.split(|(_, t)| *t == Token::Semi) {
+        let t: Vec<Token> = statement.iter().map(|(_, t)| t.clone()).collect();
+        let text = |i: usize| (t[i] == Token::Text).then(|| string_at(sql, statement[i].0))?;
+        if is(t.first(), "do") {
+            next.extend((1..t.len()).filter_map(text));
+        } else if is(t.first(), "create")
+            && let Some(Token::Word(name) | Token::Quoted(name)) =
+                t.iter().take_while(|t| **t != Token::Open).last()
+        {
+            // Read only once it's called.
+            let body = (1..t.len())
+                .filter(|i| is(t.get(i - 1), "as"))
+                .find_map(text);
+            left.extend(body.map(|b| (name.clone(), b)));
+        }
+    }
+    let mut t: Vec<Token> = all.into_iter().map(|(_, t)| t).collect();
+    loop {
+        left.retain(|(name, body)| {
+            let called = calls_named(&t, name);
+            if called {
+                next.push(body.clone());
+            }
+            !called
+        });
+        let Some(body) = next.pop() else {
+            return false;
+        };
+        t = tokens(&body);
+        if t.windows(2)
             .any(|w| is(w.first(), "disable") && is(w.get(1), "trigger"))
-    };
-    let mut left: Vec<&(String, String)> = functions.iter().collect();
-    // Each body still to read, and whether it's `sql` itself.
-    let mut next = vec![(sql.to_owned(), true)];
-    while let Some((text, itself)) = next.pop() {
-        let t = tokens(&text);
-        if !itself && off(&t) {
+        {
             return true;
         }
-        next.extend(strings(&text).into_iter().map(|s| (s, false)));
-        left.retain(|(name, body)| {
-            let named = t
-                .iter()
-                .any(|x| matches!(x, Token::Word(n) | Token::Quoted(n) if *n == *name));
-            if named {
-                next.push((body.clone(), false));
-            }
-            !named
-        });
+        // What it may `EXECUTE`.
+        let strings = tokens_at(&body)
+            .into_iter()
+            .filter(|(_, t)| *t == Token::Text);
+        next.extend(strings.filter_map(|(at, _)| string_at(&body, at)));
     }
-    false
 }
 
-/// What each string of `sql`, dollar-quoted or not, holds.
-fn strings(sql: &str) -> Vec<String> {
-    let b = sql.as_bytes();
-    let text = tokens_at(sql)
-        .into_iter()
-        .filter(|(_, t)| *t == Token::Text);
-    text.filter_map(|(at, _)| {
-        if b[at] == b'$' {
-            let end = crate::default_text::dollar(b, at).ok()?;
-            let tag = sql[at + 1..].find('$')? + 2;
-            return sql.get(at + tag..end - tag).map(str::to_owned);
+/// Whether `t` calls a function named `name`, in any schema, and doesn't
+/// only make, drop or describe it.
+fn calls_named(t: &[Token], name: &str) -> bool {
+    (0..t.len()).any(|i| {
+        let named = matches!(&t[i], Token::Word(n) | Token::Quoted(n) if n == name);
+        if !named || t.get(i + 1) != Some(&Token::Open) {
+            return false;
         }
-        let open = at + sql[at..].find('\'')?;
-        let end = crate::default_text::string(b, open, open != at).ok()?;
-        Some(sql.get(open + 1..end - 1)?.replace("''", "'"))
+        let mut first = i;
+        while first >= 2 && t[first - 1] == Token::Dot {
+            first -= 2;
+        }
+        let before = |n: usize| first.checked_sub(n).and_then(|i| t.get(i));
+        // `DROP FUNCTION IF EXISTS` too, but not a trigger's `EXECUTE FUNCTION`.
+        let object = ["function", "procedure", "routine", "exists"]
+            .iter()
+            .any(|w| is(before(1), w));
+        !object || is(before(2), "execute")
     })
-    .collect()
+}
+
+/// What the string of `sql` at `at`, dollar-quoted or not, holds.
+fn string_at(sql: &str, at: usize) -> Option<String> {
+    let b = sql.as_bytes();
+    if b[at] == b'$' {
+        let end = crate::default_text::dollar(b, at).ok()?;
+        let tag = sql[at + 1..].find('$')? + 2;
+        return sql.get(at + tag..end - tag).map(str::to_owned);
+    }
+    let open = at + sql[at..].find('\'')?;
+    let end = crate::default_text::string(b, open, open != at).ok()?;
+    Some(sql.get(open + 1..end - 1)?.replace("''", "'"))
 }
 
 /// The columns whose type `sql` changes `USING` anything but a cast of the
@@ -600,7 +635,8 @@ mod tests {
 
     // S32-65: triggers turned off where only a body shows it, its strings'
     // and a called function's among them, and not in a comment or a
-    // statement of its own.
+    // statement of its own, nor in a string or a function nothing runs
+    // (S32-69).
     // covers: R-0593
     #[test]
     fn triggers_turned_off_inside_a_body_are_told() {
@@ -626,6 +662,24 @@ mod tests {
             ("SELECT quiet()", true),
             ("DO $$ BEGIN PERFORM \"Via\"(); END $$", true),
             ("SELECT other()", false),
+            ("SELECT public.quiet()", true),
+            (
+                "CREATE TRIGGER g BEFORE INSERT ON t EXECUTE FUNCTION quiet()",
+                true,
+            ),
+            ("UPDATE t SET quiet = (1)", false),
+            ("COMMENT ON TABLE t IS 'disable trigger g first'", false),
+            (
+                "DROP FUNCTION IF EXISTS bulk(); CREATE OR REPLACE FUNCTION public.bulk() \
+                 RETURNS void LANGUAGE plpgsql AS 'BEGIN ALTER TABLE t DISABLE TRIGGER g; END'; \
+                 COMMENT ON FUNCTION public.bulk() IS 'x'",
+                false,
+            ),
+            (
+                "CREATE PROCEDURE bulk() LANGUAGE plpgsql AS \
+                 $$ BEGIN ALTER TABLE t DISABLE TRIGGER g; END $$; CALL bulk()",
+                true,
+            ),
             ("UPDATE t SET a = 'x'", false),
         ] {
             assert_eq!(turns_triggers_off_inside(sql, &functions), want, "{sql}");

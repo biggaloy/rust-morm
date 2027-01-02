@@ -276,14 +276,19 @@ pub(crate) struct Triggers {
     /// What turns each off, with its table's owner, who may.
     off: Vec<(String, String)>,
     /// Their functions' names, quoted where SQL needs it, each with the
-    /// `ALTER TABLE` that turns its triggers off.
-    functions: BTreeMap<String, BTreeSet<String>>,
+    /// triggers that run it: their table, and what turns them off and on.
+    functions: BTreeMap<String, Vec<(QualifiedName, Switch)>>,
+    /// Each of their tables, with itself and those it's a partition of.
+    within: BTreeMap<QualifiedName, BTreeSet<QualifiedName>>,
     /// Their names, by the table a write to which fires them: a
     /// partition's by the tables it's a partition of too.
     pub(crate) tables: BTreeMap<QualifiedName, BTreeSet<String>>,
     /// Whether one's function reads a setting.
     pub(crate) settings: bool,
 }
+
+/// What turns a trigger off, and on again as it was.
+type Switch = (String, String);
 
 impl Triggers {
     pub(crate) async fn read(client: &Client) -> Result<Triggers> {
@@ -312,10 +317,11 @@ impl Triggers {
                  ARRAY(SELECT n.nspname::text FROM pg_catalog.pg_class c \
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.oid = own.oid OR c.oid IN (SELECT \
-                 pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid), \
+                 pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid <> own.oid, c.oid), \
                  ARRAY(SELECT c.relname::text FROM pg_catalog.pg_class c \
                  WHERE c.oid = own.oid OR c.oid IN (SELECT \
-                 pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid), e.fn, e.own \
+                 pg_catalog.pg_partition_ancestors(own.oid)) ORDER BY c.oid <> own.oid, c.oid), e.fn, e.own, \
+                 e.state = 'A' \
                  FROM each e JOIN own ON own.oid = e.rel WHERE e.state IN ('O', 'A') \
                  ORDER BY 1, 2, 3",
                 &[],
@@ -327,21 +333,27 @@ impl Triggers {
                 r.get(3),
                 format!("ALTER TABLE ONLY {table} DISABLE {what}{name}"),
             ));
+            out.settings |= r.get::<_, bool>(4);
+            // Its own table is the first.
+            let (schemas, names): (Vec<String>, Vec<String>) = (r.get(5), r.get(6));
+            let names = schemas.into_iter().zip(names);
+            let tables: Vec<_> = names.map(|(s, n)| QualifiedName::new(s, n)).collect();
+            for t in &tables {
+                out.tables.entry(t.clone()).or_default().insert(name.clone());
+            }
+            let Some(own) = tables.first().cloned() else {
+                continue;
+            };
             if let Some(f) = r.get::<_, Option<String>>(7) {
                 let all = out.functions.entry(f).or_default();
                 // A partition's copy goes off with its parent's.
                 if r.get(8) {
-                    all.insert(format!("ALTER TABLE {table} DISABLE TRIGGER {name}"));
+                    let on = if r.get(9) { "ENABLE ALWAYS" } else { "ENABLE" };
+                    let to = |state| format!("ALTER TABLE {table} {state} TRIGGER {name}");
+                    all.push((own.clone(), (to("DISABLE"), to(on))));
                 }
             }
-            out.settings |= r.get::<_, bool>(4);
-            let (schemas, names): (Vec<String>, Vec<String>) = (r.get(5), r.get(6));
-            for (s, n) in schemas.into_iter().zip(names) {
-                out.tables
-                    .entry(QualifiedName::new(s, n))
-                    .or_default()
-                    .insert(name.clone());
-            }
+            out.within.entry(own).or_default().extend(tables);
         }
         Ok(out)
     }
@@ -602,9 +614,9 @@ pub(crate) struct MadeUp {
     last: BTreeSet<usize>,
     /// Each row a constraint the migration adds refuses, with what it is.
     refused: BTreeMap<usize, String>,
-    /// Of those, each that an error a trigger raises itself refuses, with
-    /// what turns the trigger off.
-    raised: BTreeMap<String, String>,
+    /// Of those, by table, each that an error a trigger raises itself
+    /// refuses, with the table's own triggers that may have.
+    raised: BTreeMap<(QualifiedName, String), BTreeSet<Switch>>,
     /// Each table that gets no rows, with the columns its down can't give
     /// their values back.
     emptied: BTreeMap<QualifiedName, Vec<String>>,
@@ -712,19 +724,28 @@ impl MadeUp {
                 .unwrap_or_default();
             if !refused.is_empty() {
                 let whats: Vec<&str> = whats.into_iter().collect();
-                let raised: Vec<&str> = whats
+                let raised: Vec<_> = whats
                     .iter()
-                    .filter_map(|w| self.raised.get(*w).map(String::as_str))
+                    .filter_map(|w| self.raised.get(&(table.clone(), (*w).to_owned())))
                     .collect();
                 let then = if refused.len() == had && raised.len() == whats.len() {
-                    let off: BTreeSet<&str> = raised.iter().copied().collect();
-                    let off: Vec<&str> = off.into_iter().collect();
+                    // One that a write to another table fired, as a key's
+                    // `CASCADE` does, isn't among the table's.
+                    let (which, how) = if raised.iter().any(|s| s.is_empty()) {
+                        (format!(", which isn't on {table} itself"), String::new())
+                    } else {
+                        let all: BTreeSet<&Switch> = raised.iter().copied().flatten().collect();
+                        let (off, on): (Vec<&str>, Vec<&str>) =
+                            all.iter().map(|(a, b)| (a.as_str(), b.as_str())).unzip();
+                        let how =
+                            format!(" ({} before it, {} after)", off.join("; "), on.join("; "));
+                        (String::new(), how)
+                    };
                     format!(
                         "that's every row the proof made up, so this migration most likely fails \
-                         on any database where {table} holds a row: change the trigger, or, if the \
-                         migration may do what it stops, turn it off for that statement ({}, then \
-                         ENABLE it again)",
-                        off.join("; ")
+                         on any database where {table} holds a row: change the trigger{which}, or, \
+                         if the migration may do what it stops, turn it off for that statement, in \
+                         the same `tx` step{how}"
                     )
                 } else {
                     format!(
@@ -836,17 +857,23 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    /// What turns off the triggers that run the function `e` was raised in,
-    /// or `None` when it wasn't in one.
-    fn turns_off(&self, e: &DbError) -> Option<String> {
+    /// The triggers on `table`, or on one it's a partition of, that run the
+    /// function `e` was raised in, or `None` when it wasn't in one.
+    fn switches(&self, e: &DbError, table: &QualifiedName) -> Option<BTreeSet<Switch>> {
         if refusal(e, &self.before.constraints, &self.after.constraints).is_some() {
             return None;
         }
         let of = |t: &Triggers| {
-            let all = t.functions.get(t.raised(e)?)?;
-            Some(all.iter().cloned().collect::<Vec<_>>().join("; "))
+            let within = t.within.get(table);
+            let all = t.functions.get(t.raised(e)?)?.iter();
+            let on = all.filter(|(own, _)| within.is_some_and(|w| w.contains(own)));
+            Some(on.map(|(_, s)| s.clone()).collect::<BTreeSet<_>>())
         };
-        of(&self.before.triggers).or_else(|| of(&self.after.triggers))
+        let before = of(&self.before.triggers);
+        if before.as_ref().is_some_and(|s| !s.is_empty()) {
+            return before;
+        }
+        of(&self.after.triggers).or(before)
     }
 }
 
@@ -1121,9 +1148,9 @@ impl<'a> Ground<'a> {
                 rule.what
             ))));
         }
-        if let Some(off) = known.turns_off(e) {
-            let whats = found.iter().map(|(_, what)| what.clone());
-            made.raised.extend(whats.map(|w| (w, off.clone())));
+        if let Some(s) = known.switches(e, table) {
+            let whats = found.iter().map(|(_, w)| (table.clone(), w.clone()));
+            made.raised.extend(whats.map(|w| (w, s.clone())));
         }
         for (i, what) in found {
             made.last.remove(&i);
@@ -1175,7 +1202,9 @@ impl<'a> Ground<'a> {
             proof::insert(client, rows, |i| keep.contains(&i)).await;
             let functions: Vec<(String, String)> = client
                 .query(
-                    "SELECT proname::text, prosrc FROM pg_catalog.pg_proc WHERE oid >= 16384",
+                    "SELECT proname::text, \
+                     COALESCE(pg_catalog.pg_get_function_sqlbody(oid), prosrc) \
+                     FROM pg_catalog.pg_proc WHERE oid >= 16384",
                     &[],
                 )
                 .await?
