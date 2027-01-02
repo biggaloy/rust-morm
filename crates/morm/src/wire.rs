@@ -106,6 +106,7 @@ struct State {
     met: Vec<u32>,
     /// Part of a row description, until the rest of it comes.
     held: Vec<u8>,
+    pub(crate) log: std::collections::VecDeque<String>,
 }
 
 /// A prepare whose statement's name is wanted.
@@ -232,6 +233,7 @@ impl State {
     /// Writes what goes out in place of one message of the driver's.
     fn message(&mut self, whole: &[u8], out: &mut Vec<u8>) -> Result<(), Cut> {
         let (tag, body) = (whole[0], &whole[5..]);
+        self.log.push_back(format!("> {} {:?} ask{} ans{}", tag as char, String::from_utf8_lossy(&body[..body.len().min(60)]), self.asked, self.answered));
         let named = body.first().is_some_and(|&b| b != 0);
         if tag == b'P' && !named {
             self.start();
@@ -302,6 +304,7 @@ impl State {
         while at < buf.len() {
             let (n, tag, ends) = self.got.piece(&buf[at..]);
             let piece = &buf[at..at + n];
+            if ends || n > 1 { let l = format!("< {} n{n} ends{ends} ans{} ask{} runs{:?}", tag as char, self.answered, self.asked, self.runs.iter().map(|r| match &r.stage { Stage::Ready(_) => "ready".into(), Stage::Sent(a) => format!("sent{a}"), Stage::Keeping(a, _) => format!("keep{a}"), Stage::Kept(_) => "kept".into(), Stage::Replay(_) => "replay".into(), Stage::Answer(a, _) => format!("answer{a}") }).collect::<Vec<String>>()); self.log.push_back(l); if self.log.len() > 120 { self.log.pop_front(); } }
             match self.sift(tag, piece, ends) {
                 None if differs => out.extend_from_slice(piece),
                 None => {}
@@ -676,6 +679,7 @@ fn columns(message: &[u8]) -> Vec<Unknown> {
 }
 
 impl Wire {
+    pub(crate) fn dump(&self) { for l in &self.state().log { eprintln!("{l}"); } }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -869,9 +873,11 @@ impl Wire {
         if self.watches(layer) {
             let state = &mut *self.state();
             let (mut ssl, mut asked) = (false, 0);
-            let on = |tag, _, _| asked += u64::from(asks(tag));
+            let mut tags = String::new();
+            let on = |tag, _, _| { tags.push(tag as char); asked += u64::from(asks(tag)) };
             state.sent.follow(buf, &mut ssl, on);
             state.asked += asked;
+            if !tags.is_empty() { state.log.push_back(format!(">> {tags}")); }
             state.got.answer |= ssl;
         }
     }

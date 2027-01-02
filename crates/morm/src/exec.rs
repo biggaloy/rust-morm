@@ -398,6 +398,7 @@ async fn exec<H: Hand, P: Params + ?Sized, S: RowSink>(
             Ok(n)
         }
         Err(Fail::Pg { error, cached, .. }) => {
+            if error.to_string().contains("unexpected message") { if let Some(w) = &h.slot().wire { eprintln!("=== UNEXPECTED {} prepared{prepared}", q.text); w.dump(); } }
             h.finished(Some(&error));
             // Judged as a cached statement only from a run through the
             // caches: a fresh run never is.
