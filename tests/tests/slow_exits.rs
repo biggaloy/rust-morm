@@ -948,7 +948,9 @@ async fn second_checkout(name: &str, dropped: bool) {
         biased;
         r = &mut later => panic!("before the gate: {r:?}"),
         r = wait::within("the waiting call", &mut waiting) => assert_eq!(r.unwrap(), first),
-        () = gate.reached(1) => panic!("a later call got it"),
+        // Once the first call has finished, its new connection is free too,
+        // and the later call may have that one before this one's done.
+        () = gate.reached(1), if dropped => panic!("a later call got it"),
     }
     gate.open().await;
     wait::within("the later call", later).await.unwrap();
