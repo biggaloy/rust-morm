@@ -417,7 +417,12 @@ impl Model for Order {
     }
 }
 
-impl HasPk for Order {}
+// Step 15: what `get` runs, written by hand as `#[model]` writes it.
+impl HasPk for Order {
+    const __GET: &'static str =
+        "SELECT \"id\", \"code\", \"note\" FROM \"order\" WHERE \"id\" = ($1::int8)";
+    const __KEY: &'static [&'static Type] = &[&Type::INT8];
+}
 
 /// What `Order`'s hooks did, in order.
 pub static ORDER_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -551,7 +556,11 @@ impl Model for Line {
     }
 }
 
-impl HasPk for Line {}
+impl HasPk for Line {
+    const __GET: &'static str = "SELECT \"order\", \"line\", \"code\" FROM \"line\" WHERE \"order\" = \
+                                 ($1::int8) AND \"line\" = ($2::int8)";
+    const __KEY: &'static [&'static Type] = &[&Type::INT8, &Type::INT8];
+}
 
 impl morm::__private::Rules for Line {}
 

@@ -586,16 +586,16 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's focused check 4 choice (2026-12-26) (names the step)
 - in text: Step 14's focused fix 4 (2026-12-26) (names the step)
 - in text: Step 14's focused check 5 (2026-12-26) (names the step)
-- in text: Step 14 merged (2026-12-26) (names the step)
+- in text: Step 14 merged (2026-12-26) (IDs here: T-0349)
 - in text: Step 31's build part 2 (2026-12-26) (names the step)
 - in text: Step 31 merged (2026-12-27) (names the step)
 - in text: Step 15's review 2 (2026-12-27) (names the step)
 - in text: Step 15's review 2 choices (2026-12-27) (names the step)
-- in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0716)
+- in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0716, T-0349)
 - in text: Test timing races (2027-01-01) (IDs here: R-0981, T-0311)
 - in text: Owner answers (2027-01-01) (IDs here: R-0981)
 - in text: The connection bound fixed (2027-01-01) (IDs here: R-0981, R-1270, T-0311, T-0318)
-- in text: Step 15's fix 3 (2027-01-01) (IDs here: R-0716)
+- in text: Step 15's fix 3 (2027-01-01) (IDs here: R-0716, T-0349)
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0707, R-0716, R-0718, R-0983)
 - in text: PR #49's fixes (2027-01-02) (IDs here: R-0981, T-0311)
@@ -642,12 +642,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused fix 2 (2026-12-28) (IDs here: R-0392, R-1314)
 - in text: Step 15's fix 2 question (2026-12-28) (names the step)
 - in text: Owner answers (2027-01-01) (names the step)
-- in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1314)
+- in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1314, T-0350)
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
-- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314, T-0350, T-0352)
 - in text: Cached reads that decode by an old type, design (2027-01-02) (IDs here: R-1309)
-- in text: Step 15's focused check 5 (2027-01-02) (names the step)
-- in text: Step 15's fix 5 (2027-01-02) (names the step)
+- in text: Step 15's focused check 5 (2027-01-02) (IDs here: T-0350)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's focused check 6 (2027-01-02) (names the step)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
@@ -726,7 +726,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-66 Decisions; 0 read, 66 in text.
+71 Decisions; 0 read, 71 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -790,9 +790,14 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's build part 2 (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's part 2 questions (2026-12-25) (IDs here: T-0312)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: T-0312)
+- in text: Step 14 merged (2026-12-26) (IDs here: R-1316)
 - in text: The connection bound fixed (2027-01-01) (IDs here: R-1271)
-- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0630)
-- in text: Owner answers (2027-01-02) (names the step)
+- in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1316, T-0351)
+- in text: Step 15's focused check 4 (2027-01-02) (IDs here: R-1316)
+- in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0630, R-1316, T-0351)
+- in text: Step 15's focused check 5 (2027-01-02) (IDs here: R-1316)
+- in text: Step 15's fix 5 (2027-01-02) (IDs here: R-1316, T-0351)
+- in text: Owner answers (2027-01-02) (IDs here: R-1316)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks

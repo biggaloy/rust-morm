@@ -46,12 +46,28 @@ pub trait Model: Sized + Send + Sync + 'static {
     // its fields, none for an expression: #[model] writes it in every build, not only
     // morm-mgr's, and a write maps a 23505 to Unique's field through it (step 14, Q3)
     #[doc(hidden)] const __UNIQUES: &'static [(&'static str, &'static [&'static str])] = &[];
+    // Step 15 (R-1309): the statement's choice from its row description, None when every
+    // column has the built type (rows read through from_row); #[model] and #[view] write it.
+    // __decoders serves rows in SELECT's order only; __decoders_named finds each field's
+    // column by name (any order, extra columns), None when each has the built type or one is
+    // missing (rows read through from_row_named, which names it)
+    #[doc(hidden)] fn __decoders(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
+    #[doc(hidden)] fn __decoders_named(columns: &[tokio_postgres::Column]) -> Option<Decoders<Self>> { None }
+    // R-0716: each read column's type, by __private::lookup_type, when it has no read cast, so
+    // the type reaches the driver; behind a pooler with the caches off a read is refused when
+    // one isn't built in; #[model] and #[view] write Some
+    #[doc(hidden)] const __LOOKUPS: Option<&'static [&'static str]> = None;
 }
 // One statement's choice, per field: its column's position and real type, kept with the
 // statement in its cache entry (hidden from_slots; slot(i), slots())
 pub struct Decoders<M: Model> { /* private */ }
 pub struct DecodeSlot { pub column: usize, pub ty: tokio_postgres::types::Type }
-pub trait HasPk: Model {}             // absent on models with no primary key
+pub trait HasPk: Model {              // absent on models with no primary key
+    // Step 15, written by #[model] and #[view]: one row by key, each key column ($n::cast) in
+    // key order, and each key column's carrier in that order, which KeyArg::args binds with
+    #[doc(hidden)] const __GET: &'static str;
+    #[doc(hidden)] const __KEY: &'static [&'static tokio_postgres::types::Type];
+}
 // One Param, or a tuple for a composite key: for (), tuples of 2 to 12, and each scalar
 // key type beside its SqlType
 pub trait PkValue: Send + Sync + 'static {}
@@ -370,7 +386,30 @@ pub trait Conn: Send + Sync {
 //     (R-1296); without it the type can't be a key in a write by key or a .set value
 pub struct Query<'q, P: ?Sized> { pub text: &'q str, pub params: &'q P, pub cache: Cache, pub uncounted: bool }
 pub enum Cache { Statement, Shape, None }
-pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>; }
+pub trait RowSink: Send { type Output: Send; fn row(&mut self, row: Row) -> Result<()>; fn finish(self, rows: u64) -> Result<Self::Output>;
+    // Step 15 (R-1309), defaulted for a sink that reads no model: run calls choose once per
+    // prepare (or an unnamed run's first row) and keeps the Choice in the cache entry, and
+    // chosen before the first row; false (another model's choice) makes run choose again
+    #[doc(hidden)] fn choose(&self, columns: &[tokio_postgres::Column]) -> __private::Choice { .. }
+    #[doc(hidden)] fn chosen(&mut self, choice: &__private::Choice) -> bool { true }
+    // R-0716: a model's __LOOKUPS; None (raw SQL) has an unnamed run behind a pooler with the
+    // caches off described and run in one transaction; and the table a model read names in errors
+    #[doc(hidden)] fn lookups(&self) -> Option<&'static [&'static str]> { None }
+    #[doc(hidden)] fn table(&self) -> &'static str { "" }
+}
+// Step 15, hidden: KeyArg<K> also has type Args<'s>: Params and args(&self, carriers) -> Args,
+// each value as a convert::Field with its key column's carrier (from HasPk::__KEY), for one
+// value or a tuple. And #[model] and #[view] implement __private::Reads (ORDER_BY; ITEMS, each
+// read column's name, select-list source and read cast; from_row_at(row, at), for F.alias),
+// __private::Borrowed (type Ref<'r>, the ProductRef; ref_from_row, ref_from_row_as) and
+// __private::ColumnRead<T> on each F marker (ITEM; FIELD, the Rust field's name; type Ref<'r>;
+// accepts; read, read_ref, read_as, read_ref_as at a position).
+// Steps 16, 18, 20 and 22 may rely on them as written: a by-key statement (update, delete,
+// get_for_update, tx.lock) binds its key through __KEY and KeyArg::args, as get does with
+// __GET; a read of rows in M::SELECT's order (step 15's, a RETURNING of the same list) runs
+// through run with __private::ModelRead<M>, and a read by name (step 16's raw::<M>, sql) with
+// __private::ModelReadNamed<M>, so each gets R-1309's choice; a select list is built from
+// Reads::ITEMS, so it keeps EA's read casts
 pub struct Db { /* private */ }                // Conn
 pub struct Tx { /* private */ }                // Conn, tx() is Some(self)
 pub enum Isolation { ReadCommitted, RepeatableRead, Serializable }
@@ -571,6 +610,8 @@ pub enum Error {
     OutOfRange { field: Option<&'static str> },
     InvalidText { field: Option<&'static str> },
     ListOutsideComp { call: &'static str },    // a List where one value is bound, before anything is sent
+    InvalidQuery { call: &'static str, message: Cow<'static, str> },  // a call written wrong, before anything is sent: an unreadable
+                                               // .q() fragment, Alias::read without the prefix's columns, a None key, a negative limit (step 15)
     InvalidOrder, InvalidCursor,
     Decimal { field: Option<&'static str> },
     SchemaChanged,                             // a stale statement or session inside a transaction or on a held connection, after a type swap
@@ -588,7 +629,8 @@ pub enum Error {
                                                // and behind PgBouncer with pending entries off, on row D1. Otherwise the server's error is
                                                // returned as Error::Postgres, so .retry(n) stops (the stale-session machine, MA, MB, EQ3)
     UnknownEnumValue { type_name: &'static str, label: String },  // a label this binary's enum doesn't have
-    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong
+    SchemaMismatch(Box<[SchemaFinding]>),      // check_schema's findings, from a pool's start or db.check_schema(), each naming the table, column, both definitions and what's wrong; or a column whose type an
+                                               // unnamed run can't read behind a pooler (R-0716)
     Config { message: Cow<'static, str> },     // naming the setting
     Connect(Box<tokio_postgres::Error>),
     ServerTooOld { version_num: u32 },         // the server's server_version_num, below 150000

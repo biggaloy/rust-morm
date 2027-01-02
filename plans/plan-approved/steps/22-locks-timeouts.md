@@ -86,7 +86,7 @@ tx.advisory_lock(&["billing", "reports"]).await?;
 
 - **R-0672** **`SET LOCAL` still works,** because it ends with the transaction.
 - **R-0674** `tx.advisory_lock` is unaffected, because it ends with the transaction.
-- **R-0677** **Prepared statements** need PgBouncer 1.21+ with `max_prepared_statements` set. On 1.20, the oldest PgBouncer morm supports, set `statement_cache = 0` and `shape_cache = 0`, so everything runs through `query_typed`. Owner decision DK1.
+- **R-0677** **Prepared statements** need PgBouncer 1.21+ with `max_prepared_statements` set. On 1.20, the oldest PgBouncer morm supports, set `statement_cache = 0` and `shape_cache = 0`, so nothing is cached: each statement morm writes runs through `query_typed`, in one round trip, and raw SQL in a transaction of its own, in four. Owner decision DK1.
 
 ### Hard to misuse
 

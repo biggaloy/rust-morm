@@ -77,11 +77,16 @@ fn probe_ty(ty: &TokenStream, item: &str) -> TokenStream {
 /// `sql` names (R-0925, R-1302), or with `family`, for `from_row_as`, the
 /// decoder for whichever column type in that column's family the row holds
 /// (R-1103). `ReadFromSql` must be in scope: see [`read_scope`].
-pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream, family: bool) -> TokenStream {
-    let code = match col.sql.as_deref() {
+/// The column a field was built against, as `Read`'s const parameter.
+pub(crate) fn read_code(col: &ColDef) -> TokenStream {
+    match col.sql.as_deref() {
         Some(sql) => column_type(sql).read_code(),
         None => IntCol::Other.code(),
-    };
+    }
+}
+
+pub(crate) fn read(col: &ColDef, ty: &TokenStream, at: &TokenStream, family: bool) -> TokenStream {
+    let code = read_code(col);
     let name = &col.name;
     let how = if family {
         quote!(read_as)
@@ -841,7 +846,7 @@ fn is_plain(ty: &Type, name: &str) -> bool {
 /// `Option` of either for `Option` of either, or `None` to keep the type
 /// (proof 6). A `Vec<u8>` on an integer array stays owned: its elements are
 /// numbers, not the row's bytes (question 4's note).
-fn borrowed(ty: &Type, bytes: bool) -> Option<TokenStream> {
+pub(crate) fn borrowed(ty: &Type, bytes: bool) -> Option<TokenStream> {
     if is_plain(ty, "String") {
         return Some(quote!(&'r str));
     }
@@ -934,8 +939,11 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 let f = &c.field;
                 let (field_vis, docs) = declared(f);
                 fields.push(quote!(#docs #field_vis #f: #ty));
-                debug.push(f.clone());
-                if !c.deprecated {
+                // A secret prints as `***` and is never serialized, as in
+                // the model's own `Debug` and `Serialize` (R-0260, R-0262).
+                let secret = crate::views::secret(c);
+                debug.push((f.clone(), secret));
+                if !c.deprecated && !secret {
                     serialized.push(f.clone());
                 }
             }
@@ -944,7 +952,7 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 let (f, path) = (&flat.field, &flat.path);
                 let (field_vis, docs) = declared(f);
                 fields.push(quote!(#docs #field_vis #f: #path));
-                debug.push(f.clone());
+                debug.push((f.clone(), false));
                 serialized.push(f.clone());
             }
         }
@@ -988,9 +996,13 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
     );
     let by_decoder = reads(&|at, _| quote!(decoders.slot(#at).column), true);
     let scope = read_scope();
-    let debug_fields = debug.iter().map(|f| {
+    let debug_fields = debug.iter().map(|(f, secret)| {
         let name = bare(f);
-        quote!(.field(#name, &self.#f))
+        if *secret {
+            quote!(.field(#name, &::morm::__private::Redacted))
+        } else {
+            quote!(.field(#name, &self.#f))
+        }
     });
     let rust_name = ref_ident.to_string();
     let n_serialized = serialized.len();
@@ -1041,6 +1053,21 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
             }
         }
 
+        impl ::morm::__private::Borrowed for #ident {
+            type Ref<'r> = #ref_ident<'r>;
+
+            fn ref_from_row<'r>(row: &'r #row) -> ::morm::Result<#ref_ident<'r>> {
+                #ref_ident::from_row(row)
+            }
+
+            fn ref_from_row_as<'r>(
+                row: &'r #row,
+                decoders: &::morm::Decoders<#ident>,
+            ) -> ::morm::Result<#ref_ident<'r>> {
+                #ref_ident::from_row_as(row, decoders)
+            }
+        }
+
         impl ::core::fmt::Debug for #ref_ident<'_> {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 f.debug_struct(#rust_name)
@@ -1061,6 +1088,68 @@ fn product_ref(ir: &StructIr, def: &ModelDef) -> TokenStream {
                 )?;
                 #(#serialize_fields)*
                 ::morm::__private::serde::ser::SerializeStruct::end(s)
+            }
+        }
+    )
+}
+
+/// Step 15: one read column's reader on its `F` marker `marker`, for
+/// `filter_cols` (R-0389): its select item, its owned read and, with the
+/// type a `String` or a `bytea` `Vec<u8>` borrows as, its borrowed read.
+pub(crate) fn column_read(marker: &TokenStream, c: &ColDef) -> TokenStream {
+    let ty = c.emit_ty.to_token_stream();
+    let ref_ty = if c.flat.is_none()
+        && let Some(b) = borrowed(&c.ty, c.sql.as_deref().is_none_or(is_bytea))
+    {
+        b
+    } else {
+        ty.clone()
+    };
+    let mut item = crate::model_core::Sql::default();
+    crate::model_core::result_column(&mut item, c);
+    let item = item.tokens();
+    let at = quote!(at);
+    let owned = read(c, &ty, &at, false);
+    let by_ref = read(c, &ref_ty, &at, false);
+    let owned_as = read(c, &ty, &at, true);
+    let by_ref_as = read(c, &ref_ty, &at, true);
+    let code = read_code(c);
+    let field = &c.path;
+    let scope = read_scope();
+    let row = quote!(::morm::__private::tokio_postgres::Row);
+    quote!(
+        impl ::morm::__private::ColumnRead<#ty> for #marker {
+            const ITEM: &'static str = #item;
+            const FIELD: &'static str = #field;
+            type Ref<'r> = #ref_ty;
+
+            fn accepts(ty: &::morm::__private::tokio_postgres::types::Type) -> bool {
+                #scope
+                ::morm::__private::Probe::<#ty>::accepts::<{ #code }>(ty)
+            }
+
+            fn read_as(row: &#row, at: usize) -> ::morm::Result<#ty> {
+                #scope
+                let value = #owned_as;
+                ::core::result::Result::Ok(value)
+            }
+
+            fn read_ref_as<'r>(row: &'r #row, at: usize) -> ::morm::Result<#ref_ty> {
+                #scope
+                let value = #by_ref_as;
+                ::core::result::Result::Ok(value)
+            }
+
+            fn read(row: &#row, at: usize) -> ::morm::Result<#ty> {
+                #scope
+                let value = #owned;
+                ::core::result::Result::Ok(value)
+            }
+
+            fn read_ref<'r>(row: &'r #row, at: usize) -> ::morm::Result<#ref_ty> {
+                #scope
+                let value = #by_ref;
+                ::core::result::Result::Ok(value)
             }
         }
     )
