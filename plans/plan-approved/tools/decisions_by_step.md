@@ -475,7 +475,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-131 Decisions; 0 read, 131 in text.
+132 Decisions; 0 read, 132 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -603,6 +603,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: R-0716)
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: R-0716, R-0718, R-0982, R-0983, R-1245, R-1246, R-1262, R-1289)
 - in text: PR #49's second fixes (2027-01-02) (IDs here: R-0981)
+- in text: The cached types fix built (2027-01-02) (IDs here: R-0716)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -611,7 +612,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-37 Decisions; 0 read, 37 in text.
+38 Decisions; 0 read, 38 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -649,6 +650,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: T-0350)
 - in text: Step 15's focused check 6 (2027-01-02) (names the step)
+- in text: The cached types fix built (2027-01-02) (IDs here: R-1309, T-0350)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
@@ -671,7 +673,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 17: Inserts
 
-27 Decisions; 0 read, 27 in text.
+28 Decisions; 0 read, 28 in text.
 
 - in text: CK, identity a model still sends (IDs here: R-0352, T-0097; spans: 7 here)
 - in text: CN, chosen keys through `insert_stream` and `upsert` (IDs here: R-0352, R-0355, R-1202, T-0275; spans: 9 here; `DO UPDATE SET` in 19; `LOCK TABLE ... IN SHARE MODE` in 50)
@@ -700,6 +702,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 14's build part 2 (2026-12-25) (IDs here: R-1310)
 - in text: Step 14's part 2 questions (2026-12-25) (names the step)
 - in text: Step 14's build part 3 (2026-12-25) (IDs here: R-1313)
+- in text: The cached types fix built (2027-01-02) (IDs here: R-1313)
 
 ## Step 18: Updates and deletes
 
@@ -726,7 +729,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 20: Transactions
 
-71 Decisions; 0 read, 71 in text.
+72 Decisions; 0 read, 72 in text.
 
 - in text: Step 02 review, DF1 to DF10 (IDs here: R-0435, R-0442, R-0767; spans: 14 here; `42P18` in 02; 1 explained below)
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0436, R-0984; spans: 26 here; `debug_print_parse` in 10, 13, 14, 15, 16, 17, 41, 45, 56; 2 explained below)
@@ -798,6 +801,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 5 (2027-01-02) (IDs here: R-1316)
 - in text: Step 15's fix 5 (2027-01-02) (IDs here: R-1316, T-0351)
 - in text: Owner answers (2027-01-02) (IDs here: R-1316)
+- in text: The cached types fix built (2027-01-02) (IDs here: R-1316, T-0351)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 21: Pool deadlocks
