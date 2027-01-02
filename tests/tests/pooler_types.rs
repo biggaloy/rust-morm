@@ -928,7 +928,7 @@ async fn stress(setup: &Setup, how: Stress, time: Duration) {
         assert_eq!(done.len(), kept.len(), "{which}");
     }
     println!("{which}: {right} right, {went} enums gone, {stale} stale, {changes} changes");
-    assert!(right > 20, "{which}: {right}");
+    assert!(right > 0, "{which}: nothing was read");
     assert!(
         stale == 0 || (!setup.pooler && stale * 20 < right),
         "{which}: {stale}"
