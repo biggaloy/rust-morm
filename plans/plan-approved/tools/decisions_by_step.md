@@ -471,7 +471,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 14: Statement caches and fragments
 
-127 Decisions; 0 read, 127 in text.
+128 Decisions; 0 read, 128 in text.
 
 - in text: Third review corrections (IDs here: R-0433, R-0764, R-0981, R-0983, T-0152; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Stale connections recover in morm apps (IDs here: R-0981)
@@ -595,6 +595,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0707, R-0716, R-0718, R-0983)
 - in text: PR #49's fixes (2027-01-02) (IDs here: R-0981, T-0311)
+- in text: Cached reads that decode by an old type, design (2027-01-02) (names the step)
 - in text: Step 29's autovacuum test flake (2026-12-27) (names the step)
 - in text: Step 14's fix round 1 (2026-12-25) (IDs here: R-1221, T-0281, T-0318)
 - in text: Step 14's fix 1 question (2026-12-25) (IDs here: T-0318)
@@ -603,7 +604,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 15: Reads
 
-33 Decisions; 0 read, 33 in text.
+34 Decisions; 0 read, 34 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0387, T-0021; spans: 24 here; `#[morm::test]` in 10, 12, 13, 14, 16, 20, 41, 45, 56; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: T-0283; spans: 15 here)
@@ -637,11 +638,12 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1314)
 - in text: Step 15's focused check 4 (2027-01-02) (names the step)
 - in text: Step 15's fix 4 (2027-01-02) (IDs here: R-0393, R-1309, R-1314)
+- in text: Cached reads that decode by an old type, design (2027-01-02) (IDs here: R-1309)
 - in text: Step 15's focused check 3 (2026-12-31) (names the step)
 
 ## Step 16: Raw SQL, related rows and keyset pages
 
-11 Decisions; 0 read, 11 in text.
+12 Decisions; 0 read, 12 in text.
 
 - in text: Parameter typing designed (DH2, A to K) (IDs here: R-0412, R-0415; spans: 25 here; `($n::type)` in 14, 20; `tx.transaction_timeout` in 14, 20; 2 explained below)
 - in text: Step 02 third review, DJ3 (IDs here: R-1223, T-0299; spans: 15 here)
@@ -654,6 +656,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 15's review 1 (2026-12-27) (names the step)
 - in text: Step 15's fix round 1 (2026-12-27) (names the step)
 - in text: Step 15's fix 3 (2027-01-01) (IDs here: R-1242)
+- in text: Cached reads that decode by an old type, design (2027-01-02) (names the step)
 
 ## Step 17: Inserts
 
