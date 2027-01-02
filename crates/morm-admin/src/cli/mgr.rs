@@ -6,6 +6,8 @@ use std::process::ExitCode;
 use super::{Command, Context, dispatch};
 
 pub mod lint;
+pub mod makemigrations;
+pub mod rebase_chain;
 
 /// `mgr` itself, in morm-admin's table.
 pub const COMMAND: Command = Command {
@@ -15,7 +17,11 @@ pub const COMMAND: Command = Command {
 };
 
 /// The `mgr` commands.
-pub const COMMANDS: &[Command] = &[lint::COMMAND];
+pub const COMMANDS: &[Command] = &[
+    lint::COMMAND,
+    makemigrations::COMMAND,
+    rebase_chain::COMMAND,
+];
 
 fn run(context: &Context, args: &[String]) -> ExitCode {
     dispatch("morm-admin mgr", COMMANDS, context, args)

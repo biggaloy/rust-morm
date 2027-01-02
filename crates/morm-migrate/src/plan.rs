@@ -123,6 +123,7 @@ impl Order {
                 table: t,
                 name,
                 column,
+                ..
             } = op.kind()
                 && t == table
                 && column.generated.is_none()
@@ -134,8 +135,31 @@ impl Order {
     }
 }
 
-/// An op's place in the order: lower first.
+/// An op's place in the order: lower first. A rename goes first, a
+/// table's, then the names it carries over, then its columns', since the
+/// diff's other ops name what it renamed by its new name; its inverse,
+/// putting the old name back, goes last in the down, a column's, then the
+/// carried names', which name the table as the up left it, then its
+/// table's, since the down's other ops name them as the up left them.
 fn rank(op: &Op, order: &Order) -> u8 {
+    match op.kind() {
+        OpKind::RenameTable {
+            restores: false, ..
+        } => 0,
+        OpKind::RenameObject {
+            restores: false, ..
+        } => 1,
+        OpKind::RenameColumn {
+            restores: false, ..
+        } => 2,
+        OpKind::RenameColumn { restores: true, .. } => 30,
+        OpKind::RenameObject { restores: true, .. } => 31,
+        OpKind::RenameTable { restores: true, .. } => 32,
+        _ => 3 + rank_of(op, order),
+    }
+}
+
+fn rank_of(op: &Op, order: &Order) -> u8 {
     let key = |t: &QualifiedName, c: &String| (t.clone(), c.clone());
     match op.kind() {
         OpKind::DropConstraint { constraint, .. }
@@ -149,6 +173,10 @@ fn rank(op: &Op, order: &Order) -> u8 {
         | OpKind::DropPrimaryKey { .. }
         | OpKind::DropIndex { .. } => 1,
         OpKind::DropIdentity { .. } | OpKind::ReplaceIdentityWithDefault(_) => 2,
+        // Before the table or column they are on goes (S32-3).
+        OpKind::Attached {
+            restores: false, ..
+        } => 1,
         OpKind::SetDefault { to: None, .. } => 3,
         OpKind::SetNotNull { to: false, .. } | OpKind::InvalidateNotNull { .. } => 4,
         OpKind::DropExpression { .. } => 5,
@@ -169,6 +197,8 @@ fn rank(op: &Op, order: &Order) -> u8 {
         }
         OpKind::SetType { .. } => 14,
         OpKind::AddColumn { .. } | OpKind::SetExpression { .. } => 15,
+        // A sequence a column owns follows its column's type (S32-2).
+        OpKind::SetSequence { .. } => 16,
         OpKind::SetDefault { .. } => 18,
         OpKind::SetNotNull { .. } | OpKind::ValidateNotNull { .. } => 19,
         OpKind::AddIdentity { .. }
@@ -187,16 +217,19 @@ fn rank(op: &Op, order: &Order) -> u8 {
         | OpKind::CreateIndex { .. }
         | OpKind::SetTableOptions { .. }
         | OpKind::SetRowSecurity { .. } => 21,
-        OpKind::SetComment { .. } => 23,
+        // A dropped table's or column's triggers, policies, rules, statistics
+        // and grants go back once it and its keys are made again (S32-3).
+        OpKind::Attached { restores: true, .. } => 23,
+        OpKind::SetComment { .. } => 24,
         // After every column, default, constraint and index that used it
         // has changed (S30-3).
-        OpKind::DropExtension { .. } => 24,
+        OpKind::DropExtension { .. } => 25,
         // Last, once everything in it has gone or moved out, an extension
         // moved to another schema among them.
-        OpKind::DropSchema { .. } => 25,
+        OpKind::DropSchema { .. } => 26,
         // A kind a later step adds plans after everything here.
         #[allow(unreachable_patterns, reason = "OpKind is non_exhaustive")]
-        _ => 26,
+        _ => 27,
     }
 }
 
@@ -231,6 +264,8 @@ fn object(op: &Op) -> String {
         }
         OpKind::AddPrimaryKey { key, .. } | OpKind::DropPrimaryKey { key, .. } => key.name.clone(),
         OpKind::ChangePrimaryKey { to, .. } => to.name.clone(),
+        OpKind::RenameTable { from, .. } => from.name.clone(),
+        OpKind::RenameObject { from, .. } | OpKind::RenameColumn { from, .. } => from.clone(),
         OpKind::SetComment { target, .. } => match target {
             CommentTarget::Schema(s) => s.clone(),
             CommentTarget::Table(_) => String::new(),
@@ -238,6 +273,7 @@ fn object(op: &Op) -> String {
             | CommentTarget::Constraint(_, c)
             | CommentTarget::Index(_, c) => c.clone(),
         },
+        OpKind::Attached { of, .. } => of.name().to_owned(),
         _ => String::new(),
     }
 }
@@ -348,17 +384,23 @@ pub(crate) fn merge(a: LockLevel, b: LockLevel) -> LockLevel {
 /// mode its ops take there, leaving out a table the step itself creates,
 /// sorted by name.
 fn locks(ops: &[Op]) -> Vec<(QualifiedName, LockLevel)> {
-    let created: Vec<&QualifiedName> = ops
+    // A table the step creates, or that a rename in it gives its name, has
+    // no lock to take before the step runs: no other session sees it yet,
+    // and under its new name it isn't there before the rename.
+    let created: Vec<QualifiedName> = ops
         .iter()
         .filter_map(|op| match op.kind() {
-            OpKind::CreateTable { name, .. } => Some(name),
+            OpKind::CreateTable { name, .. } => Some(name.clone()),
+            OpKind::RenameTable { from, to, .. } => {
+                Some(QualifiedName::new(from.schema.clone(), to.clone()))
+            }
             _ => None,
         })
         .collect();
     let mut out: BTreeMap<QualifiedName, LockLevel> = BTreeMap::new();
     for op in ops {
         for (table, level) in op.locks().tables {
-            if created.contains(&&table) {
+            if created.contains(&table) {
                 continue;
             }
             let e = out.entry(table).or_insert(level);
@@ -383,5 +425,21 @@ impl Plan {
     /// Every op, in order.
     pub fn ops(&self) -> impl Iterator<Item = &Op> {
         self.steps.iter().flat_map(|s| s.ops.iter())
+    }
+
+    /// Each table this plan renames, by its name after, with its name
+    /// before: its other ops name it as the rename leaves it, and a
+    /// database it hasn't run on has it under the old one.
+    pub fn renamed_tables(&self) -> BTreeMap<QualifiedName, QualifiedName> {
+        self.ops()
+            .filter_map(|op| match op.kind() {
+                OpKind::RenameTable {
+                    from,
+                    to,
+                    restores: false,
+                } => Some((QualifiedName::new(&from.schema, to), from.clone())),
+                _ => None,
+            })
+            .collect()
     }
 }

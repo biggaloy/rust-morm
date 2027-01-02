@@ -648,6 +648,10 @@ async fn every_op_and_its_inverse_move_a_database_between_both_states() {
                     // Exercised by the tests below: a partition's held key,
                     // and Postgres 18's NOT NULL ... NOT VALID.
                     "change_primary_key" | "validate_not_null" | "invalidate_not_null"
+                    // Never the diff's: a rename decision gives them, and
+                    // makemigrations' tests run them up and down.
+                    | "rename_table" | "rename_constraint" | "rename_index"
+                    | "rename_sequence" | "rename_column"
                 )
         })
         .collect();
@@ -1075,5 +1079,74 @@ async fn a_not_valid_not_null_is_validated_and_back() {
     assert_eq!(db.read().await.unwrap(), before);
     apply(db.session().client(), &up).await;
     assert_eq!(db.read().await.unwrap(), after);
+    db.drop().await.unwrap();
+}
+
+// Step 32's renames, which a rename decision or a `was` gives, and the
+// names a table's rename carries (question 4): each takes the locks it
+// declares and reads as done after, up and down, and the down puts every
+// name back.
+// covers: R-0554, R-0557, R-0587
+#[tokio::test]
+async fn renames_take_the_locks_they_declare_and_read_as_done_after() {
+    use morm_migrate::ops::Renamed;
+    let mut db = database(
+        "CREATE TABLE t (id serial PRIMARY KEY, a integer CONSTRAINT \"__CHK_t_a__\" CHECK (a > 0));
+         CREATE INDEX \"__IDX_t_a_btree__\" ON t (a);
+         INSERT INTO t (a) VALUES (1), (2);",
+    )
+    .await;
+    let before = db.read().await.unwrap();
+    let t = QualifiedName::new("public", "t");
+    let u = QualifiedName::new("public", "u");
+    let carried = |what, from: &str, to: &str| {
+        Op::new(OpKind::RenameObject {
+            table: u.clone(),
+            what,
+            from: from.into(),
+            to: to.into(),
+            restores: false,
+        })
+    };
+    let up = plan(vec![
+        carried(Renamed::Constraint, "t_pkey", "u_pkey"),
+        carried(Renamed::Constraint, "__CHK_t_a__", "__CHK_u_a__"),
+        carried(Renamed::Index, "__IDX_t_a_btree__", "__IDX_u_a_btree__"),
+        carried(Renamed::Sequence, "t_id_seq", "u_id_seq"),
+        Op::new(OpKind::RenameColumn {
+            table: u.clone(),
+            from: "a".into(),
+            to: "b".into(),
+            restores: false,
+        }),
+        Op::new(OpKind::RenameTable {
+            from: t,
+            to: "u".into(),
+            restores: false,
+        }),
+    ]);
+    // The table's first, then the names it carries, then its columns'.
+    let names: Vec<&str> = up.ops().map(Op::name).collect();
+    assert_eq!(names.first(), Some(&"rename_table"));
+    assert_eq!(names.last(), Some(&"rename_column"));
+    let mut carried: Vec<&str> = names[1..5].to_vec();
+    carried.sort();
+    assert_eq!(
+        carried,
+        [
+            "rename_constraint",
+            "rename_constraint",
+            "rename_index",
+            "rename_sequence"
+        ]
+    );
+    // The down: the column's back first, the table's last.
+    let down: Vec<&str> = up.inverse().ops().map(Op::name).collect();
+    assert_eq!(down.first(), Some(&"rename_column"));
+    assert_eq!(down.last(), Some(&"rename_table"));
+    let client = db.session().client();
+    check_ops(client, &up, "renames").await;
+    check_ops(client, &up.inverse(), "renames: down").await;
+    assert_eq!(db.read().await.unwrap(), before);
     db.drop().await.unwrap();
 }

@@ -152,6 +152,16 @@ impl Scratch {
     /// runtime that shuts down before that task runs leaves the database to
     /// [`Scratch::sweep`].
     pub async fn create(&self) -> Result<ScratchDb> {
+        self.create_from("template0").await
+    }
+
+    /// Creates a temporary database, as [`Scratch::create`] does, that's a
+    /// copy of `template`.
+    pub(crate) async fn copy(&self, template: &Template) -> Result<ScratchDb> {
+        self.create_from(&template.guard.name).await
+    }
+
+    async fn create_from(&self, template: &str) -> Result<ScratchDb> {
         let admin = self.connector.open().await?;
         // The server's clock, which every run on it shares, for the name.
         let now: i64 = admin
@@ -170,7 +180,11 @@ impl Scratch {
         // A name another run made in the same second gets a new name.
         let mut tries = 0;
         loop {
-            let sql = format!("CREATE DATABASE {} TEMPLATE template0", quote(&guard.name));
+            let sql = format!(
+                "CREATE DATABASE {} TEMPLATE {}",
+                quote(&guard.name),
+                quote(template)
+            );
             let Err(e) = guard.admin().client().batch_execute(&sql).await else {
                 break;
             };
@@ -331,6 +345,21 @@ pub struct ScratchDb {
     guard: Guard,
 }
 
+/// A temporary database no session is on, which [`Scratch::copy`] copies. It
+/// drops its database as a [`ScratchDb`] does.
+#[derive(Debug)]
+pub(crate) struct Template {
+    guard: Guard,
+}
+
+impl Template {
+    /// Drops it.
+    pub(crate) async fn drop(self) -> Result<()> {
+        let Template { mut guard } = self;
+        guard.drop_now().await
+    }
+}
+
 /// Drops a temporary database: now, by [`Guard::drop_now`], or else when
 /// it's dropped, from a spawned task its [`Scratch`]'s `finish` waits for.
 #[derive(Debug)]
@@ -458,6 +487,13 @@ impl ScratchDb {
     /// Reads it into the IR, through the catalog reader (R-0546).
     pub async fn read(&mut self) -> Result<Schema> {
         crate::catalog::read(self.session.client_mut()).await
+    }
+
+    /// Closes its session, so it can be copied.
+    pub(crate) async fn into_template(self) -> Template {
+        let ScratchDb { session, guard } = self;
+        session.close().await;
+        Template { guard }
     }
 
     /// Closes its session and drops it.

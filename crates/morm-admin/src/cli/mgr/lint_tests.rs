@@ -266,3 +266,137 @@ async fn lint_reports_the_pending_migration_and_with_url_only_big_tables() {
     };
     assert_eq!(report(&quiet), ExitCode::SUCCESS);
 }
+
+const fn was(mut c: ColumnMeta, old: &'static [&'static str]) -> ColumnMeta {
+    c.was = old;
+    c
+}
+
+const RENAMED: ModelMeta = model(
+    "small",
+    &[
+        column("id", "bigint", false),
+        was(column("total", "integer", true), &["n"]),
+    ],
+    &[],
+);
+
+// S32-9: the pending migration is planned as makemigrations plans it, so a
+// column a `was` renames is linted as its rename, not as a drop and an add,
+// which would report its data lost.
+// covers: R-0619, R-0594
+#[tokio::test]
+async fn lint_plans_the_renames_was_answers() {
+    let manifest = Manifest::new("mgr", &[&RENAMED], &[]);
+    let chain = vec![ChainMigration {
+        id: "0001_init".to_owned(),
+        steps: vec![ChainStep::new(
+            StepKind::Tx,
+            "CREATE TABLE small (id bigint PRIMARY KEY, n integer);",
+        )],
+    }];
+    let linted = lint(&config(""), &manifest, &chain, None).await.unwrap();
+    // A rename takes its lock only briefly and rewrites nothing, so it has
+    // no finding; planned as a drop and an add it had `data-loss`.
+    assert_eq!(keys(&linted.findings), Vec::<String>::new());
+    // The same models with no `was`: the rename is open, so it plans as
+    // the diff has it.
+    const PLAIN: ModelMeta = model(
+        "small",
+        &[
+            column("id", "bigint", false),
+            column("total", "integer", true),
+        ],
+        &[],
+    );
+    let manifest = Manifest::new("mgr", &[&PLAIN], &[]);
+    let linted = lint(&config(""), &manifest, &chain, None).await.unwrap();
+    assert_eq!(
+        keys(&linted.findings),
+        ["data-loss:drop_column public.small.n"]
+    );
+}
+
+// S32-25: a table a `was` renames is sized by the name the chain and
+// --url's database have, its old one, so a rewrite of it is reported when
+// it's big there, left out when it's small, and kept, naming the old name,
+// when that database lacks it; so with a column of it renamed too.
+// covers: R-0619, R-0594
+#[tokio::test]
+async fn lint_sizes_a_table_a_was_renames_by_its_old_name() {
+    const RENAMES: &[ColumnMeta] = &[
+        column("id", "bigint", false),
+        was(column("total", "bigint", true), &["n"]),
+        column("k", "bigint", true),
+    ];
+    const EVENTS: ModelMeta = ModelMeta {
+        was: &["big"],
+        ..model("events", RENAMES, &[])
+    };
+    const NOTES: ModelMeta = ModelMeta {
+        was: &["small"],
+        ..model("notes", RENAMES, &[])
+    };
+    let manifest = Manifest::new("mgr", &[&EVENTS, &NOTES], &[]);
+    let tables = "CREATE TABLE big (id bigint PRIMARY KEY, n integer, k integer);
+         CREATE TABLE small (id bigint PRIMARY KEY, n integer, k integer);";
+    let chain = vec![ChainMigration {
+        id: "0001_init".to_owned(),
+        steps: vec![ChainStep::new(StepKind::Tx, tables)],
+    }];
+    let events = [
+        "table-rewrite:set_type public.events.k",
+        "table-rewrite:set_type public.events.total",
+    ];
+    let notes = [
+        "table-rewrite:set_type public.notes.k",
+        "table-rewrite:set_type public.notes.total",
+    ];
+    let plain = lint(&config(""), &manifest, &chain, None).await.unwrap();
+    assert_eq!(keys(&plain.findings), [events, notes].concat());
+
+    let scratch = Scratch::from_config(&config("")).unwrap();
+    let live = scratch.create().await.unwrap();
+    let rows = "INSERT INTO big SELECT g, g, g FROM generate_series(1, 20000) g;
+         INSERT INTO small VALUES (1, 1, 1); ANALYZE;";
+    live.session()
+        .client()
+        .batch_execute(&format!("{tables} {rows}"))
+        .await
+        .unwrap();
+    let url = socket_url(live.name());
+    let sized = lint(&config(""), &manifest, &chain, Some(&url)).await;
+    let empty = scratch.create().await.unwrap();
+    let not_there = lint(
+        &config(""),
+        &manifest,
+        &chain,
+        Some(&socket_url(empty.name())),
+    )
+    .await;
+    // Once the migration ran there, the tables have their new names.
+    live.session()
+        .client()
+        .batch_execute("ALTER TABLE big RENAME TO events; ALTER TABLE small RENAME TO notes;")
+        .await
+        .unwrap();
+    let after = lint(&config(""), &manifest, &chain, Some(&url)).await;
+    empty.drop().await.unwrap();
+    live.drop().await.unwrap();
+    scratch.finish().await.unwrap();
+    for linted in [sized.unwrap(), after.unwrap()] {
+        assert!(linted.missing.is_empty(), "{linted:#?}");
+        assert_eq!(keys(&linted.findings), events, "{linted:#?}");
+    }
+    let linted = not_there.unwrap();
+    assert_eq!(keys(&linted.findings), [events, notes].concat());
+    let mut missing = linted.missing.clone();
+    missing.sort();
+    assert_eq!(
+        missing,
+        [
+            QualifiedName::new("public", "big"),
+            QualifiedName::new("public", "small")
+        ]
+    );
+}

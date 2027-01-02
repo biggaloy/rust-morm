@@ -1006,7 +1006,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
-- in text: Cutover and view rewrites (IDs here: R-0593; spans: 1 here; `%TYPE` in 14, 59; `22003` in 14, 39, 50, 52, 59; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `USING` in 14, 38, 39, 50, 52; `integer out of range` in 14, 52, 59; `pg_depend` in 14, 38, 39, 50, 52, 59)
+- in text: Cutover and view rewrites (IDs here: R-0593; spans: 2 here; `%TYPE` in 14, 59; `22003` in 14, 39, 50, 52, 59; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `integer out of range` in 14, 52, 59; `pg_depend` in 14, 38, 39, 50, 52, 59)
 - in text: Exit codes (IDs here: R-0588, R-0593; spans: 7 here)
 - in text: Stale function search, wider (IDs here: T-0209; holds none of its spans: step 32 holds T-0209, a refusal and an open decision together, not the search's rules; spans: 0 here; `EXECUTE` in 33, 59; `integer out of range` in 59; `numeric field overflow` in 59; `pg_depend` in 33, 38, 59; `value too long` in 59)
 - in text: One general walk (IDs here: R-1095, T-0210; spans: 4 here; `pg_depend` in 33, 38, 50, 59)
@@ -1605,7 +1605,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Stale plpgsql, one general rule (IDs here: R-1038, R-1039, R-1040, T-0168)
 - in text: Stale connections recover in morm apps (IDs here: R-1040)
 - in text: The source search covers every schema (IDs here: R-1038)
-- in text: Cutover and view rewrites (IDs here: R-1040, T-0193; spans: 5 here; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `USING` in 14, 38, 39, 50, 52)
+- in text: Cutover and view rewrites (IDs here: R-1040, T-0193; spans: 5 here; `DROP VIEW` in 38, 39, 52; `LOCK TABLE` in 38, 39, 50, 52; `USING` in 14, 32, 38, 39, 50, 52)
 - in text: How `plpgsql_check` runs (IDs here: R-1038, R-1076, T-0192, T-0198, T-0205; spans: 8 here)
 - in text: Exit codes (IDs here: R-1040, R-1076, R-1078, R-1080, T-0168, T-0184, T-0198, T-0202; spans: 7 here)
 - in text: Functions that reach a column indirectly (IDs here: R-1038, R-1040, R-1092, T-0206, T-0207; spans: 3 here)

@@ -201,7 +201,13 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
 
     // --url: of the sized findings only the big table's stay, the declared
     // one with them; data lost is kept on every table.
-    let kept = lint::by_size(findings.clone(), &sizes, threshold(), &before);
+    let kept = lint::by_size(
+        findings.clone(),
+        &sizes,
+        threshold(),
+        &before,
+        &Default::default(),
+    );
     assert!(kept.missing.is_empty());
     let kept = kept.findings;
     assert!(!kept.is_empty());
@@ -236,9 +242,15 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         .into_iter(),
     );
     assert!(
-        lint::by_size(declared_small, &sizes, threshold(), &before)
-            .findings
-            .is_empty()
+        lint::by_size(
+            declared_small,
+            &sizes,
+            threshold(),
+            &before,
+            &Default::default()
+        )
+        .findings
+        .is_empty()
     );
     // One past either bound matters. A table the database doesn't have
     // and the chain does is kept and named, since the database isn't at
@@ -254,7 +266,13 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
     );
     assert_eq!(by_bytes.matters(&small, threshold()), Some(true));
     assert_eq!(by_bytes.matters(&big, threshold()), None);
-    let kept = lint::by_size(findings.clone(), &by_bytes, threshold(), &before);
+    let kept = lint::by_size(
+        findings.clone(),
+        &by_bytes,
+        threshold(),
+        &before,
+        &Default::default(),
+    );
     assert_eq!(kept.missing, std::slice::from_ref(&big));
     assert!(
         kept.findings
@@ -266,6 +284,7 @@ async fn statement_findings_come_from_each_op_and_url_keeps_big_tables_only() {
         &by_bytes,
         threshold(),
         &morm_migrate::Schema::default(),
+        &Default::default(),
     );
     assert!(kept.missing.is_empty());
     assert!(
@@ -398,7 +417,7 @@ async fn url_sizes_each_partition_by_its_own_size() {
             "{table} in {all:#?}"
         );
     }
-    let kept = lint::by_size(findings, &sizes, threshold(), &before);
+    let kept = lint::by_size(findings, &sizes, threshold(), &before, &Default::default());
     assert!(kept.missing.is_empty(), "{:?}", kept.missing);
     assert!(
         kept.findings

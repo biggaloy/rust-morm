@@ -9,17 +9,28 @@
 //! risky statements and weak schemas. Every connection the
 //! engine opens carries TLS, which it always builds in (R-1286).
 
+mod attached;
 pub mod catalog;
 pub mod connect;
+pub mod decision;
 mod default_text;
 pub mod diff;
+mod effect;
 mod error;
+pub mod features;
+pub mod files;
+pub mod fingerprint;
 pub mod lint;
+pub mod makemigrations;
 pub mod ops;
 pub mod plan;
+pub mod proof;
+mod rows;
 pub mod schema;
 pub mod scratch;
+mod snapshot;
 mod tls;
+mod writes;
 
 pub use diff::{check_names, diff};
 pub use error::{Error, Result};

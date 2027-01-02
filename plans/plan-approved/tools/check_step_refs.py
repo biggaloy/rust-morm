@@ -92,6 +92,7 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
                       "next value"),
     ("30", "34"): (2, _TESTED + "; and " + _OWN + ": step 34 gives `drop_identity`'s next value back"),
     ("30", "57"): (1, _CTX),
+    ("31", "32"): (1, _OWN),
     ("32", "30"): (2, _RUNS), ("32", "53"): (1, _OWN),
     ("33", "30"): (3, _RUNS + "; and once that it records the value step 30's `Op::stored_value()` names, "
                       "which this step's text says where and when it reads"),
@@ -99,9 +100,13 @@ NOT_READ = {   # (step, step it names): (mentions, why this step needs none of t
     ("34", "01"): (1, _HIST), ("34", "30"): (2, _RUNS), ("34", "49"): (1, _OWN),
     ("35", "41"): (1, _OWN), ("35", "59"): (1, _OWN),
     ("37", "32"): (1, _CTX), ("37", "59"): (1, _OWN),
+    ("32", "38"): (1, "says which step's `down_fill` ends its rule that a table losing a required column gets no "
+                      "rows; what is done until then is this step's own"),
     ("38", "14"): (1, "lists step 14's signals among what knows a retired name by its `_morm_retired_` start; "
                       "this step's rule is that the start never changes"),
-    ("38", "32"): (1, _CTX), ("38", "33"): (1, _CTX), ("38", "34"): (1, _CTX),
+    ("38", "32"): (2, "lists step 32 in its context, and says what this step undoes of step 32's proof: a table "
+                      "that loses a required column gets no made-up rows; this step's text says what changes"),
+    ("38", "33"): (1, _CTX), ("38", "34"): (1, _CTX),
     ("38", "35"): (1, _OWN), ("38", "59"): (2, _OWN),
     ("39", "14"): (3, "says how step 14 recovers from or maps what this step's cutover causes; this step "
                       "names its shadow indexes as its own text states"),

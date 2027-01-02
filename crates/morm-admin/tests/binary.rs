@@ -35,13 +35,15 @@ fn admin(args: &[&str]) -> (Option<i32>, String, String) {
 
 // morm-admin dispatches each command through its table, and `mgr`
 // dispatches its own commands, each its own module, through another.
-// covers: R-0956
+// covers: R-0956, R-0949
 #[test]
 fn mgr_dispatches_its_commands_by_name() {
     let (code, out, err) = admin(&["mgr"]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("usage: morm-admin mgr <command>"), "{out}");
-    assert!(out.contains("\n  lint  "), "{out}");
+    for name in ["lint", "makemigrations", "rebase-chain"] {
+        assert!(out.contains(&format!("\n  {name} ")), "{out}");
+    }
     let (code, out, _) = admin(&["--help"]);
     assert_eq!(code, Some(0));
     assert!(out.contains("\n  mgr  "), "{out}");
@@ -49,7 +51,8 @@ fn mgr_dispatches_its_commands_by_name() {
     assert_eq!(code, Some(1));
     assert_eq!(
         err,
-        "morm-admin mgr: unknown command `nope`; the commands are: lint\n"
+        "morm-admin mgr: unknown command `nope`; the commands are: lint, makemigrations, \
+         rebase-chain\n"
     );
     let (code, _, err) = admin(&["nope"]);
     assert_eq!(code, Some(1));
@@ -61,6 +64,18 @@ fn mgr_dispatches_its_commands_by_name() {
     assert_eq!(code, Some(0));
     assert!(
         out.starts_with("usage: morm-admin mgr lint [--url <url>]"),
+        "{out}"
+    );
+    let (code, out, _) = admin(&["mgr", "makemigrations", "--help"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        out.starts_with("usage: morm-admin mgr makemigrations [--plan] [--json] [-n name]"),
+        "{out}"
+    );
+    let (code, out, _) = admin(&["mgr", "rebase-chain", "-h"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        out.starts_with("usage: morm-admin mgr rebase-chain"),
         "{out}"
     );
     let (code, _, err) = admin(&["mgr", "lint", "--fast"]);
@@ -157,10 +172,11 @@ fn empty_chain_at(dir: &std::path::Path) -> String {
 // cargo's: the workspace root's morm.toml, found in the current directory
 // or named by MORM_CONFIG from a member's folder and a nested one, a
 // member's own morm.toml, and MORM_CONFIG's file elsewhere; with none
-// loaded, the current directory's. Q6's refusal of a chain it can't read
-// holds wherever that folder has one; an empty chain is said on stderr
-// with the absolute folder.
-// covers: R-0619
+// loaded, the current directory's. The chain is read from that folder
+// wherever it is, as makemigrations reads it, so a folder in it that isn't
+// a whole migration is refused, naming it; an empty chain is said on
+// stderr with the absolute folder.
+// covers: R-0619, R-0594
 #[test]
 fn the_migration_chain_is_found_from_a_member_and_with_morm_config() {
     let root = workspace("chain");
@@ -202,7 +218,10 @@ fn the_migration_chain_is_found_from_a_member_and_with_morm_config() {
         let (code, _, err) = admin_in(&dir, config, &["mgr", "lint"]);
         assert_eq!(code, Some(1), "{}: {err}", dir.display());
         assert!(
-            err.contains(&format!("{} holds migrations", read.display())),
+            err.contains(&format!(
+                "{} isn't a whole migration",
+                read.join("0001_init").display()
+            )),
             "{} {config:?}: {err}",
             dir.display()
         );
@@ -234,7 +253,10 @@ fn the_migration_chain_is_found_from_a_member_and_with_morm_config() {
     let out = cmd.output().expect("morm-admin should start");
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains(&format!("{} holds migrations", migrations.display())),
+        err.contains(&format!(
+            "{} isn't a whole migration",
+            migrations.join("0001_init").display()
+        )),
         "{err}"
     );
     std::fs::remove_dir_all(&root).unwrap();

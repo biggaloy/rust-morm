@@ -11,12 +11,15 @@
 //!   index, redundant indexes (R-0318) and `SECURITY DEFINER` functions
 //!   with no `SET search_path` of their own (R-0110);
 //! - the statement findings of the pending migration, the ops from the
-//!   chain to the models, each op's own declared ones included (R-0988).
+//!   chain to the models, planned as `makemigrations` plans them, with the
+//!   renames a `was` answers (and the names they carry), each op's own
+//!   declared ones included (R-0988).
 //!   With `--url`, of the lock, rewrite and declared findings only those on
 //!   tables big enough to matter, by the sizes it reads there and
 //!   `[lint]`'s bounds, and those on tables the chain has and that
 //!   database doesn't, which it names on stderr; data lost is reported on
-//!   every table. `--url` gives sizes and nothing else.
+//!   every table. A table the pending migration renames is sized by its old
+//!   name, which that database has. `--url` gives sizes and nothing else.
 //!
 //! The findings whose keys `[lint] accept` lists are left out (R-1315),
 //! matched before `--url`'s size filter. Each other one prints as
@@ -37,7 +40,6 @@ use morm_migrate::connect::Connector;
 use morm_migrate::lint::{self, Finding, Sizes, Threshold};
 use morm_migrate::schema::QualifiedName;
 use morm_migrate::scratch::{ChainMigration, Scratch};
-use morm_migrate::{diff, plan};
 
 use crate::cli::{Command, Context, fail};
 
@@ -145,31 +147,19 @@ fn empty_chain(dir: &Path) -> String {
     )
 }
 
-/// The migration chain in `dir`, `[migrations] dir`: empty when it holds
-/// no migration, as for a project that has none yet. Reading a chain of
-/// migrations is `makemigrations`' own work, so lint refuses a directory
-/// that holds one rather than lint against the wrong chain.
+/// The migration chain in `dir`, `[migrations] dir`, as `makemigrations`
+/// reads it (R-0594): each migration's up, split at its markers, in chain
+/// order; empty when it holds no migration, as for a project that has none
+/// yet. A chain `makemigrations` would refuse, diverged, edited or
+/// incomplete, is refused the same way.
 fn chain(dir: &Path) -> Result<Vec<ChainMigration>, String> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{}: {e}", dir.display())),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-        if entry.path().is_dir() {
-            return Err(format!(
-                "{} holds migrations, and this morm-admin can't read a migration chain yet, so \
-                 it can't lint the pending migration against it; it lints a project with no \
-                 migrations",
-                dir.display()
-            ));
-        }
-    }
-    Ok(Vec::new())
+    let read = morm_migrate::files::read_chain(dir).map_err(|e| e.to_string())?;
+    read.iter()
+        .map(|m| m.chain_migration().map_err(|e| e.to_string()))
+        .collect()
 }
 
-/// What [`lint`] found.
+/// What [`lint()`] found.
 #[derive(Debug)]
 pub(crate) struct Linted {
     /// The findings to report.
@@ -226,17 +216,13 @@ pub(crate) async fn lint(
     url: Option<&str>,
 ) -> morm_migrate::Result<Linted> {
     let scratch = Scratch::from_config(config)?;
-    let built = async {
-        let before = scratch.chain_schema(chain).await?;
-        let models = scratch.models_schema(manifest).await?;
-        Ok::<_, morm_migrate::Error>((before, models))
-    }
-    .await;
+    // Planned as makemigrations plans it: the renames a `was` answers, and
+    // the names they carry, before the diff (R-0594, S32-9).
+    let built = morm_migrate::makemigrations::pending(&scratch, manifest, chain).await;
     scratch.finish().await?;
-    let (before, models) = built?;
+    let (before, models, plan) = built?;
     let mut findings = lint::models(&manifest.models);
     findings.extend(lint::schema(&models));
-    let plan = plan(diff(&before, &models));
     findings.extend(lint::statements(plan.ops()));
     // Accepted keys first, so one for a table `--url` finds small is
     // still used, not named as matching nothing.
@@ -249,7 +235,13 @@ pub(crate) async fn lint(
             let session = Connector::new(connection)?.open().await?;
             let sizes = Sizes::read(session.client()).await;
             session.close().await;
-            let sized = lint::by_size(kept, &sizes?, Threshold::from(&config.lint), &before);
+            let sized = lint::by_size(
+                kept,
+                &sizes?,
+                Threshold::from(&config.lint),
+                &before,
+                &plan.renamed_tables(),
+            );
             (sized.findings, sized.missing)
         }
     };
@@ -269,8 +261,9 @@ mod tests {
     }
 
     // The chain is empty for a project with no migrations; a directory
-    // holding one is refused rather than linted against the wrong chain.
-    // covers: R-0619
+    // holding migrations is read as makemigrations reads it, and one that
+    // isn't a whole migration is refused.
+    // covers: R-0619, R-0594
     #[test]
     fn a_project_with_no_migrations_has_an_empty_chain() {
         let dir = std::env::temp_dir().join(format!("morm-lint-chain-{}", std::process::id()));
@@ -281,8 +274,24 @@ mod tests {
         assert_eq!(chain(&dir), Ok(Vec::new()));
         std::fs::create_dir(dir.join("0001_init")).unwrap();
         let e = chain(&dir).unwrap_err();
+        assert!(e.contains("0001_init isn't a whole migration"), "{e}");
+        std::fs::remove_dir_all(dir.join("0001_init")).unwrap();
+        let up = "-- morm:step tx\nCREATE TABLE t (id bigint);\n-- morm:step no-tx\nSELECT 1;\n";
+        let down = "-- morm:step tx\nDROP TABLE t;\n";
+        let mut meta = morm_migrate::files::Meta::from_json(
+            "{\"format\": 1, \"id\": \"a1\", \"parent\": null, \"phase\": null, \
+             \"pg_major\": 18, \"schema_before\": \"\", \"schema_after\": \"\", \"objects\": [], \
+             \"checksum\": \"\", \"decisions\": [], \"data_effect\": \"none\", \
+             \"down_data_effect\": \"none\", \"hand_written\": false, \"op_data\": {\"up\": [], \"down\": []}}",
+        )
+        .unwrap();
+        meta.checksum = morm_migrate::files::checksum(up, down, &meta);
+        morm_migrate::files::write(&dir, "0001_init", up, down, &meta).unwrap();
+        let read = chain(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(e.contains("holds migrations"), "{e}");
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].id, "a1");
+        assert_eq!(read[0].steps.len(), 2);
     }
 
     // A relative [migrations] dir is the loaded morm.toml's folder's, or

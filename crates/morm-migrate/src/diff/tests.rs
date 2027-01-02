@@ -478,11 +478,14 @@ fn every_kind() -> Vec<Op> {
         OpKind::CreateTable {
             name: t.clone(),
             table: table(&[("a", c.clone())]),
+            sequences: Vec::new(),
+            form: Default::default(),
         },
         OpKind::AddColumn {
             table: t.clone(),
             name: "a".into(),
             column: c.clone(),
+            sequences: Vec::new(),
         },
         OpKind::SetType {
             table: t.clone(),
@@ -569,6 +572,39 @@ fn every_kind() -> Vec<Op> {
             table: t.clone(),
             from: (false, false),
             to: (true, true),
+        },
+        // Step 32's renames, which a rename decision or a `was` gives.
+        OpKind::RenameTable {
+            from: t.clone(),
+            to: "u".into(),
+            restores: false,
+        },
+        OpKind::RenameObject {
+            table: t.clone(),
+            what: crate::ops::Renamed::Constraint,
+            from: "t_pkey".into(),
+            to: "u_pkey".into(),
+            restores: false,
+        },
+        OpKind::RenameObject {
+            table: t.clone(),
+            what: crate::ops::Renamed::Index,
+            from: "__IDX_t_a_btree__".into(),
+            to: "__IDX_u_a_btree__".into(),
+            restores: false,
+        },
+        OpKind::RenameObject {
+            table: t.clone(),
+            what: crate::ops::Renamed::Sequence,
+            from: "t_a_seq".into(),
+            to: "u_a_seq".into(),
+            restores: false,
+        },
+        OpKind::RenameColumn {
+            table: t.clone(),
+            from: "a".into(),
+            to: "b".into(),
+            restores: false,
         },
         OpKind::SetComment {
             target: CommentTarget::Table(t),
@@ -745,6 +781,7 @@ fn each_op_declares_its_data_effect() {
             table: t.clone(),
             name: "a".into(),
             column: c,
+            sequences: Vec::new(),
         })
     };
     assert_eq!(drop(col("integer")).data_effect(), DataEffect::Lossy);
@@ -854,10 +891,13 @@ fn a_step_locks_each_table_once_at_its_strongest_mode() {
         table: q("a"),
         name: "y".into(),
         column: col("integer"),
+        sequences: Vec::new(),
     });
     let create = Op::new(OpKind::CreateTable {
         name: q("c"),
         table: table(&[]),
+        sequences: Vec::new(),
+        form: Default::default(),
     });
     let p = plan(vec![comment, fk, drop, create]);
     assert_eq!(

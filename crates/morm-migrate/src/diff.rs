@@ -11,7 +11,9 @@
 //! Managed objects beyond tables (enums, domains, composite types,
 //! sequences, views, routines, triggers, policies and grants) are compared
 //! by the steps that manage them; a sequence the column owns that R-1199's
-//! op drops or rebuilds is that op's.
+//! op drops or rebuilds is that op's, and one a column on both sides owns,
+//! `serial`'s, gets `set_sequence` when its options differ (step 32's
+//! review 1, S32-2).
 //!
 //! [`check_names`] runs on the models before any SQL does: two objects of
 //! one schema can't share a relation name.
@@ -23,7 +25,8 @@ use morm_core::meta::ConstraintKind as MetaKind;
 
 use crate::error::{Error, Result};
 use crate::ops::{
-    ColumnType, CommentTarget, IdentitySwap, Op, OpKind, identifier, integer_rank, references,
+    ColumnType, CommentTarget, IdentitySwap, Op, OpKind, OwnedSequence, identifier, integer_rank,
+    references,
 };
 use crate::schema::{
     Column, Constraint, ConstraintKind, Identity, Key, QualifiedName, Schema, Sequence, Table,
@@ -92,6 +95,8 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
                 push(OpKind::CreateTable {
                     name: name.clone(),
                     table: plain,
+                    sequences: OwnedSequence::of(after, name, None),
+                    form: Default::default(),
                 });
                 for (c, constraint) in keys {
                     push(OpKind::AddConstraint {
@@ -110,6 +115,34 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
         }
     }
     referencing_rebuilt(&rebuilt, before, after, &mut push);
+    // A sequence a column on both sides owns, `serial`'s, whose options
+    // differ, such as `serial` becoming `bigserial` (S32-2): a column's type
+    // change leaves its sequence's type and bounds as they were.
+    for seq in after.sequences.values() {
+        let Some((t, c)) = &seq.owned_by else {
+            continue;
+        };
+        let kept = |s: &Schema| {
+            s.tables
+                .get(t)
+                .and_then(|tb| tb.columns.get(c))
+                .is_some_and(|col| col.identity.is_none())
+        };
+        if !kept(before) || !kept(after) || rebuilt.get(t).is_some_and(|r| r.contains(c)) {
+            continue;
+        }
+        if let Some((name, old)) = owned_sequence(before, t, c)
+            && old.options != seq.options
+        {
+            push(OpKind::SetSequence {
+                table: t.clone(),
+                column: c.clone(),
+                sequence: name,
+                from: old.options.clone(),
+                to: seq.options.clone(),
+            });
+        }
+    }
     for (name, table) in &before.tables {
         if !after.tables.contains_key(name) {
             let (plain, keys) = without_foreign_keys(table);
@@ -123,6 +156,8 @@ pub fn diff(before: &Schema, after: &Schema) -> Vec<Op> {
             push(OpKind::DropTable {
                 name: name.clone(),
                 table: plain,
+                sequences: OwnedSequence::of(before, name, None),
+                form: Default::default(),
             });
         }
     }
@@ -304,6 +339,7 @@ fn table_ops(
                 table: name.clone(),
                 name: c.clone(),
                 column: col.clone(),
+                sequences: OwnedSequence::of(after, name, Some(c)),
             });
             continue;
         };
@@ -360,6 +396,7 @@ fn table_ops(
                 table: name.clone(),
                 name: c.clone(),
                 column: col.clone(),
+                sequences: OwnedSequence::of(before, name, Some(c)),
             });
         }
     }
@@ -885,7 +922,7 @@ pub fn check_names(manifest: &Manifest) -> Result<()> {
         )];
         if !model.primary_key.is_empty() {
             names.push((
-                morm_core::names::fit_name(&format!("{}_pkey", model.table)).into_owned(),
+                crate::ops::pg_object_name(&model.table, None, "pkey"),
                 Relation {
                     model,
                     what: "primary key",

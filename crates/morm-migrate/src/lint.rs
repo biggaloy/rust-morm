@@ -135,6 +135,7 @@ fn object(op: &Op) -> Option<&str> {
         | OpKind::InvalidateConstraint { name, .. }
         | OpKind::CreateIndex { name, .. }
         | OpKind::DropIndex { name, .. } => Some(name),
+        OpKind::RenameObject { from, .. } | OpKind::RenameColumn { from, .. } => Some(from),
         OpKind::SetType { column, .. }
         | OpKind::SetNotNull { column, .. }
         | OpKind::ValidateNotNull { column, .. }
@@ -151,9 +152,9 @@ fn object(op: &Op) -> Option<&str> {
 }
 
 /// The subject of `op`'s finding on `table`: `<op> <table>`, with the
-/// column, constraint or index it names on its own table as `<op>
-/// <table>.<name>`, and on another table it locks, such as one a foreign
-/// key links, `<op> <own table>.<name> on <table>`.
+/// column, constraint or index it names on its own table as
+/// `<op> <table>.<name>`, and on another table it locks, such as one a
+/// foreign key links, `<op> <own table>.<name> on <table>`.
 fn statement_subject(op: &Op, table: Option<&QualifiedName>) -> String {
     match (table, op.table(), object(op)) {
         (None, _, _) => op.name().to_owned(),
@@ -813,12 +814,18 @@ pub struct BySize {
 /// the database doesn't have it and neither does `chain`, the schema the
 /// migration chain builds, so it's a table the pending migration creates.
 /// One `chain` has and the database doesn't is kept, as big, and named in
-/// [`BySize::missing`].
+/// [`BySize::missing`]. A finding on a table the pending migration renames
+/// names it as the rename leaves it, which neither the database nor
+/// `chain` has yet, so `renamed`, [`Plan::renamed_tables`], gives the name
+/// both are read by (S32-25).
+///
+/// [`Plan::renamed_tables`]: crate::Plan::renamed_tables
 pub fn by_size(
     findings: Vec<Finding>,
     sizes: &Sizes,
     threshold: Threshold,
     chain: &Schema,
+    renamed: &BTreeMap<QualifiedName, QualifiedName>,
 ) -> BySize {
     let mut missing = Vec::new();
     let findings = findings
@@ -827,7 +834,13 @@ pub fn by_size(
             let Some(t) = &f.sized_by else {
                 return true;
             };
-            match sizes.matters(t, threshold) {
+            let now = t;
+            let t = renamed.get(now).unwrap_or(now);
+            // A database the migration already ran on has the new name.
+            let sized = sizes
+                .matters(t, threshold)
+                .or_else(|| sizes.matters(now, threshold));
+            match sized {
                 Some(m) => m,
                 None if chain.tables.contains_key(t) => {
                     if !missing.contains(t) {

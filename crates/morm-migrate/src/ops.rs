@@ -18,8 +18,10 @@ use std::fmt::Write as _;
 use morm_core::json::{self, Value};
 use tokio_postgres::GenericClient;
 
+use crate::decision::{self, Declared};
 use crate::error::{Error, Result};
 use crate::lint::OpFinding;
+use crate::proof::{ProofCheck, RowRule};
 use crate::schema::{
     Column, Constraint, ConstraintKind, Identity, Index, Key, QualifiedName, Sequence,
     SequenceOptions, Table,
@@ -33,6 +35,9 @@ pub struct Op {
     mode: TxMode,
     ends_step: bool,
     findings: Vec<OpFinding>,
+    decisions: Vec<Declared>,
+    rows: Vec<RowRule>,
+    checks: Vec<ProofCheck>,
 }
 
 /// What an op does. Each kind's inverse is another kind, built from the
@@ -86,6 +91,13 @@ pub enum OpKind {
         name: QualifiedName,
         /// Its definition, with no foreign keys.
         table: Table,
+        /// The sequences its columns own, `serial`'s, made before it and
+        /// owned by their columns after (S32-2).
+        sequences: Vec<OwnedSequence>,
+        /// What `CREATE TABLE` says of it that its definition doesn't:
+        /// nothing for a model's table, and for a dropped table's down what
+        /// the table had (S32-21).
+        form: TableForm,
     },
     /// `DROP TABLE`, never with `CASCADE`. Its foreign keys, and those that
     /// reference it, are dropped first, by ops of their own.
@@ -94,6 +106,11 @@ pub enum OpKind {
         name: QualifiedName,
         /// Its definition, with no foreign keys, which the inverse builds.
         table: Table,
+        /// The sequences its columns own, which the drop takes with it and
+        /// the inverse makes again.
+        sequences: Vec<OwnedSequence>,
+        /// What the inverse's `CREATE TABLE` says beyond its definition.
+        form: TableForm,
     },
     /// `ADD COLUMN`.
     AddColumn {
@@ -103,6 +120,9 @@ pub enum OpKind {
         name: String,
         /// Its definition.
         column: Column,
+        /// The sequence it owns, `serial`'s, made before it and owned by it
+        /// after (S32-2).
+        sequences: Vec<OwnedSequence>,
     },
     /// `DROP COLUMN`.
     DropColumn {
@@ -112,6 +132,9 @@ pub enum OpKind {
         name: String,
         /// Its definition, which the inverse adds back.
         column: Column,
+        /// The sequence it owns, which the drop takes with it and the
+        /// inverse makes again.
+        sequences: Vec<OwnedSequence>,
     },
     /// `ALTER COLUMN ... DROP EXPRESSION`: a generated column becomes a
     /// plain one and keeps its values. Postgres 18 has no `DROP EXPRESSION`
@@ -370,6 +393,47 @@ pub enum OpKind {
         /// `(enabled, forced)` after.
         to: (bool, bool),
     },
+    /// `ALTER TABLE ... RENAME TO`: a table renamed, as a rename decision
+    /// answers it, or a model's `was` (R-0587).
+    RenameTable {
+        /// The table, by its name before.
+        from: QualifiedName,
+        /// Its name after, in the same schema.
+        to: String,
+        /// `true` on the inverse, which puts the old name back: the down
+        /// runs it after everything else, since its other ops name the
+        /// table as the up left it.
+        restores: bool,
+    },
+    /// A name a table's rename carries over: one of the table's key,
+    /// constraint, index or sequence names that follows morm's naming from
+    /// the table's old name, renamed to the same name from its new one
+    /// (R-0587, step 32's question 4).
+    RenameObject {
+        /// The table, by its name after the rename.
+        table: QualifiedName,
+        /// What's renamed.
+        what: Renamed,
+        /// Its name before, in the table's schema.
+        from: String,
+        /// Its name after.
+        to: String,
+        /// `true` on the inverse, as for [`OpKind::RenameTable`]: the down
+        /// runs it before the table gets its old name back.
+        restores: bool,
+    },
+    /// `ALTER TABLE ... RENAME COLUMN`: a column renamed, as a rename
+    /// decision answers it, or a field's `was` (R-0587).
+    RenameColumn {
+        /// The table, by the name it has when this runs.
+        table: QualifiedName,
+        /// The column's name before.
+        from: String,
+        /// Its name after.
+        to: String,
+        /// `true` on the inverse, as for [`OpKind::RenameTable`].
+        restores: bool,
+    },
     /// `COMMENT ON`.
     SetComment {
         /// What it's on.
@@ -379,6 +443,174 @@ pub enum OpKind {
         /// The comment after.
         to: Option<String>,
     },
+    /// `ALTER SEQUENCE ... AS ... INCREMENT BY ... MAXVALUE ...`: the
+    /// options of a sequence a column owns, `serial`'s, when the column
+    /// stays and the models' sequence differs, such as `serial` becoming
+    /// `bigserial`, whose sequence is `bigint` with `bigint`'s maximum,
+    /// which a type change of the column alone leaves `integer` (step 32's
+    /// review 1, S32-2). It locks the sequence, not its table.
+    SetSequence {
+        /// The table whose column owns it.
+        table: QualifiedName,
+        /// The column.
+        column: String,
+        /// The sequence.
+        sequence: QualifiedName,
+        /// Its options before.
+        from: SequenceOptions,
+        /// Its options after.
+        to: SequenceOptions,
+    },
+    /// What a table, a column, an index or a constraint holds that its drop
+    /// takes with it and that its definition doesn't hold: triggers,
+    /// policies, rules, extended statistics, grants, publication
+    /// memberships, an identity sequence's name and the rest, each read
+    /// from the catalog with the SQL that makes it again (step 32's
+    /// reviews, S32-3 and S32-21). Forward, before the
+    /// drop, it drops what has a drop of its own; its inverse, after the
+    /// table or column is made again, makes each again, so a dropped
+    /// table's down puts them back.
+    Attached {
+        /// The table.
+        table: QualifiedName,
+        /// What of it is dropped or changed.
+        of: AttachedTo,
+        /// What it holds.
+        items: Vec<AttachedItem>,
+        /// `true` on the inverse, which makes them again.
+        restores: bool,
+    },
+}
+
+/// What a table has that its definition in the IR doesn't hold and that
+/// `CREATE TABLE` gives it, for a dropped table's down (S32-21). The
+/// default is a model's table: columns in name order, logged, with the
+/// default access method and tablespace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableForm {
+    /// Its columns, in order; one it doesn't name comes after, by name.
+    pub columns: Vec<String>,
+    /// `UNLOGGED`.
+    pub unlogged: bool,
+    /// Its access method, when it isn't `heap`.
+    pub access_method: Option<String>,
+    /// Its tablespace, when it isn't the database's.
+    pub tablespace: Option<String>,
+    /// Its `TOAST` table's options, such as `autovacuum_enabled=false`.
+    pub toast: Vec<String>,
+}
+
+/// A sequence a column owns, `OWNED BY`, as `serial` makes one: made with
+/// its table or column, before it, since the column's default names it, and
+/// owned by the column after (S32-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedSequence {
+    /// The sequence.
+    pub name: QualifiedName,
+    /// The column that owns it.
+    pub column: String,
+    /// Its options.
+    pub options: SequenceOptions,
+    /// Its comment.
+    pub comment: Option<String>,
+}
+
+impl OwnedSequence {
+    /// The sequences in `schema` that `table`'s columns own, or `column`
+    /// alone's.
+    pub(crate) fn of(
+        schema: &crate::schema::Schema,
+        table: &QualifiedName,
+        column: Option<&str>,
+    ) -> Vec<OwnedSequence> {
+        schema
+            .sequences
+            .iter()
+            .filter_map(|(n, s)| {
+                let (t, c) = s.owned_by.as_ref()?;
+                (t == table && column.is_none_or(|x| x == c)).then(|| OwnedSequence {
+                    name: n.clone(),
+                    column: c.clone(),
+                    options: s.options.clone(),
+                    comment: s.comment.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn create(&self) -> String {
+        format!(
+            "CREATE SEQUENCE {} AS {} {}",
+            qualified(&self.name),
+            self.options.type_name,
+            sequence_options(&self.options)
+        )
+    }
+
+    fn own(&self, table: &QualifiedName) -> Vec<String> {
+        let mut out = vec![format!(
+            "ALTER SEQUENCE {} OWNED BY {}.{}",
+            qualified(&self.name),
+            qualified(table),
+            quote(&self.column)
+        )];
+        if let Some(c) = &self.comment {
+            out.push(format!(
+                "COMMENT ON SEQUENCE {} IS {}",
+                qualified(&self.name),
+                literal(c)
+            ));
+        }
+        out
+    }
+}
+
+/// What an [`OpKind::Attached`]'s items are on, in its table.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AttachedTo {
+    /// The whole table, dropped.
+    Table,
+    /// A dropped column.
+    Column(String),
+    /// A dropped index, or the index of a dropped constraint or key.
+    Index(String),
+    /// A column whose identity is dropped: its sequence.
+    Identity(String),
+    /// A column whose `NOT NULL` is dropped, which has a name on Postgres
+    /// 18.
+    NotNull(String),
+    /// A column whose type changes, which sets its storage and compression
+    /// back to the type's.
+    Type(String),
+}
+
+impl AttachedTo {
+    /// The column's or index's name, for the planner's order.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            AttachedTo::Table => "",
+            AttachedTo::Column(n)
+            | AttachedTo::Index(n)
+            | AttachedTo::Identity(n)
+            | AttachedTo::NotNull(n)
+            | AttachedTo::Type(n) => n,
+        }
+    }
+}
+
+/// One thing an [`OpKind::Attached`] holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachedItem {
+    /// What it is, such as `trigger`, `policy`, `rule`, `statistics`,
+    /// `grant` or `publication`.
+    pub kind: String,
+    /// Its name, for a person and the catalog check.
+    pub name: String,
+    /// The statements that make it again, as the catalog printed them.
+    pub create: Vec<String>,
+    /// The statement that drops it before the table or column goes, if it
+    /// has one of its own; a grant goes with what it's on.
+    pub drop: Option<String>,
 }
 
 /// A column's type and collation, as the reader reads them.
@@ -415,6 +647,20 @@ pub struct IdentitySwap {
     /// `stored` form carries none. `false` from the diff, and on the other
     /// inverse.
     pub restores: bool,
+}
+
+/// What an [`OpKind::RenameObject`] renames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Renamed {
+    /// A constraint of the table, its key among them, by `ALTER TABLE ...
+    /// RENAME CONSTRAINT`, which renames the index behind it too.
+    Constraint,
+    /// An index no constraint is behind, by `ALTER INDEX ... RENAME TO`.
+    Index,
+    /// A sequence one of the table's columns owns, `serial` or identity,
+    /// by `ALTER SEQUENCE ... RENAME TO`.
+    Sequence,
 }
 
 /// What a [`OpKind::SetComment`] is on.
@@ -893,7 +1139,7 @@ impl Op {
             setting: stored_setting(table, column),
         };
         match &self.kind {
-            OpKind::CreateTable { name, table } | OpKind::DropTable { name, table } => {
+            OpKind::CreateTable { name, table, .. } | OpKind::DropTable { name, table, .. } => {
                 table.columns.keys().map(|c| of(name, c)).collect()
             }
             OpKind::AddColumn { table, name, .. } | OpKind::DropColumn { table, name, .. } => {
@@ -927,6 +1173,9 @@ impl Op {
             mode: TxMode::Tx,
             ends_step: false,
             findings: Vec::new(),
+            decisions: Vec::new(),
+            rows: Vec::new(),
+            checks: Vec::new(),
         }
     }
 
@@ -980,7 +1229,57 @@ impl Op {
             mode: self.mode,
             ends_step: self.ends_step,
             findings: Vec::new(),
+            // A decision declared on the down goes with the inverse, which
+            // is the op the down runs; one on the up alone stays here.
+            decisions: self
+                .decisions
+                .iter()
+                .filter(|d| d.direction != decision::Direction::Up)
+                .cloned()
+                .collect(),
+            rows: Vec::new(),
+            checks: Vec::new(),
         }
+    }
+
+    /// This op, declaring `decision` of its own (R-0587), through the same
+    /// flow as morm's own decisions: `makemigrations` reads its object on
+    /// scratch just before the op's step runs, in the direction it's
+    /// declared for, builds its ID (R-1095) and asks it, and `meta.json`
+    /// records the answer. One declared for [`Direction::Down`](decision::Direction::Down) or
+    /// [`Direction::Both`](decision::Direction::Both) goes with the op's inverse too.
+    pub fn with_decision(mut self, decision: Declared) -> Op {
+        self.decisions.push(decision);
+        self
+    }
+
+    /// The decisions it declared of its own.
+    pub fn decisions(&self) -> &[Declared] {
+        &self.decisions
+    }
+
+    /// This op, saying which values must or must not appear in the
+    /// synthetic rows of a column it touches (R-0593).
+    pub fn with_rows(mut self, rule: RowRule) -> Op {
+        self.rows.push(rule);
+        self
+    }
+
+    /// The row rules it declared.
+    pub fn rows(&self) -> &[RowRule] {
+        &self.rows
+    }
+
+    /// This op, adding a check of its own that the proof runs after the
+    /// up, on the database the rows are in (R-0593).
+    pub fn with_check(mut self, check: ProofCheck) -> Op {
+        self.checks.push(check);
+        self
+    }
+
+    /// The proof checks it declared.
+    pub fn checks(&self) -> &[ProofCheck] {
+        &self.checks
     }
 
     /// This op, declaring `finding` of its own (R-0988), which `lint`
@@ -1063,8 +1362,49 @@ pub const KINDS: &[&str] = &[
     "drop_index",
     "set_table_options",
     "set_row_security",
+    "rename_table",
+    "rename_constraint",
+    "rename_index",
+    "rename_sequence",
+    "rename_column",
     "set_comment",
 ];
+
+/// Postgres's own name for an object it names after `name1` and `name2`
+/// with `label`, as its `makeObjectName` does, and `#[model]` with it:
+/// `{name1}_{name2}_{label}`, with the longer of the two names cut, a byte
+/// at a time and never inside a character, until the whole fits in 63
+/// bytes.
+pub(crate) fn pg_object_name(name1: &str, name2: Option<&str>, label: &str) -> String {
+    use morm_core::names::MAX_NAME_BYTES;
+    let mut overhead = label.len() + 1;
+    let (mut n1, mut n2) = (name1.len(), name2.map_or(0, str::len));
+    if name2.is_some() {
+        overhead += 1;
+    }
+    let avail = MAX_NAME_BYTES.saturating_sub(overhead);
+    while n1 + n2 > avail {
+        if n1 > n2 {
+            n1 -= 1;
+        } else {
+            n2 -= 1;
+        }
+    }
+    let clip = |s: &str, mut n: usize| {
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        s[..n].to_owned()
+    };
+    let mut out = clip(name1, n1);
+    if let Some(n) = name2 {
+        out.push('_');
+        out.push_str(&clip(n, n2));
+    }
+    out.push('_');
+    out.push_str(label);
+    out
+}
 
 /// A name quoted as generated SQL always quotes it.
 pub(crate) fn quote(name: &str) -> String {
@@ -1078,7 +1418,7 @@ pub(crate) fn qualified(name: &QualifiedName) -> String {
 
 /// A string literal, under `standard_conforming_strings = on`, which an
 /// `E''` literal doesn't depend on: a backslash is doubled.
-fn literal(text: &str) -> String {
+pub(crate) fn literal(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('\'', "''");
     if text.contains('\\') {
         format!("E'{escaped}'")
@@ -1419,7 +1759,19 @@ impl OpKind {
             OpKind::DropIndex { .. } => "drop_index",
             OpKind::SetTableOptions { .. } => "set_table_options",
             OpKind::SetRowSecurity { .. } => "set_row_security",
+            OpKind::RenameTable { .. } => "rename_table",
+            OpKind::RenameObject { what, .. } => match what {
+                Renamed::Constraint => "rename_constraint",
+                Renamed::Index => "rename_index",
+                Renamed::Sequence => "rename_sequence",
+            },
+            OpKind::RenameColumn { .. } => "rename_column",
             OpKind::SetComment { .. } => "set_comment",
+            OpKind::SetSequence { .. } => "set_sequence",
+            OpKind::Attached {
+                restores: false, ..
+            } => "drop_attached",
+            OpKind::Attached { restores: true, .. } => "restore_attached",
         }
     }
 
@@ -1453,7 +1805,12 @@ impl OpKind {
             | OpKind::CreateIndex { table, .. }
             | OpKind::DropIndex { table, .. }
             | OpKind::SetTableOptions { table, .. }
-            | OpKind::SetRowSecurity { table, .. } => Some(table),
+            | OpKind::SetRowSecurity { table, .. }
+            | OpKind::RenameObject { table, .. }
+            | OpKind::RenameColumn { table, .. }
+            | OpKind::SetSequence { table, .. }
+            | OpKind::Attached { table, .. } => Some(table),
+            OpKind::RenameTable { from, .. } => Some(from),
             OpKind::ReplaceDefaultWithIdentity(s) | OpKind::ReplaceIdentityWithDefault(s) => {
                 Some(&s.table)
             }
@@ -1494,10 +1851,22 @@ impl OpKind {
                 quote(name),
                 quote(to)
             )],
-            OpKind::CreateTable { name, table } => {
-                let mut items: Vec<String> = table
+            OpKind::CreateTable {
+                name,
+                table,
+                sequences,
+                form,
+            } => {
+                let mut items: Vec<String> = form
                     .columns
                     .iter()
+                    .filter_map(|c| table.columns.get_key_value(c))
+                    .chain(
+                        table
+                            .columns
+                            .iter()
+                            .filter(|(c, _)| !form.columns.contains(c)),
+                    )
                     .map(|(c, column)| column_sql(c, column))
                     .collect();
                 if let Some(key) = &table.primary_key {
@@ -1510,17 +1879,29 @@ impl OpKind {
                 for (c, constraint) in &table.constraints {
                     items.push(format!("CONSTRAINT {} {}", quote(c), constraint.definition));
                 }
-                let with = if table.options.is_empty() {
-                    String::new()
-                } else {
-                    format!(" WITH ({})", table.options.join(", "))
-                };
-                let mut out = vec![format!(
-                    "CREATE TABLE {} ({}){with}",
+                let mut options = table.options.clone();
+                options.extend(form.toast.iter().map(|o| format!("toast.{o}")));
+                let mut with = String::new();
+                if let Some(am) = &form.access_method {
+                    with.push_str(&format!(" USING {}", quote(am)));
+                }
+                if !options.is_empty() {
+                    with.push_str(&format!(" WITH ({})", options.join(", ")));
+                }
+                if let Some(t) = &form.tablespace {
+                    with.push_str(&format!(" TABLESPACE {}", quote(t)));
+                }
+                let mut out: Vec<String> = sequences.iter().map(OwnedSequence::create).collect();
+                out.push(format!(
+                    "CREATE {}TABLE {} ({}){with}",
+                    if form.unlogged { "UNLOGGED " } else { "" },
                     qualified(name),
                     items.join(", ")
-                )];
+                ));
                 table_extras(name, table, &mut out);
+                for s in sequences {
+                    out.extend(s.own(name));
+                }
                 out
             }
             OpKind::DropTable { name, .. } => vec![format!("DROP TABLE {}", qualified(name))],
@@ -1528,12 +1909,17 @@ impl OpKind {
                 table,
                 name,
                 column,
+                sequences,
             } => {
-                let mut out = vec![format!(
+                let mut out: Vec<String> = sequences.iter().map(OwnedSequence::create).collect();
+                out.push(format!(
                     "{} ADD COLUMN {}",
                     alter(table),
                     column_sql(name, column)
-                )];
+                ));
+                for s in sequences {
+                    out.extend(s.own(table));
+                }
                 if column.comment.is_some() {
                     out.push(comment_sql(
                         &CommentTarget::Column(table.clone(), name.clone()),
@@ -1609,10 +1995,7 @@ impl OpKind {
                 format!(
                     "{} ADD CONSTRAINT {} NOT NULL {} NOT VALID",
                     alter(table),
-                    quote(&morm_core::names::fit_name(&format!(
-                        "{}_{column}_not_null",
-                        table.name
-                    ))),
+                    quote(&pg_object_name(&table.name, Some(column), "not_null")),
                     quote(column)
                 ),
             ],
@@ -1809,7 +2192,61 @@ impl OpKind {
                 }
                 out
             }
+            OpKind::RenameTable { from, to, .. } => {
+                vec![format!(
+                    "ALTER TABLE {} RENAME TO {}",
+                    qualified(from),
+                    quote(to)
+                )]
+            }
+            OpKind::RenameObject {
+                table,
+                what,
+                from,
+                to,
+                ..
+            } => vec![match what {
+                Renamed::Constraint => format!(
+                    "ALTER TABLE {} RENAME CONSTRAINT {} TO {}",
+                    qualified(table),
+                    quote(from),
+                    quote(to)
+                ),
+                Renamed::Index | Renamed::Sequence => format!(
+                    "ALTER {} {} RENAME TO {}",
+                    if *what == Renamed::Index {
+                        "INDEX"
+                    } else {
+                        "SEQUENCE"
+                    },
+                    qualified(&QualifiedName::new(table.schema.clone(), from.clone())),
+                    quote(to)
+                ),
+            }],
+            OpKind::RenameColumn {
+                table, from, to, ..
+            } => vec![format!(
+                "ALTER TABLE {} RENAME COLUMN {} TO {}",
+                qualified(table),
+                quote(from),
+                quote(to)
+            )],
             OpKind::SetComment { target, to, .. } => vec![comment_sql(target, to.as_deref())],
+            OpKind::SetSequence { sequence, to, .. } => vec![format!(
+                "ALTER SEQUENCE {} AS {} {}",
+                qualified(sequence),
+                to.type_name,
+                sequence_options(to)
+            )],
+            OpKind::Attached {
+                items, restores, ..
+            } => {
+                if *restores {
+                    items.iter().flat_map(|i| i.create.clone()).collect()
+                } else {
+                    items.iter().filter_map(|i| i.drop.clone()).collect()
+                }
+            }
         }
     }
 
@@ -1824,25 +2261,49 @@ impl OpKind {
                 from: to,
                 to: from,
             },
-            OpKind::CreateTable { name, table } => OpKind::DropTable { name, table },
-            OpKind::DropTable { name, table } => OpKind::CreateTable { name, table },
+            OpKind::CreateTable {
+                name,
+                table,
+                sequences,
+                form,
+            } => OpKind::DropTable {
+                name,
+                table,
+                sequences,
+                form,
+            },
+            OpKind::DropTable {
+                name,
+                table,
+                sequences,
+                form,
+            } => OpKind::CreateTable {
+                name,
+                table,
+                sequences,
+                form,
+            },
             OpKind::AddColumn {
                 table,
                 name,
                 column,
+                sequences,
             } => OpKind::DropColumn {
                 table,
                 name,
                 column,
+                sequences,
             },
             OpKind::DropColumn {
                 table,
                 name,
                 column,
+                sequences,
             } => OpKind::AddColumn {
                 table,
                 name,
                 column,
+                sequences,
             },
             OpKind::DropExpression {
                 table,
@@ -2022,10 +2483,63 @@ impl OpKind {
                 from: to,
                 to: from,
             },
+            OpKind::RenameTable { from, to, restores } => OpKind::RenameTable {
+                from: QualifiedName::new(from.schema.clone(), to),
+                to: from.name,
+                restores: !restores,
+            },
+            OpKind::RenameObject {
+                table,
+                what,
+                from,
+                to,
+                restores,
+            } => OpKind::RenameObject {
+                table,
+                what,
+                from: to,
+                to: from,
+                restores: !restores,
+            },
+            OpKind::RenameColumn {
+                table,
+                from,
+                to,
+                restores,
+            } => OpKind::RenameColumn {
+                table,
+                from: to,
+                to: from,
+                restores: !restores,
+            },
             OpKind::SetComment { target, from, to } => OpKind::SetComment {
                 target,
                 from: to,
                 to: from,
+            },
+            OpKind::SetSequence {
+                table,
+                column,
+                sequence,
+                from,
+                to,
+            } => OpKind::SetSequence {
+                table,
+                column,
+                sequence,
+                from: to,
+                to: from,
+            },
+            OpKind::Attached {
+                table,
+                of,
+                items,
+                restores,
+            } => OpKind::Attached {
+                table,
+                of,
+                items,
+                restores: !restores,
             },
         }
     }
@@ -2189,6 +2703,14 @@ impl OpKind {
             OpKind::DropIndex { table, .. } => plain(on(table, AccessExclusive)),
             OpKind::SetTableOptions { table, .. } => plain(on(table, ShareUpdateExclusive)),
             OpKind::SetRowSecurity { table, .. } => plain(on(table, AccessExclusive)),
+            OpKind::RenameTable { from: table, .. } | OpKind::RenameColumn { table, .. } => {
+                plain(on(table, AccessExclusive))
+            }
+            // Renaming an index or a sequence locks it, not its table.
+            OpKind::RenameObject { table, what, .. } => match what {
+                Renamed::Constraint => plain(on(table, AccessExclusive)),
+                Renamed::Index | Renamed::Sequence => plain(Vec::new()),
+            },
             OpKind::SetComment { target, .. } => match target {
                 CommentTarget::Schema(_) => plain(Vec::new()),
                 CommentTarget::Table(t) | CommentTarget::Column(t, _) => {
@@ -2199,6 +2721,18 @@ impl OpKind {
                 // A comment on an index locks the index, not its table.
                 CommentTarget::Index(..) => plain(Vec::new()),
             },
+            // `ALTER SEQUENCE` locks the sequence alone.
+            OpKind::SetSequence { .. } => plain(Vec::new()),
+            // `DROP TRIGGER`, `DROP POLICY` and `DROP RULE` take `ACCESS
+            // EXCLUSIVE` on the table, as the drop that follows does, and so
+            // does `CREATE POLICY` after the table is made again.
+            // Nothing to drop first, so nothing runs and nothing is locked.
+            OpKind::Attached {
+                items,
+                restores: false,
+                ..
+            } if items.iter().all(|i| i.drop.is_none()) => plain(Vec::new()),
+            OpKind::Attached { table, .. } => plain(on(table, AccessExclusive)),
         }
     }
 
@@ -2425,11 +2959,109 @@ impl OpKind {
                 to.0,
                 to.1
             )),
+            OpKind::RenameTable { from, to, .. } => format!(
+                "to_regclass({}) IS NULL AND to_regclass({}) IS NOT NULL",
+                literal(&qualified(from)),
+                literal(&qualified(&QualifiedName::new(
+                    from.schema.clone(),
+                    to.clone()
+                )))
+            ),
+            OpKind::RenameObject {
+                table,
+                what,
+                from,
+                to,
+                ..
+            } => match what {
+                Renamed::Constraint => format!(
+                    "NOT {} AND {}",
+                    exists(constraint_row(table, from)),
+                    exists(constraint_row(table, to))
+                ),
+                Renamed::Index | Renamed::Sequence => format!(
+                    "to_regclass({}) IS NULL AND to_regclass({}) IS NOT NULL",
+                    literal(&qualified(&QualifiedName::new(
+                        table.schema.clone(),
+                        from.clone()
+                    ))),
+                    literal(&qualified(&QualifiedName::new(
+                        table.schema.clone(),
+                        to.clone()
+                    )))
+                ),
+            },
+            OpKind::RenameColumn {
+                table, from, to, ..
+            } => format!(
+                "NOT {} AND {}",
+                exists(attribute(table, from)),
+                exists(attribute(table, to))
+            ),
             OpKind::SetComment { target, to, .. } => format!(
                 "{} IS NOT DISTINCT FROM {}",
                 comment_expr(target),
                 literal_opt(to.as_deref())
             ),
+            OpKind::SetSequence { sequence, to, .. } => format!(
+                "EXISTS (SELECT 1 FROM pg_sequence s WHERE s.seqrelid = to_regclass({}) \
+                 AND format_type(s.seqtypid, NULL) = {} AND s.seqincrement = {} \
+                 AND s.seqmin = {} AND s.seqmax = {} AND s.seqstart = {} AND s.seqcache = {} \
+                 AND s.seqcycle = {})",
+                literal(&qualified(sequence)),
+                literal(&to.type_name),
+                to.increment,
+                to.min,
+                to.max,
+                to.start,
+                to.cache,
+                to.cycle
+            ),
+            OpKind::Attached {
+                table,
+                items,
+                restores,
+                ..
+            } => {
+                // What has a name of its own in the catalog: there after a
+                // restore, gone after the drop. Grants and publications are
+                // read as done with the rest.
+                let rel = literal(&qualified(table));
+                let named: Vec<String> = items
+                    .iter()
+                    .filter_map(|i| {
+                        let n = literal(&i.name);
+                        match i.kind.as_str() {
+                            "trigger" => Some(format!(
+                                "EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass({rel}) \
+                                 AND tgname = {n})"
+                            )),
+                            "policy" => Some(format!(
+                                "EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = to_regclass({rel}) \
+                                 AND polname = {n})"
+                            )),
+                            "rule" => Some(format!(
+                                "EXISTS (SELECT 1 FROM pg_rewrite WHERE ev_class = to_regclass({rel}) \
+                                 AND rulename = {n})"
+                            )),
+                            "statistics" => Some(format!("EXISTS \
+                                 (SELECT 1 FROM pg_statistic_ext x JOIN pg_namespace s ON s.oid = \
+                                 x.stxnamespace WHERE format('%I.%I', s.nspname, x.stxname) = {n})")),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                match (restores, named.is_empty()) {
+                    (true, true) => table_exists(table),
+                    (true, false) => format!("{} AND {}", table_exists(table), named.join(" AND ")),
+                    (false, true) => "true".to_owned(),
+                    (false, false) => format!(
+                        "NOT {} OR NOT ({})",
+                        table_exists(table),
+                        named.join(" OR ")
+                    ),
+                }
+            }
         }
     }
 

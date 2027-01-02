@@ -382,6 +382,56 @@ fn ci_runs_every_check_the_plan_names() {
                 "cargo test --locked -p morm-migrate --all-features 2>&1 | tee migrate.out",
                 "grep -q \"test every_op_and_its_inverse_move_a_database_between_both_states ... \
                  ok\" migrate.out",
+                // Step 32: makemigrations' end-to-end check, T-0209's and
+                // T-0210's tests, and a table's and a column's rename's
+                // carried names on Postgres 15 to 18, which the greps prove
+                // ran.
+                "grep -q \"test a_changed_model_writes_the_same_files_and_a_failed_proof_none ... \
+                 ok\" migrate.out",
+                "grep -q \"test decision_ids_hold_across_runs_and_change_with_their_source ... \
+                 ok\" migrate.out",
+                "grep -q \"test a_refusal_and_an_open_decision_together ... ok\" migrate.out",
+                "grep -q \"test a_table_rename_carries_the_names_morm_gave_it ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_column_rename_carries_the_names_morm_gave_it ... ok\" \
+                 migrate.out",
+                // Step 32's review 1: min_postgres's table of features on
+                // each version, and the fixes' own tests.
+                "grep -q \"test every_feature_runs_from_its_version_and_not_before ... ok\" \
+                 migrate.out",
+                "grep -q \"test up_reaches_every_object_the_models_declare ... ok\" migrate.out",
+                "grep -q \"test a_dropped_tables_triggers_grants_and_policies_come_back_in_its_down \
+                 ... ok\" migrate.out",
+                "grep -q \"test a_down_puts_back_everything_what_it_dropped_had ... ok\" migrate.out",
+                "grep -q \"test what_a_down_cant_put_back_is_refused_by_name ... ok\" migrate.out",
+                "grep -q \"test a_hand_written_migrations_data_effect_never_hides_a_loss ... ok\" migrate.out",
+                "grep -q \"test a_hand_written_migration_is_proven_and_sealed ... ok\" \
+                 migrate.out",
+                "grep -q \"test decisions_of_every_kind_and_both_directions ... ok\" migrate.out",
+                "grep -q \"test the_same_change_on_two_branches_and_default_names_rebase ... ok\" \
+                 migrate.out",
+                // Its review 3's.
+                "grep -q \"test a_foreign_key_to_a_table_named_as_a_function_is_written ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_restricted_live_read_matches_every_migration_from_the_first ... ok\" \
+                 migrate.out",
+                "grep -q \"test made_up_rows_a_new_constraint_refuses_are_left_out ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_hand_written_constraints_rows_are_left_out_too ... ok\" \
+                 migrate.out",
+                // Its check 4's.
+                "grep -q \"test a_database_whose_own_objects_an_administrator_changed_matches_too ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_new_objects_default_grants_are_managed_only_once_the_chain_sets_them ... ok\" \
+                 migrate.out",
+                "grep -q \"test every_trigger_case_is_refused_or_written_by_one_rule ... ok\" \
+                 migrate.out",
+                "grep -q \"test what_a_trigger_refusal_says_to_do_works ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_down_a_foreign_key_stops_names_the_key_and_the_way_on ... ok\" \
+                 migrate.out",
+                "grep -q \"test a_hand_written_migration_says_what_it_left_out_and_why_its_lossy ... ok\" \
+                 migrate.out",
                 "cargo test --locked -p morm-migrate --no-default-features --features \
                  postgres-tests",
                 // Step 31: `mgr lint` end to end, which the grep proves ran.
@@ -390,6 +440,9 @@ fn ci_runs_every_check_the_plan_names() {
                 "grep -q \"test cli::mgr::lint::pg_tests::\
                  lint_reports_the_pending_migration_and_with_url_only_big_tables ... ok\" \
                  lint.out",
+                "grep -q \"test cli::mgr::lint::pg_tests::lint_plans_the_renames_was_answers ... \
+                 ok\" lint.out",
+                "grep -q \"test cli::mgr::lint::pg_tests::lint_sizes_a_table_a_was_renames_by_its_old_name ... ok\" lint.out",
                 "cargo tree --locked -p morm-migrate --no-default-features -e normal | tee \
                  migrate-tree.out",
                 "grep -q \"rustls v\" migrate-tree.out",

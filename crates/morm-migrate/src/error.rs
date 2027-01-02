@@ -90,6 +90,20 @@ pub enum Error {
         /// What's wrong with it.
         message: Cow<'static, str>,
     },
+    /// A decision's object isn't in the catalog, or an answer can't be
+    /// used: an option the decision doesn't offer, or two renames for one
+    /// name.
+    Decision {
+        /// What's wrong.
+        message: Cow<'static, str>,
+    },
+    /// `morm-migrations/` can't be read or written: a file is missing or
+    /// damaged, its checksum doesn't match, or the chain is broken or
+    /// diverged.
+    Chain {
+        /// What's wrong, naming the file.
+        message: Cow<'static, str>,
+    },
     /// Any other database error.
     Postgres(Box<tokio_postgres::Error>),
 }
@@ -121,6 +135,17 @@ impl From<tokio_postgres::Error> for Error {
     fn from(e: tokio_postgres::Error) -> Self {
         Error::Postgres(Box::new(e))
     }
+}
+
+/// The driver's message with the server's detail and hint, as text.
+pub(crate) fn db_text(e: &tokio_postgres::Error) -> String {
+    struct D<'a>(&'a tokio_postgres::Error);
+    impl fmt::Display for D<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            driver(f, self.0)
+        }
+    }
+    D(e).to_string()
 }
 
 /// The driver's message with the server's detail and hint, when it has
@@ -198,6 +223,7 @@ impl fmt::Display for Error {
             ),
             Error::NameClash { message } | Error::Refused { message } => f.write_str(message),
             Error::OpData { message } => write!(f, "meta.json's op_data: {message}"),
+            Error::Decision { message } | Error::Chain { message } => f.write_str(message),
             Error::Postgres(e) => driver(f, e),
         }
     }
