@@ -239,6 +239,7 @@ impl<T> Places<T> {
         self.counts.freed.notify_one();
     }
 
+    /// How many there are now.
     pub(crate) fn max(&self) -> usize {
         lock(&self.counts.state).max
     }
