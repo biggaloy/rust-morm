@@ -221,9 +221,14 @@ The extra round trip of an uncached run describes it: the driver learns every re
 > - **Memory:** a result of up to 16 MB with such a type is held in memory while the type is looked up, and takes up to about twice its size for that moment, 32 MB. Each connection can do so at once, right after a migration: 12 reading such a result together took 217 MB. Read less at a time, or keep the pool small, where that's too much.
 > - **The exception, a composite you decode by hand:** when one attribute of a composite type changes, as with `ALTER TYPE .. ALTER ATTRIBUTE`, the composite's own type number stays the same, and the driver goes on listing the old attributes until the connection closes, with or without a pooler. A `FromSql` you wrote for it that trusts that list, or your own idea of the attributes, reads the new bytes as the old type: 7 as 3.5e-323. Check, for each attribute, the type number Postgres sends in the value itself, in the 4 bytes before its length, and return an error when it isn't the one you decode. `#[derive(PgComposite)]` is read as text, so it isn't affected.
 
-> **Changing a composite type by hand can make cached statements return wrong values, with no error.** When `ALTER TYPE .. ALTER ATTRIBUTE .. TYPE` changes an attribute, Postgres doesn't plan again the statements that build that composite, such as `SELECT ROW(7)::pair`. Afterwards each run of one that was cached can fail, with `22P07` or `42804`, **or, on Postgres 17 and 18, return a wrong value with no error**: `(4619567317775286272)` for 7. A write stores that wrong value. It goes on until the connection closes, behind a pooler until the server session does, and morm doesn't run the statement again. **A plpgsql function that builds the composite does the same even with morm's caches off.** It concerns composites no column uses, since Postgres refuses the change for the others. Adding or dropping an attribute gives no wrong value, but SQL that then lists too many or too few values for the type is refused once it's planned again.
+> **After a composite type, or a table used as one, is changed by hand, cached statements can return wrong values with no error.** Postgres doesn't plan again the statements that build such a value, as `ROW(7)::pair` or `'(7)'::pair` does. So after an `ALTER TYPE pair`, or an `ALTER TABLE pair` when `pair` is a table, every run of one that was cached can go wrong, and a write stores what it gets:
 >
-> - **What to do:** end the change with these two statements, `CREATE OPERATOR` and `DROP OPERATOR`, **in the same transaction**. They leave nothing behind, and make every session in the database, other applications' included, plan its cached statements and functions once more:
+> - **An attribute's type changed:** before Postgres 15.20, 16.16, 17.12 and 18.7 you can get a wrong value with no error, `(4619567317775286272)` for 7. From those releases on, that's refused with `22P07`. On any release it can also fail with `42804`.
+> - **One attribute dropped and another added:** you can get a null with no error, on any release.
+>
+> This lasts until the connection closes, or behind a pooler until the server session does, and morm doesn't run the statement again. **A plpgsql function with such an expression does the same even with morm's caches off.**
+>
+> - **What to do:** end every such change with these two statements, `CREATE OPERATOR` and `DROP OPERATOR`, **in the same transaction**. They leave nothing behind, and make every session in the database, other applications' included, plan its cached statements and functions once more. Upgrade to one of those releases too, but not instead: it doesn't stop the nulls.
 >
 > ```sql
 > BEGIN;
@@ -234,8 +239,8 @@ The extra round trip of an uncached run describes it: the driver learns every re
 > ```
 >
 > - **What it needs:** `CREATE` on the schema the operator is named in. `public` allows that only to the database's owner by default, so name any schema where your role has it.
-> - **In a morm migration:** a `tx` step already ends this way, so add nothing. **A `no-tx` or `batch` step doesn't, and neither does a data hook**, so never change a composite in one: put the `ALTER TYPE` in a `tx` step, where it always can run.
-> - **Already changed it without them?** Run the same transaction without the `ALTER TYPE` line now. Statements are right from then on, but check what was written in between.
+> - **In a morm migration:** a `tx` step already ends this way, so add nothing. **A `no-tx` or `batch` step doesn't, and neither does a data hook**, so make such a change in a `tx` step.
+> - **Already changed it without them?** Run the same transaction now without your change. Statements are right from then on, but check what was written in between.
 
 > **`CALL`, `DO` and utility statements are never run again after an error.** When a schema change makes a statement fail, morm runs it once more where it can, because Postgres undid the failed one. A procedure or a `DO` block can `COMMIT` and then fail, and so can a utility such as `VACUUM` or `CREATE INDEX CONCURRENTLY`, so morm returns their error as it is. Straight to Postgres it first closes a connection whose session was stale, so the next call gets a new one.
 >
