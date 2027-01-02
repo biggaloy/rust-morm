@@ -1006,7 +1006,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-54 Decisions; 0 read, 54 in text.
+55 Decisions; 0 read, 55 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -1052,6 +1052,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix 5 (2027-01-02) (IDs here: R-0593)
 - in text: Step 32's focused check 6 (2027-01-02) (names the step)
 - in text: Owner answers (2027-01-02) (names the step)
+- in text: Step 32's fix 6 (2027-01-02) (IDs here: R-0593, R-0595)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
@@ -1065,7 +1066,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 33: Migration execution and recovery
 
-28 Decisions; 0 read, 28 in text.
+29 Decisions; 0 read, 29 in text.
 
 - in text: Ops can extend the engine (IDs here: R-0608; spans: 2 here)
 - in text: Exit codes (IDs here: R-0608; spans: 7 here)
@@ -1093,12 +1094,13 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's review 3 (2027-01-01) (IDs here: R-0600)
 - in text: Step 32's fix round 3 (2027-01-01) (IDs here: R-0600)
 - in text: Step 32's fix 4 (2027-01-02) (IDs here: R-0600)
+- in text: Step 32's fix 6 (2027-01-02) (IDs here: R-0600)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's review 1 choices (2026-12-27) (names the step)
 
 ## Step 34: Rollback and crash recovery
 
-23 Decisions; 0 read, 23 in text.
+24 Decisions; 0 read, 24 in text.
 
 - in text: "Full chain" is defined in step 34 (names the step)
 - in text: One general walk (IDs here: R-0951; spans: 3 here; `BEGIN ATOMIC` in 32, 33, 38, 50, 59; `pg_depend` in 33, 38, 50, 59)
@@ -1118,6 +1120,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 30's review 3 (2026-12-25) (names the step)
 - in text: Step 30's focused fix 7 (2026-12-25) (IDs here: R-1098, T-0212)
 - in text: Step 32's fix 4 (2027-01-02) (IDs here: R-0601)
+- in text: Step 32's fix 6 (2027-01-02) (IDs here: R-0601)
 - in text: Step 32's part 2 (2026-12-27) (names the step)
 - in text: Step 32's part 2 question (2026-12-27) (names the step)
 - in text: Step 32's part 3 (2026-12-27) (IDs here: R-0951)
