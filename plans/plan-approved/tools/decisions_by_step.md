@@ -990,7 +990,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 
 ## Step 32: Proof pipeline, files and decisions
 
-52 Decisions; 0 read, 52 in text.
+53 Decisions; 0 read, 53 in text.
 
 - in text: Third review corrections (IDs here: R-0593; spans: 2 here; `down_map` in 51, 52, 58)
 - in text: Ops can extend the engine (IDs here: R-0587, R-0989; spans: 2 here)
@@ -1034,6 +1034,7 @@ Made by `tools/decisions_by_step.py`, which says how it checks. For each step: e
 - in text: Step 32's fix 4 (2027-01-02) (IDs here: R-0593, R-0595, R-0949)
 - in text: Step 32's focused check 5 (2027-01-02) (names the step)
 - in text: Step 32's fix 5 (2027-01-02) (IDs here: R-0593)
+- in text: Step 32's focused check 6 (2027-01-02) (names the step; spans: 0 here)
 - in text: Step 32 built (2026-12-27) (names the step)
 - in text: Step 32's questions (2026-12-27) (names the step)
 - in text: Step 29's flake fixed (2026-12-27) (names the step)
