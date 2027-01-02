@@ -1620,6 +1620,7 @@ async fn a_pool_is_sized_beside_one_still_in_its_first_login() {
             drop(first);
             door.open();
             wait::until("its whole max", async || second.__limits().1 == 4).await;
+            warm(&s, &second, 4).await;
             continue;
         }
         // The login is on the same server, and keeps it.
@@ -1677,7 +1678,33 @@ async fn a_start_dropped_in_its_login_counts_until_its_process_has_ended() {
     assert_eq!(db.__limits().1, 1);
 }
 
-// covers: R-0650, R-0634
+// covers: R-0650
+#[tokio::test]
+async fn a_pool_with_nothing_left_waits_for_a_start_dropped_in_its_login() {
+    let s = setup("starting_last").await;
+    let processes = processes(&s.client().await, 4).await;
+    let settings =
+        |max: u32| format!("max = {max}\nprocesses = {processes}\nwait_timeout = \"5m\"\n");
+    let (door, other) = (Door::new().await, Door::new().await);
+    let mut last = in_login(&s, &door, &settings(4)).await;
+    let _live = s.db(&settings(3)).await;
+    drop(in_login(&s, &other, &settings(4)).await);
+    // The live pool's three and that login leave it nothing.
+    let capture = Capture::start();
+    door.open();
+    still_waits("the last pool", Pin::new(&mut last)).await;
+    other.open();
+    let last = wait::within("its start", last).await.unwrap();
+    assert_eq!(last.__limits().1, 1);
+    // It's within the budget, so the next one is the one over it.
+    let warnings = capture.finish();
+    assert!(
+        warnings.iter().all(|w| !w.contains("over the connection")),
+        "{warnings:?}"
+    );
+}
+
+// covers: R-0650
 #[tokio::test]
 async fn a_server_that_never_answers_holds_up_no_other_pools_start() {
     let s = setup("starting_hung").await;
