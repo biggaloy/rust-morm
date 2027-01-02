@@ -1425,6 +1425,25 @@ async fn a_hold_that_outlives_its_pool_keeps_the_share_until_its_process_has_end
     still_waits("the pool opened again", again.as_mut()).await;
     let (db, ()) = tokio::join!(wait::within("its start", again), exit.let_go());
     assert_eq!(db.unwrap().__limits().1, 4);
+    // At most wait_timeout, also when it's dropped mid-statement.
+    let old = s.db(&settings("300ms")).await;
+    s.file(&s.config(&settings("5m")));
+    let held = old.hold().await.unwrap();
+    drop(old);
+    let gate = Gate::new(s.client().await);
+    gate.close().await;
+    let sql = Exit::stopping_at(Gate::WAIT);
+    let mut call = Box::pin(session::rows(&held, &sql));
+    let exit = tokio::select! {
+        r = &mut call => panic!("before the gate: {r:?}"),
+        exit = in_use(&s, &gate) => exit,
+    };
+    drop(call);
+    drop(held);
+    let db = wait::within("its start", Db::connect()).await.unwrap();
+    assert_eq!(db.__limits().1, 4);
+    gate.open().await;
+    exit.let_go().await;
 }
 
 // covers: R-0650, R-0701, R-1304
