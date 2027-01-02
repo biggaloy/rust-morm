@@ -4522,9 +4522,14 @@ async fn every_trigger_case_is_refused_or_written_by_one_rule() {
         (
             "raises-in-up-inner",
             format!(
-                "{} CREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
+                "{} CREATE TABLE mid (id bigint PRIMARY KEY); \
+                 CREATE TRIGGER r BEFORE DELETE ON mid FOR EACH ROW EXECUTE FUNCTION f(); \
+                 CREATE FUNCTION h() RETURNS trigger LANGUAGE plpgsql AS \
                  $$ BEGIN WITH n AS (SELECT 1) UPDATE line SET id = id; RETURN NEW; END $$; \
-                 CREATE TRIGGER h BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION h();",
+                 CREATE TRIGGER h BEFORE UPDATE ON mid FOR EACH ROW EXECUTE FUNCTION h(); \
+                 CREATE FUNCTION k() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN UPDATE mid SET id = id; RETURN NEW; END $$; \
+                 CREATE TRIGGER k BEFORE UPDATE ON item FOR EACH ROW EXECUTE FUNCTION k();",
                 guarded("DELETE", "UPDATE", "")
             ),
             hand("UPDATE item SET name = name;", ""),
