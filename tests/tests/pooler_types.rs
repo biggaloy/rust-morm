@@ -1051,7 +1051,8 @@ async fn a_type_gone_before_its_looked_up_is_prepared_again() {
 async fn a_copy_gets_one_answer_for_its_two_syncs() {
     let _serial = SERIAL.lock().await;
     let d = direct().await;
-    for setup in setups() {
+    // The others keep no statement between its prepare and its run.
+    for setup in setups().into_iter().filter(|s| s.caches) {
         simple_rows(&d, CLEAR).await;
         simple_rows(&d, "CREATE TABLE p36_raw (id int8)").await;
         let proxy = Proxy::to(&setup.host, setup.port.parse().unwrap()).await;
